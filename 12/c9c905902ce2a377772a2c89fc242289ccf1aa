@@ -1,0 +1,39 @@
+CHANGELOG.md
+  s_ad63f2bf16b775::t_2e2a8d18fc5003 29-33
+ci/jenkins/README.md
+  s_ad63f2bf16b775::t_04e679c8e5a99a 44-48
+ci/jenkins/src/datadouble_jenkins/__init__.py
+  s_ad63f2bf16b775::t_0ba36c4e9d6f62 133-135,338-340,344,349,351,391,507,562-574,600-601
+ci/jenkins/tests/test_jenkins.py
+  s_ad63f2bf16b775::t_6331361d112812 437-438,440,444-449
+ci/kubernetes/README.md
+  s_ad63f2bf16b775::t_5d033741d5f113 43-47
+ci/kubernetes/src/datadouble_argocd/__init__.py
+  s_ad63f2bf16b775::t_c270e7ed7a499b 85-91
+ci/kubernetes/tests/test_argocd.py
+  s_ad63f2bf16b775::t_7dbb7bdbd7728e 250-261
+docs/ci-cd.md
+  s_ad63f2bf16b775::t_7d34ab12db00e5 755-763
+docs/decisions.md
+  s_ad63f2bf16b775::t_075e6ddd289374 2180
+docs/using/ci-cd-libraries.md
+  s_ad63f2bf16b775::t_798514b6a15173 101-104,111-125
+skills/datadouble-pipeline/SKILL.md
+  s_ad63f2bf16b775::t_ec2d59409332b1 73-80
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.0",
+  "base_commit_sha": "12c9c905902ce2a377772a2c89fc242289ccf1aa",
+  "prompts": {},
+  "sessions": {
+    "s_ad63f2bf16b775": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b7695759-5257-4c98-b0c0-2e7c8cbc14ca",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
