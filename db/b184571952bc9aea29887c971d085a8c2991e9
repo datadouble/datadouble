@@ -1,0 +1,63 @@
+CHANGELOG.md
+  s_ad63f2bf16b775::t_e0da6f136f45e2 34-40
+ci/github-actions/README.md
+  s_ad63f2bf16b775::t_2c3788b6cce321 37-42
+ci/github-actions/src/datadouble_github_actions/__init__.py
+  s_ad63f2bf16b775::t_8685fa12fbb821 338-344
+ci/github-actions/tests/test_github_actions.py
+  s_ad63f2bf16b775::t_7ebd2a77d26309 406-413
+ci/gitlab/README.md
+  s_ad63f2bf16b775::t_322bbe6db45dc1 39-41
+ci/gitlab/src/datadouble_gitlab/__init__.py
+  s_ad63f2bf16b775::t_4ac039931e5d39 359-365
+ci/gitlab/tests/test_gitlab.py
+  s_ad63f2bf16b775::t_6289708fe9b07a 405-412
+ci/jenkins/README.md
+  s_ad63f2bf16b775::t_6e5a6dc8720403 28-37
+ci/jenkins/src/datadouble_jenkins/__init__.py
+  s_ad63f2bf16b775::t_18c4dcded9cc39 82-83,493,496
+ci/jenkins/tests/golden/mirror/datadouble-shop-build.Jenkinsfile.golden
+  s_ad63f2bf16b775::t_4a9603f5f0edf7 1-75
+ci/jenkins/tests/golden/mirror/datadouble-shop-promote.Jenkinsfile.golden
+  s_ad63f2bf16b775::t_cd0eac1dbae347 1-72
+ci/jenkins/tests/test_jenkins.py
+  s_ad63f2bf16b775::t_6fb8ee34f7dadc 113,117,150-154,439-444
+ci/kubernetes/README.md
+  s_ad63f2bf16b775::t_edbcd54f11c2d6 49-53
+ci/kubernetes/src/datadouble_argocd/__init__.py
+  s_ad63f2bf16b775::t_accbfa6df14934 225
+ci/kubernetes/tests/test_argocd.py
+  s_ad63f2bf16b775::t_e0fc8578f1fda8 262-273
+core/src/datadouble/api.py
+  s_ad63f2bf16b775::t_687fc40c8bce3f 396-399,893
+core/src/datadouble/ci.py
+  s_ad63f2bf16b775::t_d92eb40ec65ac7 325-327,846-847,948-962,1059
+core/src/datadouble/cli.py
+  s_ad63f2bf16b775::t_24ce9e8144c330 89,321-327,624
+core/tests/test_ci.py
+  s_ad63f2bf16b775::t_9c56d1046faccb 228-235,666,668-672
+docs/decisions.md
+  s_ad63f2bf16b775::t_a18436ff0719ee 1211,1265,2186-2193
+docs/using/ci-cd-libraries.md
+  s_ad63f2bf16b775::t_1c54b89170892e 81-97
+docs/using/cli-reference.md
+  s_ad63f2bf16b775::t_bf8b22b53d682a 212
+skills/datadouble-pipeline/SKILL.md
+  s_ad63f2bf16b775::t_3a92bdf1c4df19 35-38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.0",
+  "base_commit_sha": "dbb184571952bc9aea29887c971d085a8c2991e9",
+  "prompts": {},
+  "sessions": {
+    "s_ad63f2bf16b775": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b7695759-5257-4c98-b0c0-2e7c8cbc14ca",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
