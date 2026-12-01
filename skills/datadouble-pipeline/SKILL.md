@@ -61,6 +61,24 @@ Inspect first (rule 3), then ask in one round for what is missing:
    `datadouble-release`, `datadouble-prune` and `datadouble-activate`,
    generated together in a second `ci init`.
 
+## Trying a branch first
+
+To run a branch's jobs beside the real ones before it merges (a separate
+Jenkins folder, GitLab project or namespace), generate them with
+`--manual`: no schedules and no follow-on triggers, so they never run
+unasked beside the real jobs. Everything else matches the real jobs,
+names included, so on Jenkins keep each branch's jobs in a folder of their
+own and remove it when the branch merges. Generate without `--manual` for
+the real jobs.
+
+Tell the person plainly that the branch's jobs use the spec's real store,
+work directory and export: its `promote` publishes to the real export, its
+`prune` removes real images, and its `build` can run beside the real build on
+the same work directory. Unless that is what they want, give the branch a
+spec that extends the real one with its own `name` and paths, and its own
+`--work`. On Jenkins, build each manual job once to register its parameters;
+a manual `prune` is a dry run by default.
+
 ## Finish with one summary
 
 - Every file `ci init` wrote, per side.

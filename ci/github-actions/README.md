@@ -34,6 +34,10 @@ generation. `ci init` refuses GitHub's own runner labels for every job: the
 jobs need runners that keep their files, and build, promote and lock need
 runners inside the boundary.
 
+With `--manual`, for trying a branch's jobs, no workflow has a `schedule` or
+`workflow_run` trigger. Each runs from `workflow_dispatch`, and pull requests
+still make and release on-demand copies.
+
 ## Where jobs find the spec
 
 By default each workflow reads the spec, the specs it extends and its lock

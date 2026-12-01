@@ -43,6 +43,7 @@ from datadouble.ci import (
     credential_name,
     host_paths,
     job_claims,
+    manual_note,
     mask,
     masking,
     other_claim_steps,
@@ -223,6 +224,38 @@ def test_on_demand_jobs(tmp_path: Path) -> None:
     assert closed.when == (Trigger.REQUEST_CLOSED,)
     assert closed.arguments[-1] is Placeholder.OWNER
     assert sweep.when == (Trigger.SCHEDULE, Trigger.MANUAL)
+
+
+def test_manual_jobs(tmp_path: Path) -> None:
+    production = pipeline(
+        production_spec(tmp_path),
+        replace(options(JobKind.BUILD, JobKind.PROMOTE, JobKind.PRUNE), manual=True),
+    )
+    assert production.manual
+    for job in production.jobs:
+        assert job.triggers == (Trigger.MANUAL,)
+        assert job.schedule is None
+        assert job.after is None
+    usual = pipeline(production_spec(tmp_path), options(JobKind.BUILD, JobKind.PROMOTE))
+    assert [j.invocations for j in production.jobs[:2]] == [j.invocations for j in usual.jobs]
+    assert [j.mounts for j in production.jobs[:2]] == [j.mounts for j in usual.jobs]
+    pool = pipeline(
+        make_spec(tmp_path),
+        replace(options(JobKind.FETCH, JobKind.PROVISION, runner=None), manual=True),
+    )
+    assert [job.triggers for job in pool.jobs] == [(Trigger.MANUAL,), (Trigger.MANUAL,)]
+    spec = make_spec(tmp_path, mode="on-demand")
+    on_demand = replace(options(JobKind.PROVISION, JobKind.RELEASE), manual=True)
+    provision, release = pipeline(spec, on_demand).jobs
+    assert provision.triggers == (Trigger.REQUEST_OPENED,)
+    assert release.triggers == (Trigger.REQUEST_CLOSED, Trigger.MANUAL)
+    assert [i.when for i in release.invocations] == [(Trigger.REQUEST_CLOSED,), (Trigger.MANUAL,)]
+    assert manual_note(production, "#").splitlines() == [
+        "#",
+        "# Generated with --manual, to try jobs out: no schedules and no follow-on",
+        "# triggers, so only a person, or a request for on-demand copies, starts them.",
+    ]
+    assert manual_note(usual, "#") == ""
 
 
 @pytest.mark.parametrize(
@@ -616,6 +649,14 @@ def test_ci_init(tmp_path: Path, ci: FakeCi) -> None:
     assert all("AWS_ACCESS_KEY_ID" in job.environment for job in planned.jobs)
     assert planned.docker == "/opt/bin/docker"
     assert planned.docker_socket == "/run/user/1000/docker.sock"
+    assert not planned.manual
+    arguments = ("ci", "init", "--system", "fake-ci", "--job", "build,promote", "--spec", str(spec))
+    places = ("--runner", "prod-db", "--work", "/srv/work", "--output", str(repo))
+    code, out = run(*arguments, *places, "--manual")
+    assert code == ExitCode.SUCCESS, out
+    manual = ci.pipelines[-1]
+    assert manual.manual
+    assert [job.schedule for job in manual.jobs] == [None, None]
 
 
 @pytest.mark.usefixtures("registry")

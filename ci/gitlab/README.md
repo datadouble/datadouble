@@ -38,6 +38,11 @@ remote` with `integrity`). GitLab must be able to reach
 change the URL. The CI/CD Catalog components follow once the GitLab mirror of
 this repository exists.
 
+With `--manual`, for trying a branch's jobs, no job runs for a pipeline
+schedule or after another job, and the `instructions` list no schedules to
+create. A job runs when someone runs a pipeline with `DATADOUBLE_JOB` set
+to it. Merge request pipelines still make and release on-demand copies.
+
 ## Where jobs find the spec
 
 By default each job reads the spec, the specs it extends and its lock from

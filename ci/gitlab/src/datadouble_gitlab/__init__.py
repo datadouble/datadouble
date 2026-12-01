@@ -57,6 +57,7 @@ from datadouble.ci import (
     Report,
     Trigger,
     credential_name,
+    manual_note,
 )
 from datadouble.outcome import ExitCode, Outcome
 from datadouble.spec import EnvSecret, NotifyOn
@@ -336,7 +337,8 @@ _Dumper.add_representer(str, _string)
 def render(pipeline: Pipeline) -> str:
     """The included file."""
     body = yaml.dump(configuration(pipeline), Dumper=_Dumper, sort_keys=False, width=100)
-    return _HEADER.format(version=pipeline.version, path=_path(pipeline)) + body
+    header = _HEADER.format(version=pipeline.version, path=_path(pipeline))
+    return header + manual_note(pipeline, "#") + body
 
 
 class GitLab:

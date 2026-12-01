@@ -744,6 +744,28 @@ repository declares its own settings the same way, with
 `datadouble.settings.remote` on its entry point (see
 [adapters](architecture.md#adapters)).
 
+#### Jobs for trying a branch {#manual-jobs}
+
+`ci init --manual` generates the same jobs without what starts them
+unasked: every schedule, and every follow-on trigger such as `promote` after
+`build` (decision 146). Only a person starts them then, or a request, for
+on-demand copies. Everything else stays as it is, so trying the jobs runs
+what the real jobs will. Each generated file says why it has no triggers.
+
+That includes the spec's store, work directory, export and outcome records,
+which the real jobs use too. A branch's `promote` publishes to the real
+export, its `prune` removes real images, and its `build` can run beside the
+real one on the same work directory, since no CI system stops two jobs in
+different folders or projects from running at once. A branch that must stay
+apart needs a spec of its own, extending the real one with its own name and
+paths. On Argo CD, `--manual` Applications get their own name,
+`datadouble-<spec>-<side>-manual`, so they don't replace the real one.
+
+They are for a branch's jobs, run beside the real ones before the branch
+merges. Generated as usual, the branch's schedules would run alongside the
+real jobs' until someone removed them. Jenkins applies a Jenkinsfile's
+triggers after its first run, even a run by hand.
+
 ### Where jobs find the spec {#where-jobs-find-the-spec}
 
 A job needs more than the spec file. It also reads the specs it extends

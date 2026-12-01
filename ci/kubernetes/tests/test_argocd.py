@@ -104,9 +104,11 @@ def planned(
     side: Side | None = None,
     spec: str = SPEC,
     source: SpecSource = SpecSourceKind.CHECKOUT,
+    manual: bool = False,
 ) -> Pipeline:
     text = spec.replace("MODE", mode)
     options = PipelineOptions(
+        manual=manual,
         kinds=kinds,
         spec_path=spec_path(source, Path("datadouble/shop.yml"), Path()),
         spec_source=source,
@@ -133,6 +135,7 @@ CONFIG_MAP = MountedSource(
 ON_DEMAND = (JobKind.FETCH, JobKind.PROVISION, JobKind.RELEASE, JobKind.PRUNE, JobKind.ACTIVATE)
 SCENARIOS = {
     "production": planned(JobKind.BUILD, JobKind.PROMOTE, JobKind.PRUNE, JobKind.LOCK),
+    "manual": planned(JobKind.BUILD, JobKind.PROMOTE, JobKind.PRUNE, JobKind.LOCK, manual=True),
     "on-demand": planned(*ON_DEMAND),
     "pool": planned(JobKind.FETCH, JobKind.PROVISION, JobKind.RELEASE, mode="pool"),
     "mounted": planned(*ON_DEMAND, source=CONFIG_MAP),
@@ -260,6 +263,18 @@ def test_the_export_on_a_claim_of_its_own() -> None:
     )
     with pytest.raises(CiError, match=r"build starts engine pods.*/export/store \(shop-export\)"):
         ArgoCd().generate(planned(JobKind.BUILD, spec=stored))
+
+
+def test_manual_applications_stand_beside_the_real_ones() -> None:
+    (real,) = ArgoCd().generate(SCENARIOS["production"])
+    (manual,) = ArgoCd().generate(SCENARIOS["manual"])
+    assert str(manual.path) == "argocd/datadouble-shop-production-manual.yaml"
+    application = yaml.safe_load(manual.content)
+    assert application["metadata"]["name"] == "datadouble-shop-production-manual"
+    assert at(values("manual"), "name") == "datadouble-shop-production-manual"
+    assert yaml.safe_load(real.content)["metadata"]["name"] == "datadouble-shop-production"
+    steps = ArgoCd().instructions(SCENARIOS["manual"])
+    assert any("--from=cronjob/datadouble-shop-production-manual-<job>" in s for s in steps)
 
 
 def test_instructions() -> None:
