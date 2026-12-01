@@ -336,6 +336,7 @@ def test_reports(tmp_path: Path) -> None:
 def test_the_entry_point() -> None:
     assert adapter().name == NAME == "gitlab"
     assert adapter().agents == (Agent.DOCKER,)
+    assert not adapter().identity_token
 
 
 def test_jobs_without_host_paths() -> None:

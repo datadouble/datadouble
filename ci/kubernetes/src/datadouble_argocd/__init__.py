@@ -293,6 +293,11 @@ class ArgoCd:
         """Pods of the Datadouble image."""
         return (Agent.KUBERNETES,)
 
+    @property
+    def identity_token(self) -> bool:
+        """Pods get no identity token cosign accepts."""
+        return False
+
     def generate(self, pipeline: Pipeline) -> tuple[GeneratedFile, ...]:
         """One Application per side of the boundary; refuses notify's email and Docker."""
         if pipeline.notify is not None and pipeline.notify.emails():

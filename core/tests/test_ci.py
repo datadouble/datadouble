@@ -84,9 +84,15 @@ class FakeCi:
     def name(self) -> str:
         return "fake-ci"
 
+    keyless: bool = False
+
     @property
     def agents(self) -> tuple[Agent, ...]:
         return (Agent.DOCKER,)
+
+    @property
+    def identity_token(self) -> bool:
+        return self.keyless
 
     def generate(self, pipeline: Pipeline) -> tuple[GeneratedFile, ...]:
         self.pipelines.append(pipeline)
@@ -671,6 +677,31 @@ def test_ci_init(tmp_path: Path, ci: FakeCi) -> None:
     )
     assert code == ExitCode.SUCCESS, out
     assert ci.pipelines[-1].library_remote == "https://git.example.com/mirrors/datadouble.git"
+
+
+@pytest.mark.usefixtures("registry")
+def test_ci_init_refuses_keyless_signing_without_an_identity_token(
+    tmp_path: Path, ci: FakeCi
+) -> None:
+    keyless = parse_spec(SPEC + KEYLESS).signing
+    spec = write_spec(tmp_path, production_spec(tmp_path).model_copy(update={"signing": keyless}))
+    repo = tmp_path / "repo"
+    arguments = ("ci", "init", "--system", "fake-ci", "--spec", str(spec), "--output", str(repo))
+    build = ("--job", "build", "--runner", "prod-db", "--work", "/srv/work")
+    code, out = run("--json", *arguments, *build)
+    assert code != ExitCode.SUCCESS
+    assert json.loads(out)["message"] == (
+        "keyless signing needs the CI system's identity token, which fake-ci jobs don't get;"
+        " sign with a key pair instead (`signing.cosign.key`)"
+    )
+    assert ci.pipelines == []
+    assert not (repo / "ci").exists()
+    code, out = run(*arguments, "--job", "promote", "--runner", "prod-db")
+    assert code == ExitCode.SUCCESS, out
+    ci.keyless = True
+    code, out = run(*arguments, *build)
+    assert code == ExitCode.SUCCESS, out
+    assert ci.pipelines[-1].identity_token
 
 
 @pytest.mark.usefixtures("registry")

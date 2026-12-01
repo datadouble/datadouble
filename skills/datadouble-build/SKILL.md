@@ -91,8 +91,11 @@ Change the spec with `datadouble-spec` first if it uses Docker. Without
   started (an image that is not published or could not be pulled, a
   registry's rate limit, an option the daemon refused), 126 and 127 that the
   command could not run or was not found in the image.
-- Keyless signing uses the CI system's identity token; GitHub workflows get
-  `id-token: write` for it. In the spec:
+- Keyless signing uses the CI system's identity token, and only GitHub
+  Actions jobs get one: their `build` workflow asks for `id-token: write`.
+  `ci init` refuses a keyless `build` job on GitLab, Jenkins and Argo CD;
+  sign with a key pair there (`key`, a secret reference, with its password
+  in `COSIGN_PASSWORD`). In the spec:
 
     ```yaml
     signing:

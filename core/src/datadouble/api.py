@@ -893,6 +893,12 @@ def _ci_init(request: CiInitRequest, registry: Registry) -> CiInitResponse:
         library_remote=request.library_remote,
     )
     planned = pipeline(spec, options)
+    if planned.identity_token and not adapter.identity_token:
+        message = (
+            f"keyless signing needs the CI system's identity token, which {adapter.name} jobs"
+            " don't get; sign with a key pair instead (`signing.cosign.key`)"
+        )
+        raise CiError(message)
     written: list[str] = []
     for generated in adapter.generate(planned):
         path = request.output / generated.path

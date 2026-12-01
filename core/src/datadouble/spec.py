@@ -756,7 +756,9 @@ class CosignSigning(_Model):
     """The private key, in cosign's encrypted format, as a secret reference.
     Its password comes from the ``COSIGN_PASSWORD`` environment variable."""
     keyless: bool = False
-    """Whether to sign without a key, through the CI system's identity."""
+    """Whether to sign without a key, through the CI system's identity token.
+    Only GitHub Actions jobs get one, so ``ci init`` refuses a keyless ``build``
+    job on other systems."""
     transparency_log: bool = True
     """Whether to record signatures in the transparency log. Turn it off only
     where the log cannot be reached."""

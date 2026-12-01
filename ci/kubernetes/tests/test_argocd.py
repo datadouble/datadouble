@@ -363,6 +363,7 @@ def test_published_files_go_to_the_log(tmp_path: Path) -> None:
 def test_the_entry_point() -> None:
     assert adapter().name == NAME == "argocd"
     assert adapter().agents == (Agent.KUBERNETES,)
+    assert not adapter().identity_token
 
 
 def test_jobs_without_host_paths() -> None:
