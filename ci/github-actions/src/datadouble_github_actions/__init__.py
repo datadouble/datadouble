@@ -333,6 +333,11 @@ class GitHubActions:
         """Runners with Docker."""
         return (Agent.DOCKER,)
 
+    @property
+    def identity_token(self) -> bool:
+        """Build workflows request it with ``id-token: write``."""
+        return True
+
     def generate(self, pipeline: Pipeline) -> tuple[GeneratedFile, ...]:
         """A workflow per job under ``.github/workflows``."""
         if pipeline.library_remote is not None:

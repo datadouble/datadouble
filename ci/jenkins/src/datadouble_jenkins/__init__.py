@@ -589,6 +589,11 @@ class Jenkins:
         """Agents with Docker by default, or Kubernetes pods."""
         return (Agent.DOCKER, Agent.KUBERNETES)
 
+    @property
+    def identity_token(self) -> bool:
+        """Jenkins gives jobs no identity token."""
+        return False
+
     def generate(self, pipeline: Pipeline) -> tuple[GeneratedFile, ...]:
         """A Jenkinsfile per job."""
         return tuple(

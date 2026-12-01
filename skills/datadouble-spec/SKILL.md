@@ -320,6 +320,15 @@ adapter's README before adding one.
   `privileges: read`. An existing user of the same name, such as `root` or
   `postgres`, gets the declared password.
 
+## Signing
+
+`signing.cosign` signs every image `store` writes, with a key pair (`key`, a
+secret reference) or keyless (`keyless: true`). Keyless signing needs the CI
+system's identity token, and only GitHub Actions jobs get one. On GitLab,
+Jenkins and Argo CD, `ci init` refuses a keyless `build` job, so give a key
+pair there. `trust` on the other side must match: a `public_key` for a key
+pair, `identity` and `issuer` for keyless signatures.
+
 ## Notifications
 
 Who hears about a generated CI job that fails, warns or recovers is the spec's

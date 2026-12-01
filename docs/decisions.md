@@ -636,6 +636,8 @@ so non-production can read it.
 
 ### 58. How images are signed {#decision-58}
 
+*Amended by [decision 148](#decision-148).*
+
 **Decided:**
 
 - cosign signs the image's summary, without its signature field. The summary
@@ -2190,6 +2192,14 @@ Amends [decision 100](#decision-100).
 **Why:** A Jenkins controller clones the library before any agent starts, and Argo CD clones the chart when it syncs. Many can reach only a Git server inside their network. The image already had `--image` for the same problem, but the library's URL could only be changed by editing the generated files, which the next `ci init` undoes. One option for both systems, rather than one each, since both clone the same repository at the same tag.
 
 Amends [decisions 100](#decision-100) and [103](#decision-103).
+
+### 148. Keyless signing only where jobs get an identity token {#decision-148}
+
+**Decided:** Each CI/CD adapter declares whether its `build` jobs get the system's identity token (`identity_token`). `ci init` refuses a keyless `build` job (`signing.cosign.keyless: true`) for a system whose jobs don't, and asks for a key pair. Of the shipped systems, only GitHub Actions declares it, and its `build` workflow requests the token with `id-token: write`. GitLab, Jenkins and Argo CD don't. Other jobs are unaffected, since only `build` signs.
+
+**Why:** cosign signs keyless by trading an OpenID Connect token from the CI system for a short-lived certificate. Without the token, the generated job ran a whole build and failed at the last step, when `store` tried to sign. Refusing at `ci init` reports the problem before anything runs. A capability on the adapter, like its `agents`, keeps the core free of system names, and a system that learns to request the token only changes its own adapter.
+
+Amends [decision 58](#decision-58).
 
 ## Open
 

@@ -911,6 +911,13 @@ one has its own native form:
 | Jenkins | A declarative Jenkinsfile per job, loading this repository's shared library at the release's tag and calling its one `datadouble` step, on an agent with Docker or, with `--agent kubernetes`, in a pod of the Kubernetes plugin; `activate` takes the generation as a parameter | Step return values, the build's description | Secret text credentials, bound with `withCredentials` | A request's own pipeline starts `release` with its `OWNER`, for example in `post { cleanup }` |
 | Argo CD | An Application per side, installing this repository's Helm chart at the release's tag: a CronJob per job, with a following job also running as a later step of its leader's pod; a PreSync hook Job for on-demand provision; a PostDelete hook Job for release. The adapter's README has an ApplicationSet example with the pull-request generator | Kubernetes PersistentVolume or Secret via `k8s-pv` or `k8s-secret`; containers' termination messages | A Kubernetes Secret, `datadouble-<spec>`, with a key per variable | PostDelete hook |
 
+Keyless signing (`signing.cosign.keyless: true`) needs an identity token from
+the CI system, which cosign trades for a short-lived signing certificate. Only
+GitHub Actions jobs get one: the `build` workflow asks for it with `id-token:
+write`. GitLab, Jenkins and Argo CD jobs get none, so `ci init` refuses to
+generate a keyless `build` job for them and asks for a key pair
+(`signing.cosign.key`) instead (decision 148).
+
 The Kubernetes pieces (container image, Job templates, RBAC) form a shared
 base. Argo CD uses it directly, and the Tier 2 Kubernetes systems will build
 on it.
