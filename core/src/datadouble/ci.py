@@ -402,6 +402,11 @@ class CiAdapter(Protocol):
         """Where the system's jobs can run Datadouble, its default first."""
         ...
 
+    @property
+    def identity_token(self) -> bool:
+        """Whether ``build`` jobs get the system's identity token, for keyless signing."""
+        ...
+
     def generate(self, pipeline: Pipeline) -> tuple[GeneratedFile, ...]:
         """The system's configuration for the pipeline's jobs."""
         ...

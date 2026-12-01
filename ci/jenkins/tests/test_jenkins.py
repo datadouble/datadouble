@@ -346,6 +346,7 @@ def test_reports(tmp_path: Path) -> None:
 def test_the_entry_point() -> None:
     assert adapter().name == NAME == "jenkins"
     assert adapter().agents == (Agent.DOCKER, Agent.KUBERNETES)
+    assert not adapter().identity_token
 
 
 def test_kubernetes_jenkinsfiles() -> None:

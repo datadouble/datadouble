@@ -354,6 +354,11 @@ class GitLab:
         """Runners with Docker."""
         return (Agent.DOCKER,)
 
+    @property
+    def identity_token(self) -> bool:
+        """Jobs request no ID token."""
+        return False
+
     def generate(self, pipeline: Pipeline) -> tuple[GeneratedFile, ...]:
         """One file of jobs for the side of the boundary."""
         if pipeline.library_remote is not None:

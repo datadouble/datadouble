@@ -51,6 +51,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unsigned or signed the old way, and `promote` refused it. The inputs
   hold the settings only, such as where the key is, never the key itself.
   New builds were not affected.
+- **`ci init` refuses keyless signing on GitLab, Jenkins and Argo CD**
+  ([#152](https://github.com/datadouble/datadouble/issues/152)). Keyless
+  signing needs the CI system's identity token, and only GitHub Actions
+  jobs request one. On the other systems the generated `build` job ran
+  the whole build and then failed when cosign tried to sign. `ci init` now
+  refuses a keyless `build` job there; sign with a key pair
+  (`signing.cosign.key`) instead. CI/CD adapters declare the new
+  `identity_token` property. Decision 148 records this.
 
 ## [0.0.2] - 2026-11-26
 

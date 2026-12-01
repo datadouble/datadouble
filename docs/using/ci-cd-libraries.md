@@ -164,6 +164,11 @@ Each system's details are in its adapter's README:
   an Application per side, installing the Helm chart, with hooks for
   requests' copies.
 
+Keyless signing (`signing.cosign.keyless: true`) works only on GitHub Actions,
+whose `build` workflow gets an identity token for cosign. On GitLab, Jenkins
+and Argo CD, `ci init` refuses a keyless `build` job; sign with a key pair
+(`signing.cosign.key`) there.
+
 ## Set up the runners {#set-up-the-runners}
 
 The generated jobs expect a few things of the machines they run on. Most
