@@ -48,6 +48,11 @@ service account and spec ConfigMap are named
 Application rather than replacing it. Keep one branch's manual Application
 per namespace at a time.
 
+`--library-remote URL` makes the Application install the chart from a mirror
+of this repository instead, for an Argo CD that can't reach GitHub. The
+mirror must hold the release's tag, with `ci/kubernetes/chart` in it, and
+Argo CD must have the repository's credentials if it needs them.
+
 ### Where jobs find the spec
 
 By default the Application's values carry the spec, the specs it extends

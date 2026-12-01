@@ -34,6 +34,12 @@ generation. `ci init` refuses GitHub's own runner labels for every job: the
 jobs need runners that keep their files, and build, promote and lock need
 runners inside the boundary.
 
+`--library-remote`, which names a Git mirror for Jenkins and Argo CD,
+doesn't apply here, and `ci init` refuses it. GitHub resolves
+`datadouble/datadouble/ci/github-actions` by owner and repository on the
+GitHub instance itself; on GitHub Enterprise Server, sync this repository to
+the same name.
+
 With `--manual`, for trying a branch's jobs, no workflow has a `schedule` or
 `workflow_run` trigger. Each runs from `workflow_dispatch`, and pull requests
 still make and release on-demand copies.

@@ -226,6 +226,14 @@ def test_on_demand_jobs(tmp_path: Path) -> None:
     assert sweep.when == (Trigger.SCHEDULE, Trigger.MANUAL)
 
 
+@pytest.mark.parametrize("remote", ["", "https://git.example.com/a b.git", "it's", 'a"b', "a\\b"])
+def test_library_remotes_are_checked(tmp_path: Path, remote: str) -> None:
+    with pytest.raises(CiError, match="the library's remote is a Git URL"):
+        pipeline(
+            production_spec(tmp_path), replace(options(JobKind.PROMOTE), library_remote=remote)
+        )
+
+
 def test_manual_jobs(tmp_path: Path) -> None:
     production = pipeline(
         production_spec(tmp_path),
@@ -656,7 +664,13 @@ def test_ci_init(tmp_path: Path, ci: FakeCi) -> None:
     assert code == ExitCode.SUCCESS, out
     manual = ci.pipelines[-1]
     assert manual.manual
+    assert manual.library_remote is None
     assert [job.schedule for job in manual.jobs] == [None, None]
+    code, out = run(
+        *arguments, *places, "--library-remote", "https://git.example.com/mirrors/datadouble.git"
+    )
+    assert code == ExitCode.SUCCESS, out
+    assert ci.pipelines[-1].library_remote == "https://git.example.com/mirrors/datadouble.git"
 
 
 @pytest.mark.usefixtures("registry")

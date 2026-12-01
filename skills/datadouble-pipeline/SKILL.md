@@ -33,6 +33,10 @@ Inspect first (rule 3), then ask in one round for what is missing:
   one spec serves both sides: engine pods start in the namespace of the
   job's own pod. A namespace that is set must be the side's `--runner`.
 - The build's work directory in production scratch space.
+- For Jenkins or Argo CD, whether the controller can reach github.com. If it
+  can't, it loads the library or chart from a mirror of Datadouble's
+  repository holding the release's tag: pass `--library-remote <git URL>`,
+  and `--image` for a copy of the image in their registry.
 - Whether either side's runners run Docker some other way than `docker` with
   its socket at `/var/run/docker.sock` (installed outside `PATH`, or another
   Docker-compatible daemon on another socket). If so, pass `--docker` and

@@ -110,9 +110,11 @@ def planned(
     source: SpecSource = SpecSourceKind.CHECKOUT,
     export: str | None = None,
     manual: bool = False,
+    library_remote: str | None = None,
 ) -> Pipeline:
     options = PipelineOptions(
         manual=manual,
+        library_remote=library_remote,
         kinds=kinds,
         spec_path=spec_path(source, Path("datadouble/shop.yml"), Path()),
         image="ghcr.io/datadouble/datadouble:v1.2.3",
@@ -145,6 +147,11 @@ GIT = GitSource(
 ON_DEMAND = (JobKind.FETCH, JobKind.PROVISION, JobKind.RELEASE, JobKind.PRUNE, JobKind.ACTIVATE)
 SCENARIOS = {
     "production": planned(JobKind.BUILD, JobKind.PROMOTE, JobKind.PRUNE, JobKind.LOCK),
+    "mirror": planned(
+        JobKind.BUILD,
+        JobKind.PROMOTE,
+        library_remote="https://git.example.com/mirrors/datadouble.git",
+    ),
     "manual": planned(JobKind.BUILD, JobKind.PROMOTE, JobKind.PRUNE, JobKind.LOCK, manual=True),
     "on-demand": planned(*ON_DEMAND, runner="staging,linux"),
     "pool": planned(
@@ -454,6 +461,12 @@ def test_the_export_on_a_claim_of_its_own() -> None:
     stored = replace(build, mounts=(*build.mounts, "/export/store"))
     with pytest.raises(CiError, match=r"build starts engine pods.*/export/store \(shop-export\)"):
         pod(replace(exported, jobs=(stored, *others)), stored)
+
+
+def test_the_library_from_a_mirror() -> None:
+    build = jenkinsfile("mirror", JobKind.BUILD)
+    assert "remote: 'https://git.example.com/mirrors/datadouble.git']," in build
+    assert "github.com" not in build.split("pipeline {")[0]
 
 
 def test_manual_jobs_are_built_by_hand() -> None:

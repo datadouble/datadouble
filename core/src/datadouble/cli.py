@@ -86,6 +86,7 @@ class _Arguments(argparse.Namespace):
     spec_ref: str | None
     spec_credential: str | None
     manual: bool
+    library_remote: str | None
 
 
 class UsageError(Exception):
@@ -316,6 +317,13 @@ def _ci_parsers(add: _Add) -> None:
         help="leave out every schedule and follow-on trigger, so only a person starts the jobs"
         " (or a request, for on-demand copies): for trying a branch's jobs beside the real"
         " ones",
+    )
+    init.add_argument(
+        "--library-remote",
+        metavar="URL",
+        help="the Git URL of a mirror of Datadouble's repository, holding the release's tag,"
+        " that Jenkins loads the shared library from, or Argo CD the chart (default: the"
+        " public repository)",
     )
     init.add_argument(
         "--env",
@@ -613,6 +621,7 @@ def _ci_init_fields(arguments: _Arguments) -> dict[str, JsonValue]:
         "docker",
         "docker_socket",
         "manual",
+        "library_remote",
     )
 
 

@@ -277,6 +277,18 @@ def test_manual_applications_stand_beside_the_real_ones() -> None:
     assert any("--from=cronjob/datadouble-shop-production-manual-<job>" in s for s in steps)
 
 
+def test_the_chart_from_a_mirror() -> None:
+    mirrored = replace(
+        SCENARIOS["production"], library_remote="https://git.example.com/mirrors/datadouble.git"
+    )
+    (generated,) = ArgoCd().generate(mirrored)
+    source = yaml.safe_load(generated.content)["spec"]["source"]
+    assert source["repoURL"] == "https://git.example.com/mirrors/datadouble.git"
+    assert source["targetRevision"] == "v1.2.3"
+    (public,) = ArgoCd().generate(SCENARIOS["production"])
+    assert "https://github.com/datadouble/datadouble.git" in public.content
+
+
 def test_instructions() -> None:
     argocd = ArgoCd()
     production = argocd.instructions(SCENARIOS["production"])

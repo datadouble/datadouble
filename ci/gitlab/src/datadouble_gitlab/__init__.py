@@ -356,6 +356,13 @@ class GitLab:
 
     def generate(self, pipeline: Pipeline) -> tuple[GeneratedFile, ...]:
         """One file of jobs for the side of the boundary."""
+        if pipeline.library_remote is not None:
+            message = (
+                "GitLab includes the job template by its file URL, pinned by SHA-256, not from"
+                " a Git repository, so a library remote doesn't apply; see the GitLab"
+                " adapter's README for a GitLab that can't reach it"
+            )
+            raise CiError(message)
         return (GeneratedFile(path=_path(pipeline), content=render(pipeline)),)
 
     def instructions(self, pipeline: Pipeline) -> tuple[str, ...]:

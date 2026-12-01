@@ -403,3 +403,11 @@ def test_a_mounted_spec_directory() -> None:
     step = files["datadouble-shop-fetch.yml"]["jobs"]["fetch"]["steps"][1]["with"]
     assert "/etc/datadouble-spec\n" in step["mounts"]
     assert "/etc/datadouble-spec/shop.yml" in step["arguments"]
+
+
+def test_a_library_remote_is_refused() -> None:
+    mirrored = replace(
+        SCENARIOS["production"], library_remote="https://git.example.com/mirrors/datadouble.git"
+    )
+    with pytest.raises(CiError, match="GitHub resolves the action"):
+        github()[0].generate(mirrored)

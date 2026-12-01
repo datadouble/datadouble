@@ -36,7 +36,9 @@ this repository at the release's tag, pinned by its SHA-256 (`include:
 remote` with `integrity`). GitLab must be able to reach
 `raw.githubusercontent.com`; on a GitLab without that, mirror the file and
 change the URL. The CI/CD Catalog components follow once the GitLab mirror of
-this repository exists.
+this repository exists. `--library-remote`, which names a Git mirror for
+Jenkins and Argo CD, doesn't apply here: GitLab fetches the template as a
+file, not a repository, so `ci init` refuses it.
 
 With `--manual`, for trying a branch's jobs, no job runs for a pipeline
 schedule or after another job, and the `instructions` list no schedules to

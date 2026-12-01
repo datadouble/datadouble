@@ -393,6 +393,10 @@ class CiInitRequest(_Request):
     """Leave out every schedule and follow-on trigger, such as ``promote`` after ``build``,
     so only a person starts the jobs, or a request for on-demand copies: for trying a
     branch's jobs beside the real ones. Each generated file says so."""
+    library_remote: str | None = None
+    """The Git URL of a mirror of this repository, holding the release's tag, which the
+    jobs load Datadouble's own CI code from at run time: the Jenkins shared library, or
+    the Argo CD chart. The public repository when unset; other systems refuse it."""
 
 
 type Request = (
@@ -886,6 +890,7 @@ def _ci_init(request: CiInitRequest, registry: Registry) -> CiInitResponse:
         lock_text=lock.read_text(encoding="utf-8") if lock.is_file() else "",
         spec_source=request.spec_source,
         manual=request.manual,
+        library_remote=request.library_remote,
     )
     planned = pipeline(spec, options)
     written: list[str] = []

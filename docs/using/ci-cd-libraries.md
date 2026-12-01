@@ -78,6 +78,23 @@ library (decision 100). Schedules are in UTC.
 | release | non-production | release | a daily sweep of expired copies (03:30), or by hand; also a closed pull or merge request (on demand) |
 | activate | non-production | activate a chosen generation | by hand |
 
+### Load Datadouble from a mirror {#library-remote}
+
+Jenkins loads the shared library, and Argo CD the Helm chart, from
+Datadouble's public repository at the release's tag. If your Jenkins
+controller or Argo CD can only reach a Git server inside your network, keep a
+mirror of the repository there and pass its URL:
+
+```
+datadouble ci init --system jenkins ... --library-remote https://git.example.com/mirrors/datadouble.git
+```
+
+The mirror must hold the release's tag (`v<version>`), with `ci/jenkins/`
+(Jenkins) or `ci/kubernetes/chart` (Argo CD) in it. The image is separate:
+`--image` names a copy in your own registry. GitHub Actions and GitLab refuse
+`--library-remote`, since they fetch the action and the job template by
+other means (see their READMEs).
+
 ### Try a branch's jobs {#manual-jobs}
 
 Before a change to the spec or its jobs reaches your main branch, you may
