@@ -615,6 +615,9 @@ def _sections(
             dumped["files"] = {"connection": spec.files.connection}
         for location in _remote(spec, remote):
             _leave_out(dumped, location)
+        # The kubernetes runtime's other claims say where the job's pod mounts
+        # them (other_claims), not paths a job opens.
+        _leave_out(dumped, ("runtime", "kubernetes", "claims"))
     return [dumped[name] for name in _SECTIONS[kind, side] if name in dumped]
 
 
@@ -1051,6 +1054,108 @@ CLAIM = "datadouble"
 """The PersistentVolumeClaim, in each side's namespace, that its pods share."""
 DEFAULT_MOUNT = "/srv/datadouble"
 """Where the work claim is mounted when the spec names no path."""
+_OBJECT_NAME = re.compile(r"[a-z0-9]([-a-z0-9.]*[a-z0-9])?")
+_OBJECT_NAME_LENGTH = 253
+_POD_PATHS = ("/workspace", "/home/jenkins", "/etc/datadouble-boundary")
+"""What a job's pod already has at fixed paths on some system: the Argo CD chart's
+workspace and spec, the Jenkins agent's workspace, and the boundary mark."""
+
+
+@dataclass(frozen=True, slots=True)
+class Claim:
+    """Another PersistentVolumeClaim the jobs' pods mount, and where."""
+
+    name: str
+    mount: str
+
+
+def _claim(item: JsonValue, work: JsonValue) -> Claim:
+    """One entry of ``runtime.kubernetes.claims``, checked."""
+    where = "each of the spec's runtime.kubernetes.claims"
+    if not isinstance(item, dict) or set(item) != {"claim", "mount"}:
+        message = f"{where} needs a claim and a mount, and nothing else"
+        raise CiError(message)
+    name, mount = item["claim"], item["mount"]
+    if (
+        not isinstance(name, str)
+        or len(name) > _OBJECT_NAME_LENGTH
+        or not _OBJECT_NAME.fullmatch(name)
+    ):
+        message = f"{where} names a claim as a Kubernetes object name; {name!r} is not one"
+        raise CiError(message)
+    if name in (CLAIM, work):
+        message = f"{name} is the work claim; runtime.kubernetes.claims lists the others"
+        raise CiError(message)
+    normal = (
+        "/" + posixpath.normpath(mount).lstrip("/")
+        if isinstance(mount, str)
+        and mount.startswith("/")
+        and ".." not in PurePosixPath(mount).parts
+        else ""
+    )
+    if not _HOST_PATH.fullmatch(normal) or normal == "/":
+        message = (
+            f"the claim {name} must be mounted at an absolute directory other than /, without"
+            " `..`, spaces, `:` or globs"
+        )
+        raise CiError(message)
+    taken = [
+        path
+        for path in _POD_PATHS
+        if PurePosixPath(normal).is_relative_to(path) or PurePosixPath(path).is_relative_to(normal)
+    ]
+    if taken:
+        message = (
+            f"the claim {name} is mounted at {normal}, which a job's pod already uses for"
+            f" {taken[0]}; mount it elsewhere"
+        )
+        raise CiError(message)
+    return Claim(name, normal)
+
+
+def other_claims(pipeline: Pipeline) -> tuple[Claim, ...]:
+    """The claims the jobs' pods mount besides the work claim: ``runtime.kubernetes.claims``.
+
+    They hold paths no engine reads or writes, such as ``promote``'s export
+    directory, which can then be shared with a web server that never sees the
+    work directory. Engine pods mount only the work claim.
+    """
+    settings = (pipeline.runtime or {}).get("kubernetes")
+    if not isinstance(settings, dict) or settings.get("claims") is None:
+        return ()
+    listed = settings["claims"]
+    if not isinstance(listed, list):
+        message = "the spec's runtime.kubernetes.claims is a list of claims and their mounts"
+        raise CiError(message)
+    claims = tuple(_claim(item, settings.get("claim")) for item in listed)
+    mounted = pipeline.mounted()
+    for claim in claims:
+        if mounted is not None and (
+            PurePosixPath(claim.mount).is_relative_to(mounted.path)
+            or mounted.path.is_relative_to(claim.mount)
+        ):
+            message = (
+                f"the claim {claim.name} is mounted at {claim.mount}, which overlaps the spec's"
+                f" directory {mounted.path}; mount it elsewhere"
+            )
+            raise CiError(message)
+    names = [claim.name for claim in claims]
+    if len(set(names)) != len(names):
+        message = "the spec's runtime.kubernetes.claims names a claim more than once"
+        raise CiError(message)
+    for claim in claims:
+        for other in claims:
+            if other is not claim and PurePosixPath(claim.mount).is_relative_to(other.mount):
+                message = (
+                    f"the claims {other.name} and {claim.name} are mounted one inside the other"
+                )
+                raise CiError(message)
+    return claims
+
+
+def _holder(claims: tuple[Claim, ...], path: str) -> Claim | None:
+    """The other claim ``path`` is on, if it is on one."""
+    return next((c for c in claims if PurePosixPath(path).is_relative_to(c.mount)), None)
 
 
 def runtime_namespace(pipeline: Pipeline, namespace: str) -> None:
@@ -1076,33 +1181,92 @@ def runtime_namespace(pipeline: Pipeline, namespace: str) -> None:
 
 
 def claim_mount(pipeline: Pipeline, mount: str | None = None) -> str:
-    """The directory of the one PersistentVolumeClaim every path the jobs mount is on.
+    """The directory of the work claim, which every path the jobs mount is on but the others'.
 
     On Kubernetes, Datadouble's pod and the engine pods share files through one
     claim, mounted at the same path in each, so every path the spec names must
     be under its mount: ``mount`` when the spec's runtime names it, otherwise
-    the paths' common directory.
+    the paths' common directory. The exceptions are paths on the other claims
+    the spec's runtime lists (:func:`other_claims`), which only the jobs' own
+    pods mount, so no job that starts engines may name one.
     """
-    paths = sorted({path for job in pipeline.jobs for path in job.mounts})
+    others = other_claims(pipeline)
+    for job in pipeline.jobs:
+        if "runtime" not in sections(job.kind, pipeline.side):
+            continue
+        elsewhere = [
+            f"{path} ({claim.name})" for path in job.mounts if (claim := _holder(others, path))
+        ]
+        if elsewhere:
+            message = (
+                f"{job.kind} starts engine pods, which mount only the work claim, but these of"
+                f" its paths are on other claims: {', '.join(elsewhere)}"
+            )
+            raise CiError(message)
+    paths = sorted(
+        {path for job in pipeline.jobs for path in job.mounts if _holder(others, path) is None}
+    )
     if mount is not None:
         outside = [path for path in paths if not PurePosixPath(path).is_relative_to(mount)]
         if outside:
             message = (
                 "on Kubernetes every path the spec names lives on the work claim, mounted at"
-                f" {mount}; these are not under it: {', '.join(outside)}"
+                f" {mount}, or on a claim runtime.kubernetes.claims lists; these are on"
+                f" neither: {', '.join(outside)}"
             )
             raise CiError(message)
-        return mount
-    if not paths:
-        return DEFAULT_MOUNT
-    common = posixpath.commonpath(paths)
-    if common == "/":
-        message = (
-            "on Kubernetes every path the spec names lives on one PersistentVolumeClaim,"
-            f" so they must share a directory; these do not: {', '.join(paths)}"
-        )
-        raise CiError(message)
-    return common
+        work = mount
+    elif not paths:
+        work = DEFAULT_MOUNT
+    else:
+        work = posixpath.commonpath(paths)
+        if work == "/":
+            message = (
+                "on Kubernetes every path the spec names lives on one PersistentVolumeClaim,"
+                " or on a claim runtime.kubernetes.claims lists, so the others must share a"
+                f" directory; these do not: {', '.join(paths)}"
+            )
+            raise CiError(message)
+    for claim in others:
+        if PurePosixPath(claim.mount).is_relative_to(work) or PurePosixPath(work).is_relative_to(
+            claim.mount
+        ):
+            message = (
+                f"the claim {claim.name} is mounted at {claim.mount}, which overlaps the work"
+                f" claim's {work}; mount it apart"
+            )
+            raise CiError(message)
+    return work
+
+
+def job_claims(pipeline: Pipeline, job: Job) -> tuple[Claim, ...]:
+    """The other claims a job's pod mounts: those its own paths are on.
+
+    One spec serves both sides, and a claim such as production's export
+    exists only on the side that uses it, so a job mounts no claim it has no
+    path on.
+    """
+    return tuple(
+        claim
+        for claim in other_claims(pipeline)
+        if any(_holder((claim,), path) for path in job.mounts)
+    )
+
+
+def side_claims(pipeline: Pipeline) -> tuple[Claim, ...]:
+    """The other claims any of the side's jobs mount, in the spec's order."""
+    used = {claim for job in pipeline.jobs for claim in job_claims(pipeline, job)}
+    return tuple(claim for claim in other_claims(pipeline) if claim in used)
+
+
+def other_claim_steps(pipeline: Pipeline, namespace: str) -> tuple[str, ...]:
+    """The setup steps for the other claims the side's jobs mount, for Kubernetes systems."""
+    return tuple(
+        f"in {namespace}, create the PersistentVolumeClaim {claim.name}, holding {claim.mount},"
+        f" owned by {pipeline.user}; the pods of the jobs with paths on it mount it, and engine"
+        " pods never do"
+        for claim in side_claims(pipeline)
+    )
 
 
 def config_map_step(pipeline: Pipeline, namespace: str) -> tuple[str, ...]:

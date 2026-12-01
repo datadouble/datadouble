@@ -16,6 +16,9 @@ Spec settings::
         kubeconfig:                          # optional: another cluster's kubeconfig
           env: SHOP_KUBECONFIG
         context: build                       # optional: the kubeconfig's context to use
+        claims:                              # optional: more claims the CI job's pod mounts
+          - claim: datadouble-export
+            mount: /export
 
 Datadouble runs with the work directory on ``claim``, mounted at ``mount``;
 every pod mounts the same claim at the same path, so paths mean the same on
@@ -28,6 +31,11 @@ settings give, written to a private temporary directory outside ``mount`` for
 each call, or else in-cluster or ambient configuration. A kubeconfig that
 cannot be resolved fails ``run``, ``serve`` and ``release`` with
 :class:`~datadouble.secrets.SecretError` before any pod starts.
+
+``claims`` are for ``ci init``, not for this runtime: the job's own pod on a
+Kubernetes agent mounts each one as well as ``claim``, so a directory the
+engines never touch, such as ``promote``'s export, can live on a claim of its
+own. Engine pods mount only ``claim``.
 
 Without ``namespace``, pods start where ``kubectl`` itself would put them:
 inside a cluster (no kubeconfig in the settings or ``KUBECONFIG``, and a
@@ -46,7 +54,7 @@ from contextlib import contextmanager
 from enum import StrEnum
 from pathlib import Path
 
-from pydantic import Field, JsonValue, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 
 from datadouble.runtime import (
     Completed,
@@ -81,6 +89,15 @@ class Access(StrEnum):
     """Through ``kubectl port-forward``: Datadouble runs outside it."""
 
 
+class OtherClaim(BaseModel):
+    """A PersistentVolumeClaim the CI job's own pod mounts besides the work claim."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+
+    claim: str = Field(min_length=1)
+    mount: Path
+
+
 class KubernetesRuntimeSettings(ClusterSettings):
     """Settings for the ``kubernetes`` container runtime."""
 
@@ -93,6 +110,9 @@ class KubernetesRuntimeSettings(ClusterSettings):
     image_pull_secrets: tuple[str, ...] = ()
     ready_seconds: int = Field(default=300, ge=1)
     stop_seconds: int = Field(default=300, ge=1)
+    claims: tuple[OtherClaim, ...] = ()
+    """More claims the CI job's own pod mounts, for ``ci init``; engine pods mount only
+    ``claim``, so nothing an engine reads or writes may be on them."""
 
 
 class KubernetesServer:

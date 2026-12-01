@@ -1262,7 +1262,7 @@ An unstable build is a warning: its image is built and verified, so it must stil
 
 ### 103. Argo CD on Kubernetes {#decision-103}
 
-*(Amended by [decisions 133](#decision-133), [143](#decision-143) and [144](#decision-144).)*
+*(Amended by [decisions 133](#decision-133), [143](#decision-143), [144](#decision-144) and [145](#decision-145).)*
 
 **Decided:** On Kubernetes, `ci init --system argocd` writes an Argo CD Application per side. The Application installs this repository's Helm chart (`ci/kubernetes/chart`) at the release's tag, with the jobs, the spec and its catalog lock as values. `--runner` sets the namespace.
 
@@ -1660,7 +1660,7 @@ Amends [decisions 73](#decision-73) and [100](#decision-100).
 
 ### 127. Jenkins jobs on Kubernetes agents {#decision-127}
 
-*(Amended by [decisions 133](#decision-133) and [144](#decision-144). Refined by [decision 140](#decision-140).)*
+*(Amended by [decisions 133](#decision-133), [144](#decision-144) and [145](#decision-145). Refined by [decision 140](#decision-140).)*
 
 **Decided:** `ci init --agent kubernetes` runs a system's jobs as Kubernetes pods, instead of `docker run` on an agent with Docker. Docker stays the default.
 
@@ -2161,6 +2161,19 @@ Refines [decision 39](#decision-39). Amends [decisions 103](#decision-103) and [
 **Why:** Some teams keep pipeline configuration apart from specs: a platform team that installs jobs for many teams, jobs run against a branch or an uncommitted directory, runners that shouldn't hold credentials for the specs' repository. The spec's directory is the unit because the lock and the specs a spec extends live there ([decision 143](#decision-143)), so every source delivers them together. Each CI system already checks out code with its own credential store and shows the checkout as its own step, so the CI system clones rather than Datadouble. Having the core accept a remote spec would put a git client and git credentials in the image and the core. Argo CD's chart has nothing that clones, and its values or a ConfigMap already deliver the directory.
 
 Amends [decisions 100](#decision-100), [103](#decision-103) and [127](#decision-127).
+
+### 145. Other claims for the CI job's own pod {#decision-145}
+
+**Decided:** The `kubernetes` runtime's settings take `claims`, a list of more PersistentVolumeClaims (`claim`, a Kubernetes object name, and `mount`, an absolute path). They are for `ci init`. Jenkins' Kubernetes agents and the Argo CD chart mount each one, beside the `datadouble` work claim, in the pod of each job with a path on it; an Argo CD pod that runs a follower after its leader mounts both jobs' claims. `instructions` list each claim the side's jobs mount. A job mounts only the claims its paths are on, so one spec can name a claim only one side has, such as production's export. The runtime ignores them: engine pods mount only `claim`.
+
+- A path a job mounts may be on one of these claims instead of under the work claim's mount. `ci init` leaves those paths out when it checks the work claim, or works out its directory.
+- A job that starts engines (`build`, `provision`, `release`) may not name a path on one. Engine pods can't see these claims, so the store, staging and the work directory stay on the work claim.
+- `ci init` refuses a list entry that isn't exactly a claim and a mount, the work claim's name, a name listed twice, a mount that isn't an absolute directory other than `/` without `..`, and mounts inside each other or overlapping the work claim's mount or a path the pod already uses (`/etc/datadouble-boundary`, `/home/jenkins`, `/workspace`, a mounted spec directory). It normalises each mount first, so `//export` and `/export/.` are `/export`.
+- The `claims` setting never becomes a host path itself.
+
+**Why:** On Kubernetes, every path the spec names lived on one claim, which also holds the production work directory and the source data extracted into it. A filesystem export is often a directory a web server serves to the other side, through the read-only `http` fetch store. Putting the export there meant putting the whole claim on the web server's share, so keeping the work directory private depended on the web server's configuration, outside the boundary Datadouble draws. A second claim for the export keeps the share to the export alone. Only Datadouble's own process reads and writes the export, so engine pods need not mount it, and the rule that every engine path is on the work claim still holds.
+
+Amends [decisions 103](#decision-103) and [127](#decision-127).
 
 ## Open
 

@@ -119,6 +119,49 @@ resolved namespace, so keep `namespace: default` in the spec until copies
 announced before the change are released, or delete their
 `datadouble-<copy id>` Secrets in `default` by hand.
 
+## Claims for the CI job's own pod
+
+Every pod the runtime starts mounts one claim, the work claim, so every path
+an engine reads or writes is on it. The work claim also holds the work
+directory, where a build keeps the data it extracts from the source.
+
+Some directories are never touched by an engine. `promote`'s export directory
+is one: Datadouble's own process copies images into it. Often a web server
+serves the export to the non-production side, through the read-only `http`
+fetch store, so the export has to be on that server's share. If the export
+were on the work claim, the web server could reach the work directory too.
+
+`claims` lists more claims for the CI job's own pod, the pod that runs
+Datadouble on Jenkins' Kubernetes agents and in the Argo CD chart:
+
+```yaml
+runtime:
+  kubernetes:
+    claim: datadouble
+    mount: /srv/datadouble
+    claims:
+      - claim: shop-export   # a PersistentVolumeClaim in the side's namespace
+        mount: /export       # where the job's pod mounts it
+promote:
+  to:
+    - filesystem:
+        path: /export/shop
+```
+
+- The runtime itself ignores `claims`. Engine pods mount only `claim`.
+- A job's pod mounts only the claims its own paths are on, beside the work
+  claim, and `ci init` lists in its `instructions` only the claims the
+  side's jobs mount. So one spec can name a claim only one side has: here,
+  only `promote` and production's `prune` mount `shop-export`, and the
+  non-production side never needs it.
+- A path on one of these claims need not be under the work claim's `mount`.
+  Jobs that start engines (`build`, `provision`, `release`) can't name one, so
+  the store, staging and the work directory stay on the work claim.
+- The mounts can't overlap each other, the work claim's mount, or a path the
+  job's pod already uses: `/etc/datadouble-boundary`, the Jenkins agent's
+  `/home/jenkins`, the Argo CD chart's `/workspace`, and a mounted spec
+  directory. `claims` can't list the work claim.
+
 ## Reaching the cluster
 
 Without settings, `kubectl` uses the pod's service account when Datadouble

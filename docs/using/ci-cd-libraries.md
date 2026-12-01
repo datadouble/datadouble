@@ -161,13 +161,37 @@ First, the spec. `ci init` refuses a spec that breaks either rule:
   namespace of the job's own pod, so one spec serves both sides. If you do
   set it, it must be the side's `--runner`.
 
+A path can also be on another claim that the runtime lists in `claims`.
+The pod of each job with a path on it mounts it, and engine pods don't. A
+job mounts only the claims its paths are on, so the same spec serves the
+non-production side, which never needs the export's claim. Use one when a web server
+serves `promote`'s export directory, so the server's share holds the export
+and not the work directory:
+
+```yaml
+runtime:
+  kubernetes:
+    claim: datadouble
+    mount: /srv/datadouble
+    claims:
+      - claim: shop-export
+        mount: /export
+promote:
+  to:
+    - filesystem:
+        path: /export/shop
+```
+
+Only jobs that start no engines may name paths on these claims, so the
+store, staging and the work directory stay on the `datadouble` claim.
+
 Then the cluster. `ci init` lists each of these steps in its `instructions`:
 
 1. Give each side its own namespace, ideally its own cluster.
 2. Set up the plugin's cloud, with the Role the plugin documents (pods,
    `pods/exec`, `pods/log`, events).
 3. Create the `datadouble` PersistentVolumeClaim in the namespace, owned by
-   the engine's user.
+   the engine's user, and each claim the runtime's `claims` lists.
 4. Create the pods' service account, `datadouble-<spec>-<side>`, with RBAC
    for engine pods: pods, their logs, exec and port forwarding, Secrets, and
    reading PersistentVolumeClaims. On the non-production side, `k8s-pv` also

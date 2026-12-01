@@ -24,6 +24,14 @@ boundary, after `build`.
   in front of the store must be in `promote`'s user's group, or use
   `"0644"`. Modes that let anyone but the owner write (`"0664"`) are
   refused; never suggest one.
+- On Kubernetes (Jenkins' Kubernetes agents, Argo CD), every path lives on
+  the side's `datadouble` claim, which also holds the work directory and
+  its extracted source data. When a web server serves a filesystem export,
+  put the export on a claim of its own: list it in the runtime's `claims`
+  (`- claim: <name>`, `mount: <path>`) and point `promote.to` under that
+  mount. A job mounts only the claims its paths are on, so one spec can
+  name a claim only one side has; the claim exists only in production's
+  namespace. Never put the work claim on a share a web server serves.
 - `promote.strict`: the least strict level, per kind, an image may have been
   built with, as a mapping like the spec's `strict` (`data: columns` and
   `warn` for each kind of object by default). Never lower it to let an image

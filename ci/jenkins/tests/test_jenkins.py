@@ -89,6 +89,10 @@ replicate:
   mode: MODE
   size: 1
 """
+EXPORT_S3 = """    - s3:
+        bucket: shop-export
+        prefix: "it's"
+"""
 KUBERNETES = (
     SPEC.replace("docker-volume", "k8s-pv")
     + "runtime: {kubernetes: {claim: datadouble, mount: /srv/datadouble"
@@ -104,6 +108,7 @@ def planned(
     runtime: str = "",
     cloud: str | None = None,
     source: SpecSource = SpecSourceKind.CHECKOUT,
+    export: str | None = None,
 ) -> Pipeline:
     options = PipelineOptions(
         kinds=kinds,
@@ -120,6 +125,8 @@ def planned(
     )
     kubernetes = KUBERNETES + runtime + "}}\n"
     text = kubernetes if agent is Agent.KUBERNETES else SPEC
+    if export is not None:
+        text = text.replace(EXPORT_S3, f"    - filesystem:\n        path: {export}\n")
     return pipeline(parse_spec(text.replace("MODE", mode)), options)
 
 
@@ -149,6 +156,23 @@ SCENARIOS = {
         cloud="prod-k8s",
         agent=Agent.KUBERNETES,
         runtime=", image_pull_secrets: [registry]",
+    ),
+    "kubernetes-export-claim": planned(
+        JobKind.BUILD,
+        JobKind.PROMOTE,
+        JobKind.PRUNE,
+        JobKind.LOCK,
+        runner="shop-production",
+        agent=Agent.KUBERNETES,
+        runtime=", claims: [{claim: shop-export, mount: /export}]",
+        export="/export/shop",
+    ),
+    "kubernetes-export-claim-non-production": planned(
+        *ON_DEMAND,
+        runner="shop-staging",
+        agent=Agent.KUBERNETES,
+        runtime=", claims: [{claim: shop-export, mount: /export}]",
+        export="/export/shop",
     ),
     "kubernetes-on-demand": planned(
         *ON_DEMAND, runner="shop-staging", agent=Agent.KUBERNETES, runtime=", node: worker-3"
@@ -336,7 +360,7 @@ def test_kubernetes_jenkinsfiles() -> None:
 
 def test_kubernetes_pods() -> None:
     production = SCENARIOS["kubernetes-production"]
-    manifest = pod(production)
+    manifest = pod(production, production.jobs[0])
     rendered = jenkinsfile("kubernetes-production", JobKind.BUILD)
     embedded = rendered.split("yaml '''\n")[1].split("'''")[0]
     assert yaml.safe_load(embedded) == manifest
@@ -378,6 +402,55 @@ def test_kubernetes_pods() -> None:
             {"name": "boundary", "mountPath": "/etc/datadouble-boundary", "readOnly": True},
         ],
     }
+
+
+def claim_volumes(planned_jobs: Pipeline, kind: JobKind) -> list[str]:
+    """The other claims a job's pod mounts, by name."""
+    (job,) = [job for job in planned_jobs.jobs if job.kind is kind]
+    volumes = yaml.safe_load(yaml.safe_dump(pod(planned_jobs, job)))["spec"]["volumes"]
+    return [
+        v["persistentVolumeClaim"]["claimName"] for v in volumes if v["name"].startswith("claim-")
+    ]
+
+
+def test_the_export_on_a_claim_of_its_own() -> None:
+    exported = SCENARIOS["kubernetes-export-claim"]
+    (promote,) = [job for job in exported.jobs if job.kind is JobKind.PROMOTE]
+    spec = pod(exported, promote)["spec"]
+    assert isinstance(spec, dict)
+    volumes = spec["volumes"]
+    assert isinstance(volumes, list)
+    assert volumes[:2] == [
+        {"name": "work", "persistentVolumeClaim": {"claimName": "datadouble"}},
+        {"name": "claim-1", "persistentVolumeClaim": {"claimName": "shop-export"}},
+    ]
+    containers = spec["containers"]
+    assert isinstance(containers, list)
+    container = containers[1]
+    assert isinstance(container, dict)
+    assert container["volumeMounts"] == [
+        {"name": "work", "mountPath": "/srv/datadouble"},
+        {"name": "claim-1", "mountPath": "/export"},
+        {"name": "boundary", "mountPath": "/etc/datadouble-boundary", "readOnly": True},
+    ]
+    # Only the jobs with paths on the claim mount it.
+    assert claim_volumes(exported, JobKind.PRUNE) == ["shop-export"]
+    assert claim_volumes(exported, JobKind.BUILD) == []
+    assert claim_volumes(exported, JobKind.LOCK) == []
+    steps = Jenkins().instructions(exported)
+    assert steps[3] == (
+        "in shop-production, create the PersistentVolumeClaim shop-export, holding /export,"
+        " owned by 999:999; the pods of the jobs with paths on it mount it, and engine pods"
+        " never do"
+    )
+    # One spec serves both sides, and the other side has no such claim.
+    staging = SCENARIOS["kubernetes-export-claim-non-production"]
+    assert all(claim_volumes(staging, job.kind) == [] for job in staging.jobs)
+    assert not any("shop-export" in step for step in Jenkins().instructions(staging))
+    build, *others = exported.jobs
+    stored = replace(build, mounts=(*build.mounts, "/export/store"))
+    with pytest.raises(CiError, match=r"build starts engine pods.*/export/store \(shop-export\)"):
+        pod(replace(exported, jobs=(stored, *others)), stored)
 
 
 def test_kubernetes_instructions() -> None:
@@ -434,7 +507,8 @@ def test_kubernetes_needs_a_namespace() -> None:
 
 
 def test_kubernetes_without_engines_needs_no_runtime() -> None:
-    manifest = json.dumps(pod(kubernetes(JobKind.FETCH, JobKind.ACTIVATE, spec=SPEC)))
+    fetching = kubernetes(JobKind.FETCH, JobKind.ACTIVATE, spec=SPEC)
+    manifest = json.dumps(pod(fetching, fetching.jobs[0]))
     assert '"mountPath": "/srv/datadouble/staging"' in manifest
     assert "nodeSelector" not in manifest
 
@@ -479,7 +553,9 @@ def test_kubernetes_paths_must_be_on_the_claim() -> None:
         "mount": "/srv/datadouble/work",
     }
     elsewhere = replace(SCENARIOS["kubernetes-production"], runtime={"kubernetes": settings})
-    with pytest.raises(CiError, match=r"mounted at /srv/datadouble/work; these are not under it"):
+    with pytest.raises(
+        CiError, match=r"mounted at /srv/datadouble/work, or on a claim .*on neither"
+    ):
         Jenkins().generate(elsewhere)
 
 
@@ -528,7 +604,7 @@ def nfs_pipeline(agent: Agent, remote: RemoteSettings) -> Pipeline:
 
 def test_kubernetes_agents_leave_remote_paths_off_the_claim() -> None:
     # Unless k8s-pv declares nfs.path remote, it looks like a path the job opens.
-    with pytest.raises(CiError, match=r"these are not under it: /exports/datadouble/clones"):
+    with pytest.raises(CiError, match=r"these are on neither: /exports/datadouble/clones"):
         Jenkins().generate(nfs_pipeline(Agent.KUBERNETES, RemoteSettings()))
     planned = nfs_pipeline(Agent.KUBERNETES, REMOTE)
     assert {job.kind: job.mounts for job in planned.jobs}[JobKind.PRUNE] == (
@@ -602,6 +678,7 @@ def test_a_mounted_spec_directory() -> None:
     assert not any(
         "ConfigMap shop-spec" in step for step in Jenkins().instructions(SCENARIOS["mounted"])
     )
-    text = json.dumps(pod(SCENARIOS["kubernetes-mounted"]))
+    mounted = SCENARIOS["kubernetes-mounted"]
+    text = json.dumps(pod(mounted, mounted.jobs[0]))
     assert '{"name": "spec", "configMap": {"name": "shop-spec"}}' in text
     assert '{"name": "spec", "mountPath": "/etc/datadouble-spec", "readOnly": true}' in text

@@ -123,6 +123,10 @@ def planned(
     return pipeline(parse_spec(text), options)
 
 
+EXPORT_CLAIM = SPEC.replace(
+    "    mount: /srv/datadouble\n",
+    "    mount: /srv/datadouble\n    claims: [{claim: shop-export, mount: /export}]\n",
+).replace("        path: /srv/datadouble/export\n", "        path: /export/shop\n", 1)
 CONFIG_MAP = MountedSource(
     mounted=MountedSettings(path=PurePosixPath("/etc/datadouble-spec"), config_map="shop-spec")
 )
@@ -132,6 +136,10 @@ SCENARIOS = {
     "on-demand": planned(*ON_DEMAND),
     "pool": planned(JobKind.FETCH, JobKind.PROVISION, JobKind.RELEASE, mode="pool"),
     "mounted": planned(*ON_DEMAND, source=CONFIG_MAP),
+    "export-claim": planned(
+        JobKind.BUILD, JobKind.PROMOTE, JobKind.PRUNE, JobKind.LOCK, spec=EXPORT_CLAIM
+    ),
+    "export-claim-non-production": planned(*ON_DEMAND, spec=EXPORT_CLAIM),
 }
 
 
@@ -220,6 +228,38 @@ def test_paths_share_one_claim() -> None:
     clouded = replace(planned(JobKind.FETCH), cloud="prod-k8s")
     with pytest.raises(CiError, match="a cloud is for Jenkins"):
         ArgoCd().generate(clouded)
+
+
+def test_the_export_on_a_claim_of_its_own() -> None:
+    exported = values("export-claim")
+    assert at(exported, "claim") == {"name": "datadouble", "mount": "/srv/datadouble"}
+    assert at(exported, "claims") == [{"name": "shop-export", "mount": "/export"}]
+    assert "claims" not in _YAML.validate_python(values("production"))
+    steps = ArgoCd().instructions(SCENARIOS["export-claim"])
+    assert steps[1] == (
+        "in shop, create the PersistentVolumeClaim shop-export, holding /export, owned by"
+        " 999:999; the pods of the jobs with paths on it mount it, and engine pods never do"
+    )
+    jobs = at(exported, "jobs")
+    assert isinstance(jobs, list)
+    claims = {at(job, "name"): _YAML.validate_python(job).get("claims") for job in jobs}
+    # build's pod runs promote after it, so it mounts promote's claim; lock's doesn't.
+    assert claims == {
+        "build": ["shop-export"],
+        "promote": ["shop-export"],
+        "prune-production": ["shop-export"],
+        "lock": None,
+    }
+    staging = values("export-claim-non-production")
+    assert "claims" not in _YAML.validate_python(staging)
+    staged = at(staging, "jobs")
+    assert isinstance(staged, list)
+    assert not any("claims" in _YAML.validate_python(job) for job in staged)
+    stored = EXPORT_CLAIM.replace(
+        "      path: /srv/datadouble/store\n", "      path: /export/store\n"
+    )
+    with pytest.raises(CiError, match=r"build starts engine pods.*/export/store \(shop-export\)"):
+        ArgoCd().generate(planned(JobKind.BUILD, spec=stored))
 
 
 def test_instructions() -> None:

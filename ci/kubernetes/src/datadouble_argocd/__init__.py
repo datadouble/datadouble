@@ -16,11 +16,12 @@ releases them when it is deleted.
 
 Pods run the Datadouble image itself, as the engine's user, with every path
 the spec names on one PersistentVolumeClaim, mounted at the same path, as
-the ``kubernetes`` runtime needs. A Job has no warning state, so a warning
-succeeds and says so in the log; the outputs are the container's
-termination message. Kubernetes keeps no job artifacts, so the ``lock``
-job writes its new lock and changes into an ``emptyDir`` and prints both to
-the job's log.
+the ``kubernetes`` runtime needs. Paths on the other claims the runtime
+lists (``claims``) are the exception, since only the jobs' own pods mount
+those. A Job has no warning state, so a warning succeeds and says so in the
+log; the outputs are the container's termination message. Kubernetes keeps
+no job artifacts, so the ``lock`` job writes its new lock and changes into
+an ``emptyDir`` and prints both to the job's log.
 
 The spec's ``notify`` webhooks Datadouble posts itself, from each step; a
 Job has no page, so their ``run_url`` is null. Kubernetes has no mail, so
@@ -33,7 +34,7 @@ A ``git`` spec source fails ``ci init``: nothing in the chart clones.
 
 import sys
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TextIO, assert_never
 
@@ -55,7 +56,10 @@ from datadouble.ci import (
     Trigger,
     claim_mount,
     config_map_step,
+    job_claims,
+    other_claim_steps,
     runtime_namespace,
+    side_claims,
 )
 from datadouble.outcome import ExitCode, Outcome
 
@@ -126,6 +130,8 @@ class _Entry:
     schedule: str = ""
     hook: str | None = None
     artifacts: str | None = None
+    claims: list[str] = field(default_factory=list[str])
+    """The other claims the pod mounts, by name: those its steps' paths are on."""
 
     def value(self) -> dict[str, JsonValue]:
         entry: dict[str, JsonValue] = {"name": self.name}
@@ -136,6 +142,8 @@ class _Entry:
         entry["timeoutMinutes"] = self.minutes
         if self.artifacts is not None:
             entry["artifacts"] = self.artifacts
+        if self.claims:
+            entry["claims"] = list[JsonValue](self.claims)
         entry["steps"] = self.steps
         return entry
 
@@ -145,6 +153,7 @@ def _jobs(pipeline: Pipeline) -> list[JsonValue]:
     entries: dict[str, _Entry] = {}
     hooks: list[_Entry] = []
     for job in pipeline.jobs:
+        claims = [claim.name for claim in job_claims(pipeline, job)]
         steps: list[JsonValue] = []
         for invocation in job.invocations:
             hook = next((_HOOKS[t] for t in invocation.when or job.triggers if t in _HOOKS), None)
@@ -152,7 +161,15 @@ def _jobs(pipeline: Pipeline) -> list[JsonValue]:
                 steps.append(_step(job, invocation))
             else:
                 name = "request-copies" if hook == "PreSync" else "request-release"
-                hooks.append(_Entry(name, job.timeout_minutes, [_step(job, invocation)], hook=hook))
+                hooks.append(
+                    _Entry(
+                        name,
+                        job.timeout_minutes,
+                        [_step(job, invocation)],
+                        hook=hook,
+                        claims=claims,
+                    )
+                )
         if steps:
             stem = _stem(pipeline, job.kind)
             entries[stem] = _Entry(
@@ -161,6 +178,7 @@ def _jobs(pipeline: Pipeline) -> list[JsonValue]:
                 steps,
                 schedule=job.schedule or "",
                 artifacts=job.artifacts,
+                claims=claims,
             )
     for job in pipeline.jobs:
         leader = entries.get(_stem(pipeline, job.after)) if job.after is not None else None
@@ -168,6 +186,11 @@ def _jobs(pipeline: Pipeline) -> list[JsonValue]:
         if leader is not None and follower is not None and Trigger.AFTER in job.triggers:
             leader.steps = [*leader.steps, *follower.steps]
             leader.minutes += follower.minutes
+            leader.claims = [
+                c.name
+                for c in side_claims(pipeline)
+                if c.name in leader.claims or c.name in follower.claims
+            ]
     return [entry.value() for entry in (*entries.values(), *hooks)]
 
 
@@ -188,6 +211,11 @@ def values(pipeline: Pipeline) -> dict[str, JsonValue]:
         "user": {"uid": int(uid), "gid": int(gid)},
         "spec": spec,
         "claim": {"name": CLAIM, "mount": _mount(pipeline)},
+        **(
+            {"claims": [{"name": c.name, "mount": c.mount} for c in claims]}
+            if (claims := side_claims(pipeline))
+            else {}
+        ),
         "secret": secret,
         "persistentVolumes": pipeline.side is Side.NON_PRODUCTION,
         "jobs": _jobs(pipeline),
@@ -288,6 +316,7 @@ class ArgoCd:
                 f"in the namespace {namespace}, create the PersistentVolumeClaim {CLAIM},"
                 f" holding {_mount(pipeline)}, owned by {pipeline.user}"
             ),
+            *other_claim_steps(pipeline, namespace),
             *config_map_step(pipeline, namespace),
             f"add {_path(pipeline)} to Argo CD (kubectl apply -n argocd -f ...)",
         ]

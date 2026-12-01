@@ -174,6 +174,13 @@ agent {
   use. Other jobs mount the claim at their paths' common directory, as Argo
   CD does. `ci init` refuses anything else. The pod keeps to the runtime's
   `node` when one is set, and uses its `image_pull_secrets`.
+- **Other claims the runtime lists in `claims`** are the exception. A job's
+  pod mounts each one its paths are on, at its own `mount`, and engine pods
+  never do, so only jobs that start no engines may name paths on them. A job
+  mounts only the claims its paths are on, so one spec can name a claim only
+  one side has. That keeps `promote`'s export on
+  a share a web server can serve, apart from the work directory. The
+  Kubernetes adapter's README explains the setting.
 - **Leave the runtime's `namespace` out.** The engine pods then start in the
   namespace of the job's own pod, read from its service account, so one
   spec serves both sides, each in its own namespace. A runtime that names a
@@ -216,6 +223,7 @@ The response's `instructions` list what to set up:
 - The `datadouble` claim: `ReadWriteMany`, or `ReadWriteOnce` with the
   runtime's `node` set so every pod runs on that node, owned by the engine's
   user.
+- Each other claim the runtime's `claims` lists, owned by the engine's user.
 - The service account `datadouble-<spec>-<side>` the pods run as, with a Role
   allowing `get`, `list`, `watch`, `create`, `delete` and `patch` on pods,
   `pods/log`, `pods/exec`, `pods/portforward` and Secrets, and `get` and
