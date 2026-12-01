@@ -1,0 +1,64 @@
+CHANGELOG.md
+  s_ad63f2bf16b775::t_ccf8c06359e07c 10-15,20-24,43
+adapters/kubernetes/README.md
+  s_ad63f2bf16b775::t_09215566e5ef1e 122-151,157-159,164
+adapters/kubernetes/src/datadouble_kubernetes/runtime.py
+  s_ad63f2bf16b775::t_1ff8e47b9a8960 19-21,35-39,57,92-100,113-115
+adapters/kubernetes/tests/test_kubernetes_runtime.py
+  s_ad63f2bf16b775::t_916f83b5e3d9ad 24,286-287,289-297
+  s_ad63f2bf16b775::t_c54e0bb868837d 288
+ci/jenkins/README.md
+  s_ad63f2bf16b775::t_1eb42e4a6c46df 198-199,242
+ci/jenkins/src/datadouble_jenkins/__init__.py
+  s_ad63f2bf16b775::t_a5cdd44e4bd697 33,73,274-275,277-284,546
+ci/jenkins/tests/golden/kubernetes-export-claim/datadouble-shop-build.Jenkinsfile.golden
+  s_ad63f2bf16b775::t_73866369a61e39 1-38,39-45,46-115
+ci/jenkins/tests/golden/kubernetes-export-claim/datadouble-shop-promote.Jenkinsfile.golden
+  s_ad63f2bf16b775::t_015eb468764a72 1-117
+ci/jenkins/tests/golden/kubernetes-export-claim/datadouble-shop-prune-production.Jenkinsfile.golden
+  s_ad63f2bf16b775::t_c6948b742c1107 1-132
+ci/jenkins/tests/test_jenkins.py
+  s_ad63f2bf16b775::t_0c94c1158a3c43 92-95,111,132-133,170-173,175-179,426-427,430-445,450-452,455,460-462,490-491,592-594,643
+ci/kubernetes/README.md
+  s_ad63f2bf16b775::t_bae9336c87884a 35-36
+ci/kubernetes/chart/templates/_helpers.tpl
+  s_ad63f2bf16b775::t_7be845b8cfdc6d 68,70-71,127,129-131
+ci/kubernetes/chart/values.yaml
+  s_ad63f2bf16b775::t_94bbf1607dd074 38
+ci/kubernetes/src/datadouble_argocd/__init__.py
+  s_ad63f2bf16b775::t_e332512e1bf6d4 19-24,61,221-222,224-225,326
+ci/kubernetes/tests/golden/export-claim/datadouble-shop-production.yaml.golden
+  s_ad63f2bf16b775::t_24f6806af83910 1-88,91-118,121-125,128-148,164-167
+ci/kubernetes/tests/test_argocd.py
+  s_ad63f2bf16b775::t_7f39fd312ea363 128-131,236-243,245,261-267
+core/src/datadouble/ci.py
+  s_ad63f2bf16b775::t_707b8672edebf6 625-627,1126-1127,1131-1157,1166-1170,1183-1199,1211-1227,1253,1258-1260,1262-1277,1283-1284,1287-1310,1331,1333-1334,1338
+core/tests/test_ci.py
+  s_ad63f2bf16b775::t_951d816273f7b5 8,27,49-50,782,791-808,818-822,824-826,831-855,861-872
+docs/ci-cd.md
+  s_ad63f2bf16b775::t_6c109a1c13041f 1288-1293,1298
+docs/decisions.md
+  s_ad63f2bf16b775::t_4ceba6c083cba0 1663,2165-2166,2168-2170,2172-2177
+docs/using/ci-cd-libraries.md
+  s_ad63f2bf16b775::t_bfd4e662242801 228,232-251,258
+skills/datadouble-pipeline/SKILL.md
+  s_ad63f2bf16b775::t_6d195f6096a8ab 25-27
+skills/datadouble-promote/SKILL.md
+  s_ad63f2bf16b775::t_a9f75960d0a73e 27-31
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.0",
+  "base_commit_sha": "0bfc39eec5f3b6216b7cbbcc5b331e826f666c07",
+  "prompts": {},
+  "sessions": {
+    "s_ad63f2bf16b775": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b7695759-5257-4c98-b0c0-2e7c8cbc14ca",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
