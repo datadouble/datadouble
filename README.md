@@ -1,3 +1,5 @@
+<img src="docs/assets/logo.png" alt="" width="96" align="right">
+
 # Datadouble
 
 **Realistic, safe copies of production data for development and testing.**
