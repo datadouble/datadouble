@@ -15,7 +15,9 @@ here happens inside the production boundary.
   tags, a Jenkins agent label, or a Kubernetes namespace. Refuse a vendor's
   hosted runner (rule 5); `ci init` refuses them too.
 - A work directory in production scratch space that outlives each job, so a
-  retried run resumes its generation (`--retry-key`, decision 100).
+  retried run resumes its generation (`--retry-key`, decision 100). A
+  resumed run reuses every stage whose inputs are unchanged. A change to
+  `signing` re-runs only `store`, which signs the images the new way.
 
 ## Generate it
 

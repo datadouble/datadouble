@@ -41,6 +41,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   GitLab refuse it, since they fetch the action and the job template by
   other means. Decision 147 records this.
 
+### Fixed
+
+- **Resuming a generation after changing `signing` signs its images again**
+  ([#151](https://github.com/datadouble/datadouble/issues/151)). The
+  `store` stage's inputs now hold the spec's `signing` settings, so adding
+  or changing them and running `datadouble run --resume` re-runs `store`.
+  Before, the resumed run reused the old `store` result, leaving the image
+  unsigned or signed the old way, and `promote` refused it. The inputs
+  hold the settings only, such as where the key is, never the key itself.
+  New builds were not affected.
+
 ## [0.0.2] - 2026-11-26
 
 ### Added
