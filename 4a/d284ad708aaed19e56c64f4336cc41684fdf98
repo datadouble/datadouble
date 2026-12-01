@@ -1,41 +1,59 @@
 CHANGELOG.md
   s_ad63f2bf16b775::t_0562738aa5c4c9 54-61
+  s_ad63f2bf16b775::t_1d6ae8ce3e7420 54-61
 ci/github-actions/src/datadouble_github_actions/__init__.py
   s_ad63f2bf16b775::t_a14a9716da84fb 336-340
+  s_ad63f2bf16b775::t_ad8d1525f69bb4 336-340
 ci/github-actions/tests/test_github_actions.py
   s_ad63f2bf16b775::t_66b9ff16c34fc9 270
+  s_ad63f2bf16b775::t_5acc76d6252479 270
 ci/gitlab/src/datadouble_gitlab/__init__.py
   s_ad63f2bf16b775::t_3d05d819d6cb62 357-361
+  s_ad63f2bf16b775::t_f074fc89c462f9 357-361
 ci/gitlab/tests/test_gitlab.py
   s_ad63f2bf16b775::t_7cc5df39cf0643 339
+  s_ad63f2bf16b775::t_8be39481ac384a 339
 ci/jenkins/src/datadouble_jenkins/__init__.py
   s_ad63f2bf16b775::t_ba9e2b00f10811 592-596
+  s_ad63f2bf16b775::t_1fba8931a8ab7e 592-596
 ci/jenkins/tests/test_jenkins.py
   s_ad63f2bf16b775::t_0982322f0f6cfc 349
+  s_ad63f2bf16b775::t_6f1ba50cf037b5 349
 ci/kubernetes/src/datadouble_argocd/__init__.py
   s_ad63f2bf16b775::t_abff1678ae40e3 296-300
+  s_ad63f2bf16b775::t_21038c0fae731a 296-300
 ci/kubernetes/tests/test_argocd.py
   s_ad63f2bf16b775::t_e38ea16a80f44c 366
+  s_ad63f2bf16b775::t_ede3fcaf80e78d 366
 core/src/datadouble/api.py
   s_ad63f2bf16b775::t_c037cdaa183052 896-901
+  s_ad63f2bf16b775::t_267d67f9efcc0a 896-901
 core/src/datadouble/ci.py
   s_ad63f2bf16b775::t_7c1d7ab84749af 405-409
+  s_ad63f2bf16b775::t_ee360e5129296e 405-409
 core/src/datadouble/spec.py
   s_ad63f2bf16b775::t_922ffd888f7dd7 759-761
+  s_ad63f2bf16b775::t_472a9f3b71248b 759-760
 core/tests/test_ci.py
   s_ad63f2bf16b775::t_965297f677c0b9 87-88,93-96,682-706
+  s_ad63f2bf16b775::t_da174a5a387272 87-88,93-96,682-706
 docs/ci-cd.md
   s_ad63f2bf16b775::t_9758392667e79f 298-299,1100-1106
+  s_ad63f2bf16b775::t_25fac024964d8c 1100-1106
 docs/decisions.md
   s_ad63f2bf16b775::t_b9ddac3ef30fcd 632-633,2199-2206
+  s_ad63f2bf16b775::t_86d9f2076f9712 632-633,2199-2206
 docs/using/ci-cd-libraries.md
   s_ad63f2bf16b775::t_e0ebd97fcf1277 167-171
+  s_ad63f2bf16b775::t_f3283f61b971cd 167-171
 docs/using/spec-reference.md
   s_ad63f2bf16b775::t_f5815665263272 96
 skills/datadouble-build/SKILL.md
   s_ad63f2bf16b775::t_634c57ce83db7a 94-98
+  s_ad63f2bf16b775::t_e8d15942ee60a3 94-98
 skills/datadouble-spec/SKILL.md
   s_ad63f2bf16b775::t_b05e5dc686fd2c 325-333
+  s_ad63f2bf16b775::t_c4c15d565adece 325-333
 ---
 {
   "schema_version": "authorship/3.0.0",
