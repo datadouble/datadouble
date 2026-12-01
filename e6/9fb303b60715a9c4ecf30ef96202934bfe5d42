@@ -1,0 +1,23 @@
+docs/files.md
+  s_ad63f2bf16b775::t_e5fa80c3e7aac1 1-314
+zensical.toml
+  s_ad63f2bf16b775::t_3df16898b25d47 25,48
+docs/v1-plan.md
+  s_ad63f2bf16b775::t_bb4f4e9f694322 48-49,300-304,318,360
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.0",
+  "base_commit_sha": "e69fb303b60715a9c4ecf30ef96202934bfe5d42",
+  "prompts": {},
+  "sessions": {
+    "s_ad63f2bf16b775": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b7695759-5257-4c98-b0c0-2e7c8cbc14ca",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
