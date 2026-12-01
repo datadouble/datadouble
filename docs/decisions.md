@@ -1208,7 +1208,7 @@ The first four are the Tier 1 systems, one per pull request. The nightly hosted 
 
 ### 100. How `ci init` writes jobs {#decision-100}
 
-*(Refined by [decisions 123](#decision-123) and [140](#decision-140). Amended by [decisions 126](#decision-126), [127](#decision-127) and [144](#decision-144).)*
+*(Refined by [decisions 123](#decision-123) and [140](#decision-140). Amended by [decisions 126](#decision-126), [127](#decision-127), [144](#decision-144) and [146](#decision-146).)*
 
 **Decided:** `ci init` (`ci.init`) writes one side of the boundary per call.
 
@@ -2174,6 +2174,14 @@ Amends [decisions 100](#decision-100), [103](#decision-103) and [127](#decision-
 **Why:** On Kubernetes, every path the spec names lived on one claim, which also holds the production work directory and the source data extracted into it. A filesystem export is often a directory a web server serves to the other side, through the read-only `http` fetch store. Putting the export there meant putting the whole claim on the web server's share, so keeping the work directory private depended on the web server's configuration, outside the boundary Datadouble draws. A second claim for the export keeps the share to the export alone. Only Datadouble's own process reads and writes the export, so engine pods need not mount it, and the rule that every engine path is on the work claim still holds.
 
 Amends [decisions 103](#decision-103) and [127](#decision-127).
+
+### 146. Jobs without triggers, for trying a branch {#decision-146}
+
+**Decided:** `ci init --manual` (`manual` in the `ci.init` request) generates the usual jobs without their schedules and follow-on triggers (`promote` after `build`, a pool's `provision` after `fetch`), so only a person starts them. Request triggers stay, since a request asks for its on-demand copies. The on-demand `release` keeps its sweep of expired copies for a person to start. Everything else is unchanged: commands, secrets, mounts, pods and names, so a branch's jobs share the spec's store, work directory, export and outcome records with the real ones unless the branch's spec gives its own. Argo CD is the exception for names: a `--manual` Application, its Helm release and what it creates are `datadouble-<spec>-<side>-manual`, since applying one under the real name would replace the real jobs. Each generated file's header says it was generated with `--manual` and why it has no triggers. Each system renders the jobs as it renders any job without those triggers: Jenkinsfiles without a `triggers` block whose `prune` is a dry run unless `DRY_RUN` is unticked (so the build that registers its parameters removes nothing), GitHub workflows with `workflow_dispatch` and pull request events only, GitLab rules for pipelines run by hand or through the API, and suspended Argo CD CronJobs with no followers.
+
+**Why:** Testing a change to a spec or its jobs means running the branch's jobs beside the real ones, with the same runners and secrets. Generated as usual, those jobs keep their schedules, so a branch's `fetch` would poll every 15 minutes beside the real one, and Jenkins applies a Jenkinsfile's triggers after its first run, even a run by hand. Leaving the triggers out, rather than adding a switch the jobs check at run time, keeps the jobs identical in what they run and needs nothing from the CI system.
+
+Amends [decision 100](#decision-100).
 
 ## Open
 

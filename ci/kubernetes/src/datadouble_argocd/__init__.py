@@ -57,6 +57,7 @@ from datadouble.ci import (
     claim_mount,
     config_map_step,
     job_claims,
+    manual_note,
     other_claim_steps,
     runtime_namespace,
     side_claims,
@@ -82,7 +83,13 @@ _HEADER = """\
 
 
 def _release(pipeline: Pipeline) -> str:
-    return f"{pipeline.name}-{pipeline.side}"
+    """The Helm release, which names the Application, its CronJobs and service account.
+
+    ``--manual`` jobs get their own, so applying them beside the real jobs'
+    Application never replaces it.
+    """
+    side = f"{pipeline.name}-{pipeline.side}"
+    return f"{side}-manual" if pipeline.manual else side
 
 
 def _path(pipeline: Pipeline) -> PurePosixPath:
@@ -260,7 +267,7 @@ _Dumper.add_representer(str, _string)
 def render(pipeline: Pipeline) -> str:
     """The Application manifest."""
     body = yaml.dump(application(pipeline), Dumper=_Dumper, sort_keys=False, width=100)
-    return _HEADER.format(version=pipeline.version) + body
+    return _HEADER.format(version=pipeline.version) + manual_note(pipeline, "#") + body
 
 
 class ArgoCd:

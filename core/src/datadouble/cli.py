@@ -85,6 +85,7 @@ class _Arguments(argparse.Namespace):
     spec_repository: str | None
     spec_ref: str | None
     spec_credential: str | None
+    manual: bool
 
 
 class UsageError(Exception):
@@ -308,6 +309,13 @@ def _ci_parsers(add: _Add) -> None:
     init.add_argument(
         "--cloud",
         help="the Kubernetes cloud that Kubernetes agents start in (default: the system's)",
+    )
+    init.add_argument(
+        "--manual",
+        action="store_true",
+        help="leave out every schedule and follow-on trigger, so only a person starts the jobs"
+        " (or a request, for on-demand copies): for trying a branch's jobs beside the real"
+        " ones",
     )
     init.add_argument(
         "--env",
@@ -604,6 +612,7 @@ def _ci_init_fields(arguments: _Arguments) -> dict[str, JsonValue]:
         "cloud",
         "docker",
         "docker_socket",
+        "manual",
     )
 
 

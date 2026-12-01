@@ -40,6 +40,13 @@ Schedules are `cron` triggers in UTC. `promote` has an `upstream` trigger on
 `build` that accepts an unstable build, and a pool's `provision` one on
 `fetch`. Jobs never run two builds at once (`disableConcurrentBuilds`).
 
+With `--manual`, for trying a branch's jobs, the Jenkinsfiles have no
+`triggers` block. Build each job once all the same, so Jenkins reads its
+parameters. A manual `prune` is a dry run unless `DRY_RUN` is unticked, so
+that first build removes nothing. After it, only a person starts the job, or
+a request for on-demand copies. The job names are the real jobs' names, so
+keep a branch's jobs in a folder of their own.
+
 ## On-demand copies and retries
 
 Jenkins has no pull request events that every installation shares, so

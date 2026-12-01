@@ -78,6 +78,53 @@ library (decision 100). Schedules are in UTC.
 | release | non-production | release | a daily sweep of expired copies (03:30), or by hand; also a closed pull or merge request (on demand) |
 | activate | non-production | activate a chosen generation | by hand |
 
+### Try a branch's jobs {#manual-jobs}
+
+Before a change to the spec or its jobs reaches your main branch, you may
+want to run the branch's jobs next to the real ones: on the same runners,
+with the same secrets, but kept apart, such as in a separate folder or
+project of your CI system.
+
+The jobs above aren't safe for that, because something other than a person
+starts them. A branch's `fetch` would run every 15 minutes beside the real
+one, and its `promote` would follow its `build`. Jenkins only reads a job's
+triggers when the job first runs, so even one run by hand leaves them on.
+
+Generate the branch's jobs with `--manual` instead:
+
+```
+datadouble ci init --system jenkins --job build,promote,prune,lock \
+    --spec datadouble/shop.yml --runner prod-db --work /srv/datadouble/work --manual
+```
+
+- Every schedule and follow-on trigger is left out, so a person starts each
+  job. On Argo CD, each CronJob is suspended, and the Application is named
+  `datadouble-<spec>-<side>-manual`, beside the real one. On Jenkins, build
+  each job once to register its parameters; a manual `prune` is a dry run
+  unless you untick `DRY_RUN`.
+- Requests still start on-demand copies, since a request is someone asking
+  for them.
+- Everything else is the same as in the real jobs: the commands, secrets,
+  mounts and pods.
+- Each generated file says it was generated with `--manual`.
+
+That sameness includes where the jobs read and write. A branch's jobs use the
+spec's store, work directory, export and outcome records, the very ones the
+real jobs use:
+
+- The branch's `promote` publishes to the real export, so the non-production
+  side can fetch the branch's image.
+- The branch's `prune` removes images from the real store and export.
+- The branch's `build` can run while the real one does, on the same work
+  directory. Jenkins' `disableConcurrentBuilds` covers one job, not a job of
+  the same name in another folder.
+
+To keep a branch's jobs apart, give the branch a spec that extends the real
+one ([spec sizes](spec-sizes.md)) with its own `name`, store, export and
+staging, and generate it with its own `--work`.
+
+Generate the real jobs again, without `--manual`, when the branch merges.
+
 ### What each system gets {#what-each-system-gets}
 
 Each system's details are in its adapter's README:

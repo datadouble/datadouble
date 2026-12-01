@@ -104,8 +104,10 @@ def planned(
     runner: str | None = "prod-db",
     side: Side | None = None,
     source: SpecSource = SpecSourceKind.CHECKOUT,
+    manual: bool = False,
 ) -> Pipeline:
     options = PipelineOptions(
+        manual=manual,
         kinds=kinds,
         spec_path=spec_path(source, Path("datadouble/shop.yml"), Path()),
         spec_source=source,
@@ -136,6 +138,7 @@ def git(url: str = "https://github.com/example/specs.git") -> GitSource:
 
 SCENARIOS = {
     "production": planned(JobKind.BUILD, JobKind.PROMOTE, JobKind.PRUNE, JobKind.LOCK),
+    "manual": planned(JobKind.BUILD, JobKind.PROMOTE, JobKind.PRUNE, JobKind.LOCK, manual=True),
     "on-demand": planned(
         JobKind.FETCH,
         JobKind.PROVISION,

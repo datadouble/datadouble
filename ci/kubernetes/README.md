@@ -39,6 +39,15 @@ up:
 - **The boundary mark,** in production namespaces only: a ConfigMap named
   `datadouble-boundary` with `DATADOUBLE_BOUNDARY=inside` (decision 98).
 
+With `--manual`, for trying a branch's jobs, every CronJob is suspended and
+no job runs as a later step of another, so each runs only when someone
+starts it with `kubectl create job --from`. Request hooks still make and
+release on-demand copies. The Application, its Helm release, CronJobs,
+service account and spec ConfigMap are named
+`datadouble-<spec>-<side>-manual`, so they sit beside the real jobs'
+Application rather than replacing it. Keep one branch's manual Application
+per namespace at a time.
+
 ### Where jobs find the spec
 
 By default the Application's values carry the spec, the specs it extends

@@ -109,8 +109,10 @@ def planned(
     cloud: str | None = None,
     source: SpecSource = SpecSourceKind.CHECKOUT,
     export: str | None = None,
+    manual: bool = False,
 ) -> Pipeline:
     options = PipelineOptions(
+        manual=manual,
         kinds=kinds,
         spec_path=spec_path(source, Path("datadouble/shop.yml"), Path()),
         image="ghcr.io/datadouble/datadouble:v1.2.3",
@@ -143,6 +145,7 @@ GIT = GitSource(
 ON_DEMAND = (JobKind.FETCH, JobKind.PROVISION, JobKind.RELEASE, JobKind.PRUNE, JobKind.ACTIVATE)
 SCENARIOS = {
     "production": planned(JobKind.BUILD, JobKind.PROMOTE, JobKind.PRUNE, JobKind.LOCK),
+    "manual": planned(JobKind.BUILD, JobKind.PROMOTE, JobKind.PRUNE, JobKind.LOCK, manual=True),
     "on-demand": planned(*ON_DEMAND, runner="staging,linux"),
     "pool": planned(
         JobKind.FETCH, JobKind.PROVISION, JobKind.RELEASE, mode="pool", runner="staging"
@@ -451,6 +454,26 @@ def test_the_export_on_a_claim_of_its_own() -> None:
     stored = replace(build, mounts=(*build.mounts, "/export/store"))
     with pytest.raises(CiError, match=r"build starts engine pods.*/export/store \(shop-export\)"):
         pod(replace(exported, jobs=(stored, *others)), stored)
+
+
+def test_manual_jobs_are_built_by_hand() -> None:
+    steps = Jenkins().instructions(SCENARIOS["manual"])
+    assert steps[1] == (
+        "create the Pipeline job datadouble-shop-promote, running"
+        " jenkins/datadouble-shop-promote.Jenkinsfile from this repository (Pipeline script from"
+        " SCM), and build it once so Jenkins reads its parameters; with --manual, nothing else"
+        " starts it"
+    )
+    assert "parameters, a dry run by default; with --manual" in steps[2]
+    promote = jenkinsfile("manual", JobKind.PROMOTE)
+    assert "triggers {" not in promote
+    assert "upstream(" not in promote
+    prune = jenkinsfile("manual", JobKind.PRUNE)
+    assert "booleanParam(name: 'DRY_RUN', defaultValue: true," in prune
+    assert "(params.DRY_RUN == false ? '' : '--dry-run')" in prune
+    on_demand = planned(*ON_DEMAND, runner="staging", manual=True)
+    requested = Jenkins().instructions(on_demand)
+    assert requested[1].endswith("parameters; requests start it after that")
 
 
 def test_kubernetes_instructions() -> None:

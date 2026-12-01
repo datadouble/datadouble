@@ -16,6 +16,7 @@ callable that returns a :class:`CiAdapter`.
 
 import posixpath
 import re
+import textwrap
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -318,6 +319,9 @@ class Pipeline:
     """The spec's ``runtime`` section, for systems whose jobs run beside its pods."""
     spec_source: SpecSource = SpecSourceKind.CHECKOUT
     """Where jobs find the spec's directory."""
+    manual: bool = False
+    """Whether the jobs were generated without schedules or follow-on triggers
+    (:func:`manual_note`)."""
 
     def environment(self) -> tuple[str, ...]:
         """Every secret the jobs read by name.
@@ -834,6 +838,49 @@ class PipelineOptions:
     remote: RemoteSettings = field(default_factory=RemoteSettings)
     """The settings the installed adapters declare remote, which never become mounts."""
     spec_source: SpecSource = SpecSourceKind.CHECKOUT
+    manual: bool = False
+    """Leave out every schedule and follow-on trigger, so only a person starts the jobs."""
+
+
+_STARTERS = frozenset({Trigger.SCHEDULE, Trigger.AFTER})
+"""What starts a job without anyone asking: its schedule, and another job finishing."""
+MANUAL_NOTE = (
+    "Generated with --manual, to try jobs out: no schedules and no follow-on triggers, so"
+    " only a person, or a request for on-demand copies, starts them."
+)
+
+
+def _manual(job: Job, *, manual: bool) -> Job:
+    """With ``manual``, the job without its schedule and follow-on trigger.
+
+    Only a person starts it then. Request triggers stay: on-demand copies are
+    made for the request that asks. Every command line that runs on a schedule
+    also runs by hand, so each keeps a trigger.
+    """
+    if not manual:
+        return job
+    return replace(
+        job,
+        triggers=tuple(t for t in job.triggers if t not in _STARTERS),
+        invocations=tuple(
+            replace(invocation, when=tuple(t for t in invocation.when if t not in _STARTERS))
+            for invocation in job.invocations
+        ),
+        schedule=None,
+        after=None,
+    )
+
+
+def manual_note(pipeline: "Pipeline", comment: str) -> str:
+    """Comment lines saying why ``--manual`` jobs have no triggers; nothing otherwise.
+
+    Adapters add them to their generated files' headers, after a line of
+    ``comment`` alone.
+    """
+    if not pipeline.manual:
+        return ""
+    lines = [comment, *(f"{comment} {line}" for line in textwrap.wrap(MANUAL_NOTE, 76))]
+    return "".join(f"{line}\n" for line in lines)
 
 
 def _spec_mounts(options: PipelineOptions) -> tuple[Path, ...]:
@@ -945,7 +992,7 @@ def pipeline(spec: Spec, options: PipelineOptions) -> Pipeline:
     context = _Context(options.spec_path, spec, side, chosen, str(options.work))
     jobs = tuple(
         replace(
-            _recording(_JOBS[kind](context), spec, records),
+            _manual(_recording(_JOBS[kind](context), spec, records), manual=options.manual),
             mounts=host_paths(
                 spec,
                 kind,
@@ -988,6 +1035,7 @@ def pipeline(spec: Spec, options: PipelineOptions) -> Pipeline:
         cloud=options.cloud,
         runtime=spec.runtime,
         spec_source=options.spec_source,
+        manual=options.manual,
     )
 
 

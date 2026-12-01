@@ -389,6 +389,10 @@ class CiInitRequest(_Request):
     "config_map": ...}}``, a directory already in the job; or ``{"git": {"url": ...,
     "ref": ..., "path": ..., "credential": ...}}``, a repository the job clones. ``spec``
     is still read here, to check it; jobs pass ``<their directory>/<its file name>``."""
+    manual: bool = False
+    """Leave out every schedule and follow-on trigger, such as ``promote`` after ``build``,
+    so only a person starts the jobs, or a request for on-demand copies: for trying a
+    branch's jobs beside the real ones. Each generated file says so."""
 
 
 type Request = (
@@ -881,6 +885,7 @@ def _ci_init(request: CiInitRequest, registry: Registry) -> CiInitResponse:
         ),
         lock_text=lock.read_text(encoding="utf-8") if lock.is_file() else "",
         spec_source=request.spec_source,
+        manual=request.manual,
     )
     planned = pipeline(spec, options)
     written: list[str] = []

@@ -22,6 +22,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   web server's share can then hold `promote`'s export and nothing else,
   rather than the whole claim with the work directory. Decision 145 records
   this.
+- **`ci init --manual` generates jobs for trying a branch**
+  ([#146](https://github.com/datadouble/datadouble/issues/146)). The jobs
+  have no schedules and no follow-on triggers, so only a person starts them,
+  or a request for on-demand copies; everything else matches the real jobs.
+  Run a branch's jobs this way beside the real ones, in a separate folder or
+  project, without leaving schedules running behind. Each generated file
+  says it was generated with `--manual`. The jobs still use the spec's
+  store, work directory and export, so give a branch that must stay apart
+  a spec of its own. A manual Jenkins `prune` is a dry run unless asked,
+  and a manual Argo CD Application is named `...-manual`, beside the real
+  one. Decision 146 records this.
 
 ## [0.0.2] - 2026-11-26
 

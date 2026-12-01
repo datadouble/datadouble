@@ -45,6 +45,7 @@ from datadouble.ci import (
     Report,
     Trigger,
     credential_name,
+    manual_note,
 )
 from datadouble.outcome import ExitCode, Outcome
 from datadouble.spec import NotifyOn
@@ -311,7 +312,7 @@ def render(pipeline: Pipeline, job: Job) -> str:
     text = text.replace(
         "  workflow_run:\n", "  workflow_run: # zizmor: ignore[dangerous-triggers]\n", 1
     )
-    return _HEADER.format(version=pipeline.version) + text
+    return _HEADER.format(version=pipeline.version) + manual_note(pipeline, "#") + text
 
 
 class GitHubActions:
