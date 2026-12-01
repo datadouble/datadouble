@@ -16,8 +16,10 @@ Spec settings::
 A copy is a volume named ``datadouble-<copy id>``, filled by streaming the
 staged image into a short-lived container as a tar archive, so it works the
 same against a local or a remote daemon. An instance copy also runs the
-engine's server on the volume, with a generated password. Everything is done
-with the ``docker`` command, so ``DOCKER_HOST`` and contexts apply.
+engine's server on the volume, with a generated password. A group's files,
+when the spec has them, go into a second volume, ``datadouble-<copy id>-files``,
+even for an instance copy: they have no server. Everything is done with the
+``docker`` command, so ``DOCKER_HOST`` and contexts apply.
 """
 
 import io
@@ -34,7 +36,18 @@ from datadouble.engine import ServerPlan
 from datadouble.images import ImageSummary
 from datadouble.programs import locate, run_program
 from datadouble.registry import installed
-from datadouble.replicate import ClaimState, Copy, CopyKind, Made, ReplicateError, Replicator
+from datadouble.replicate import (
+    ClaimState,
+    Copy,
+    CopyKind,
+    Made,
+    ReplicateError,
+    Replicator,
+    StagedImage,
+    copy_names,
+    files_id,
+)
+from datadouble.runtime import identity
 from datadouble.settings import parse_settings
 
 _READY_SECONDS = 120
@@ -118,15 +131,36 @@ class DockerReplicator:
         """Volumes or instances, as configured."""
         return self.settings.kind
 
-    def create(self, copy_id: str, image: Path, summary: ImageSummary) -> Made:
-        """Fill a volume from the image; for an instance, start the server on it."""
+    def create(
+        self, copy_id: str, image: Path, summary: ImageSummary, files: StagedImage | None = None
+    ) -> Made:
+        """Fill a volume from the image; for an instance, start the server on it.
+
+        The group's files, if given, fill a second volume, which only Datadouble's user
+        owns, in the engine's server image.
+        """
         plan = self.engines(summary.identity.engine).server(image, self.settings.server_image)
         name = f"datadouble-{copy_id}"
         labels = _labels(copy_id, summary)
+        self._fill(name, labels, image, plan, files=False)
+        made = (
+            Made(location={"volume": name})
+            if self.settings.kind is CopyKind.VOLUME
+            else self._start(name, labels, plan)
+        )
+        if files is None:
+            return made
+        volume = f"datadouble-{files_id(copy_id)}"
+        self._fill(volume, _labels(copy_id, files.summary), files.path, plan, files=True)
+        return made.model_copy(update={"files": {"volume": volume}})
+
+    @staticmethod
+    def _fill(name: str, labels: list[str], image: Path, plan: ServerPlan, *, files: bool) -> None:
+        mount, owner = ("/files", identity()) if files else (plan.mount, plan.owner)
         _docker(["volume", "create", *labels, name], "creating the volume")
         # The archive's files already belong to the serving user (decision 86),
         # and extracting as root keeps that; only the new volume's root is root's.
-        fill = f"tar -x -C {plan.mount} && chown {plan.owner} {plan.mount}"
+        fill = f"tar -x -C {mount} && chown {owner} {mount}"
         _docker(
             [
                 "run",
@@ -137,7 +171,7 @@ class DockerReplicator:
                 "--entrypoint",
                 "sh",
                 "--volume",
-                f"{name}:{plan.mount}",
+                f"{name}:{mount}",
                 plan.image,
                 "-c",
                 fill,
@@ -145,9 +179,6 @@ class DockerReplicator:
             "filling the volume",
             stdin=_archive(image),
         )
-        if self.settings.kind is CopyKind.VOLUME:
-            return Made(location={"volume": name})
-        return self._start(name, labels, plan)
 
     def _start(self, name: str, labels: list[str], plan: ServerPlan) -> Made:
         password = secrets.token_hex(16)
@@ -211,11 +242,12 @@ class DockerReplicator:
         return run_program(docker_binary(), ["exec", name, *plan.ready]).status == 0
 
     def destroy(self, copy: Copy) -> None:
-        """Remove the container, if any, and the volume."""
+        """Remove the container, if any, and the volumes."""
         name = f"datadouble-{copy.id}"
         if self.settings.kind is CopyKind.INSTANCE:
             run_program(docker_binary(), ["rm", "--force", "--volumes", name])
-        run_program(docker_binary(), ["volume", "rm", "--force", name])
+        for volume in copy_names(copy):
+            run_program(docker_binary(), ["volume", "rm", "--force", f"datadouble-{volume}"])
 
     def claim_state(self, _copy: Copy, /) -> ClaimState:
         """Claims are recorded by ``claim``."""

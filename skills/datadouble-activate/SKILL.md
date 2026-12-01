@@ -14,6 +14,8 @@ It points the staging channel at a generation still in staging (`fetch`
 keeps the last `keep`); new copies then come from it, and pool copies of
 other generations are replaced as `provision` runs. A later `fetch` does not
 undo it: only a newer promoted image moves the channel on (decision 59).
+With `files`, it moves the database's and the files' channels together, and
+refuses a generation that is not staged on both.
 
 - GitHub Actions: run the workflow with the `generation` input.
 - GitLab CI: run a pipeline with `DATADOUBLE_JOB` and `DATADOUBLE_GENERATION`.

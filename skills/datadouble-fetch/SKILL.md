@@ -57,3 +57,9 @@ must never be the source's or the production stores' credentials (rule 5).
 `fetch` takes the newest compatibility line in the export store unless
 `fetch.engine_version` names one (`8.4`, not `8.4.13`). When the source moves
 to a new line, say so: consumers serving copies need a server of that line.
+
+With a `files` section, each group also has a files line (`files-1`) in the
+same generation. `fetch` stages both or neither: it fails if their export
+channels name different generations (a `promote` still copying; the next
+run catches up) or if either fails its signature or hash check. The files
+are always fetched physical, even with `fetch.format: logical`.

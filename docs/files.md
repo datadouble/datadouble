@@ -286,9 +286,13 @@ the cleaned tree itself, so it is always a physical image. Its engine is
 `files` and its [compatibility line](ci-cd.md#compatibility-lines) is `1`, the
 version of the tree's layout. So the shop's image line is `shop/all/files-1`,
 and an archive is stored as `shop/all/files-1/<generation>.physical.tar.gz`.
-The database's groups are built first, then the files' groups. `promote`
-copies every image line of a group, so it promotes the files image with the
-database's.
+The database's groups are built first, then the files' groups. From `promote`
+on, a group's two images travel together: `promote` copies both, `fetch`
+stages both and `activate` moves both. Each copy that `replicate` makes is
+the database plus its files, in a volume or directory named
+`<copy id>-files`, and `announce` gives its location with a `files_` prefix,
+such as `DATADOUBLE_FILES_PATH` in a dotenv file (see
+[decision 149](decisions.md#decision-149)).
 
 `ci init` mounts `connection.root` into the build job, like any absolute path
 in a source's connection (see
@@ -297,9 +301,6 @@ other settings are relative to the tree, or run in the cleanup image.
 
 ## Limits {#limits}
 
-- `fetch` and `replicate` take one image line per group, and that line is
-  the database's. They don't fetch the files image or make copies of it, so
-  a consumer reads the files image from the export store.
 - A files image is physical only, and the files build takes `package.formats`
   from the spec. So a spec with `files` that asks for logical images fails to
   plan.

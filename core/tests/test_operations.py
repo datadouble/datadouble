@@ -35,6 +35,7 @@ from datadouble.images import (
     ImageIdentity,
     ImageSummary,
     Verification,
+    current_lines,
     index_key,
     pack,
     read_index,
@@ -50,8 +51,10 @@ from datadouble.replicate import (
     CopyKind,
     FilesystemReplicateSettings,
     FilesystemReplicator,
+    Made,
     Options,
     ReplicateError,
+    StagedImage,
     claim,
     copies_of,
     release,
@@ -135,20 +138,22 @@ def build(
     strict: Strict = DEFAULT_STRICT,
     version: str = "18",
     built_at: dt.datetime = T0,
+    engine: str = "fake",
 ) -> ImageSummary:
     """Put an image into the build store, as ``run`` would."""
     store = FilesystemStore(tmp_path / "build")
     identity = ImageIdentity(
         spec=SpecName("shop"),
         group=GroupName("all"),
-        engine=EngineName("fake"),
+        engine=EngineName(engine),
         engine_version=version,
         generation=Generation(generation),
     )
-    files = tmp_path / "files" / generation
+    files = tmp_path / "files" / f"{engine}-{generation}"
     files.mkdir(parents=True)
-    (files / "data.txt").write_text(f"rows of {generation}\n", encoding="utf-8")
-    archive_path = tmp_path / f"{generation}.tar.gz"
+    what = "rows" if engine == "fake" else engine
+    (files / "data.txt").write_text(f"{what} of {generation}\n", encoding="utf-8")
+    archive_path = tmp_path / f"{engine}-{generation}.tar.gz"
     found = pack(files, b"{}", archive_path)
     key = identity.archive_key(ImageFormat.PHYSICAL)
     store.put_file(key, archive_path)
@@ -1143,3 +1148,163 @@ def test_staging_it_cannot_use(tmp_path: Path, registry: Registry) -> None:
     (tmp_path / "staging").write_text("not a directory", encoding="utf-8")
     with pytest.raises(StagingError, match=r"cannot use staging at .*: Not a directory"):
         fetch(spec, registry)
+
+
+# A group's lines travel together (decision 149)
+
+FILES_PREFIX = "shop/all/files-1"
+FILES_SECTION = """files:
+  connection:
+    root: /srv/files
+"""
+G1, G2 = "0000000000010001", "0000000000020001"
+
+
+def with_files(tmp_path: Path, registry: Registry, *generations: str, extra: str = "") -> Spec:
+    """A spec with ``files``, each generation built on both lines and promoted."""
+    spec = make_spec(tmp_path, FILES_SECTION + extra)
+    for generation in generations:
+        build(tmp_path, generation)
+        build(tmp_path, generation, engine="files", version="1")
+        promote(spec, registry, generation=Generation(generation))
+    return spec
+
+
+def test_fetch_and_activate_move_a_groups_lines_together(
+    tmp_path: Path, registry: Registry
+) -> None:
+    spec = with_files(tmp_path, registry, G1)
+    fetched = fetch(spec, registry)
+    assert [(f.prefix, f.status) for f in fetched] == [
+        (PREFIX, FetchStatus.FETCHED),
+        (FILES_PREFIX, FetchStatus.FETCHED),
+    ]
+    staging = Staging(settings(spec))
+    image = staging.image(FILES_PREFIX, Generation(G1))
+    assert (image / "data.txt").read_text(encoding="utf-8") == f"files of {G1}\n"
+    assert {f.status for f in fetch(spec, registry)} == {FetchStatus.SKIPPED}
+    build(tmp_path, G2)
+    build(tmp_path, G2, engine="files", version="1")
+    promote(spec, registry, generation=Generation(G2))
+    fetch(spec, registry)
+    channels = activate(spec, Generation(G1))
+    assert [c.generation for c in channels] == [G1, G1]
+    for prefix in (PREFIX, FILES_PREFIX):
+        current = staging.channel(prefix)
+        assert current is not None
+        assert current.generation == G1
+    # A generation missing from the files line is not activated on either line.
+    shutil.rmtree(staging.line(FILES_PREFIX) / G2)
+    with pytest.raises(StagingError, match=f"{G2} is not staged for {FILES_PREFIX}"):
+        activate(spec, Generation(G2))
+    current = staging.channel(PREFIX)
+    assert current is not None
+    assert current.generation == G1
+
+
+def test_fetch_stages_every_line_or_none(tmp_path: Path, registry: Registry) -> None:
+    spec = with_files(tmp_path, registry, G1)
+    export = FilesystemStore(tmp_path / "export")
+    summary = read_summary(export, FILES_PREFIX, Generation(G1))
+    assert summary is not None
+    export.put_bytes(summary.archives[0].key, b"swapped")
+    with pytest.raises(StagingError, match="does not match the hash"):
+        fetch(spec, registry)
+    assert not list((tmp_path / "staging").rglob("summary.json"))
+    assert not list((tmp_path / "staging").rglob("*.partial-*"))
+    forged = summary.model_copy(update={"built_at": T0 + dt.timedelta(days=1)})
+    export.put_bytes(summary.identity.summary_key(), forged.model_dump_json().encode())
+    with pytest.raises(StagingError, match=f"{FILES_PREFIX}/{G1}: .*invalid signature"):
+        fetch(spec, registry)
+    export.delete(summary.identity.summary_key())
+    # Another generation keeps the files line listed.
+    export.put_bytes(f"{FILES_PREFIX}/{G2}.summary.json", b"{}")
+    with pytest.raises(StagingError, match=f"the summary of {FILES_PREFIX}/{G1} is missing"):
+        fetch(spec, registry)
+    assert not list((tmp_path / "staging").rglob("summary.json"))
+
+
+def test_fetch_needs_the_lines_to_agree(tmp_path: Path, registry: Registry) -> None:
+    spec = make_spec(tmp_path, FILES_SECTION)
+    build(tmp_path, G1)
+    promote(spec, registry)
+    with pytest.raises(StagingError, match="there are no files images in"):
+        fetch(spec, registry)
+    build(tmp_path, G1, engine="files", version="1")
+    promote(spec, registry)
+    export = FilesystemStore(tmp_path / "export")
+    point_channel(export, FILES_PREFIX, "latest", Generation(G2))
+    with pytest.raises(StagingError, match="name different generations"):
+        fetch(spec, registry)
+    assert not (tmp_path / "staging").exists()
+
+
+def test_files_are_fetched_physical_beside_a_logical_database(
+    tmp_path: Path, registry: Registry
+) -> None:
+    spec = with_files(tmp_path, registry, G1)
+    logical = spec.model_copy(
+        update={"fetch": settings(spec).model_copy(update={"format": ImageFormat.LOGICAL})}
+    )
+    # The database line has no logical archive here, so it fails; the files line asked
+    # for physical, which it has.
+    with pytest.raises(StagingError, match=f"{PREFIX}/{G1}.summary.json has no logical archive"):
+        fetch(logical, registry)
+
+
+def test_a_copy_is_the_database_plus_its_files(tmp_path: Path, registry: Registry) -> None:
+    spec = with_files(tmp_path, registry, G1, extra="prune:\n  keep_versions: 1\n")
+    fetch(spec, registry)
+    made = replicate(spec, registry, Options())
+    assert len(made.created) == 2
+    for copy in made.created:
+        assert copy.prefix == PREFIX
+        assert copy.files == {"path": str(tmp_path / "copies" / f"{copy.id}-files")}
+        files = tmp_path / "copies" / f"{copy.id}-files" / "data.txt"
+        assert files.read_text(encoding="utf-8") == f"files of {G1}\n"
+    assert not (Staging(settings(spec)).line(FILES_PREFIX) / "copies.json").exists()
+    announced = describe(made.created[0])
+    assert announced.location["files_path"] == str(
+        tmp_path / "copies" / f"{made.created[0].id}-files"
+    )
+    announce(spec, registry, copies_of(spec, with_secrets=True))
+    dotenv = (tmp_path / "clone.env").read_text(encoding="utf-8")
+    assert f"DATADOUBLE_FILES_PATH={tmp_path / 'copies'}/{made.created[0].id}-files\n" in dotenv
+    # Prune keeps the files line's generations: it is the newest of its engine.
+    assert prune(spec, registry, PruneTarget.STAGING, dry_run=True).removed == ()
+    released = release(spec, registry, Options(copy_ids=(made.created[0].id,)))
+    assert [c.id for c in released.removed] == [made.created[0].id]
+    assert not (tmp_path / "copies" / f"{made.created[0].id}-files").exists()
+    assert (tmp_path / "copies" / f"{made.created[1].id}-files").exists()
+
+
+class Forgetful(FilesystemReplicator):
+    """An adapter that ignores the files it is given."""
+
+    def create(
+        self, copy_id: str, image: Path, summary: ImageSummary, files: StagedImage | None = None
+    ) -> Made:
+        del files
+        return super().create(copy_id, image, summary)
+
+
+def test_replicating_files_errors(tmp_path: Path, registry: Registry) -> None:
+    spec = with_files(tmp_path, registry, G1)
+    fetch(spec, registry)
+    forgetful = Forgetful(FilesystemReplicateSettings(path=tmp_path / "copies"))
+    wired = Registry(
+        engines=ENGINES, stores=registry.stores, replicators={"filesystem": lambda _s: forgetful}
+    )
+    with pytest.raises(ReplicateError, match="made no copy of the files"):
+        replicate(spec, wired, Options())
+    # The incomplete copy, files and all, is removed on the next run.
+    shutil.rmtree(Staging(settings(spec)).line(FILES_PREFIX) / G1)
+    (Staging(settings(spec)).line(FILES_PREFIX) / "keep").mkdir()
+    with pytest.raises(ReplicateError, match=f"{G1} is not staged for {FILES_PREFIX}"):
+        replicate(spec, registry, Options())
+    assert copies_of(spec) == ()
+
+
+def test_current_lines_are_per_engine() -> None:
+    lines = ["s/g/files-1", "s/g/pg-17", "s/g/pg-18"]
+    assert current_lines(lines, 1) == {"s/g/files-1", "s/g/pg-18"}

@@ -23,6 +23,16 @@ Docker volume or container, a Kubernetes PersistentVolume), and `announce`
 where consumers learn about it. Only `dotenv`, `k8s-secret` and `vault`
 receive a copy's credentials.
 
+With a `files` section, each copy is the database plus its files (decision
+149). The files go into a volume of their own named `<copy id>-files`: a
+sibling directory or subvolume, a Docker volume (even for instance copies,
+since files have no server) or a second PersistentVolume labelled
+`datadouble.dev/engine: files`. They are announced with a `files_` prefix,
+such as `DATADOUBLE_FILES_PATH` or `files_persistent_volume`. Tell the
+person that consumers on Kubernetes bind both volumes, selecting each by
+`datadouble.dev/engine`, since a selector on spec and group alone can bind
+either.
+
 A `k8s-pv` copy on NFS takes two paths. `path` is where the job writes
 copies: the export, mounted on the job's machine, and on a Kubernetes agent
 under the runtime's `mount`. `nfs.path` is the same directory on the NFS
