@@ -857,6 +857,8 @@ class Run:
         inputs = {
             "verify": fingerprint(self.required(Stage.VERIFY, group.name)),
             "stores": self.spec.store,
+            # How to sign, never the key: a key reference names where the key lives.
+            "signing": self.spec.signing,
         }
 
         def work(_directory: Path) -> dict[str, JsonValue]:

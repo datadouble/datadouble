@@ -419,6 +419,27 @@ def test_signed_images(tmp_path: Path, registry: Registry) -> None:
     assert stored.get_bytes(signature) is not None
 
 
+def test_a_resumed_build_stores_again_for_changed_signing(
+    tmp_path: Path, registry: Registry
+) -> None:
+    first = run(tmp_path, registry)
+    (unsigned,) = first.images
+    assert unsigned.signature is None
+    signed = SPEC + "signing: {cosign: {key: {env: COSIGN_KEY}}}\n"
+    resumed = run(tmp_path, registry, spec=signed, resume=first.generation)
+    assert statuses(resumed)["verify/all"] == "reused"
+    assert statuses(resumed)["store/all"] == "ran"
+    stored = FilesystemStore(tmp_path / "store")
+    data = stored.get_bytes(unsigned.identity.summary_key())
+    assert data is not None
+    assert ImageSummary.model_validate_json(data).signature is not None
+    unlogged = signed.replace("COSIGN_KEY}}}", "COSIGN_KEY}, transparency_log: false}}")
+    again = run(tmp_path, registry, spec=unlogged, resume=first.generation)
+    assert statuses(again)["store/all"] == "ran"
+    same = run(tmp_path, registry, spec=unlogged, resume=first.generation)
+    assert statuses(same)["store/all"] == "reused"
+
+
 def test_the_anonymization_key(
     tmp_path: Path, registry: Registry, monkeypatch: pytest.MonkeyPatch
 ) -> None:
