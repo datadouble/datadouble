@@ -109,8 +109,10 @@ default, and kinds left out keep their defaults. Never write a bare level
 such as `strict: tables`: the schema refuses it.
 
 A new table or column fails the plan with each object and the ways to
-resolve it: anonymize it, exclude it, or accept it in the lock once someone
-has checked it holds no personal data. Show the person those options and let
+resolve it. A new table can be excluded, listed in `structure_only`, or given
+anonymization rules for any personal data it holds. A new column can't be
+excluded on its own: give it an anonymization rule if it holds personal data,
+or accept it in the lock once someone has checked it holds none. Show the person those options and let
 them choose (rule 4). `datadouble lock` records the current catalog after
 they have.
 

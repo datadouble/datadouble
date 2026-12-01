@@ -45,8 +45,8 @@ Version 1 includes:
 5. Verification: restore check, referential integrity, row counts, PII
    scan (of databases and of files), and native assertions.
 6. Storage and replication adapters, for sourcing, cloning and replication:
-   `filesystem`, `s3`, `btrfs` and `k8s-pv`, plus `docker-volume` for local
-   and CI use.
+   `filesystem`, `s3`, `http` (a store only), `btrfs` and `k8s-pv`, plus
+   `docker-volume` for local and CI use.
 7. Announce adapters, which tell consumers where they can reach their
    copies, as volumes or as connection parameters: `k8s-secret`,
    `ci-outputs`, `dotenv` and `vault`. A `k8s-pv` copy's PersistentVolume is
@@ -297,43 +297,11 @@ relational ones:
 
 Many applications keep files beside their database, such as uploaded avatars
 and documents. The `files` adapter copies those files, and only those that
-belong to the rows in the database subset. A spec describes them in a `files`
-section:
-
-```yaml
-files:
-  connection:
-    root: /srv/uploads
-    accept_inconsistent: true
-  select:                                   # find(1) tests per top-level directory
-    avatars: -mtime -30
-    documents: -false                       # only the files paths_from names
-  paths_from:                               # follow the database subset
-    table: customer_documents
-    path: '{url}'                           # a template over the row's columns
-    match: '^https://cdn[.]example[.]com/uploads/([^?]+)'   # group 1 is the path
-  exclude: [tmp, cache]
-  cleanup:                                  # shell, run on the copy only
-    - find . -name '*.log' -delete
-    - exiftool -all= -overwrite_original -r ./avatars
-  image: vendor/exiftool:13                 # the image cleanup runs in
-```
-
-- **A second source (decision 97).** Each top-level directory is a table of
-  files, keyed by their path. The files build shares the spec's generation,
-  image groups and stores, with one image per group.
-- **Consistency.** A consistent snapshot needs btrfs, ZFS or LVM. Elsewhere,
-  extract fails unless the spec explicitly accepts an inconsistent copy, and
-  the manifest records that it did. Version 1 takes no filesystem snapshots.
-- **Strict mode.** Every top-level directory is either selected or
-  explicitly excluded. A new directory fails the plan.
-- **Following the database subset.** `paths_from` reads the column's values
-  for the chosen rows, inside the database's snapshot, and those files are
-  copied too. So only files for rows in the subset are copied.
-- **Cleanup is not proof.** A files PII scan stays mandatory in `verify`.
-- **Portability.** The `select` tests run with GNU find from the Datadouble
-  image's pinned Debian base. The `datadouble-files` skill explains each `find` expression back in plain words, and dry-runs it
-  against a sample directory before writing it into the spec.
+belong to the rows in the database subset, as a second source in the same
+generation (decision 97). Every top-level directory must be selected or
+excluded, cleanup commands run on the copy only, and a files PII scan stays
+mandatory in `verify`. Version 1 takes no filesystem snapshots, so a spec
+must accept an inconsistent copy. [Files](files.md) explains the design.
 
 ## Sample datasets
 
@@ -347,7 +315,7 @@ Every adapter is tested against a sample dataset:
 | Oracle | Sakila (decision 78) |
 | MongoDB | Generated cinema database (`sample_mflix`'s licence is unclear) |
 | Redis | Generated keyspace with every data type and key-encoded references |
-| Elasticsearch, OpenSearch | Generated indices derived from Pagila, with join keys across indices |
+| Elasticsearch, OpenSearch | Generated indices of invented records shaped like Pagila, with join keys across indices |
 | Files | Generated upload tree keyed by customer IDs in a PostgreSQL table, with EXIF metadata and a text file containing fake personal data |
 | Salesforce | For tests, a fake org: a SQLite file of made-up records (`sample_org`), served over HTTP |
 
@@ -389,7 +357,7 @@ truth. No page is maintained as a separate copy.
 |---|---|---|
 | Home | The production-boundary diagram, overview and design principles | M0 |
 | Design | Every design document, rendered as is, in reading order | M0 |
-| Using Datadouble | Quickstart, spec reference generated from the JSON Schema, CLI reference generated from the CLI, extensions and plugins, CI/CD libraries, agent skills, the example repository | M10 |
+| Using Datadouble | Quickstart, spec sizes, spec reference generated from the JSON Schema, CLI reference generated from the CLI, extensions and plugins, CI/CD libraries, agent skills, the example repository | M10 |
 | Project | Decisions, the v1 plan, external services, how our CI works, changelog, contributing | M0 |
 
 - **Generator:** Zensical, at the version `uv.lock` holds (decisions 46 and

@@ -6,7 +6,7 @@ new `gift_messages` table. Nobody wrote anonymization rules for them, because
 they didn't exist yet. If a run copied them anyway, real personal data would
 end up in every test copy.
 
-Two controls decide which tables a run may touch, and they run in this order:
+Two controls guard against this, and they run in this order:
 
 1. **Excludes** name tables a run never copies. Datadouble removes them first.
 2. **Strict mode** then compares what is left against a record of the schema
@@ -46,8 +46,8 @@ How the patterns work:
   tables each pattern matched.
 - **They work the same way for other engines:** MongoDB collections,
   Salesforce objects, Redis key patterns.
-- **Jailer adds to them.** When a `.jm` model is used, Jailer's
-  `exclude-tables.csv` contributes to the same list.
+- **Jailer adds to them.** When a spec uses a Jailer model, the
+  `exclude-tables.csv` in its data model folder adds to the same list.
 
 ### Integrity with excludes
 
@@ -89,10 +89,10 @@ To notice a change, strict mode needs to know what the schema looked like
 when the subset model was built. That record is the **catalog lock**, a file
 named after the spec: `shop.lock` for `shop.yml`. `datadouble lock` writes
 it, and you commit it next to the spec. Each spec has its own lock, including
-each [size](using/spec-sizes.md) of one spec. It lists tables, columns, primary keys and foreign keys, with a
-fingerprint. `datadouble import-jailer` writes one too (see
-[Jailer](jailer.md#design)). A spec that reads a Jailer model on every run
-needs a lock as well: Datadouble checks Jailer's data model folder against
+each [size](using/spec-sizes.md) of one spec. It lists tables, columns,
+primary keys and foreign keys, with a fingerprint. `datadouble import-jailer`
+writes one too (see [Jailer](jailer.md#design)). A spec that reads a Jailer
+model on every run needs a lock as well: Datadouble checks Jailer's data model folder against
 the catalog, but strict mode compares only with the lock.
 
 At plan time, Datadouble takes the live catalog, removes the excludes, and
@@ -167,9 +167,8 @@ Some rows fail at every level:
 
 ### Differences that break something
 
-Besides the level, one rule applies on top: a difference that breaks
-something fails the plan at every level, even `off`, and the failure says what
-it breaks.
+A difference that breaks something fails the plan at every level, even
+`off`, and the failure says what it breaks.
 
 Most changes to a known column break nothing, because planning reads the live
 catalog. If `customers.email` widens from `varchar(100)` to `varchar(255)`, it
@@ -282,20 +281,20 @@ A strict-mode failure returns JSON listing each difference, with:
 
 - the `strict` kind it falls under;
 - what it breaks, if anything;
-- for a new table or column, the ways to resolve it.
+- the ways to resolve it, for most kinds of difference.
 
-There are three ways to resolve a new table or column, like the shop's new
-`customers.phone`:
+A new table can be resolved in three ways:
 
 1. Exclude it.
-2. Add it to the subset model and re-lock.
-3. Add anonymization rules for it, then re-lock.
+2. List it in `structure_only`, then re-lock.
+3. Add anonymization rules for any personal data it holds, then re-lock.
+
+A new column, like the shop's new `customers.phone`, can't be excluded on its
+own. If it holds personal data, give it an anonymization rule. Then re-lock.
 
 ## Re-locking {#re-locking}
 
-Every way out of a strict-mode failure ends with a new lock. This section
-covers how to make one safely.
-
+Most ways out of a strict-mode failure end with a new lock.
 `datadouble lock` reads the source, so it runs only inside the production
 boundary (decision 98). Its response lists what changed from the lock it
 replaces, under `changes`:
@@ -331,8 +330,8 @@ re-lock through the manual `lock` job (`ci init --job lock`, see
 3. never commits.
 
 A person then downloads the artifact and checks every new or changed column
-for personal data. Where a column holds any, they anonymize or exclude it in
-the spec. Then they commit the new lock beside the spec.
+for personal data. Where a column holds any, they give it an anonymization
+rule in the spec, or exclude its table. Then they commit the new lock beside
+the spec.
 
-That review is what strict mode is for. Committing a lock without it accepts
-every new column as safe.
+Committing a lock without that review accepts every new column as safe.

@@ -65,7 +65,11 @@ The plan checks that each rule fits its column:
 - `null` needs a column that can be null.
 
 Rules on primary key columns, or on columns a reference uses (declared or
-virtual), are refused, whatever the strategy (decision 52).
+virtual), are refused, whatever the strategy (decision 52). Where a key
+holds personal data, the tables that hold it can be excluded or kept
+structure-only. Or an `after_transform` [hook](#hooks) can rewrite the key in
+every one of those tables, and keeping the references matching is then up to
+the hook.
 
 ### Faker values are deterministic
 
@@ -80,8 +84,11 @@ So Datadouble seeds each generated value from two things:
   across resumes (see
   [architecture](architecture.md#artifacts-manifests-and-resumability)).
 
-The same input therefore gets the same fake value in every table, and joins
-on columns such as email still match.
+The same input therefore gets the same fake value of a given kind in every
+table, and joins on columns such as email still match. Without
+`secrets.anonymization_key`, though, each build's fake values differ from the
+last build's, so test data someone noted down from one image won't be in the
+next. Set the key if fake values must stay the same from build to build.
 
 A rule can require uniqueness (`unique: true`). The generator then retries
 until it finds a unique value, or fails the run.
@@ -131,11 +138,11 @@ anonymize:
 
 On the SQL engines, Datadouble turns each table's rules into a single
 `UPDATE` in the working database. Other engines use their own bulk updates
-(see [engines without SQL](#engines-without-sql)). So expressions run at the
-speed of the database, not of a client loop.
+(see [engines without SQL](#engines-without-sql)). So expressions run inside
+the database, with no round trip per row.
 
-An update changes only the columns its rules name. On MySQL, that has some
-consequences worth knowing:
+An update changes only the columns its rules name. On MySQL, some details
+differ:
 
 - `ON UPDATE CURRENT_TIMESTAMP` columns keep their values.
 - Triggers are set aside while the rules and hooks run.
@@ -228,10 +235,10 @@ Datadouble cannot see into.
 
 ## Values kept on purpose
 
-Anonymization is checked, not trusted. Verification's `pii-scan` check reads
-every text column of the restored image and looks for:
+Verification's `pii-scan` check reads every text column of the restored image
+and looks for:
 
-- emails outside the reserved example domains;
+- emails outside reserved domains such as `example.com` and `.test`;
 - card numbers that pass the Luhn check;
 - US Social Security numbers in their valid ranges;
 - formatted phone numbers outside the fictional range.

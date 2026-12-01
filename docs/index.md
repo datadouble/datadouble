@@ -83,8 +83,9 @@ non-production can read. On the other side, `fetch` brings the image in,
 `replicate` makes copies of it, and `announce` tells people where those
 copies are. Four more operations manage images and copies already
 made: `claim` takes a copy from a ready pool, `release` destroys copies,
-`prune` removes old images, and `activate` rolls back to an earlier image. The [architecture](architecture.md) page
-walks through every stage.
+`prune` removes old images, and `activate` makes copies come from another
+generation that `fetch` already brought in, for example to roll back. The
+[architecture](architecture.md) page walks through every stage.
 
 ## How the pieces fit
 
@@ -92,8 +93,8 @@ A team describes what it wants in a **spec**, a YAML file. The spec defines the
 sources to read, which rows to keep, how to anonymize them and where to
 put the result. Everything else works from that spec:
 
-- **The `datadouble` command** runs the stages. Its primary interface is JSON
-  in, JSON out. The CLI is a thin layer that builds the same JSON requests.
+- **The `datadouble` command** runs the stages, from its command line or
+  from JSON requests.
 - **Adapters** do the work that depends on one system: one per engine, plus
   adapters for storage, replication, announcing copies, container runtimes
   and CI/CD. The core contains no engine-specific logic.
@@ -106,11 +107,11 @@ A few features address the problems above directly:
 
 - **Subsetting happens during extract,** pushed down to the source, so
   multi-terabyte databases never have to be copied in full.
-- **Strict mode** refuses to copy tables or columns that the reviewed catalog
-  lock has never listed. That is the usual way unmasked personal data leaks
-  into test copies.
-- **Every stage writes an artifact with a manifest,** so runs are resumable
-  and stages can be chained in a single command.
+- **Strict mode**, by default, refuses to copy tables or columns that the
+  reviewed catalog lock has never listed. Unreviewed new columns are the
+  usual way unmasked personal data leaks into test copies.
+- **Every build stage writes an artifact with a manifest,** so runs are
+  resumable and stages can be chained in a single command.
 - **Jailer extraction models** are supported natively, so subsets can be
   designed in Jailer's GUI and run repeatedly by Datadouble.
 
@@ -126,8 +127,8 @@ A few features address the problems above directly:
 
 ## Design principles
 
-These principles shape every part of Datadouble. When a design choice looks
-odd, one of them is usually the reason.
+When a design choice looks odd, one of these principles is usually the
+reason.
 
 - **Engine breadth is a core goal.** Nothing is designed for one engine
   without saying how the others fit.
@@ -135,8 +136,6 @@ odd, one of them is usually the reason.
   reads one consistent snapshot.
 - **The core contains no engine-specific logic.** Engine quirks stay inside
   adapters behind narrow interfaces.
-- **JSON is the primary interface.** The CLI, the CI/CD adapters and the agent
-  skills only build JSON requests.
 - **Fail loudly.** No silent configuration merges, and no warn-and-continue for
   anything that could put real personal data into a copy.
 - **Real personal data stays in production.** Only a verified golden image

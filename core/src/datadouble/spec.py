@@ -129,25 +129,23 @@ class Strict(_Model):
 
     data: StrictLevel = StrictLevel.COLUMNS
     """Strict mode's level for tables, columns and requirements: ``off``,
-    ``tables`` or ``columns``. Defaults to ``columns``."""
+    ``tables`` or ``columns``."""
     functions: ObjectLevel = ObjectLevel.WARN
     """Strict mode's level for functions, procedures and packages of routines:
-    ``off``, ``warn`` or ``fail``. Defaults to ``warn``."""
+    ``off``, ``warn`` or ``fail``."""
     views: ObjectLevel = ObjectLevel.WARN
     """Strict mode's level for views and materialized views: ``off``, ``warn``
-    or ``fail``. Defaults to ``warn``."""
+    or ``fail``."""
     triggers: ObjectLevel = ObjectLevel.WARN
-    """Strict mode's level for triggers: ``off``, ``warn`` or ``fail``.
-    Defaults to ``warn``."""
+    """Strict mode's level for triggers: ``off``, ``warn`` or ``fail``."""
     types: ObjectLevel = ObjectLevel.WARN
     """Strict mode's level for user-defined types and domains: ``off``,
-    ``warn`` or ``fail``. Defaults to ``warn``."""
+    ``warn`` or ``fail``."""
     sequences: ObjectLevel = ObjectLevel.WARN
-    """Strict mode's level for sequences: ``off``, ``warn`` or ``fail``.
-    Defaults to ``warn``."""
+    """Strict mode's level for sequences: ``off``, ``warn`` or ``fail``."""
     events: ObjectLevel = ObjectLevel.WARN
     """Strict mode's level for scheduled events, such as MySQL's: ``off``,
-    ``warn`` or ``fail``. Defaults to ``warn``."""
+    ``warn`` or ``fail``."""
 
     @field_validator("*", mode="before")
     @classmethod
@@ -429,10 +427,11 @@ class Subset(_Model):
     as_of: AwareDatetime | None = None
     """The anchor time that conditions refer to as ``:as_of``, with a time
     zone. The plan resolves it once, so every query uses the same time.
-    Defaults to the time the plan runs."""
+    Defaults to the moment the generation started, to the second, which
+    resuming keeps. For ``datadouble plan`` alone, the moment it runs."""
     strategy: Strategy = Strategy.AUTO
     """How the planner computes the subset: ``auto``, ``nested`` or ``keys``.
-    Defaults to ``auto``. The ``--strategy`` option overrides it."""
+    The ``--strategy`` option overrides it."""
     seeds: dict[str, str] = Field(default_factory=dict[str, str])
     """Starting conditions, in the source's own query language, by table. Keys
     are table names or globs, such as ``"*": "TRUE"``. A table's own name wins
@@ -449,7 +448,8 @@ class Subset(_Model):
     Subsetting follows them like declared foreign keys."""
     unselected: Unselected | None = None
     """What happens to a kept table that no seed or followed reference selects:
-    ``fail``, ``none`` or ``all``. Defaults to ``fail``."""
+    ``fail``, ``none`` or ``all``. Defaults to ``fail``. With ``jailer``, a
+    table that Jailer doesn't reach keeps no rows, as with ``none``."""
     jailer: JailerSubset | None = None
     """A subset designed in Jailer. It replaces ``seeds``, ``follow``,
     ``edges``, ``virtual_fks`` and ``unselected``, so a spec cannot give both."""
@@ -484,16 +484,15 @@ class FakerRule(_Model):
     """The kind of fake value to generate, such as ``name`` or ``email``."""
     unique: bool = False
     """Whether every fake value in the column must be different. The generator
-    retries until it finds an unused value, or fails the run. Defaults to
-    false."""
+    retries until it finds an unused value, or fails the run."""
 
 
 class HashOptions(_Model):
     """Options for the ``hash`` strategy."""
 
     length: int = Field(default=16, ge=8, le=64)
-    """How many hexadecimal characters the hash has, from 8 to 64. Defaults to
-    16. In integer columns, the hash is a 32-bit integer instead."""
+    """How many hexadecimal characters the hash has, from 8 to 64. In integer
+    columns, the hash is a 32-bit integer instead."""
 
 
 class HashRule(_Model):
@@ -518,8 +517,7 @@ class FormatPreservingOptions(_Model):
     """Options for the ``format_preserving`` strategy."""
 
     luhn: bool = False
-    """Whether to keep the Luhn check digit valid, as card numbers need.
-    Defaults to false."""
+    """Whether to keep the Luhn check digit valid, as card numbers need."""
 
 
 class FormatPreservingRule(_Model):
@@ -639,7 +637,7 @@ class ImageGroup(_Model):
     standalone: bool = False
     """Whether the image must work on its own. If true, package planning pulls
     into the image whatever its tables and objects need from outside the
-    group. Defaults to false."""
+    group."""
     objects: tuple[ObjectRoot, ...] = ()
     """Objects that code outside Datadouble expects in this image, such as
     ``{function: public.uuid_generate_v4}``. They join the image's closure,
@@ -684,7 +682,7 @@ class CopyAccount(_Model):
     data, or a secret reference."""
     privileges: AccountPrivileges = AccountPrivileges.ALL
     """What the account may do: ``all`` (every privilege, with the grant
-    option) or ``read`` (``SELECT`` on the image's data). Defaults to ``all``."""
+    option) or ``read`` (``SELECT`` on the image's data)."""
 
 
 class Package(_Model):
@@ -758,11 +756,10 @@ class CosignSigning(_Model):
     """The private key, in cosign's encrypted format, as a secret reference.
     Its password comes from the ``COSIGN_PASSWORD`` environment variable."""
     keyless: bool = False
-    """Whether to sign without a key, through the CI system's identity.
-    Defaults to false."""
+    """Whether to sign without a key, through the CI system's identity."""
     transparency_log: bool = True
-    """Whether to record signatures in the transparency log. Defaults to true.
-    Turn it off only where the log cannot be reached."""
+    """Whether to record signatures in the transparency log. Turn it off only
+    where the log cannot be reached."""
 
     @model_validator(mode="after")
     def _one_way(self) -> "CosignSigning":
@@ -796,8 +793,8 @@ class CosignTrust(_Model):
     """For keyless signatures: the OpenID Connect (OIDC) issuer, matched
     exactly. Give ``identity`` with it."""
     transparency_log: bool = True
-    """Whether to require a transparency log entry. Defaults to true. Turn it
-    off only for signatures made without one."""
+    """Whether to require a transparency log entry. Turn it off only for
+    signatures made without one."""
 
     @model_validator(mode="after")
     def _one_way(self) -> "CosignTrust":
@@ -828,8 +825,8 @@ class Promote(_Model):
     ``http``, are read through that index."""
     channel: str = "latest"
     """The channel ``promote`` points at each image it copies to the export
-    stores. Defaults to ``latest``. A channel name is 1 to 63 lowercase
-    letters, digits, ``-`` or ``_``, starting with a letter or digit."""
+    stores. A channel name is 1 to 63 lowercase letters, digits, ``-`` or
+    ``_``, starting with a letter or digit."""
     strict: Strict = Strict()
     """The least strict level, per kind, that an image may have been built
     with. ``promote`` refuses an image built with a lower level. By default,
@@ -871,22 +868,21 @@ class Fetch(_Model):
     """The staging directory that ``fetch`` unpacks images into, for
     ``replicate`` to copy from."""
     channel: str = "latest"
-    """The export stores' channel to fetch. Defaults to ``latest``. A channel
-    name is 1 to 63 lowercase letters, digits, ``-`` or ``_``, starting with a
-    letter or digit."""
+    """The export stores' channel to fetch. A channel name is 1 to 63
+    lowercase letters, digits, ``-`` or ``_``, starting with a letter or
+    digit."""
     staging_channel: str = "active"
     """The channel in staging that ``fetch`` points at each new image.
-    ``replicate`` copies from it, and ``activate`` moves it. Defaults to
-    ``active``. It follows the same naming rules as ``channel``."""
+    ``replicate`` copies from it, and ``activate`` moves it. It follows the
+    same naming rules as ``channel``."""
     format: ImageFormat = ImageFormat.PHYSICAL
-    """Which image format to fetch: ``physical`` or ``logical``. Defaults to
-    ``physical``."""
+    """Which image format to fetch: ``physical`` or ``logical``."""
     engine_version: str | None = None
     """Which compatibility line's images to fetch, such as ``8.4`` (not
     ``8.4.13``). Defaults to the newest line."""
     keep: int = Field(default=3, ge=1)
     """How many generations staging keeps, so ``activate`` can roll back to
-    them. At least 1. Defaults to 3."""
+    them. At least 1."""
 
     @field_validator("source")
     @classmethod
@@ -919,13 +915,13 @@ class Replicate(_Model):
     ``{docker-volume: {...}}``. Its README lists its settings."""
     mode: ReplicateMode = ReplicateMode.POOL
     """How ``replicate`` decides how many copies to make: ``pool`` or
-    ``on-demand``. Defaults to ``pool``."""
+    ``on-demand``."""
     size: int = Field(default=2, ge=1)
     """In pool mode, how many unclaimed copies to keep ready. In on-demand
-    mode, how many copies each owner gets. At least 1. Defaults to 2."""
+    mode, how many copies each owner gets. At least 1."""
     expires_hours: int = Field(default=24, ge=1)
     """How many hours an on-demand copy lives before ``release --expired``
-    removes it. At least 1. Defaults to 24."""
+    removes it. At least 1."""
 
     @field_validator("using")
     @classmethod
@@ -944,14 +940,13 @@ class Retention(_Model):
 
     keep: int = Field(default=3, ge=1)
     """How many of the newest generations each image line keeps. At least 1.
-    Defaults to 3. In staging, ``fetch.keep`` applies instead."""
+    In staging, ``fetch.keep`` applies instead."""
     keep_days: int = Field(default=7, ge=0)
-    """Keep every generation built within this many days. 0 or more. Defaults
-    to 7."""
+    """Keep every generation built within this many days. 0 or more."""
     keep_versions: int = Field(default=2, ge=1)
     """How many of a group's newest engine versions keep their generations.
     Older versions keep only their channels' targets, and lose their unclaimed
-    pool copies. At least 1. Defaults to 2."""
+    pool copies. At least 1."""
 
 
 class Secrets(_Model):
@@ -1143,8 +1138,7 @@ class Spec(_Model):
     structure_only: tuple[str, ...] = ()
     """Tables copied without their rows, as globs matched from the right."""
     case_sensitive: bool = False
-    """Whether table and column names match case-sensitively. Defaults to
-    false."""
+    """Whether table and column names match case-sensitively."""
     strict: Strict = Strict()
     """How strict mode treats differences from the catalog lock, as a mapping
     of levels per kind. ``data`` takes ``off``, ``tables`` or ``columns``.
@@ -1191,9 +1185,9 @@ class Spec(_Model):
     ``{s3: ...}``. The filesystem store takes ``path``, a directory, and
     ``mode``, an octal string that defaults to ``"0640"``. Every file it writes
     gets ``mode``, whatever the umask. Directories it creates get ``mode`` plus
-    the search bit wherever it has the read bit (``0750``). Modes that let
-    anyone but the owner write, or that don't let the owner read and write, are
-    refused."""
+    the search bit wherever it has the read bit (``0750`` for ``0640``). Modes
+    that let anyone but the owner write, or that don't let the owner read and
+    write, are refused."""
     signing: Signing | None = None
     """How the build signs its images."""
     trust: Trust | None = None

@@ -17,7 +17,7 @@ input. So anything on this page can also be done in JSON.
 |---|---|
 | `--json` | Print the JSON response instead of a summary. |
 | `--dry-run` | Print the JSON request instead of running it. |
-| `--ci` `SYSTEM` | The CI/CD system to report to, such as github-actions. Datadouble masks secrets in its logs. |
+| `--ci` `SYSTEM` | The CI/CD system to report to, such as github-actions. Where the system lets a job mask values in its log, Datadouble masks the secrets it reads. |
 | `--ci-job` `JOB` | The generated job this command runs for. It sends notifications as the spec's `notify` section says (one of build, promote, fetch, provision, release, prune, activate, lock). |
 | `--ci-directory` `DIR` | The directory where the CI/CD adapter writes outputs, for the native step to pick up. |
 
@@ -201,7 +201,7 @@ Write CI/CD configuration for a spec's jobs.
 | `--system` `SYSTEM` | The CI/CD system, such as github-actions (required). |
 | `--job` `JOBS` | The jobs to write, comma-separated or repeated, all on one side of the boundary: build,promote,fetch,provision,release,prune,activate,lock (required). |
 | `--spec` `SPEC` | The spec file, in YAML or JSON (required). |
-| `--runner` `RUNNER` | The runner the jobs run on. Jobs on the production side (build, promote, lock, and prune there) need it. |
+| `--runner` `RUNNER` | The runner the jobs run on. Jobs on the production side (build, promote, lock, and prune there) need it, and so does every job on GitLab, Jenkins and Argo CD. |
 | `--work` `WORK` | The build's work directory, an absolute path in production scratch space. Build needs it, and so does every production job when notify sends recoveries to a webhook, since jobs record their last outcome there. |
 | `--side` `SIDE` | The side of the boundary prune runs on, when prune is the only job (one of production, non-production). |
 | `--output` `OUTPUT` | The repository root to write into (default: .). |

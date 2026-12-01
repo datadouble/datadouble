@@ -30,8 +30,6 @@ These notes use a few words with set meanings:
 So to find the current rule on a subject, read the decision and then follow
 its notes forward.
 
-A decision stays settled unless a later decision changes it.
-
 ## Decided
 
 ### 1. Datadouble as the name {#decision-1}
@@ -69,7 +67,8 @@ anonymization rules and verification checks. There are six kinds of adapter:
 - MongoDB
 - Salesforce
 
-**Why:** This is the required coverage.
+**Why:** Production systems use many engines, and a team needs copies
+of every engine it runs.
 
 ### 4. Subsetting planned up front {#decision-4}
 
@@ -99,8 +98,6 @@ layer over it.
 **Decided:** Stages write artifacts with manifests. Runs are resumable and
 chainable.
 
-**Why:** This is a requirement.
-
 ### 8. Jailer `.jm` support {#decision-8}
 
 *Refined by [decision 81](#decision-81).*
@@ -115,8 +112,6 @@ converter, which fails on a schema mismatch.
 *How globs match names is amended by [decision 128](#decision-128).*
 
 **Decided:** Objects can be excluded by schema or table glob.
-
-**Why:** This is a requirement.
 
 ### 10. Strict mode {#decision-10}
 
@@ -151,8 +146,6 @@ a separate package.
 *Superseded by [decision 31](#decision-31).*
 
 **Decided:** The repository stays private during planning.
-
-**Why:** Publish when ready.
 
 ### 14. MIT licence {#decision-14}
 
@@ -532,7 +525,7 @@ working servers are reached is set by [decision 74](#decision-74).*
   images are built for, and the source's extensions.
 
 **Why:** Nothing shared holds personal data, and there is no server to
-provision. A physical image is simply the stopped server's files.
+provision. A physical image is the stopped server's files.
 
 ### 50. Image archives and store layout {#decision-50}
 
@@ -654,7 +647,7 @@ Datadouble never holds key material.
 **Decided:** `fetch` skips a generation that is already staged, whether it is
 active or not.
 
-**Why:** A rollback with `activate` then holds until a genuinely newer image is
+**Why:** A rollback with `activate` then holds until a newer generation is
 promoted. The next scheduled fetch does not undo it.
 
 ### 60. Claiming pool copies {#decision-60}
@@ -1212,7 +1205,7 @@ The first four are the Tier 1 systems, one per pull request. The nightly hosted 
 
 **Decided:** `ci init` (`ci.init`) writes one side of the boundary per call.
 
-**The core decides; adapters only write.** The core decides every job's command lines, triggers, parameters, secrets and host paths. Triggers are UTC schedules, `promote` after `build`, a pool's `provision` after `fetch`, and pull or merge requests for on-demand copies. Adapters only write that in their system's form.
+**The core decides, and adapters only write.** The core decides every job's command lines, triggers, parameters, secrets and host paths. Triggers are UTC schedules, `promote` after `build`, a pool's `provision` after `fetch`, and pull or merge requests for on-demand copies. Adapters only write that in their system's form.
 
 **Each job gets only what it needs.** A job gets the secrets and absolute paths its own spec sections name. It also gets `COSIGN_PASSWORD` for a key-signed build, and any `--env NAME`.
 
@@ -1302,6 +1295,8 @@ An unstable build is a warning: its image is built and verified, so it must stil
 Refines the "never by hand" rule of [decision 25](#decision-25).
 
 ### 106. Generated references and the example repository {#decision-106}
+
+*(Amended by [decision 143](#decision-143).)*
 
 **Decided:**
 
@@ -1799,7 +1794,7 @@ Amends [decisions 5](#decision-5), [41](#decision-41) and [72](#decision-72).
 - The lock records objects. Objects are part of a catalog's hash only when the catalog has some.
 - Definitions are fingerprinted as written, apart from line endings and trailing spaces.
 - A removed object breaks a remaining object that depends on it by an exact edge (one that does not need an excluded table).
-- A removal that only inferred edges point at warns at every level. Inferred edges match by kind, namespace and name, not signature.
+- A removal that only inferred edges point at warns, even at `off`, and fails at `fail`. Inferred edges match by kind, namespace and name, not signature.
 - Objects whose exact edges name only excluded tables are ignored, as those tables are.
 
 The MySQL adapter needs MySQL 8.0.13 or later.
@@ -1876,6 +1871,10 @@ A table reached only through objects defaults to `none`, with a warning. Structu
 - Inferred edges stay warnings ([decision 130](#decision-130)).
 
 Refines [decision 41](#decision-41).
+
+### 132. Not used {#decision-132}
+
+No decision has this number.
 
 ### 133. Default namespace for the Kubernetes runtime {#decision-133}
 
@@ -1987,7 +1986,7 @@ A sequence item that is a mapping is written `- key: value`. Empty `{}` and `[]`
 - **Kind's node** needs no mirror. The suites load every Docker Hub image its pods run from the runner's daemon, and Argo CD's images come from other registries.
 - **Docker-in-Docker** gets none, because CI never starts it (`DOCKER=host`).
 
-**Egress.** Each job's egress list adds `mirror.gcr.io:443`. That host serves its tokens, manifests and blobs itself; a blob's redirect stays on that host. The list keeps Docker Hub's endpoints, since Docker, BuildKit and k3s fall back to Docker Hub when the mirror fails or lacks an image.
+**Egress.** Each job's egress list adds `mirror.gcr.io:443`. That host serves its tokens, manifests and blobs itself, and a blob's redirect stays on that host. The list keeps Docker Hub's endpoints, since Docker, BuildKit and k3s fall back to Docker Hub when the mirror fails or lacks an image.
 
 Images are pinned by digest, so the mirror cannot change what a job runs.
 
@@ -2021,7 +2020,7 @@ Images are pinned by digest, so the mirror cannot change what a job runs.
 **MySQL.** MySQL keeps names only in a message that matches, whole, the server's own text for its error number. The adapter holds a table of those texts. Every quoted string is hidden in:
 
 - a message with another number, or other text;
-- in the client's output, error 1644 or a SQLSTATE of class 45.
+- error 1644 or a SQLSTATE of class 45 in the client's output.
 
 A trigger can SIGNAL with any number, a real one included, and pymysql drops the SQLSTATE. In the client's output, an `ERROR n (state)` line followed by another line before the next error also counts as raised.
 
@@ -2069,6 +2068,8 @@ Refines [decisions 100](#decision-100) and [127](#decision-127).
 
 ### 141. A text line in webhook notifications {#decision-141}
 
+*(Amended by [decision 142](#decision-142).)*
+
 **Decided:** A webhook notification's body has a `text` field. It is one line built only from the body's other fields:
 
 ```text
@@ -2114,7 +2115,7 @@ A run that never reaches Datadouble, such as one stopped while its image is pull
 
 **Why:** Teams that get failure alerts want to know when a job is healthy again, without opening the CI system. CI systems know the previous run, but Datadouble's webhooks don't ask them, so the job keeps its own record on its own side, where the job already writes and which lasts between runs. The work directory and staging are those places. A separate record per command line keeps a job's lines from reading each other's outcomes. Marking the record `running` first counts a run stopped part-way, such as at its time limit, as one that did not succeed. Naming the record in the generated command line, rather than deriving it, gives `promote`, `lock` and `prune`, whose requests name no directory, a place too. Payloads stay within [decisions 18](#decision-18) and [54](#decision-54).
 
-Amends [decision 125](#decision-125).
+Amends [decisions 125](#decision-125) and [141](#decision-141).
 
 ### 143. Specs extend other specs, and each spec has its own lock {#decision-143}
 
@@ -2139,6 +2140,8 @@ Amends [decision 125](#decision-125).
 
 **CI.** `ci init` reads the spec's own lock. On Argo CD, the values carry every layer, keyed by its path from the spec's directory, and the lock. The chart mounts each file at that path beside the spec, and the lock beside the spec under the spec's lock name.
 
+**Example repository.** The example repository adds a micro size, `shop-micro.yml`, which extends `shop.yml`. Each spec has its own lock.
+
 **Why:** Teams want a micro copy for laptops, a larger one for QA and a full anonymized one for staging. The sizes share their sources, references, anonymization and checks, and differ mostly in seeds. Copies of the spec drift. Image groups split one subset's tables into images that share one set of seeds, so they can't vary the rows. Keeping `extends` in the spec file makes each size one committed file that every command, request and generated job names like any spec. Listing overlays on the command line instead would put the size in every request and pipeline.
 
 - Merging mappings and replacing everything else is predictable without a rule per setting. Validating only the merged spec lets a parent be a small overlay without losing typo checks.
@@ -2148,7 +2151,7 @@ Amends [decision 125](#decision-125).
 - Lexical paths name files the way the user and the CI system see them. Argo CD mounts each layer at its recorded path, and a ConfigMap's keys are the link names, not the `..data` targets. Rejecting links would refuse mounted ConfigMaps outright.
 - A lock per spec is one rule that is right even when a size changes `sources` or `exclude`. Sizes that change only seeds re-lock separately after a schema change, and `ci init` already writes a `lock` job per spec. Reading a leftover `catalog.lock` silently could apply one spec's reviewed lock to another, so it fails loudly ([decision 10](#decision-10)'s rule).
 
-Refines [decision 39](#decision-39). Amends [decisions 103](#decision-103) and [123](#decision-123).
+Refines [decision 39](#decision-39). Amends [decisions 103](#decision-103), [106](#decision-106) and [123](#decision-123).
 
 ### 144. Where CI jobs find the spec {#decision-144}
 
@@ -2156,7 +2159,7 @@ Refines [decision 39](#decision-39). Amends [decisions 103](#decision-103) and [
 
 - **`checkout`** (the default) is the CI system's checkout of the repository the configuration lives in. Only this source needs the spec inside the repository root.
 - **`mounted`** (`{"mounted": {"path": ..., "config_map": ...}}`) is a directory already at an absolute path in the job. On Docker agents it is a path on the runner, mounted like the spec's other host paths. On Kubernetes agents (Jenkins with `--agent kubernetes`, and Argo CD) it is a ConfigMap someone else manages, named in `config_map` (checked as a Kubernetes object name), which the pod mounts read-only at the path and which never joins the work claim's paths. `ci init` fails when a Kubernetes agent has no ConfigMap, when a Docker agent names one, and when the spec reads a file from a subdirectory, which a ConfigMap can't hold. On Argo CD the chart mounts the named ConfigMap instead of rendering its own.
-- **`git`** (`{"git": {"url": ..., "ref": ..., "path": ..., "credential": ...}}`) is a directory in another repository. Each job clones `ref` into `.datadouble-spec` in its workspace before Datadouble runs, and reads the spec from `path` in the clone. `ref` is a branch by its name, a tag as `refs/tags/<tag>` (Jenkins' Git plugin doesn't recognize a bare tag) or a commit by its full SHA, and can't start with `-`. `credential` names the system's secret (a GitHub secret, a GitLab CI/CD variable, a Jenkins credential ID), which the response lists among its `environment`. The URL never holds a password. GitHub Actions adds a second `actions/checkout` step at the pinned version; GitLab adds a `before_script` to each generated job, outside the integrity-pinned template, that fetches with the runner host's `git` through a credential helper scoped to the repository's host and reading the masked variable, with the URL and ref written into the script rather than into variables a pipeline run could override; Jenkins adds a `spec` stage with `checkout scmGit` inside `dir('.datadouble-spec')`. Argo CD refuses `git`, naming `checkout` and `mounted`.
+- **`git`** (`{"git": {"url": ..., "ref": ..., "path": ..., "credential": ...}}`) is a directory in another repository. Each job clones `ref` into `.datadouble-spec` in its workspace before Datadouble runs, and reads the spec from `path` in the clone. `ref` is a branch by its name, a tag as `refs/tags/<tag>` (Jenkins' Git plugin doesn't recognize a bare tag) or a commit by its full SHA, and can't start with `-`. `credential` names the system's secret (a GitHub secret, a GitLab CI/CD variable, a Jenkins credential ID), which the response lists among its `environment`. The URL never holds a password. GitHub Actions adds a second `actions/checkout` step at the pinned version. GitLab adds a `before_script` to each generated job, outside the integrity-pinned template. It fetches with the runner host's `git`, through a credential helper that is scoped to the repository's host and reads the masked variable. The URL and ref are written into the script, not into variables a pipeline run could override. Jenkins adds a `spec` stage with `checkout scmGit` inside `dir('.datadouble-spec')`. Argo CD refuses `git`, naming `checkout` and `mounted`.
 
 **Why:** Some teams keep pipeline configuration apart from specs: a platform team that installs jobs for many teams, jobs run against a branch or an uncommitted directory, runners that shouldn't hold credentials for the specs' repository. The spec's directory is the unit because the lock and the specs a spec extends live there ([decision 143](#decision-143)), so every source delivers them together. Each CI system already checks out code with its own credential store and shows the checkout as its own step, so the CI system clones rather than Datadouble. Having the core accept a remote spec would put a git client and git credentials in the image and the core. Argo CD's chart has nothing that clones, and its values or a ConfigMap already deliver the directory.
 

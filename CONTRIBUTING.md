@@ -1,18 +1,22 @@
 # Contributing to Datadouble
 
-Thanks for your interest. Datadouble is MIT licensed; by contributing you agree
-that your contributions are licensed the same way.
+Datadouble is MIT licensed; by contributing you agree that your contributions
+are licensed the same way.
 
 ## Before you start
 
-Read [AGENTS.md](AGENTS.md) and [docs/decisions.md](docs/decisions.md). Decided
-items are settled unless a pull request makes the case for reopening one.
+Read
+[AGENTS.md](https://github.com/datadouble/datadouble/blob/main/AGENTS.md)
+and the [decision log](https://datadouble.tightlinesoftware.com/decisions/).
+Decided items are settled unless a pull request makes the case for reopening
+one.
 
 ## Writing documentation
 
-Documentation follows [WRITING.md](WRITING.md): explain the problem before the
-mechanism, set up every idea before using it, and keep sentences and
-paragraphs short. Readability never costs accuracy.
+Documentation follows
+[WRITING.md](https://github.com/datadouble/datadouble/blob/main/WRITING.md):
+explain the problem before the mechanism, set up every idea before using it,
+and keep sentences and paragraphs short. Readability never costs accuracy.
 
 ## Before opening a pull request
 
@@ -24,7 +28,7 @@ paragraphs short. Readability never costs accuracy.
 3. Update the design documents and `docs/decisions.md` if your change alters
    behavior they describe or makes a new decision.
 4. Start every new source file with the copyright and SPDX lines described in
-   [AGENTS.md](AGENTS.md).
+   [AGENTS.md](https://github.com/datadouble/datadouble/blob/main/AGENTS.md).
 5. In Markdown, indent nested list items four spaces past their parent's
    marker. GitHub accepts two, but the documentation site's Markdown parser
    flattens them into the parent list. Run `make docs` to check.
@@ -53,7 +57,7 @@ Before such a pull request merges:
 - Fold review fixes into the commit they belong to (`git commit --fixup`,
   then `git rebase --autosquash`), so that no commit only repairs another.
 - Make each commit pass the check suite on its own, since `git bisect` can
-  land on any of them. `git rebase -x 'make check' origin/main` runs it on
+  stop at any of them. `git rebase -x 'make check' origin/main` runs it on
   every commit.
 
 ## Changelog

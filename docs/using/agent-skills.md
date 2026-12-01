@@ -2,8 +2,7 @@
 
 You can have a coding agent set up Datadouble for you. Datadouble ships a
 Claude Code plugin whose skills set up a pipeline, or any part of one, in a
-team's own repositories. This page shows how to install it, what to ask for,
-and what the skills will and won't do. The design is in
+team's own repositories. The design is in
 [agent skills](../agent-skills.md).
 
 ## Install

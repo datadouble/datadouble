@@ -228,7 +228,7 @@ holds it. A misspelled `sedes:` in an overlay fails as an unknown option, the
 same as in a single file. The error names the spec you gave to `--spec`, and
 says the problem is in that spec or the specs it extends.
 
-Three more checks apply only to specs that extend others:
+Three more checks cover the files a spec extends:
 
 - **Names.** The merged `name` must differ from the `name` written in every
   file it extends, at any depth. Otherwise two specs would file different
@@ -396,10 +396,10 @@ subset:
     customers: "id <= 5"
 ```
 
-The QA size picks more customers and leaves the reviews' text as it is,
-because QA's tests check how long reviews are displayed. The `reviews` key
-under `anonymize` can't be removed, so the QA size gives it a rule that keeps
-the text, while `customers` keeps both of its rules from `shop.yml`:
+The QA size picks more customers. QA's tests check how reviews of different
+lengths are displayed, so where `shop.yml` replaces every review with
+`'redacted'`, the QA size replaces each one with a run of `x` as long as the
+original. `customers` keeps both of its rules from `shop.yml`:
 
 ```yaml
 # datadouble/shop-qa.yml
@@ -411,11 +411,12 @@ subset:
 anonymize:
   reviews:
     body:
-      expression: "body"
+      expression: "repeat('x', length(body))"
 ```
 
-The staging size copies every row of every table, still anonymized. It seeds
-every table with `TRUE`, using a glob (see
+The staging size copies every row of every table the base spec doesn't
+exclude, still anonymized. It seeds every table with `TRUE`, using a glob
+(see
 [seed keys can be globs](../subsetting.md#seed-keys-can-be-globs)). A table's
 own name wins over a glob, and `seeds` merges key by key, so the `customers`
 seed from `shop.yml` would still apply. Staging replaces it with `TRUE` as

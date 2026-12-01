@@ -43,11 +43,9 @@ and check it, where the images go, and how copies are made. The
 
 Datadouble checks every spec against a JSON Schema, and this page is generated
 from that schema. `datadouble schema` prints it. Datadouble rejects any option
-not listed here.
-
-Some settings belong to an adapter rather than to Datadouble, such as a
-source's `connection` or a store's settings. The adapter named checks those,
-and its README lists them.
+not listed here, except inside the settings that belong to an adapter, such
+as a source's `connection` or a store's settings. The adapter named checks
+those, and its README lists them.
 
 The page starts with the spec's top-level options. Then it documents each
 object type, in alphabetical order. A link in the Type column

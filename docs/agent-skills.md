@@ -8,8 +8,8 @@ in. Datadouble's **agent skills** give it that knowledge.
 
 A skill is a packaged set of instructions an agent loads for one kind of task.
 Datadouble's skills let an agent set up any part of a pipeline, or a whole
-pipeline at once, in a team's own repositories. The skill knows the questions
-and the order. Datadouble itself does the work.
+pipeline at once, in a team's own repositories. Datadouble itself does the
+work.
 
 This page is the design of the skills:
 
@@ -52,8 +52,8 @@ To install it:
 /plugin install datadouble@datadouble
 ```
 
-Why no copy step? A copy would be a second artifact, and it could drift from
-the CLI the skills are versioned with. If an organization-wide marketplace is
+A copy would be a second artifact, and it could drift from the CLI the skills
+are versioned with. If an organization-wide marketplace is
 needed later (for example `datadouble/claude-plugins`, listing other tools
 too), its entry will point at this repository by release tag, still without
 copying files.
@@ -112,11 +112,12 @@ Like the CLI and the CI/CD adapters, skills only build requests.
 - CI/CD configuration comes only from `datadouble ci init`. A skill never
   writes or edits it by hand. To change it, the skill changes the spec or
   the `ci init` options and runs `ci init` again.
-- No command writes a spec, so a skill edits the spec itself. It checks
-  every change with `datadouble plan` (decision 105).
+- No command writes a spec, so a skill edits the spec itself. On a machine
+  inside the production boundary, it checks every change with
+  `datadouble plan` (decision 105). Elsewhere, the `build` job's first run
+  plans the spec (see below).
 
-That way skills cannot drift from the tool, and what an agent sets up is the
-same as what a person gets from the CLI.
+So what an agent sets up is the same as what a person gets from the CLI.
 
 ### Skills inspect before they ask
 
@@ -159,7 +160,7 @@ installed CLI is a different version, the skill says so and stops.
 ## Testing {#testing}
 
 Skills are tested like adapters: against fixtures, with assertions on what the
-agent actually did.
+agent did.
 
 **Fixture repositories.** `evals/fixtures/repository.sh` makes one for each
 scenario: a team's repository with a spec whose secrets are references, set up
