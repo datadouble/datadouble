@@ -436,7 +436,10 @@ spec (see [table names](subsetting.md#table-names)):
 | Filesystem adapter | Top-level directories |
 
 A spec's `files` section is built beside its sources. It produces images of
-its own, one per group, all sharing the generation.
+its own, one per group, all sharing the generation. From `promote` on, a
+group's database image and files image travel together: they are fetched and
+activated as one, and each copy is the database plus its files (decision
+149).
 
 ### Images that work on their own {#images-that-work-on-their-own}
 

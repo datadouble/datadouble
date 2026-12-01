@@ -671,7 +671,7 @@ promoted. The next scheduled fetch does not undo it.
 
 ### 61. The `k8s-pv` replicate adapter {#decision-61}
 
-*Amended by [decision 124](#decision-124).*
+*Amended by [decisions 124](#decision-124) and [149](#decision-149).*
 
 **Decided:** `k8s-pv` is a replicate adapter. Each copy is a directory and a
 PersistentVolume. The volume, with its labels, is also the announcement, so
@@ -1149,6 +1149,8 @@ OpenSearch keeps its users in the data directory, so a node cannot take a new pa
 Refines [decision 34](#decision-34), and amends [decision 95](#decision-95).
 
 ### 97. Files as a second source {#decision-97}
+
+*Amended by [decision 149](#decision-149).*
 
 **Decided:** A spec's `files` section is a second source. The core builds it in the same generation, through the `files` engine adapter.
 
@@ -2190,6 +2192,23 @@ Amends [decision 100](#decision-100).
 **Why:** A Jenkins controller clones the library before any agent starts, and Argo CD clones the chart when it syncs. Many can reach only a Git server inside their network. The image already had `--image` for the same problem, but the library's URL could only be changed by editing the generated files, which the next `ci init` undoes. One option for both systems, rather than one each, since both clone the same repository at the same tag.
 
 Amends [decisions 100](#decision-100) and [103](#decision-103).
+
+### 149. A group's image lines travel together {#decision-149}
+
+**Decided:** A spec with `files` gives each group two image lines in the same generation: the database's and the files'. Non-production treats them as one.
+
+- **`fetch`** stages every line of the group. `fetch.engine_version` chooses among the database's lines, and the files line is its newest. Every line's export channel must name the same generation, or `fetch` fails and the next run tries again (a `promote` still copying leaves them apart). It checks every line's signature and hash before it stages any, then stages the generation on all of them or none. The files line is always fetched physical, the only format files images have, whatever `fetch.format` says.
+- **Staging** keeps each line in its own directory, with its own `active` channel, as before. `activate` moves every line's channel to a generation staged on all of them.
+- **A copy is the database plus its files.** One copy record, in the database line's `copies.json`, has a `files` location beside its own. The replicate adapter makes the files as a volume named `<copy id>-files`, whatever kind of copy it makes: a sibling directory (`filesystem`), a sibling subvolume (`btrfs`), a Docker volume `datadouble-<copy id>-files` (`docker-volume`, also for instance copies), or a directory and a PersistentVolume `datadouble-<copy id>-files` labelled with the same copy and `engine: files` (`k8s-pv`). On Kubernetes the database's volume decides whether the copy is claimed. `release` and pool recycling remove both.
+- **`announce`** adds the files' location to the copy's with a `files_` prefix: `files_path`, `files_volume` or `files_persistent_volume`, so dotenv has `DATADOUBLE_FILES_PATH`.
+- **Locks.** `fetch`, `replicate`, `claim` and `release` hold every line's lock, in a fixed order.
+- **`prune`** applies `keep_versions` to each engine's lines separately, so the files line never counts as an old version of the database's.
+
+A spec without `files` has one line per group and works as before.
+
+**Why:** `promote` copied both lines, but `fetch`, `replicate` and `activate` each chose one line per group, in practice the database's. Copies had the database without the files its rows name. Staging both lines all or nothing keeps a copy's database and files from the same build, and one copy record keeps claiming, pool sizes and release as simple as for a database alone. Separate copy records for the files would leave consumers pairing them up, and one volume holding both would change the layout servers start on. Files have no server, so even instance copies hold them as a volume.
+
+Amends [decisions 61](#decision-61) and [97](#decision-97).
 
 ## Open
 

@@ -20,7 +20,7 @@ from datadouble.ci import JobKind, PipelineOptions, Side, masking, pipeline
 from datadouble.images import ImageIdentity, ImageSummary, Verification
 from datadouble.names import EngineName, Generation, GroupName, SpecName
 from datadouble.registry import installed
-from datadouble.replicate import ClaimState, Copy, CopyKind, CopyState, ReplicateError
+from datadouble.replicate import ClaimState, Copy, CopyKind, CopyState, ReplicateError, StagedImage
 from datadouble.secrets import SecretError
 from datadouble.settings import SettingsError, remote_keys
 from datadouble.spec import EnvSecret, FileSecret, ReplicateMode, Strict, parse_spec
@@ -685,3 +685,31 @@ def test_jobs_get_only_their_own_kubeconfigs(
     announcing = [j for j in planned.jobs if j.kind in (JobKind.PROVISION, JobKind.RELEASE)]
     for job in announcing:
         assert "/run/secrets/kubeconfig" in job.mounts
+
+
+def test_files_get_a_volume_of_their_own(tmp_path: Path, cluster: Path) -> None:
+    replicator = PvReplicator(
+        PvSettings(path=tmp_path / "clones", local=LocalVolume(node="worker-1"))
+    )
+    files_summary = SUMMARY.model_copy(
+        update={
+            "identity": SUMMARY.identity.model_copy(
+                update={"engine": EngineName("files"), "engine_version": "1"}
+            )
+        }
+    )
+    made = replicator.create(
+        "abc", image(tmp_path), SUMMARY, StagedImage(image(tmp_path / "f"), files_summary)
+    )
+    assert made.files == {
+        "persistent_volume": "datadouble-abc-files",
+        "storage_class": "datadouble",
+        "path": str(tmp_path / "clones" / "abc-files"),
+    }
+    metadata = objects(cluster)["PersistentVolume/datadouble-abc-files"]["metadata"]
+    assert isinstance(metadata, dict)
+    assert metadata["labels"]["datadouble.dev/copy"] == "abc"
+    assert metadata["labels"]["datadouble.dev/engine"] == "files"
+    replicator.destroy(record("abc").model_copy(update={"files": made.files}))
+    assert "PersistentVolume/datadouble-abc-files" not in objects(cluster)
+    assert not (tmp_path / "clones" / "abc-files").exists()

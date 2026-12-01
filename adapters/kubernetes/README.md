@@ -4,6 +4,8 @@ Kubernetes adapters for [Datadouble](https://datadouble.tightlinesoftware.com/):
 
 - **`k8s-pv`** (replicate): each copy is a directory and a PersistentVolume
   pointing at it, labelled so consumers select it in a PersistentVolumeClaim.
+  A spec with `files` adds a second one, `datadouble-<copy id>-files`,
+  labelled `datadouble.dev/engine: files`, for the group's files.
   A bound volume counts as claimed; once its claim is deleted the copy is
   removed and the pool refilled.
 - **`k8s-secret`** (announce): a Secret per copy holding where it is and, for

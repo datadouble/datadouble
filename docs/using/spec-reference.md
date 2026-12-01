@@ -456,7 +456,7 @@ An image line is one image group's images for one engine version, such as `postg
 |---|---|---|---|
 | `keep` | integer | `3` | How many of the newest generations each image line keeps. At least 1. Defaults to 3. In staging, `fetch.keep` applies instead. |
 | `keep_days` | integer | `7` | Keep every generation built within this many days. 0 or more. Defaults to 7. |
-| `keep_versions` | integer | `2` | How many of a group's newest engine versions keep their generations. Older versions keep only their channels' targets, and lose their unclaimed pool copies. At least 1. Defaults to 2. |
+| `keep_versions` | integer | `2` | How many of a group's newest engine versions keep their generations, counted for each engine apart, so a files line is never an old version of the database's. Older versions keep only their channels' targets, and lose their unclaimed pool copies. At least 1. Defaults to 2. |
 
 ### Rule
 

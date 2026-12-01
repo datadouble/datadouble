@@ -74,7 +74,11 @@ def describe(copy: Copy) -> Announced:
         copy_id=copy.id,
         kind=str(copy.kind),
         labels=labels,
-        location=copy.location,
+        # The copy of the group's files, beside the database's (decision 149).
+        location={
+            **copy.location,
+            **{f"files_{key}": value for key, value in (copy.files or {}).items()},
+        },
         secrets=copy.secrets,
     )
 

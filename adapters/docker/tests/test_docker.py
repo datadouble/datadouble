@@ -27,7 +27,8 @@ from datadouble.catalog import CatalogLock, write_lock
 from datadouble.engine import ServerPlan
 from datadouble.images import ImageIdentity, ImageSummary, Verification
 from datadouble.names import EngineName, Generation, GroupName, SpecName
-from datadouble.replicate import ClaimState, Copy, CopyKind, CopyState, ReplicateError
+from datadouble.replicate import ClaimState, Copy, CopyKind, CopyState, ReplicateError, StagedImage
+from datadouble.runtime import identity
 from datadouble.spec import ReplicateMode, Strict
 from datadouble_conformance.engine import runtime_for_tests
 from datadouble_docker import DockerReplicator, DockerSettings, docker_binary
@@ -335,3 +336,29 @@ def test_docker_failures(tmp_path: Path, fake_docker: Path) -> None:
     configure(fake_docker, fail={"volume create": ""})
     with pytest.raises(ReplicateError, match="creating the volume failed: status 1"):
         replicator(CopyKind.VOLUME).create("b", image_dir(tmp_path / "b"), summary())
+
+
+def test_files_go_into_a_volume_of_their_own(tmp_path: Path, fake_docker: Path) -> None:
+    instance = replicator(CopyKind.INSTANCE)
+    files_summary = summary().model_copy(
+        update={
+            "identity": summary().identity.model_copy(
+                update={"engine": EngineName("files"), "engine_version": "1"}
+            )
+        }
+    )
+    made = instance.create(
+        "abc", image_dir(tmp_path), summary(), StagedImage(image_dir(tmp_path / "f"), files_summary)
+    )
+    assert made.files == {"volume": "datadouble-abc-files"}
+    assert made.location["volume"] == "datadouble-abc"
+    calls = json.loads(fake_docker.read_text())["calls"]
+    fill = next(c for c in calls if "datadouble-abc-files:/files" in c)
+    assert fill[fill.index("engine:1") :] == [
+        "engine:1",
+        "-c",
+        f"tar -x -C /files && chown {identity()} /files",
+    ]
+    instance.destroy(unit_copy("abc", CopyKind.INSTANCE).model_copy(update={"files": {}}))
+    calls = json.loads(fake_docker.read_text())["calls"]
+    assert ["volume", "rm", "--force", "datadouble-abc-files"] in calls

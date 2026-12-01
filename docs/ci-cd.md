@@ -398,6 +398,16 @@ the local area copies are made from. It:
    ready-to-mount data directory;
 5. advances the staging channel.
 
+A spec with `files` has two image lines per group, the database's and the
+files', built in the same generation. They travel together (decision 149).
+`fetch` stages a generation on both lines or neither: both export channels
+must name the same generation, and it checks both signatures and hashes
+before it unpacks either. If the channels differ, a `promote` is probably
+still copying, so `fetch` fails and the next run tries again.
+`fetch.engine_version` chooses among the database's lines. The files line is
+always fetched physical, the only format files images have, even when
+`fetch.format` is `logical`.
+
 Because the first step reads only a few bytes, running `fetch` every few
 minutes is cheap.
 
@@ -443,6 +453,22 @@ produces:
 | docker-volume | A Docker volume, or a container running the engine's server on one (decision 62) | `datadouble claim` |
 | k8s-pv | A directory and a PersistentVolume for it | A bound claim; a released volume is removed and replaced |
 
+With `files`, a copy is the database plus its files. The adapter makes the
+files as a volume beside the database's copy, named `<copy id>-files`, even
+for an instance copy, since files have no server:
+
+| Replicate adapter | The files' copy |
+|---|---|
+| filesystem | A sibling directory, `<path>/<copy id>-files` |
+| btrfs | A sibling subvolume, `<path>/<copy id>-files` |
+| docker-volume | A Docker volume, `datadouble-<copy id>-files` |
+| k8s-pv | A directory and a PersistentVolume `datadouble-<copy id>-files`, labelled with the same copy and `engine: files` |
+
+Claiming, pool size and release treat the two as one copy. On Kubernetes
+the database's volume decides whether a copy is claimed, so a consumer binds
+both volumes and selects each by `datadouble.dev/engine`; a selector on
+spec and group alone can bind either one.
+
 In pool mode, consumers outside Kubernetes take a copy with
 `datadouble claim --owner NAME` and give it back with
 `datadouble release --owner NAME` (decision 60).
@@ -463,6 +489,11 @@ reach it.
 Every clone is announced with its copy ID and labels: spec, image group,
 engine, compatibility line (`engine-version`), generation, build time
 (`built-at`), mode (pool or on-demand) and, when it has one, owner.
+
+A copy with files also announces where they are, as its location keys with a
+`files_` prefix: `files_path`, `files_volume` or `files_persistent_volume`.
+A dotenv file, for example, has `DATADOUBLE_FILES_PATH` beside
+`DATADOUBLE_PATH`.
 
 | Announce adapter | Writes | For |
 |---|---|---|
@@ -588,7 +619,8 @@ space it would recover.
 
 ### activate {#activate}
 
-`activate` moves the staging channel to a generation someone chooses. Its main
+`activate` moves the staging channel to a generation someone chooses (with
+`files`, both lines' channels, to a generation staged on both). Its main
 use is rollback: if a new image turns out to be bad, `activate` points the
 channel back at a previous generation that staging still holds, and new copies
 come from that generation. Pool copies of other generations are then recycled
@@ -963,7 +995,8 @@ controls: GitHub `concurrency`, GitLab `resource_group`, Jenkins
 `disableConcurrentBuilds`, and a CronJob's `concurrencyPolicy: Forbid` on Argo
 CD. Different systems may run jobs for the same spec, so the core also locks
 each image line in staging: only one `fetch`, `replicate` or `release` works
-on a line at a time.
+on a line at a time. An operation on a group with `files` holds both its
+lines' locks.
 
 **Failure.** There is no continue-on-error switch. A failed stage stops the
 job.

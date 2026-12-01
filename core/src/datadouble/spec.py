@@ -949,9 +949,10 @@ class Retention(_Model):
     """Keep every generation built within this many days. 0 or more. Defaults
     to 7."""
     keep_versions: int = Field(default=2, ge=1)
-    """How many of a group's newest engine versions keep their generations.
-    Older versions keep only their channels' targets, and lose their unclaimed
-    pool copies. At least 1. Defaults to 2."""
+    """How many of a group's newest engine versions keep their generations,
+    counted for each engine apart, so a files line is never an old version of
+    the database's. Older versions keep only their channels' targets, and lose
+    their unclaimed pool copies. At least 1. Defaults to 2."""
 
 
 class Secrets(_Model):

@@ -14,7 +14,7 @@ from datadouble.files import Reflink, copy_tree
 from datadouble.images import ImageIdentity, ImageSummary, Verification
 from datadouble.names import EngineName, Generation, GroupName, SpecName
 from datadouble.registry import installed
-from datadouble.replicate import ClaimState, Copy, CopyKind, CopyState, ReplicateError
+from datadouble.replicate import ClaimState, Copy, CopyKind, CopyState, ReplicateError, StagedImage
 from datadouble.spec import ReplicateMode, Strict
 from datadouble_btrfs import BtrfsReplicator, BtrfsSettings, btrfs_binary, btrfs_replicator
 
@@ -130,3 +130,18 @@ def test_on_btrfs() -> None:
     ) == "18\n"
     replicator.destroy(record("real"))
     assert not (base / "clones" / "real").exists()
+
+
+@pytest.mark.usefixtures("fake")
+def test_files_get_a_subvolume_of_their_own(tmp_path: Path) -> None:
+    replicator = btrfs_replicator({"path": str(tmp_path / "clones")})
+    made = replicator.create(
+        "abc",
+        staged_image(tmp_path),
+        SUMMARY,
+        StagedImage(staged_image(tmp_path / "files"), SUMMARY),
+    )
+    assert made.files == {"path": str(tmp_path / "clones" / "abc-files")}
+    assert (tmp_path / "clones" / "abc-files" / "pgdata" / "PG_VERSION").is_file()
+    replicator.destroy(record("abc").model_copy(update={"files": made.files}))
+    assert not (tmp_path / "clones" / "abc-files").exists()

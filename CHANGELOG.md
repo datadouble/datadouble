@@ -659,6 +659,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A spec's files now reach staging and every copy**
+  ([#154](https://github.com/datadouble/datadouble/issues/154)). `fetch`,
+  `activate` and `replicate` used to choose one image line per group, in
+  practice the database's, so copies had no files. A group's database and
+  files lines now travel together: `fetch` stages a generation on both or
+  neither (the files always physical), `activate` moves both, and each copy
+  is the database plus a volume of its files named `<copy id>-files`, even
+  for instance copies. `announce` gives the files' location with a `files_`
+  prefix, such as `DATADOUBLE_FILES_PATH`; on Kubernetes the files are a
+  second PersistentVolume labelled `datadouble.dev/engine: files`, so select
+  copies' volumes by engine. `prune`'s `keep_versions` now counts each
+  engine's lines separately. Replicate adapters take the files as an extra
+  argument to `create` and remove them in `destroy`. Specs without `files`
+  are unchanged. Decision 149 records this.
+
 - **`ci init` no longer mounts settings that name paths on other machines**
   ([#121](https://github.com/datadouble/datadouble/issues/121)). It mounted
   every absolute path in a job's spec sections, so `k8s-pv`'s `nfs.path`, the
