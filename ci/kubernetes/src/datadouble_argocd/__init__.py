@@ -242,7 +242,7 @@ def application(pipeline: Pipeline) -> dict[str, JsonValue]:
                 "namespace": _namespace(pipeline),
             },
             "source": {
-                "repoURL": REPOSITORY,
+                "repoURL": pipeline.library_remote or REPOSITORY,
                 "targetRevision": f"v{pipeline.version}",
                 "path": CHART,
                 "helm": {"releaseName": _release(pipeline), "valuesObject": values(pipeline)},

@@ -402,3 +402,11 @@ def test_a_mounted_spec_directory() -> None:
     variables = config["datadouble-shop-fetch"]["variables"]
     assert "/etc/datadouble-spec\n" in variables["DATADOUBLE_MOUNTS"]
     assert "/etc/datadouble-spec/shop.yml" in variables["DATADOUBLE_ARGUMENTS"]
+
+
+def test_a_library_remote_is_refused() -> None:
+    mirrored = replace(
+        SCENARIOS["production"], library_remote="https://git.example.com/mirrors/datadouble.git"
+    )
+    with pytest.raises(CiError, match="GitLab includes the job template by its file URL"):
+        GitLab().generate(mirrored)

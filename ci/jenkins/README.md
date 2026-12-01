@@ -25,7 +25,16 @@ Each job gets a declarative Jenkinsfile, `jenkins/datadouble-<spec>-<job>.Jenkin
 for a Pipeline job of the same name. It loads the shared library from this
 repository at the release's tag (`library` with `modernSCM` and
 `libraryPath: 'ci/jenkins/'`), so Jenkins needs no global library set up,
-only the Pipeline: Groovy Libraries and Git plugins. The response lists:
+only the Pipeline: Groovy Libraries and Git plugins.
+
+The Jenkins controller clones the library before any agent starts, so it
+must reach the repository. A controller that can only reach a Git server
+inside its network can load the library from a mirror there instead:
+`ci init --library-remote https://git.example.com/mirrors/datadouble.git`
+writes that URL into every Jenkinsfile. The mirror must hold the release's
+tag (`v<version>`), with `ci/jenkins/` in it, and the Git plugin must be able
+to clone it, with a credential if it needs one. The URL can't hold spaces,
+quotes or backslashes. The response lists:
 
 - **The Pipeline jobs to create,** each running its Jenkinsfile from your
   repository. Build each once: Jenkins reads a Jenkinsfile's triggers and

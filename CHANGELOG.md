@@ -33,6 +33,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a spec of its own. A manual Jenkins `prune` is a dry run unless asked,
   and a manual Argo CD Application is named `...-manual`, beside the real
   one. Decision 146 records this.
+- **`ci init --library-remote` loads Datadouble's CI code from a mirror**
+  ([#148](https://github.com/datadouble/datadouble/issues/148)). Jenkinsfiles
+  load the shared library, and Argo CD Applications the chart, from the Git
+  URL given, at the release's tag, for a controller that can't reach
+  GitHub. Left out, they use the public repository. GitHub Actions and
+  GitLab refuse it, since they fetch the action and the job template by
+  other means. Decision 147 records this.
 
 ## [0.0.2] - 2026-11-26
 

@@ -1208,7 +1208,7 @@ The first four are the Tier 1 systems, one per pull request. The nightly hosted 
 
 ### 100. How `ci init` writes jobs {#decision-100}
 
-*(Refined by [decisions 123](#decision-123) and [140](#decision-140). Amended by [decisions 126](#decision-126), [127](#decision-127), [144](#decision-144) and [146](#decision-146).)*
+*(Refined by [decisions 123](#decision-123) and [140](#decision-140). Amended by [decisions 126](#decision-126), [127](#decision-127), [144](#decision-144), [146](#decision-146) and [147](#decision-147).)*
 
 **Decided:** `ci init` (`ci.init`) writes one side of the boundary per call.
 
@@ -1262,7 +1262,7 @@ An unstable build is a warning: its image is built and verified, so it must stil
 
 ### 103. Argo CD on Kubernetes {#decision-103}
 
-*(Amended by [decisions 133](#decision-133), [143](#decision-143), [144](#decision-144) and [145](#decision-145).)*
+*(Amended by [decisions 133](#decision-133), [143](#decision-143), [144](#decision-144), [145](#decision-145) and [147](#decision-147).)*
 
 **Decided:** On Kubernetes, `ci init --system argocd` writes an Argo CD Application per side. The Application installs this repository's Helm chart (`ci/kubernetes/chart`) at the release's tag, with the jobs, the spec and its catalog lock as values. `--runner` sets the namespace.
 
@@ -2182,6 +2182,14 @@ Amends [decisions 103](#decision-103) and [127](#decision-127).
 **Why:** Testing a change to a spec or its jobs means running the branch's jobs beside the real ones, with the same runners and secrets. Generated as usual, those jobs keep their schedules, so a branch's `fetch` would poll every 15 minutes beside the real one, and Jenkins applies a Jenkinsfile's triggers after its first run, even a run by hand. Leaving the triggers out, rather than adding a switch the jobs check at run time, keeps the jobs identical in what they run and needs nothing from the CI system.
 
 Amends [decision 100](#decision-100).
+
+### 147. Loading Datadouble's CI code from a mirror {#decision-147}
+
+**Decided:** `ci init --library-remote URL` (`library_remote` in the `ci.init` request) names a Git mirror of this repository. Jenkinsfiles load the shared library from it, in `library(... modernSCM(... remote: ...))`, and Argo CD Applications install the chart from it (`repoURL`), at the release's tag as before. Left out, both use the public repository. The URL is checked only so it fits a quoted string: non-empty, without spaces, quotes or backslashes. GitHub Actions and GitLab refuse it. GitHub resolves an action by owner and repository on its own instance, not by URL, and GitLab includes the job template as a file pinned by SHA-256, not from a repository.
+
+**Why:** A Jenkins controller clones the library before any agent starts, and Argo CD clones the chart when it syncs. Many can reach only a Git server inside their network. The image already had `--image` for the same problem, but the library's URL could only be changed by editing the generated files, which the next `ci init` undoes. One option for both systems, rather than one each, since both clone the same repository at the same tag.
+
+Amends [decisions 100](#decision-100) and [103](#decision-103).
 
 ## Open
 

@@ -79,7 +79,8 @@ from datadouble.spec import NotifyOn
 
 NAME = "jenkins"
 REPOSITORY = "https://github.com/datadouble/datadouble.git"
-"""Where Jenkinsfiles load the shared library from, at the release's tag."""
+"""Where Jenkinsfiles load the shared library from, at the release's tag, unless
+``--library-remote`` names a mirror."""
 LIBRARY_PATH = "ci/jenkins/"
 CONTAINER = "datadouble"
 """The Datadouble container of a Kubernetes agent's pod, which the step runs in."""
@@ -491,9 +492,10 @@ def _post(pipeline: Pipeline, job: Job) -> list[str]:
 
 def render(pipeline: Pipeline, job: Job) -> str:
     """One job's Jenkinsfile."""
+    remote = _quote(pipeline.library_remote or REPOSITORY)
     library = (
         f"library(identifier: {_quote(f'datadouble@v{pipeline.version}')}, retriever: modernSCM(\n"
-        f"    scm: [$class: 'GitSCMSource', remote: {_quote(REPOSITORY)}],\n"
+        f"    scm: [$class: 'GitSCMSource', remote: {remote}],\n"
         f"    libraryPath: {_quote(LIBRARY_PATH)}))"
     )
     options = [

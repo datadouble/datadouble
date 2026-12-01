@@ -322,6 +322,9 @@ class Pipeline:
     manual: bool = False
     """Whether the jobs were generated without schedules or follow-on triggers
     (:func:`manual_note`)."""
+    library_remote: str | None = None
+    """A Git URL of a mirror of this repository, which jobs load Datadouble's own CI code
+    from at run time (the Jenkins library, the Argo CD chart); None for the public one."""
 
     def environment(self) -> tuple[str, ...]:
         """Every secret the jobs read by name.
@@ -840,6 +843,8 @@ class PipelineOptions:
     spec_source: SpecSource = SpecSourceKind.CHECKOUT
     manual: bool = False
     """Leave out every schedule and follow-on trigger, so only a person starts the jobs."""
+    library_remote: str | None = None
+    """A Git URL of a mirror of this repository (:attr:`Pipeline.library_remote`)."""
 
 
 _STARTERS = frozenset({Trigger.SCHEDULE, Trigger.AFTER})
@@ -940,6 +945,21 @@ def _distinct_credential(source: SpecSource, jobs: tuple[Job, ...]) -> None:
         raise CiError(message)
 
 
+_UNQUOTABLE = re.compile(r"""[\s'"`\\]""")
+
+
+def _library_remote(options: PipelineOptions) -> str | None:
+    """The mirror's Git URL, checked: one word, without quotes or backslashes."""
+    remote = options.library_remote
+    if remote is not None and (not remote or _UNQUOTABLE.search(remote)):
+        message = (
+            "the library's remote is a Git URL, without spaces, quotes or backslashes;"
+            f" {remote!r} is not one"
+        )
+        raise CiError(message)
+    return remote
+
+
 def _docker(options: PipelineOptions) -> tuple[str | None, str | None]:
     """The Docker command and socket to write into the configuration, checked."""
     docker = options.docker
@@ -1036,6 +1056,7 @@ def pipeline(spec: Spec, options: PipelineOptions) -> Pipeline:
         runtime=spec.runtime,
         spec_source=options.spec_source,
         manual=options.manual,
+        library_remote=_library_remote(options),
     )
 
 

@@ -335,6 +335,13 @@ class GitHubActions:
 
     def generate(self, pipeline: Pipeline) -> tuple[GeneratedFile, ...]:
         """A workflow per job under ``.github/workflows``."""
+        if pipeline.library_remote is not None:
+            message = (
+                f"GitHub resolves the action {ACTION} by its owner and repository on the"
+                " GitHub instance itself, not from a Git URL, so a library remote doesn't"
+                " apply; on GitHub Enterprise Server, sync the repository to the same name"
+            )
+            raise CiError(message)
         return tuple(
             GeneratedFile(
                 path=PurePosixPath(
