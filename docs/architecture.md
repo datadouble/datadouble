@@ -762,7 +762,8 @@ under `<work>/<spec>/<generation>/`. Resuming a generation re-runs only the
 stages whose input hashes changed. It skips the rest and reuses their
 artifacts. That gives two things: resuming after a failure, and cheap
 partial re-runs. For example, changing only the anonymization strategy
-re-runs from `transform`:
+re-runs from `transform`, and changing only `signing` re-runs `store`, which
+signs the images the new way:
 
 ```
 datadouble run plan,extract,load,transform,package,verify,store --spec prod.yml --resume 0193a7c21b4e9f30
