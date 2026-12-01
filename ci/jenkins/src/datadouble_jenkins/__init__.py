@@ -30,6 +30,7 @@ with ``docker run``. With Kubernetes agents (``--agent kubernetes``) each job
 is a pod of the Kubernetes plugin instead, beside the engine pods of the
 spec's ``kubernetes`` runtime. As for Argo CD, ``--runner`` names the side's
 namespace, whose ``datadouble`` claim the pod mounts where the runtime does,
+with any other claims the runtime lists for the pod alone (``claims``),
 and the engine pods start there too when the runtime names no namespace;
 the pinned image is one of its containers, running as the engine's user, and
 the step runs ``datadouble`` in it. The production boundary mark is then only
@@ -67,6 +68,8 @@ from datadouble.ci import (
     Trigger,
     claim_mount,
     config_map_step,
+    job_claims,
+    other_claim_steps,
     runtime_namespace,
     sections,
 )
@@ -250,8 +253,10 @@ def _account(pipeline: Pipeline) -> str:
     return f"datadouble-{pipeline.name}-{pipeline.side}"
 
 
-def pod(pipeline: Pipeline) -> dict[str, JsonValue]:
-    """A Kubernetes agent's pod: the Datadouble image as the engine's user, on the claim.
+def pod(pipeline: Pipeline, job: Job) -> dict[str, JsonValue]:
+    """A Kubernetes agent's pod for ``job``: the Datadouble image, as the engine's user.
+
+    The pod also mounts each other claim the job has paths on (:func:`job_claims`).
 
     Only the Datadouble container runs as the engine's user: the plugin's agent
     container keeps its image's user, whose account and home SCM checkouts over
@@ -261,14 +266,17 @@ def pod(pipeline: Pipeline) -> dict[str, JsonValue]:
     """
     placement = _placement(pipeline)
     uid, _, gid = pipeline.user.partition(":")
-    mounts: list[JsonValue] = [
-        {"name": "work", "mountPath": placement.mount},
-        {"name": "boundary", "mountPath": str(BOUNDARY), "readOnly": True},
-    ]
-    volumes: list[JsonValue] = [
-        {"name": "work", "persistentVolumeClaim": {"claimName": CLAIM}},
-        {"name": "boundary", "configMap": {"name": "datadouble-boundary", "optional": True}},
-    ]
+    mounts: list[JsonValue] = [{"name": "work", "mountPath": placement.mount}]
+    volumes: list[JsonValue] = [{"name": "work", "persistentVolumeClaim": {"claimName": CLAIM}}]
+    for index, claim in enumerate(job_claims(pipeline, job), start=1):
+        mounts.append({"name": f"claim-{index}", "mountPath": claim.mount})
+        volumes.append(
+            {"name": f"claim-{index}", "persistentVolumeClaim": {"claimName": claim.name}}
+        )
+    mounts.append({"name": "boundary", "mountPath": str(BOUNDARY), "readOnly": True})
+    volumes.append(
+        {"name": "boundary", "configMap": {"name": "datadouble-boundary", "optional": True}}
+    )
     mounted = pipeline.mounted()
     if mounted is not None and mounted.config_map is not None:
         # The spec's directory, from a ConfigMap someone else manages.
@@ -309,13 +317,13 @@ def _multiline(text: str) -> list[str]:
     return ["'''", *escaped.splitlines(), "'''"]
 
 
-def _agent(pipeline: Pipeline) -> list[str]:
+def _agent(pipeline: Pipeline, job: Job) -> list[str]:
     match pipeline.agent:
         case Agent.DOCKER:
             return [f"agent {{ label {_quote(_label(pipeline))} }}"]
         case Agent.KUBERNETES:
             placement = _placement(pipeline)
-            manifest = yaml.safe_dump(pod(pipeline), sort_keys=False, width=100)
+            manifest = yaml.safe_dump(pod(pipeline, job), sort_keys=False, width=100)
             lines = [f"cloud {_quote(pipeline.cloud)}"] if pipeline.cloud else []
             lines.append(f"namespace {_quote(placement.namespace)}")
             text = _multiline(manifest)
@@ -489,7 +497,7 @@ def render(pipeline: Pipeline, job: Job) -> str:
     for index in range(len(job.invocations)):
         stages.extend(_stage(pipeline, job, index))
     body = [
-        *_agent(pipeline),
+        *_agent(pipeline, job),
         *_block("options", options),
         *_block("parameters", _parameters(job)),
         *_block("triggers", _triggers(pipeline, job)),
@@ -526,6 +534,7 @@ def _kubernetes(pipeline: Pipeline) -> list[str]:
             f"in {namespace}, create the PersistentVolumeClaim {CLAIM} ({access}),"
             f" holding {placement.mount}, owned by {pipeline.user}"
         ),
+        *other_claim_steps(pipeline, namespace),
         (
             f"in {namespace}, create the service account {account}, bound to a Role allowing"
             f" {_allowing(ACCOUNT_RULES)}"

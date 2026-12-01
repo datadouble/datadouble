@@ -28,6 +28,12 @@ up:
   namespace of the job's pod, each side's own, so one spec serves both
   sides. A namespace that is set must be `--runner` for jobs that start
   engines, or `ci init` refuses.
+- **Each claim the runtime's `claims` lists that this side's jobs use,** if
+  any. A job's pod mounts each claim its paths are on, at its own `mount`; a
+  pod that runs a follower after its leader (`promote` after `build`) mounts
+  both jobs' claims. Engine pods never mount them, so only paths no
+  engine touches belong there, such as `promote`'s export directory. A path
+  on one of them need not be under the `datadouble` claim's directory.
 - **A Secret,** `datadouble-<spec>`, holding the environment variables the
   jobs read secrets from, one key each. Each job reads only its own.
 - **The boundary mark,** in production namespaces only: a ConfigMap named

@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A filesystem export can live on a claim of its own on Kubernetes**
+  ([#145](https://github.com/datadouble/datadouble/issues/145)). The
+  `kubernetes` runtime's settings take `claims`, more PersistentVolumeClaims
+  for the CI job's own pod, each with its `claim` and `mount`. Jenkins'
+  Kubernetes agents and the Argo CD chart mount each one in the pods of the
+  jobs with paths on it, beside the work claim, and `ci init`'s
+  `instructions` list the side's. One spec can then name a claim only one
+  side has. Engine
+  pods never mount them, so only jobs that start no engines may name paths
+  on them, and those paths need not be under the work claim's mount. A
+  web server's share can then hold `promote`'s export and nothing else,
+  rather than the whole claim with the work directory. Decision 145 records
+  this.
+
 ## [0.0.2] - 2026-11-26
 
 ### Added

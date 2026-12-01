@@ -1263,6 +1263,17 @@ runtime's `mount`. Settings that name paths elsewhere, such as `k8s-pv`'s
 mounts](#which-settings-become-mounts)). Those jobs' pods mount the claim at `mount`, the path the
 engine pods use. Other jobs mount it at their paths' common directory.
 
+**Other claims.** The runtime's `claims` lists more claims, each with its
+own `mount`, for the job's own pod (decision 145). Engine pods never mount
+them, so only jobs that start no engines may name paths on them, and those
+paths need not be under the work claim's mount. They keep a directory that
+another system shares, such as `promote`'s export on a web server's share,
+apart from the work directory, which holds data extracted from the source.
+A job mounts only the claims its paths are on, so one spec can name a claim
+only one side has: production's export claim never reaches a non-production
+pod. The Argo CD chart mounts them the same way, and a pod that runs a
+follower after its leader mounts both jobs' claims.
+
 **The runtime's namespace.** It is best to leave the runtime's `namespace`
 out. Engine pods then start in the namespace of the pod that starts them,
 which is each side's own, so one spec serves both sides. A runtime that does

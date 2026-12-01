@@ -21,6 +21,7 @@ from pydantic import JsonValue
 import datadouble_kubernetes as kubernetes_module
 from datadouble.runtime import Container, ContainerError
 from datadouble.secrets import SecretError
+from datadouble.settings import SettingsError
 from datadouble_kubernetes import Kubectl
 from datadouble_kubernetes.runtime import (
     KubernetesRuntime,
@@ -280,6 +281,18 @@ def test_manifests(tmp_path: Path) -> None:
         "imagePullSecrets": [{"name": "registry"}],
         "nodeSelector": {"kubernetes.io/hostname": "worker-1"},
     }
+
+
+def test_other_claims_are_only_for_ci_init(tmp_path: Path) -> None:
+    claims: JsonValue = [{"claim": "shop-export", "mount": "/export"}]
+    made = runtime(tmp_path, namespace="dd", claims=claims)
+    container = Container(image="postgres:18", command=("true",), owner=tmp_path)
+    pod = made.manifest("p", container, ["run"])
+    spec = pod["spec"]
+    assert isinstance(spec, dict)
+    assert spec["volumes"] == [{"name": "work", "persistentVolumeClaim": {"claimName": "work"}}]
+    with pytest.raises(SettingsError, match=r"claims\.0\.claim: Field required"):
+        runtime(tmp_path, claims=[{"mount": "/export"}])
 
 
 def test_job_failures(tmp_path: Path, cluster: Path) -> None:

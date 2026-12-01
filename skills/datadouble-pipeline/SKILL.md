@@ -22,8 +22,12 @@ Inspect first (rule 3), then ask in one round for what is missing:
   runner is its own namespace (never shared, ideally a separate cluster) and
   `--cloud` the plugin's cloud; jobs that start engines need the spec's
   `kubernetes` runtime on the claim `datadouble`, every path the jobs mount
-  under its `mount`, and RBAC for engine pods. Settings that name places off
-  the job's machine are never mounted, so they need not be under it:
+  under its `mount`, and RBAC for engine pods. Paths no engine touches,
+  such as a filesystem export a web server serves, can live on another
+  claim listed in the runtime's `claims`; ask whether the export's share
+  is served, and keep it off the work claim if so. A job mounts only the
+  claims its paths are on, so one spec can name a claim only one side
+  has. Settings that name places off the job's machine are never mounted, so they need not be under it:
   `k8s-pv`'s `nfs.path`, an `s3` `prefix`, `vault`'s `mount` and `path`
   (the CI/CD design doc lists them). Leave the runtime's `namespace` out, so
   one spec serves both sides: engine pods start in the namespace of the

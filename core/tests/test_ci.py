@@ -5,6 +5,7 @@
 
 import io
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
@@ -23,6 +24,7 @@ from datadouble.ci import (
     SPEC_CLONE,
     Agent,
     CiError,
+    Claim,
     GeneratedFile,
     GitSettings,
     GitSource,
@@ -40,8 +42,11 @@ from datadouble.ci import (
     claim_mount,
     credential_name,
     host_paths,
+    job_claims,
     mask,
     masking,
+    other_claim_steps,
+    other_claims,
     pipeline,
     runtime_namespace,
     secret_names,
@@ -719,13 +724,95 @@ def test_claim_mount(tmp_path: Path) -> None:
     assert len(planned.jobs[0].mounts) == 2
     assert claim_mount(planned) == str(tmp_path)
     assert claim_mount(planned, str(tmp_path)) == str(tmp_path)
-    with pytest.raises(CiError, match="mounted at /elsewhere; these are not under it"):
+    with pytest.raises(CiError, match=r"mounted at /elsewhere, or on a claim .*on neither"):
         claim_mount(planned, "/elsewhere")
     nothing = replace(planned, jobs=(replace(planned.jobs[0], mounts=()),))
     assert claim_mount(nothing) == DEFAULT_MOUNT
     apart = replace(planned, jobs=(replace(planned.jobs[0], mounts=("/a", "/b")),))
     with pytest.raises(CiError, match="must share a directory; these do not: /a, /b"):
         claim_mount(apart)
+
+
+def claimed(tmp_path: Path, claims: JsonValue) -> Pipeline:
+    """Build and promote, with promote's export on /export and the rest under /srv."""
+    runtime = {"kubernetes": {"claim": "datadouble", "mount": "/srv", "claims": claims}}
+    spec = production_spec(tmp_path).model_copy(update={"runtime": runtime})
+    planned = pipeline(spec, options(JobKind.BUILD, JobKind.PROMOTE))
+    build, promote = planned.jobs
+    return replace(
+        planned,
+        jobs=(
+            replace(build, mounts=("/srv/store", "/srv/work")),
+            replace(promote, mounts=("/export/shop", "/srv/store")),
+        ),
+    )
+
+
+def test_other_claims(tmp_path: Path) -> None:
+    planned = claimed(tmp_path, [{"claim": "shop-export", "mount": "/export/"}])
+    assert other_claims(planned) == (Claim("shop-export", "/export"),)
+    for written in ("//export", "/export/.", "/./export//"):
+        same = claimed(tmp_path, [{"claim": "shop-export", "mount": written}])
+        assert other_claims(same) == (Claim("shop-export", "/export"),)
+        assert claim_mount(same) == "/srv"
+    spec_directory = MountedSource(
+        mounted=MountedSettings(path=PurePosixPath("/export/spec"), config_map="shop-spec")
+    )
+    with pytest.raises(CiError, match="overlaps the spec's directory /export/spec"):
+        other_claims(replace(planned, spec_source=spec_directory))
+    assert claim_mount(planned) == "/srv"
+    assert claim_mount(planned, "/srv") == "/srv"
+    assert other_claim_steps(planned, "shop") == (
+        (
+            "in shop, create the PersistentVolumeClaim shop-export, holding /export, owned by"
+            " 999:999; the pods of the jobs with paths on it mount it, and engine pods never do"
+        ),
+    )
+    build, promote = planned.jobs
+    assert job_claims(planned, build) == ()
+    assert job_claims(planned, promote) == (Claim("shop-export", "/export"),)
+    assert other_claim_steps(replace(planned, jobs=(build,)), "shop") == ()
+    build, promote = planned.jobs
+    engines = replace(planned, jobs=(replace(build, mounts=("/export/x", "/srv/work")), promote))
+    with pytest.raises(CiError, match=r"build starts engine pods.*: /export/x \(shop-export\)"):
+        claim_mount(engines)
+    without = replace(planned, runtime=None)
+    assert other_claims(without) == ()
+    with pytest.raises(CiError, match="must share a directory"):
+        claim_mount(without)
+    inside = claimed(tmp_path, [{"claim": "shop-export", "mount": "/srv/export"}])
+    build, promote = inside.jobs
+    inside = replace(inside, jobs=(build, replace(promote, mounts=("/srv/export/shop",))))
+    with pytest.raises(CiError, match="overlaps the work claim's /srv; mount it apart"):
+        claim_mount(inside)
+
+
+@pytest.mark.parametrize(
+    ("claims", "problem"),
+    [
+        ({"claim": "a", "mount": "/a"}, "is a list of claims"),
+        ([{"claim": "a"}], "needs a claim and a mount, and nothing else"),
+        ([{"claim": "a", "mount": "/a", "size": 1}], "needs a claim and a mount"),
+        ([{"claim": "Shop_Export", "mount": "/a"}], "'Shop_Export' is not one"),
+        ([{"claim": "datadouble", "mount": "/a"}], "datadouble is the work claim"),
+        ([{"claim": "a", "mount": "a"}], "the claim a must be mounted at an absolute directory"),
+        ([{"claim": "a", "mount": "/"}], "absolute directory other than /"),
+        ([{"claim": "a", "mount": "/a/../b"}], "without `..`"),
+        ([{"claim": "a", "mount": "//"}], "absolute directory other than /"),
+        ([{"claim": "a", "mount": 7}], "absolute directory other than /"),
+        ([{"claim": "a", "mount": "/workspace/x"}], "a job's pod already uses for /workspace"),
+        ([{"claim": "a", "mount": "/etc"}], "already uses for /etc/datadouble-boundary"),
+        ([{"claim": "a", "mount": "/home/jenkins/agent"}], "already uses for /home/jenkins"),
+        ([{"claim": "a", "mount": "/a"}, {"claim": "a", "mount": "/b"}], "more than once"),
+        (
+            [{"claim": "a", "mount": "/a"}, {"claim": "b", "mount": "/a/b"}],
+            "the claims a and b are mounted one inside the other",
+        ),
+    ],
+)
+def test_other_claims_are_checked(tmp_path: Path, claims: JsonValue, problem: str) -> None:
+    with pytest.raises(CiError, match=re.escape(problem)):
+        other_claims(claimed(tmp_path, claims))
 
 
 def test_runtime_namespace(tmp_path: Path) -> None:

@@ -65,6 +65,11 @@
     - {name: spec, mountPath: {{ printf "/workspace/%s.lock" (trimSuffix (ext $path) $path) | quote }}, subPath: lock}
     {{- end }}
     - {name: claim, mountPath: {{ $root.Values.claim.mount | quote }}}
+    {{- range $index, $claim := $root.Values.claims }}
+    {{- if has $claim.name ($.claims | default list) }}
+    - {name: {{ printf "claim-%d" (add $index 1) }}, mountPath: {{ $claim.mount | quote }}}
+    {{- end }}
+    {{- end }}
     {{- if .artifacts }}
     - {name: artifacts, mountPath: {{ printf "/workspace/%s" .artifacts | quote }}}
     {{- end }}
@@ -108,17 +113,23 @@ spec:
   initContainers:
     {{- range $index, $step := $job.steps }}
     {{- if lt (add $index 1) $count }}
-    {{- include "datadouble.container" (dict "root" $root "step" $step "artifacts" $job.artifacts "name" (printf "step-%d" (add $index 1))) | nindent 4 }}
+    {{- include "datadouble.container" (dict "root" $root "step" $step "artifacts" $job.artifacts "claims" $job.claims "name" (printf "step-%d" (add $index 1))) | nindent 4 }}
     {{- end }}
     {{- end }}
   {{- end }}
   containers:
-    {{- include "datadouble.container" (dict "root" $root "step" (last $job.steps) "artifacts" $job.artifacts "name" (printf "step-%d" $count)) | nindent 4 }}
+    {{- include "datadouble.container" (dict "root" $root "step" (last $job.steps) "artifacts" $job.artifacts "claims" $job.claims "name" (printf "step-%d" $count)) | nindent 4 }}
   volumes:
     - name: spec
       configMap: {name: {{ $root.Values.spec.configMap | default (include "datadouble.name" $root) | quote }}}
     - name: claim
       persistentVolumeClaim: {claimName: {{ $root.Values.claim.name | quote }}}
+    {{- range $index, $claim := $root.Values.claims }}
+    {{- if has $claim.name ($job.claims | default list) }}
+    - name: {{ printf "claim-%d" (add $index 1) }}
+      persistentVolumeClaim: {claimName: {{ $claim.name | quote }}}
+    {{- end }}
+    {{- end }}
     {{- if $job.artifacts }}
     # Files the job writes for review (the lock job's new lock and changes),
     # printed to its log; Kubernetes keeps no job artifacts.

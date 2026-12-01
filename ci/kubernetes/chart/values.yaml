@@ -31,6 +31,11 @@ spec:
 claim:
   name: datadouble
   mount: /srv/datadouble
+# Other PersistentVolumeClaims, each with its `name` and `mount` (the
+# `kubernetes` runtime's `claims`): paths no engine touches, such as promote's
+# export directory. A job's pod mounts those its `claims` names; engine pods
+# mount only `claim`.
+claims: []
 # A Secret holding the environment variables the jobs read secrets from.
 secret: ""
 # Who on-demand copies are for; an ApplicationSet sets it per request. An
@@ -53,5 +58,6 @@ persistentVolumes: false
 # jobs run for a request instead: PreSync makes copies, PostDelete releases.
 # `artifacts` names a workspace directory the job writes files into for
 # review (the lock job's new lock and changes), an emptyDir; the job prints
-# them to its log.
+# them to its log. `claims` names the other claims above that the job's pod
+# mounts.
 jobs: []
