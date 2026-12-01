@@ -127,7 +127,10 @@ copies, for every engine a team runs.
 
 - **Credentials stay out of files and logs.** Credentials come from
   environment variables or files. They never appear in configuration files,
-  artifacts, manifests or logs. See [credentials](architecture.md#credentials).
+  artifacts, manifests or logs. The one exception is the password of an
+  account built into copies (`package.accounts`), which a spec may give in
+  plain text, since copies hold no personal data. See
+  [credentials](architecture.md#credentials).
 - **Every run explains itself.** Any run's output can be explained from its
   manifest, which records the source versions, the subset rules, hashes of
   the anonymization strategies and the verification results. See

@@ -2,11 +2,11 @@
 
 [Jailer](https://github.com/Wisser/Jailer) (Apache-2.0) is a mature tool for
 designing database subsets, with a GUI for exploring the schema and deciding
-which references to follow. What it doesn't do is run that subset on a
-schedule, anonymize it and package it. Datadouble does.
+which references to follow. Datadouble can run that subset in every build,
+then anonymize and package the result.
 
-So Datadouble supports Jailer models **natively**. A team can design a subset
-in Jailer, then have Datadouble run it over and over as the data changes.
+Datadouble reads Jailer models directly. A team can design a subset in
+Jailer, then have Datadouble run it over and over as the data changes.
 A command, `import-jailer`, also converts a Jailer model to Datadouble's own
 format. Either way, a Jailer model that doesn't match the schema fails.
 
@@ -102,7 +102,7 @@ Datadouble reads the data model's `table.csv`, `association.csv`,
 
 ## Mapping {#mapping}
 
-What version 1 translates (decision 81):
+Datadouble translates these parts of a Jailer model (decision 81):
 
 | Jailer | Datadouble |
 |---|---|
@@ -129,8 +129,6 @@ fails the plan, naming the feature, instead of running a different subset:
 - `${param}` placeholders;
 - column filters.
 
-Each would need a native equivalent first.
-
 ## Subtleties
 
 1. **Opposite defaults.** Jailer follows every association, including child
@@ -152,7 +150,8 @@ Each would need a native equivalent first.
    which use `A.` and `B.`, are not supported yet (see
    [above](#not-yet-supported)).
 5. **Relational only.** Jailer is JDBC-based, so all of this applies to the
-   relational engines, not to MongoDB, Redis or Salesforce.
+   relational engines, not to MongoDB, Elasticsearch, OpenSearch, Redis,
+   Salesforce or files.
 
 ## Conformance test
 

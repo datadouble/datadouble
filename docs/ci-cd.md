@@ -3,15 +3,14 @@
 Most teams will run Datadouble from a CI/CD system they already use, such as
 GitHub Actions, GitLab CI, Jenkins or Argo CD. A weekly job builds a new golden
 image, another job copies it out of production, and other jobs hand copies to
-developers and test pipelines. So Datadouble has to be quick to wire into
-whatever system a team has, starting from nothing but a spec. And every
-integration has to be tested as thoroughly as an engine adapter, because a
-mistake in one can leak personal data.
+developers and test pipelines. Datadouble writes those jobs for each supported
+system from the spec, and tests every integration as thoroughly as an engine
+adapter, because a mistake in one can leak personal data.
 
-One idea shapes all of this: the **production boundary**. Real personal data
-must stay inside production, but the copies Datadouble makes are used outside
-it. This page explains that boundary first, then the design built around it,
-in this order:
+The design follows from the **production boundary**. Real personal data must
+stay inside production, but the copies Datadouble makes are used outside it.
+This page explains that boundary first, then the design built around it, in
+this order:
 
 1. [The production boundary](#the-production-boundary): what may cross it, and
    why that decides how the work is split.
@@ -43,8 +42,7 @@ personal data.
 So Datadouble draws a line around production, called the **production
 boundary**:
 
-- Everything up to and including `verify` runs in the same environment as
-  `extract`, **inside** the boundary.
+- Every stage up to and including `promote` runs **inside** the boundary.
 - The only thing that ever leaves production is a **golden image**: the
   packaged, anonymized and verified result of a build.
 - Machines **outside** the boundary (staging, test and developer environments,
@@ -77,8 +75,8 @@ of stages. For CI/CD, the pipeline runs all the way to the copies people use:
 plan → extract → load → transform → package → verify → store → promote → fetch → replicate → announce
 ```
 
-Three more **operations** act on images and copies that already exist:
-`release`, `prune` and `activate`.
+Four more **operations** act on images and copies that already exist:
+`claim`, `release`, `prune` and `activate`.
 
 A CI/CD system doesn't run that pipeline in one go. Building an image takes
 hours and happens weekly, while checking for a new one is cheap and can happen
@@ -100,10 +98,6 @@ started on its own schedule:
 `replicate` and `announce` are separate stages, because where copies are
 announced varies independently of how they are made. They normally run as one
 job, `provision`.
-
-The rest of this page follows the jobs in order, from building an image to
-cleaning up its copies. First, though, the jobs need a shared way to name an
-image and say which one is current.
 
 ## Images, generations and channels {#images-generations-and-channels}
 
@@ -143,9 +137,10 @@ version that is (decision 120):
 | Elasticsearch, OpenSearch | Major and minor | `8.15` | A snapshot restores only on the same or a later minor |
 
 A build uses the source's exact version. When the source is upgraded within a
-line, the next image simply joins that line. An upgrade to a new line starts a
-new series of images. The image summary (below) also records the exact
-version, as `server_version`.
+line, the next image joins that line. An upgrade to a new line starts a
+new series of images. One image group's images for one engine and
+compatibility line, such as `postgres-18`, make up an **image line**. The
+image summary (below) also records the exact version, as `server_version`.
 
 To serve a copy, a consumer needs a server of the copy's line that is at least
 as new as the copy's `server_version`. The newest release of a line opens what
@@ -170,6 +165,7 @@ the image's full manifest, which travels inside the image, and holds:
 - its content hashes;
 - its verification result and strict-mode levels;
 - the exact server version it was built from;
+- the users of the accounts its physical copies carry (`package.accounts`);
 - its signature reference.
 
 Here is one image group's directory in a store:
@@ -194,14 +190,11 @@ Images are addressed through **channels**: named, movable pointers such as
 `latest`. A channel points at the current generation.
 
 - `promote` advances a channel in the export store.
-- `fetch` advances a channel in non-production staging.
+- `fetch` advances a channel in the non-production staging directory.
 
 Test pipelines use their own channel, or their own store. That way,
 experimenting with a spec never replaces the image that live copies are made
 from.
-
-With images named and found this way, the jobs can be described one side at a
-time.
 
 ## The production side {#the-production-side}
 
@@ -241,6 +234,188 @@ Anything that could put real personal data into a copy is always a failure,
 never a warning. CI/CD adapters map warnings to each system's own state, as
 [runtime bridging](#runtime-bridging) describes.
 
+### Signing and trust {#signing-and-trust}
+
+The last stage of `build`, `store`, writes the image to the build's store.
+Before `promote` lets that image out of production, it has to know the image
+came from the build. Anything else holding the store's credentials could have
+written there too: a test job, a command someone ran by hand, or an attacker.
+The export store has the same problem on the other side of the boundary,
+where `fetch` reads it. So `store` signs each image, and `promote` and `fetch`
+each check the signature before they act on an image
+([decision 33](decisions.md#decision-33),
+[decision 58](decisions.md#decision-58)).
+
+Two spec sections work as a pair:
+
+- `signing` tells `store` how to sign. Only `build` reads it.
+- `trust` tells `promote` and `fetch` which signatures to accept. Jobs on both
+  sides read it, and neither stage runs without it.
+
+Both use [cosign](https://docs.sigstore.dev/cosign/), which ships in
+Datadouble's container image. Outside the image, Datadouble runs the `cosign`
+on `PATH`, or the one `DATADOUBLE_COSIGN` names.
+
+#### What is signed {#what-is-signed}
+
+An image can be many gigabytes, so `store` signs the image summary instead of
+the archives. The summary names each archive's SHA-256, so a signature over
+the summary covers the image's contents. `store` signs the summary without its
+`signature` field, then stores:
+
+- the signature, as a Sigstore bundle beside the summary
+  (`<generation>.sigstore.json`, shown under [image summaries](#image-summaries));
+- the summary, with `signature` set to the bundle's key.
+
+`promote` copies the bundle to the export stores with the image, so `fetch`
+can check it again outside production. A spec without `signing` stores
+unsigned images, which `promote` refuses. If signing fails, for example
+because of a wrong key password, `store` fails with the error
+`signature_failed` and writes nothing for that image.
+
+#### Key pair or keyless {#key-pair-or-keyless}
+
+cosign signs in one of two ways, and `signing.cosign` takes exactly one of
+them: `key` or `keyless: true`.
+
+With a **key pair**, you create the keys once with
+`cosign generate-key-pair`. It asks for a password and writes two files:
+`cosign.key`, the private key encrypted with that password, and `cosign.pub`,
+the public key. `signing.cosign.key` gives the private key as a secret
+reference, `{env: NAME}` or `{file: PATH}` (see
+[SecretRef](using/spec-reference.md#secretref)). An environment variable
+holds the key's contents. Datadouble hands cosign the reference, not the key,
+so it never reads key material itself. cosign reads the password from
+`COSIGN_PASSWORD`. Generated `build` jobs get `COSIGN_PASSWORD` whenever the
+spec signs with a key ([generation](#generation)), so store it in the CI
+system as a secret of that name, next to the private key.
+
+**Keyless** signing has no key to keep. cosign asks the CI system for an
+OpenID Connect (OIDC) identity token, trades it with Sigstore's certificate
+authority for a short-lived certificate that names the job, and signs with
+that. On GitHub Actions, the generated `build` workflow gets the
+`id-token: write` permission, and the action passes the token into
+Datadouble's container. The generated jobs for the other systems don't
+request a token, so use a key pair there.
+
+The two ways also differ in what they need from the network. By default,
+cosign records every signature in Sigstore's public **transparency log**, and
+`trust` requires the entry. The log is public: an entry holds the summary's
+hash and the signature, and for keyless signing the certificate, which names
+the repository and workflow that signed. Keyless signing always needs
+Sigstore's public services. A key pair works without them if you set
+`transparency_log: false` in both `signing.cosign` and `trust.cosign`.
+
+So choose keyless when the build runs on GitHub Actions and can reach
+Sigstore. Choose a key pair on every other system, and for a production
+network that can't reach the internet.
+
+#### Trusting signatures {#trusting-signatures}
+
+`trust.cosign` has to describe the same signer that `signing.cosign` sets up:
+
+| `signing.cosign` | `trust.cosign` |
+|---|---|
+| `key`: the private key | `public_key`: the matching public key, as a secret reference |
+| `keyless: true` | `identity` and `issuer`: the build's certificate identity and the issuer of its token |
+| `transparency_log: false` | `transparency_log: false` |
+
+Here is a key pair, with both keys in environment variables:
+
+```yaml
+signing:
+  cosign:
+    key:
+      env: COSIGN_PRIVATE_KEY
+trust:
+  cosign:
+    public_key:
+      env: COSIGN_PUBLIC_KEY
+```
+
+The production CI system needs three secrets: `COSIGN_PRIVATE_KEY` and
+`COSIGN_PASSWORD` for `build`, and `COSIGN_PUBLIC_KEY` for `promote`. The
+non-production CI system needs only `COSIGN_PUBLIC_KEY`, for `fetch`. Each
+job gets only the secrets named in the sections it reads, so the private key
+and its password never leave production.
+
+For keyless signing on GitHub Actions, `identity` is the URL of the workflow
+that signed, with the branch or tag it ran from. Datadouble writes the
+`build` workflow as `.github/workflows/datadouble-<spec>-build.yml`, so a spec
+named `shop`, in a repository `example-org/data-pipelines`, built from
+`main`, looks like this:
+
+```yaml
+signing:
+  cosign:
+    keyless: true
+trust:
+  cosign:
+    identity: https://github.com/example-org/data-pipelines/.github/workflows/datadouble-shop-build.yml@refs/heads/main
+    issuer: https://token.actions.githubusercontent.com
+```
+
+cosign matches `identity` and `issuer` exactly. An image built by the same
+workflow on another branch doesn't match, and is refused. The
+[spec reference](using/spec-reference.md#cosignsigning) lists every field of
+`signing` and [`trust`](using/spec-reference.md#cosigntrust).
+
+#### Unsigned and untrusted images {#unsigned-and-untrusted-images}
+
+`promote` and `fetch` refuse to start when the spec has no `trust` section.
+Otherwise, they read each image's summary and refuse the image if:
+
+- the summary has no `signature`: "the image is not signed". This is what a
+  build without `signing` produces;
+- the bundle the summary names isn't in the store: "its signature ... is
+  missing";
+- cosign doesn't accept the bundle: "checking the image signature failed",
+  followed by cosign's last line of error output. A different key or
+  identity, a summary changed after signing, or a missing transparency log
+  entry that `trust` requires all end here.
+
+`promote` checks every image before copying any. A signature problem is one
+more reason it refuses an image, alongside the others under
+[promote](#promote). If any image is refused, `promote` copies nothing,
+advances no channel, and fails with `promote_refused`. The response lists
+each problem, prefixed by the image line and generation.
+
+`fetch` checks the signature before it downloads anything. A refused image
+fails `fetch` with `staging_failed`, and the staging channel keeps pointing
+at the generation already staged, so copies are still made from it. `fetch`
+works through image groups in turn, so groups ahead of the refused one may
+already have been fetched.
+
+No setting lets an unsigned image through.
+
+#### Verifying Datadouble's image {#verifying-datadoubles-image}
+
+Your jobs run Datadouble's own container image, which is signed the same way.
+Each release's workflow signs the image without a key and attaches two
+attestations: SLSA build provenance and an SPDX software bill of materials
+(SBOM). To check a release before you use it, for example `v0.0.2`:
+
+```sh
+cosign verify ghcr.io/datadouble/datadouble:v0.0.2 \
+  --certificate-identity https://github.com/datadouble/datadouble/.github/workflows/release.yml@refs/tags/v0.0.2 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+gh attestation verify oci://ghcr.io/datadouble/datadouble:v0.0.2 \
+  --repo datadouble/datadouble
+```
+
+cosign resolves the tag to a digest and checks the signature on that digest.
+To pin exactly what you checked, use the digest it prints
+(`ghcr.io/datadouble/datadouble@sha256:...`) in place of the tag.
+`gh attestation verify` checks the build provenance by default. Add
+`--predicate-type https://spdx.dev/Document/v2.3` to check the SBOM
+instead.
+
+The exact `--certificate-identity` accepts only the release workflow at that
+tag. Pull requests also publish images to `ghcr.io/datadouble/datadouble`,
+signed by a different workflow. Their verification instructions use
+`--certificate-identity-regexp '^https://github.com/datadouble/datadouble/'`,
+which accepts any workflow in the repository.
+
 ### promote: the gate {#promote}
 
 `promote` is the only way out of production. It runs on the production side
@@ -253,14 +428,15 @@ has all of these:
 - a passing `verify` report: at least one check run, and none failed;
 - strict-mode levels, for every kind, at least as strict as `promote.strict`
   requires (by default `data: columns`, and `warn` for each kind of object);
-- a signature that the spec's `trust` settings accept;
+- a signature that the spec's `trust` settings accept
+  ([signing and trust](#signing-and-trust));
 - content hashes that match the stored artifacts.
 
 On the other side, `fetch` pulls from the export store with read-only
 credentials for that store alone.
 
 That is a pull model. A push-based variant, where production writes directly
-into non-production storage, is just a choice of storage adapter. The gate is
+into non-production storage, is a choice of storage adapter. The gate is
 the same either way.
 
 ### Export stores {#export-stores}
@@ -310,9 +486,9 @@ Directories that already exist keep their mode. So a web server can read
   user;
 - with `"0644"`, as any user.
 
-Two kinds of mode are refused when the store's settings are read, with an
-error naming `mode`: a mode that lets anyone but the owner write, and a mode
-that leaves the owner unable to read and write.
+A mode must be three octal digits, with an optional leading `0`, that let the
+owner read and write and nobody else write. Any other mode is refused when the
+store's settings are read, with an error naming `mode`.
 
 ```yaml
 promote:
@@ -386,12 +562,14 @@ where they are.
 
 ### fetch {#fetch}
 
-`fetch` pulls an image from the export store into non-production **staging**,
-the local area copies are made from. It:
+`fetch` pulls an image from the export store into the non-production
+**staging directory** (`fetch.staging`), the local directory copies are made
+from. It:
 
 1. reads the export store's channel, and skips all the work below when
-   staging already holds the generation it points at;
-2. reads the image summary and checks the image's signature (decision 58);
+   the staging directory already holds the generation it points at;
+2. reads the image summary and checks the image's signature
+   ([signing and trust](#signing-and-trust));
 3. downloads the image's archive in the format `fetch.format` names, and
    checks it against the summary's hash;
 4. unpacks it into the form `replicate` copies from, for example a
@@ -401,14 +579,14 @@ the local area copies are made from. It:
 Because the first step reads only a few bytes, running `fetch` every few
 minutes is cheap.
 
-Two safeguards protect staging:
+Two safeguards protect the staging directory:
 
 - `fetch` unpacks an image under a temporary name, holding the image line's
   lock, and renames it when complete. So `replicate` never copies a partial
   image.
-- Staging keeps the newest `fetch.keep` generations (3 by default), so
-  `activate` can move the channel back to a previous generation if a new
-  image turns out to be bad.
+- The staging directory keeps the newest `fetch.keep` generations (3 by
+  default), so `activate` can move the channel back to a previous
+  generation if a new image turns out to be bad.
 
 ### replicate {#replicate}
 
@@ -428,7 +606,7 @@ A copy is one of two kinds, and each replicate adapter declares which kind it
 produces:
 
 - **Volume:** a data directory the consumer starts its own server on, such as
-  a Docker volume, a Kubernetes PersistentVolume or a ZFS clone. Without
+  a Docker volume, a Kubernetes PersistentVolume or a btrfs subvolume. Without
   extra setup, a server started on a volume has only its local accounts.
   `package.accounts` gives such copies accounts that log in over the network
   (decision 121, see
@@ -436,12 +614,12 @@ produces:
 - **Instance:** a running server with an endpoint: a host, port, database, and
   a reference to credentials.
 
-| Replicate adapter | Copies | How consumers claim one |
+| Replicate adapter | Copies | How consumers take one |
 |---|---|---|
 | filesystem | A directory, with shared blocks where the filesystem allows | `datadouble claim` |
 | btrfs | A subvolume of reflinked files (decision 63) | `datadouble claim` |
 | docker-volume | A Docker volume, or a container running the engine's server on one (decision 62) | `datadouble claim` |
-| k8s-pv | A directory and a PersistentVolume for it | A bound claim; a released volume is removed and replaced |
+| k8s-pv | A directory and a PersistentVolume for it | A bound PersistentVolumeClaim; a released volume is removed and replaced |
 
 In pool mode, consumers outside Kubernetes take a copy with
 `datadouble claim --owner NAME` and give it back with
@@ -450,17 +628,16 @@ In pool mode, consumers outside Kubernetes take a copy with
 ### announce {#announce}
 
 A copy is no use until its consumer knows where it is. `announce` tells
-consumers where each copy (also called a clone) can be reached, either as a
-volume or as connection parameters. It never writes data: `replicate` has
-already made the clone, and `announce` only records where it is and how to
-reach it.
+consumers where each copy can be reached, either as a volume or as connection
+parameters. It never writes data: `replicate` has already made the copy, and
+`announce` only records where it is and how to reach it.
 
-- **Volume clones** are announced as a volume that consumers can claim and
+- **Volume copies** are announced as a volume that consumers mount and
   start their own server on.
-- **Instance clones** are announced as connection parameters: host, port,
-  database, and the clone's own credentials.
+- **Instance copies** are announced as connection parameters: host, port,
+  database, and the copy's own credentials.
 
-Every clone is announced with its copy ID and labels: spec, image group,
+Every copy is announced with its copy ID and labels: spec, image group,
 engine, compatibility line (`engine-version`), generation, build time
 (`built-at`), mode (pool or on-demand) and, when it has one, owner.
 
@@ -471,7 +648,7 @@ engine, compatibility line (`engine-version`), generation, build time
 | vault | A Vault (or OpenBao) KV v2 secret per copy | Any |
 | dotenv | A dotenv file, readable only by its owner | Local and simple CI use |
 
-A clone's credentials go only to targets that can keep a secret: `k8s-secret`,
+A copy's credentials go only to targets that can keep a secret: `k8s-secret`,
 `vault` and `dotenv`. `ci-outputs` announces the endpoint without them,
 because job outputs on most systems are not secret.
 
@@ -486,8 +663,8 @@ announcement: consumers match it with a PersistentVolumeClaim selector
 
 `k8s-pv`, `k8s-secret` and the `kubernetes` runtime use `kubectl`. Without
 other settings, it reaches the cluster a pod runs in through its service
-account, or the cluster of the ambient kubeconfig elsewhere. A job that drives a different cluster gives
-each of them two settings:
+account, or the cluster of the ambient kubeconfig elsewhere. A job that drives
+a different cluster gives each of them two settings:
 
 - `kubeconfig`: a secret reference to the kubeconfig's content
   (`env: NAME`);
@@ -500,14 +677,16 @@ mounts it into the job, and the engine's user must be able to read it.
 
 The image has no exec credential plugins, so the kubeconfig must carry a token
 or a client certificate. As with any secret reference, `ci init` lists the
-variable for the jobs whose part of the spec references it, and each system binds
-it from its own secret store (decision 124).
+variable for the jobs whose part of the spec references it, and each system
+binds it from its own secret store (decision 124).
 
 ## Operations on images and copies {#operations-on-images-and-copies}
 
 Images and copies pile up. Copies outlive the pull requests they were made
 for, old generations fill the stores, and sometimes a new image turns out to
-be bad. Three operations deal with what already exists.
+be bad. Three operations deal with what already exists. The fourth,
+`claim`, is how a consumer takes a pool copy ([replicate](#replicate)), and
+has no job of its own.
 
 ### release {#release}
 
@@ -517,30 +696,25 @@ made:
 - **On-demand copies** are released by copy ID or by owner, which is the
   normal teardown path. A scheduled sweep with `--expired` catches copies
   past `replicate.expires_hours` whose teardown never ran.
-- **Pool copies** are recycled by `replicate`, not `release`. When another
-  generation becomes active (a newer one, or an older one after `activate`),
-  unclaimed copies of other generations are removed as fresh copies
-  replace them, and any left over once the pool is full. So the pool never
-  empties. For urgent replacement,
+- **Unclaimed pool copies** are recycled by `replicate`, not `release`.
+  When another generation becomes active (a newer one, or an older one
+  after `activate`), unclaimed copies of other generations are removed as
+  fresh copies replace them, and any left over once the pool is full. So
+  the pool never empties. For urgent replacement,
   `replicate --all-at-once` removes them before making new ones.
 - **Claimed copies** belong to their consumer until released. On Kubernetes,
-  a `k8s-pv` volume is kept (`Retain`) when its claim is deleted, and
-  Datadouble removes the released volume the next time `replicate`, `claim`
-  or `release` runs for its image line.
+  a `k8s-pv` volume is kept (`Retain`) when its PersistentVolumeClaim is
+  deleted, and Datadouble removes the released volume the next time
+  `replicate`, `claim` or `release` runs for its image line.
 - **Incomplete copies** are always removed, by the same three commands.
 
 #### Withdrawing announcements {#withdrawing-announcements}
 
 The `release` command also withdraws a released copy's announcements, so its
-credentials don't linger in a Secret or a vault. This is harder than it
-sounds, because the place an announcement went can depend on where it was
-made. A `k8s-secret` Secret announced from a laptop goes into the laptop's
-kubeconfig context's namespace, while a release sweep may run in a pod in
-another namespace.
-
-Only `release` withdraws announcements. A copy that `replicate`, `claim` or
-`prune` removes, such as a recycled pool copy, keeps its announcements.
-[#104](https://github.com/datadouble/datadouble/issues/104) tracks this gap.
+credentials don't linger in a Secret or a vault. The place an announcement
+went can depend on where it was made. A `k8s-secret` Secret announced from a
+laptop goes into the laptop's kubeconfig context's namespace, while a release
+sweep may run in a pod in another namespace.
 
 So Datadouble's registry of copies records, for each copy, the targets each
 `announce` entry reported. `release` gives each entry back only its own
@@ -567,14 +741,18 @@ Entries are told apart by adapter and position: `k8s-secret`, then
 removing entries of the same adapter while copies are live also leaves their
 announcements to remove by hand.
 
+Only `release` withdraws announcements. A copy that `replicate`, `claim` or
+`prune` removes, such as a recycled pool copy, keeps its announcements.
+[#104](https://github.com/datadouble/datadouble/issues/104) tracks this gap.
+
 ### prune {#prune}
 
-`prune` applies retention to images in any store and in staging. Its
-`--target` says where: `store` (the build's stores), `export` (the export
-stores) or `staging`. For each image line it keeps:
+`prune` applies retention to images in any store and in the staging
+directory. Its `--target` says where: `store` (the build's stores), `export`
+(the export stores) or `staging`. For each image line it keeps:
 
-- the newest `prune.keep` generations (3 by default; `fetch.keep` in
-  staging);
+- the newest `prune.keep` generations (3 by default; `fetch.keep` in the
+  staging directory);
 - in stores, anything built within `prune.keep_days` days (7 by default);
 - always, whatever any channel points at.
 
@@ -590,16 +768,23 @@ space it would recover.
 
 `activate` moves the staging channel to a generation someone chooses. Its main
 use is rollback: if a new image turns out to be bad, `activate` points the
-channel back at a previous generation that staging still holds, and new copies
-come from that generation. Pool copies of other generations are then recycled
-as [release](#release) describes.
+channel back at a previous generation that the staging directory still
+holds, and new copies come from that generation. Pool copies of other
+generations are then recycled as [release](#release) describes.
+
+To find a generation to activate, look in the staging directory. Each staged
+generation is a directory named by its ID under its image line, such as
+`shop/billing/postgres-18/0193a7c21b4e9f30/`, and the line's
+`channels/active.json` (named by `fetch.staging_channel`) lists the
+generations the channel pointed at before. `fetch`'s JSON output names the
+generation each line now has, and `activate` given a generation that is not
+staged fails and lists the ones that are.
 
 ## CI/CD adapters {#ci-cd-adapters}
 
-So far this page has described what the jobs do. A **CI/CD adapter** is what
-turns them into something a particular CI/CD system runs. It contains **no
-pipeline logic**. Like the CLI, it only builds JSON requests and maps the CI
-system's conventions onto them. It has three parts:
+A **CI/CD adapter** turns the jobs into something a particular CI/CD system
+runs. It contains **no pipeline logic**. Like the CLI, it only builds JSON
+requests and maps the CI system's conventions onto them. It has three parts:
 
 1. **Distribution:** the system's own packaging, so a pipeline references a
    versioned Datadouble step rather than a shell script.
@@ -721,7 +906,7 @@ PersistentVolumes point at it, and Datadouble writes the copies through
 `path`. Mounting it would be wrong. On a Docker agent the job would refuse to
 start when the agent has no such directory, or mount an unrelated one when it
 has. On a Kubernetes agent `ci init` would refuse the spec, since the path is
-not on the work claim.
+not on the work PVC.
 
 So each adapter declares the settings that name places elsewhere, and `ci
 init` never mounts them (decision 140):
@@ -824,7 +1009,7 @@ runner.
 On Kubernetes agents (Jenkins with `--agent kubernetes`, and Argo CD) the
 directory comes from a ConfigMap that someone else manages, named with
 `--spec-config-map` (`config_map`). The job's pod mounts it read-only at the
-path, beside the work claim. The name must be a Kubernetes object name
+path, beside the work PVC. The name must be a Kubernetes object name
 (lower-case letters, digits, `-` and `.`, at most 253 characters), which
 `ci init` checks. Each key of the ConfigMap is a file name: the
 spec, the specs it extends and its lock. `ci init` fails when a Kubernetes
@@ -855,10 +1040,11 @@ The equivalent JSON request:
 ```
 
 Before Datadouble runs, each job checks out `ref` into `.datadouble-spec` in
-its workspace, which every system already mounts. It then reads the spec from `path` in that clone, the repository's
-root by default. The CI system clones with its own tools and its own
-credential store, so the clone shows in the job's log as a step of its own,
-and the Datadouble image holds no git client and no git credentials.
+its workspace, which every system already mounts. It then reads the spec from
+`path` in that clone, the repository's root by default. The CI system clones
+with its own tools and its own credential store, so the clone shows in the
+job's log as a step of its own, and the Datadouble image holds no git client
+and no git credentials.
 
 `ref` is written the same way on every system:
 
@@ -930,16 +1116,18 @@ schedules are one example. `ci init` lists those steps in its response, under
 
 ### Runtime bridging {#runtime-bridging}
 
-Generation happens once. Runtime bridging happens every time a job runs. The
-core learns which CI system it is running under from an explicit
-`--ci <system>`, which the native steps set (`ci` in a JSON request). It never
-guesses. The CI/CD adapter then handles four things.
+Generation happens each time someone runs `ci init`. Runtime bridging happens
+every time a job runs. The core learns which CI system it is running under
+from an explicit `--ci <system>`, which the native steps set (`ci` in a JSON
+request). It never guesses. The CI/CD adapter then handles four things.
 
 **Secrets.** Secrets reach Datadouble as environment variables, set from the
 system's own secrets. The adapter registers every secret value Datadouble
 resolves with the system's log masking, where the system has it (GitHub's
 `add-mask`). GitLab masks the variables defined as masked, and Jenkins masks
-the credentials it binds, so their adapters have nothing to add.
+the credentials it binds, so their adapters have nothing to add. Kubernetes
+has no log masking at all. On Argo CD, Datadouble keeps secret values out of
+the pods' logs itself.
 
 **Outputs and outcomes.** The adapter:
 
@@ -962,8 +1150,8 @@ Each system shows a warning in its own way:
 controls: GitHub `concurrency`, GitLab `resource_group`, Jenkins
 `disableConcurrentBuilds`, and a CronJob's `concurrencyPolicy: Forbid` on Argo
 CD. Different systems may run jobs for the same spec, so the core also locks
-each image line in staging: only one `fetch`, `replicate` or `release` works
-on a line at a time.
+each image line in the staging directory: only one `fetch`, `replicate` or
+`release` works on a line at a time.
 
 **Failure.** There is no continue-on-error switch. A failed stage stops the
 job.
@@ -1076,7 +1264,7 @@ JSON) on each command line, when the spec lists `recovery` and a webhook:
   --work`), in `.datadouble-notify/`. Every production job then mounts the
   work directory, and `ci init` refuses to generate production jobs without
   it, even `promote` or `lock` alone.
-- On the other side, records go in staging (`fetch.staging`), in
+- On the other side, records go in the staging directory (`fetch.staging`), in
   `.datadouble-notify/`. Every non-production job needs the `fetch` section
   already, so `ci init` refuses a spec without it.
 
@@ -1162,8 +1350,8 @@ So CI/CD adapters never upload extract artifacts, working databases or golden
 images there.
 
 That rules out keeping a failed build's progress in the CI workspace.
-Instead, resumability for `build` ([decision 7](decisions.md)) uses a
-persistent work directory in production scratch space. It is named when the
+Instead, resumability for `build` ([decision 7](decisions.md#decision-7))
+uses a persistent work directory in production scratch space. It is named when the
 jobs are generated, with `--work`.
 
 Manifests and reports may be uploaded as CI artifacts, so they must never
@@ -1174,9 +1362,8 @@ requirement versions, never values (decision 123).
 
 ## Where jobs run {#where-jobs-run}
 
-The last piece is the machines. The boundary is only real if production jobs
-actually run inside it, so Datadouble checks the machine, not just the
-configuration.
+The boundary holds only if production jobs run inside it, so Datadouble
+checks the machine as well as the configuration.
 
 ### Production runners {#production-runners}
 
@@ -1211,8 +1398,7 @@ Four rules keep them there:
 - **Hosted runners are refused even when marked.** At run time, reading the
   source and `promote` also fail if any installed CI/CD adapter recognizes a
   vendor-hosted runner, for example from GitHub's
-  `RUNNER_ENVIRONMENT=github-hosted`. This holds even when the machine is
-  marked inside.
+  `RUNNER_ENVIRONMENT=github-hosted`.
 - **`build` needs a container runtime.** `build` runs engine software in
   containers (decision 72), so its runner needs the spec's container runtime.
   That is a Docker-compatible daemon that sees the work directory at the same
@@ -1233,12 +1419,12 @@ runner's Docker daemon (decision 100). The image runs:
   published ports, just as the runner would.
 
 The workspace is mounted at the same path inside the container. So is every
-absolute path on the runner that the job's spec sections name: stores,
-staging, copies, a Unix socket directory, a secret file and the work
-directory ([which settings become mounts](#which-settings-become-mounts)). They must keep their
-paths because the engine containers Datadouble starts mount them by those
-paths. A job's runner therefore needs Docker, with those paths owned by the
-engine's user.
+absolute path on the runner that the job's spec sections name: stores, the
+staging directory, copies, a Unix socket directory, a secret file and the
+work directory ([which settings become mounts](#which-settings-become-mounts)).
+They must keep their paths because the engine containers Datadouble starts
+mount them by those paths. A job's runner therefore needs Docker, with those
+paths owned by the engine's user.
 
 #### Another Docker command or daemon {#another-docker-command-or-daemon}
 
@@ -1265,30 +1451,32 @@ group and the shared user that decision 73 relies on.
 
 Some systems run their agents as Kubernetes pods. There, a runner with Docker
 may not exist. `ci init --agent kubernetes` instead runs each job in a pod of
-its own (decision 127). Only Jenkins supports this, through the Kubernetes
-plugin's `agent { kubernetes { ... } }`. Docker stays the default.
+its own (decision 127). Of the systems that run jobs on Docker, only Jenkins
+supports this, through the Kubernetes plugin's `agent { kubernetes { ... } }`,
+and Docker stays its default. Argo CD jobs are always pods.
 
 It names things as the Argo CD adapter does (decision 103):
 
 - `--runner` is the side's namespace, and the pod mounts that namespace's
-  `datadouble` PersistentVolumeClaim.
+  `datadouble` PersistentVolumeClaim, the **work PVC**.
 - `--cloud` names the plugin's cloud. Without it, the plugin's default cloud
   is used.
 
 The two sides need separate namespaces, ideally separate clusters, since each
-side's claim holds that side's data.
+side's work PVC holds that side's data.
 
-**Engines and the claim.** Jobs that start engine software need the spec's
-`kubernetes` runtime on that claim, with every path the job mounts under the
+**Engines and the work PVC.** Jobs that start engine software need the spec's
+`kubernetes` runtime on that PVC, with every path the job mounts under the
 runtime's `mount`. Settings that name paths elsewhere, such as `k8s-pv`'s
 `nfs.path`, need not be ([which settings become
-mounts](#which-settings-become-mounts)). Those jobs' pods mount the claim at `mount`, the path the
-engine pods use. Other jobs mount it at their paths' common directory.
+mounts](#which-settings-become-mounts)). Those jobs' pods mount the PVC at
+`mount`, the path the engine pods use. Other jobs mount it at their paths'
+common directory.
 
 **Other claims.** The runtime's `claims` lists more claims, each with its
 own `mount`, for the job's own pod (decision 145). Engine pods never mount
 them, so only jobs that start no engines may name paths on them, and those
-paths need not be under the work claim's mount. They keep a directory that
+paths need not be under the work PVC's mount. They keep a directory that
 another system shares, such as `promote`'s export on a web server's share,
 apart from the work directory, which holds data extracted from the source.
 A job mounts only the claims its paths are on, so one spec can name a claim
@@ -1314,14 +1502,14 @@ over the container's.
 
 **The spec's directory.** With `--spec-source mounted`, the pod also
 mounts a ConfigMap that holds the spec's directory, read-only, in the
-Datadouble container. It is not on the claim, so its path need not be under
-the claim's mount ([where jobs find the spec](#mounted-spec-directory)).
+Datadouble container. It is not on the work PVC, so its path need not be
+under the PVC's mount ([where jobs find the spec](#mounted-spec-directory)).
 
 **Permissions.** The pods run as a service account,
 `datadouble-<spec>-<side>`. Its RBAC lets Datadouble run engine pods (pods,
 their logs, exec and port forwarding, and Secrets), read
 PersistentVolumeClaims and, for `k8s-pv`, manage PersistentVolumes.
-`ci init`'s `instructions` list it, with the plugin's cloud and the claim.
+`ci init`'s `instructions` list it, with the plugin's cloud and the work PVC.
 
 Kubernetes agents refuse a Docker command or socket. GitLab's Kubernetes
 executor and GitHub's Actions Runner Controller could follow the same model.

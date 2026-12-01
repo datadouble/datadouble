@@ -5,10 +5,6 @@ Snyk, SonarQube Cloud, Codecov and, later, GitLab.com and a Salesforce org.
 Each needs a one-time setup by a maintainer. This page is the checklist for
 that setup.
 
-Each service has its own section, with its steps in the order you do them.
-Each step says why the setting matters, so you can judge what to do when a
-service's options change.
-
 Two things hold throughout:
 
 - **No secret values go in this repository.** When a step produces a token or
@@ -20,8 +16,7 @@ Two things hold throughout:
 ## The secrets CI uses
 
 All repository secrets go in **datadouble/datadouble → Settings → Secrets and
-variables → Actions**. This table lists every one, and links to the section
-that creates it.
+variables → Actions**:
 
 | Secret | Used for | Set up in |
 |---|---|---|

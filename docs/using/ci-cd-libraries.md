@@ -5,8 +5,8 @@ Jenkins or Argo CD. You don't write the pipeline configuration yourself:
 `datadouble ci init` writes it from your spec, in your CI/CD system's own form.
 
 Datadouble's jobs run on two sides of the **production boundary**. Jobs that
-read real personal data (building an image, promoting it, re-locking the
-catalog) run inside production. Jobs that make copies for developers and tests
+read the production sources or the build's stores (building an image,
+promoting it, re-locking the catalog) run inside production. Jobs that make copies for developers and tests
 run outside it. So you generate, and set up, each side separately. The
 [CI/CD integration](../ci-cd.md) page explains why, and how the jobs work; this
 page covers the steps:
@@ -47,9 +47,14 @@ The options:
   in the job, or another repository the jobs clone. See [where jobs find the
   spec](../ci-cd.md#where-jobs-find-the-spec).
 
-Some jobs need a section of the spec: `promote` needs `promote`, `fetch` needs
-`fetch`, and `provision` and `release` need `replicate`. `replicate` also sets
-whether copies are kept in a pool or made on demand.
+Some jobs need sections of the spec. `ci init` refuses to write `promote`
+without `promote`, `fetch` without `fetch`, and `provision` or `release`
+without `replicate`. When they run, `promote` also needs `trust`, and refuses
+an image `build` did not sign, so the build needs `signing`. `fetch` needs
+`trust` too, and `provision` and `release` need `fetch`, because copies are
+recorded in its staging directory. `announce` is optional: without it,
+`provision` makes copies and tells no one where they are. `replicate` also
+sets whether copies are kept in a pool or made on demand.
 
 The response lists:
 
@@ -64,13 +69,13 @@ rather than editing the files.
 
 ### The jobs you get {#the-jobs-you-get}
 
-The jobs are the same on every system. Datadouble decides them, not the
-library (decision 100). Schedules are in UTC.
+Datadouble decides the jobs, so they are the same on every system (decision
+100). Schedules are in UTC.
 
 | Job | Side | Runs | Started by |
 |---|---|---|---|
 | build | production | plan through store | weekly schedule (Mondays at 02:00), or by hand |
-| promote | production | promote | a successful build, or by hand |
+| promote | production | promote | a build that succeeds or warns, or by hand |
 | lock | production | lock, publishing the new lock and its changes for review | by hand |
 | prune | either | prune | daily schedule (04:00), or by hand |
 | fetch | non-production | fetch | every 15 minutes, or by hand |
@@ -196,8 +201,8 @@ daemon on another socket, tell the jobs where to find it. Either:
 - set these in the runner's environment:
     - `DATADOUBLE_DOCKER`, the command (`docker` by default);
     - `DATADOUBLE_DOCKER_SOCKET`, the daemon's socket
-      (`/var/run/docker.sock` by default). A `unix://` `DOCKER_HOST` also sets
-      it.
+      (`/var/run/docker.sock` by default). Without it, a `unix://`
+      `DOCKER_HOST` sets it.
 - or pass `ci init --docker` and `--docker-socket`, which write them into the
   generated configuration (decision 126).
 
@@ -270,9 +275,9 @@ When the source's schema changes, strict mode needs a new catalog lock. The
 source needs the boundary.
 
 1. Start the `lock` job by hand.
-2. Download the job's artifact. It contains the new lock, named after the spec (such as `shop.lock`), and
-   `changes.txt`: what changed since the committed lock. On Argo CD, both are
-   in the job's log instead.
+2. Download the job's artifact. It contains the new lock, named after the
+   spec (such as `shop.lock`), and `changes.txt`: what changed since the
+   committed lock. On Argo CD, both are in the job's log instead.
 3. Check every new or changed column for personal data.
 4. Commit the new lock beside the spec.
 
@@ -283,8 +288,8 @@ names, types and versions, never values (decision 123). See
 ## Get notified {#get-notified}
 
 The spec's `notify` section configures notifications for jobs that fail,
-warn or recover. It lives in the spec rather than in `ci init`'s options, so generating the
-jobs again keeps it:
+warn or recover. It lives in the spec rather than in `ci init`'s options, so
+generating the jobs again keeps it:
 
 ```yaml
 notify:
@@ -316,12 +321,12 @@ notify:
     - Jenkins: a `mail` step in the Jenkinsfile's `post` section, with
       `fixed` for recoveries;
     - GitLab: the Pipeline status emails integration, set up by hand as
-      `instructions` says. It mails no recoveries: GitLab's Fixed pipeline
-      notification mails the pipeline's author, if they turn it on, and
-      `instructions` says so;
+      `instructions` says. It mails no warnings and no recoveries. GitLab's
+      Fixed pipeline notification mails only the pipeline's author, if they
+      turn it on, and `instructions` says so;
     - GitHub: none a workflow can send. GitHub mails a failed run only to
-      whoever started it, and no recovery at all, so `instructions` suggests
-      a webhook to a service that sends mail;
+      whoever started it, and no warning or recovery at all, so
+      `instructions` suggests a webhook to a service that sends mail;
     - Argo CD: refused, since it has no mail.
 - **A notification that fails** is a warning in the job's log. It never
   changes the job's outcome.

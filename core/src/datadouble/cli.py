@@ -286,7 +286,7 @@ def _ci_parsers(add: _Add) -> None:
     init.add_argument(
         "--runner",
         help="the runner the jobs run on. Jobs on the production side (build, promote, lock,"
-        " and prune there) need it",
+        " and prune there) need it, and so does every job on GitLab, Jenkins and Argo CD",
     )
     init.add_argument(
         "--work",
@@ -402,8 +402,8 @@ def build_parser() -> CommandParser:
     parser.add_argument(
         "--ci",
         metavar="SYSTEM",
-        help="the CI/CD system to report to, such as github-actions. Datadouble masks"
-        " secrets in its logs",
+        help="the CI/CD system to report to, such as github-actions. Where the system lets"
+        " a job mask values in its log, Datadouble masks the secrets it reads",
     )
     parser.add_argument(
         "--ci-job",

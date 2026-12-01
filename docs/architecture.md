@@ -1,12 +1,7 @@
 # Architecture
 
 This page explains how Datadouble turns a production system into safe copies,
-and how its code is put together to do that. It starts with the problem,
-because the problem explains most of the design. Then it follows a run
-through its stages, looks closely at what a build reads and what it makes,
-and ends with the pieces that implement it all.
-
-The page covers, in order:
+and how its code is put together to do that. It covers, in order:
 
 1. [The problem](#the-problem): the four facts that shape the design.
 2. [The pipeline](#pipeline): the stages a run goes through, and where each
@@ -29,7 +24,7 @@ page:
 
 - **Sources are large.** A source may hold terabytes. Datadouble cannot copy
   it all first and cut it down later, so it filters while it reads, and reads
-  everything from one consistent point in time.
+  each source from one consistent point in time.
 - **Real personal data must stay in production.** The raw data is only safe
   inside production. So the work splits in two: everything that touches real
   data runs inside production, and only a verified, anonymized result
@@ -39,8 +34,9 @@ page:
   holds the general logic, and adapters hold everything specific to one
   engine or one tool.
 - **Builds are long, and they fail.** A build can take hours. So it runs as a
-  series of stages, and each stage saves its output. A failed or changed run
-  starts again from the first stage that needs to, not from the beginning.
+  series of stages, and each stage saves its output. Resuming a failed or
+  changed run starts again from the first stage that needs to run, not from
+  the beginning.
 
 ## The pipeline {#pipeline}
 
@@ -55,8 +51,6 @@ A few more **operations** act on images and copies that already exist:
 `claim`, `release`, `prune` and `activate`.
 
 ### Terms used on this page {#terms}
-
-A few words come up in every section below:
 
 - A **spec** is the YAML file that describes a build: what to read, which
   rows to keep, how to anonymize them, and what images to make. A spec can
@@ -83,8 +77,6 @@ A few words come up in every section below:
 
 ### Stages {#stages}
 
-This table lists what each stage takes in and what it produces:
-
 | Stage | Input | Output |
 |---|---|---|
 | plan | Subset spec (native or Jailer `.jm`), live catalog, catalog lock | Plan: each table's rule and edges, resolved excludes, strict-mode report, the image groups and their closures |
@@ -94,10 +86,10 @@ This table lists what each stage takes in and what it produces:
 | package | Anonymized working databases | One golden image per group and engine, in each requested format, plus manifests |
 | verify | Golden image, restored to scratch space | Verification report; a failing report stops the pipeline |
 | store | Verified golden image | Image and its image summary written to one or more storage backends |
-| promote | Stored golden image | The image copied to the export store and a channel advanced; refused unless verification passed and the signature is trusted |
-| fetch | Image in the export store | The image unpacked into non-production staging and a staging channel advanced; skipped if that generation is already staged |
+| promote | Stored golden image | The image copied to the export store and a channel advanced; refused unless verification passed and the [signature is trusted](ci-cd.md#signing-and-trust) |
+| fetch | Image in the export store | The image unpacked into the non-production staging directory and its staging channel advanced; skipped if that generation is already staged |
 | replicate | Staged image | Copies, as volumes or running instances, in pool or on-demand mode; in pool mode, fresh copies replace unclaimed copies of other generations |
-| announce | Copy descriptions | Consumers told where each clone can be accessed: a volume, or connection parameters |
+| announce | Copy descriptions | Consumers told where each copy can be accessed: a volume, or connection parameters |
 
 The operations work on what earlier runs left behind:
 
@@ -105,20 +97,18 @@ The operations work on what earlier runs left behind:
 |---|---|
 | claim | Takes an unclaimed copy from the pool for an owner |
 | release | Destroys copies by ID, owner or expiry, and any copy that was never finished |
-| prune | Applies retention to images in stores and staging; never removes a channel's target |
-| activate | Points a channel at a chosen generation (rollback) |
+| prune | Applies retention to images in stores and the staging directory; never removes a channel's target |
+| activate | Points the staging channel at a generation already staged (rollback) |
 
 ### Jobs and the production boundary {#jobs}
 
 Not every run uses every stage. Stages group into **jobs**: build, promote,
 fetch, provision, release, prune, activate and lock (which re-locks the
 catalog). The jobs run in different
-places. Everything up to `store` runs inside production, and only a verified
-golden image leaves it, through `promote`. [CI/CD integration](ci-cd.md)
+places. Every stage up to and including `promote` runs inside production,
+and only a verified golden image leaves it, when `promote` copies it to the
+export store. [CI/CD integration](ci-cd.md)
 describes each job and the boundary in detail.
-
-The rest of this page looks inside the production half. The next section
-starts where a build starts: with the sources it reads.
 
 ## What a build reads: sources {#sources}
 
@@ -142,9 +132,7 @@ follow the rules for spec names: lowercase letters, digits, `-` and `_`.
 When the plan stage reads a source, it learns more than the tables and
 columns. A source also depends on add-ons, such as PostgreSQL extensions,
 and holds code and other objects, such as functions and triggers. A copy
-that lacks either may not load or may not behave like production. The next
-two sections cover these, and the third covers specs that read more than one
-server.
+that lacks either may not load or may not behave like production.
 
 ### Source requirements {#source-requirements}
 
@@ -187,9 +175,10 @@ common add-ons.
 ### Source objects {#source-objects}
 
 Tables are not the only thing in a database that matters to a copy.
-Functions, procedures, views, triggers, types, sequences and events can
-change what a copy holds or how it behaves. So the catalog lists them too
-(decision 130). Datadouble calls them **source objects**:
+Functions, procedures, packages, views, materialized views, triggers, types,
+sequences and events can change what a copy holds or how it behaves. So the
+catalog lists them too (decision 130). Datadouble calls them **source
+objects**:
 
 - **The engine adapter lists them.** Each one is a `SourceObject` in the
   catalog, with:
@@ -247,8 +236,7 @@ images:
     include: ["*"]
 ```
 
-Putting several servers into one working server raises a few questions. The
-rules below answer them in turn.
+Putting several servers into one working server follows these rules:
 
 1. **One engine, one working server.** Every source has the same engine.
    Every source also gives the same `image` and `server` settings, or none
@@ -328,14 +316,11 @@ rules below answer them in turn.
       The adapter puts every source's databases in the one working server,
       and runs hooks in the first source's default database.
 
-That covers what a build reads. The next section turns to what it makes.
-
 ## What a build makes: golden images {#golden-images}
 
 The package stage turns each anonymized working database into a **golden
 image**: the finished result for one image group, ready to store, promote
-and copy. This section covers four things about golden images, from the
-simplest to the most involved:
+and copy. This section covers:
 
 - the formats an image comes in;
 - how one build makes several images;
@@ -360,8 +345,8 @@ package:
 
 - When the spec leaves the field out, each engine produces every format it
   supports.
-- The CLI can override the field for one run (`--format logical`). That sets
-  the same field in the JSON request.
+- The CLI can override the field for one run (`--format logical`,
+  repeatable). In a JSON request, the `formats` field does the same.
 - The field is part of the build's input hash, and the manifest records it.
 - Listing a format an engine can't produce fails the plan, and the error
   names the formats that engine supports. There is no silent fallback.
@@ -400,8 +385,8 @@ With no `images:` section there is one group containing everything. Several
 groups share the expensive work and keep their images consistent with each
 other:
 
-1. **One extract.** Every group shares the plan, the consistent snapshot and
-   the extract. The source is read once, however many images come out.
+1. **One extract.** Every group shares the plan, the snapshot and the
+   extract. The source is read once, however many images come out.
 2. **One working database per group.** `load` builds each group's working
    database from the shared extract. Then `transform`, `package` and `verify`
    run once per group.
@@ -435,8 +420,8 @@ spec (see [table names](subsetting.md#table-names)):
 | Salesforce | Object sets |
 | Filesystem adapter | Top-level directories |
 
-A spec's `files` section is built beside its sources. It produces images of
-its own, one per group, all sharing the generation.
+A spec's `files` section is built beside its sources (see [files](files.md)).
+It produces images of its own, one per group, all sharing the generation.
 
 ### Images that work on their own {#images-that-work-on-their-own}
 
@@ -634,13 +619,11 @@ Strict mode asks package planning what a difference from the lock breaks
 
 ### Accounts in physical images {#accounts-in-physical-images}
 
-A copy is only useful if something can log in to it. That is harder than it
-sounds for physical images.
-
-A physical image carries only the accounts the build leaves in it, and the
-build removes its own accounts before packaging (decision 74). Now picture a
-consumer who serves a volume copy with the engine's official image. That
-image's environment variables can't set a password, because they apply only
+A copy is only useful if something can log in to it. A physical image
+carries only the accounts the build leaves in it, and the build removes its
+own accounts before packaging (decision 74). Now picture a consumer who
+serves a volume copy with the engine's official image. That image's
+environment variables can't set a password, because they apply only
 when a data directory is first created. So nothing could log in over TCP.
 
 `package.accounts` solves this by adding accounts to the image:
@@ -657,8 +640,7 @@ package:
 ```
 
 Each account has a `user`, a `password` and `privileges`, which defaults to
-`all`. The rest of this section covers which copies get the accounts, what
-each privilege level allows, and how the adapter writes and checks them.
+`all`.
 
 #### Which copies have them
 
@@ -755,11 +737,6 @@ details.
 
 ## How a run is carried out {#running}
 
-The sections so far describe what a build reads and makes. This section
-describes how a run does the work: how it saves progress, where it keeps
-live databases, which software it runs them in, and how it keeps data out
-of its error messages.
-
 ### Artifacts, manifests and resumability {#artifacts-manifests-and-resumability}
 
 Every stage writes an **artifact**, its output, plus a **manifest** that
@@ -774,7 +751,7 @@ records:
 - verification results;
 - timings, row counts and sizes.
 
-Because each stage saves its output, one command can chain several stages:
+One command can run several stages in order:
 
 ```
 datadouble run plan,extract,load,transform,package,verify,store --spec prod.yml
@@ -883,9 +860,8 @@ the error names the user to run as.
 
 ### Container runtimes {#container-runtimes}
 
-The previous section said which images engine software runs in. A
-**container runtime** adapter is what starts those containers. The spec
-chooses one with `runtime:` (decision 73).
+A **container runtime** adapter starts the containers engine software runs
+in. The spec chooses one with `runtime:` (decision 73).
 
 The `docker` runtime drives any Docker-compatible daemon through the
 `docker` command:
@@ -900,7 +876,7 @@ The `kubernetes` runtime starts pods through `kubectl`:
 ```yaml
 runtime:
   kubernetes:
-    claim: datadouble-work       # the PersistentVolumeClaim holding the work directory
+    claim: datadouble-work       # the work PVC: the PersistentVolumeClaim holding the work directory
     mount: /work                 # where that claim is mounted in Datadouble's own pod
     kubeconfig:                  # optional: another cluster, by secret reference
       env: BUILD_KUBECONFIG
@@ -926,8 +902,8 @@ Both runtimes follow the same rules:
 
     - With Docker, those paths are bind-mounted, so the work directory must
       exist at the same path on the daemon's host.
-    - On Kubernetes, Datadouble runs as a pod with the work directory on a
-      claim, and every engine pod mounts the same claim at the same path.
+    - On Kubernetes, Datadouble runs as a pod with the work directory on the
+      work PVC, and every engine pod mounts the same PVC at the same path.
 
 - **One user.** Containers run as Datadouble's own user and group, so either
   side can read and remove the other's files.
@@ -953,7 +929,6 @@ Both runtimes follow the same rules:
 Engine error messages often quote the data that caused them. Those values
 come from production, so Datadouble must not show them. Errors from engines
 name the objects involved, but never data values (decisions 54 and 139).
-Here is how that works:
 
 - **Known message shapes.** Each engine adapter lists the message shapes its
   engine uses to report data values, such as PostgreSQL's
@@ -986,31 +961,25 @@ pg_dump exited with status 125: Unable to find image "postgres:18.7-trixie" loca
 
 ## The pieces {#pieces}
 
-The sections above follow a run. This last part looks at the code that
-carries it out: the adapters that hold engine-specific work, the interfaces
-people and programs drive Datadouble through, how the repository is laid
-out, and the rules for types and credentials.
-
 ### Adapters {#adapters}
 
-The core holds the general logic and never contains engine-specific logic.
 Everything that depends on one engine, one storage system or one CI/CD
-system lives in an **adapter**: a plugin with a narrow interface. Engine
-quirks stay inside the adapter.
+system lives in an **adapter**: a plugin with a narrow interface. The core
+holds only the general logic.
 
 | Adapter type | Responsibility | Adapters |
 |---|---|---|
 | Engine (dump/load) | Introspect the catalog, open a consistent snapshot, extract, load, package | postgres, mysql, mssql, oracle, mongodb, redis, elasticsearch, opensearch, salesforce, files |
 | Storage | Read and write immutable artifacts; a store that cannot list keys is read through the index `promote` writes | filesystem, s3, http (read-only, for `fetch`) |
 | Replicate | Turn a staged image into copies (volumes or instances), and destroy them | filesystem, docker-volume, btrfs, k8s-pv |
-| Announce | Let consumers know where clones can be accessed, as volumes or connection parameters; never writes data | k8s-secret, ci-outputs, vault, dotenv (a `k8s-pv` copy announces itself) |
+| Announce | Let consumers know where copies can be accessed, as volumes or connection parameters; never writes data | k8s-secret, ci-outputs, vault, dotenv (a `k8s-pv` copy announces itself) |
 | Container runtime | Start the containers engine software runs in ([described above](#container-runtimes)) | docker, kubernetes |
 | CI/CD | Package, generate and bridge jobs for a CI/CD system; no pipeline logic | github-actions, gitlab, jenkins, argocd |
 
 Adapters are discovered through standard Python plugin entry points, one
 group per type (`datadouble.engines`, `datadouble.stores`,
 `datadouble.replicators`, `datadouble.announcers`, `datadouble.runtimes` and
-`datadouble.ci`). So third-party adapters can be installed from anywhere.
+`datadouble.ci`). So any installed package can add an adapter.
 
 An adapter checks its own settings, so only it knows what they mean. One
 thing the core needs to know is which settings name paths that are not on
@@ -1053,13 +1022,13 @@ adapter calls the org's own APIs (decision 111).
 
 ### Interfaces {#interfaces}
 
-**JSON is primary.** Every operation is a JSON request with a JSON response:
+Every operation is a JSON request with a JSON response:
 
 ```json
 {"command": "run", "stages": ["plan", "extract"], "spec": "prod.yml", "strict": {"data": "columns"}}
 ```
 
-**The CLI is a thin layer** that builds those requests:
+The CLI is a thin layer that builds those requests:
 
 ```
 datadouble run plan,extract --spec prod.yml --strict data=columns
@@ -1070,7 +1039,8 @@ datadouble --json plan --spec prod.yml                  # the whole plan, as JSO
 `--dry-run` and `--json` are global options, so they come before the
 command.
 
-Because the CLI only builds requests, the two interfaces cannot drift apart.
+Because the CLI only builds requests, every CLI command is also a JSON
+request, with the same options and the same behavior.
 
 ### Repository layout {#repository-layout}
 
@@ -1124,7 +1094,7 @@ type, not a string's contents, says what it is.
 - **Parse at the boundary.** Specs, manifests and JSON requests are parsed
   once into typed, immutable models (Pydantic in strict mode). The same
   models generate the published JSON Schemas. Raw dicts never travel past
-  the parser.
+  the parser, except adapter settings, which each adapter parses itself.
 - **Closed sets are enums.** Stage names, strict-mode levels, outcomes, copy
   kinds and replicate modes are `StrEnum`s, not string literals.
 - **Identifiers have types.** Table names, column paths, generations and
@@ -1149,5 +1119,7 @@ type, not a string's contents, says what it is.
 ### Credentials {#credentials}
 
 Configuration refers to secrets indirectly, by environment variable
-(`env: NAME`) or by file (`file: PATH`). Resolved secrets are never written to manifests, artifacts
+(`env: NAME`) or by file (`file: PATH`). The one exception is the passwords
+in `package.accounts`, which may also be plain text, since copies hold no
+personal data. Resolved secrets are never written to manifests, artifacts
 or logs.

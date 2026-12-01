@@ -9,11 +9,9 @@ and check it, where the images go, and how copies are made. The
 
 Datadouble checks every spec against a JSON Schema, and this page is generated
 from that schema. `datadouble schema` prints it. Datadouble rejects any option
-not listed here.
-
-Some settings belong to an adapter rather than to Datadouble, such as a
-source's `connection` or a store's settings. The adapter named checks those,
-and its README lists them.
+not listed here, except inside the settings that belong to an adapter, such
+as a source's `connection` or a store's settings. The adapter named checks
+those, and its README lists them.
 
 The page starts with the spec's top-level options. Then it documents each
 object type, in alphabetical order. A link in the Type column
@@ -32,7 +30,7 @@ A complete spec, which describes one pipeline.
 | `sources` (required) | map of [Source](#source) |  | The servers to copy from, by name. At least one is needed, and every source uses the same engine. All sources' databases go into one working server, so their names must not collide. Each source is read under its own snapshot. Source names follow the same rules as the spec's name. |
 | `exclude` | list of string |  | Tables left out of every image, as globs matched from the right. For example, `audit.*` is every table in a namespace `audit`, and `shop.*.*` is every table in PostgreSQL's database `shop`. |
 | `structure_only` | list of string |  | Tables copied without their rows, as globs matched from the right. |
-| `case_sensitive` | boolean | `false` | Whether table and column names match case-sensitively. Defaults to false. |
+| `case_sensitive` | boolean | `false` | Whether table and column names match case-sensitively. |
 | `strict` | [Strict](#strict) | see type | How strict mode treats differences from the catalog lock, as a mapping of levels per kind. `data` takes `off`, `tables` or `columns`. `functions`, `views`, `triggers`, `types`, `sequences` and `events` take `off`, `warn` or `fail`. Kinds left out take their defaults. |
 | `subset` | [Subset](#subset) | see type | Which rows to copy: seeds, the references to follow, and what to do with the references not followed. |
 | `anonymize` | map of map of [Rule](#rule) |  | Anonymization rules, by table and then by column. Each rule uses one strategy: `faker`, `hash`, `null`, `format_preserving` or `expression`. |
@@ -43,7 +41,7 @@ A complete spec, which describes one pipeline.
 | `package` | [Package](#package) | see type | The image formats to produce, and the database accounts built into physical images. |
 | `verify` | [Verify](#verify) | see type | Checks every image must pass. Each image must restore, its row counts and references must match, the PII scan must find nothing it doesn't allow, and every assertion must return no rows. This section sets the PII scan's allowed values and the assertions. |
 | `runtime` | [AdapterSettings](#adaptersettings) |  | Where engine software runs, from extract on: `{docker: {...}}` or `{kubernetes: {...}}`. Extract and the stages after it need it. The `kubernetes` runtime reaches another cluster through `kubeconfig`, a secret reference. It starts pods in the namespace given by `namespace`. Without it, pods start where `kubectl` would put them: inside a cluster, the namespace of Datadouble's own pod, and otherwise the kubeconfig context's namespace. |
-| `store` | list of map of map of JSON |  | Where the build stores images, one adapter each: `{filesystem: ...}` or `{s3: ...}`. The filesystem store takes `path`, a directory, and `mode`, an octal string that defaults to `"0640"`. Every file it writes gets `mode`, whatever the umask. Directories it creates get `mode` plus the search bit wherever it has the read bit (`0750`). Modes that let anyone but the owner write, or that don't let the owner read and write, are refused. |
+| `store` | list of map of map of JSON |  | Where the build stores images, one adapter each: `{filesystem: ...}` or `{s3: ...}`. The filesystem store takes `path`, a directory, and `mode`, an octal string that defaults to `"0640"`. Every file it writes gets `mode`, whatever the umask. Directories it creates get `mode` plus the search bit wherever it has the read bit (`0750` for `0640`). Modes that let anyone but the owner write, or that don't let the owner read and write, are refused. |
 | `signing` | [Signing](#signing) |  | How the build signs its images. |
 | `trust` | [Trust](#trust) |  | Which signatures `promote` and `fetch` accept. |
 | `promote` | [Promote](#promote) |  | The export stores that `promote` copies verified images to, and what it requires of them. |
@@ -84,7 +82,7 @@ An account that every copy of a physical image carries, so consumers can log in 
 |---|---|---|---|
 | `user` (required) | string |  | The account's user name. Must not be empty. |
 | `password` (required) | string or [SecretRef](#secretref) |  | The account's password: plain text, since copies hold no personal data, or a secret reference. |
-| `privileges` | [AccountPrivileges](#accountprivileges) | `"all"` | What the account may do: `all` (every privilege, with the grant option) or `read` (`SELECT` on the image's data). Defaults to `all`. |
+| `privileges` | [AccountPrivileges](#accountprivileges) | `"all"` | What the account may do: `all` (every privilege, with the grant option) or `read` (`SELECT` on the image's data). |
 
 ### CosignSigning
 
@@ -95,8 +93,8 @@ Give exactly one of `key`, to sign with a key pair, or `keyless: true`, to sign 
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `key` | [SecretRef](#secretref) |  | The private key, in cosign's encrypted format, as a secret reference. Its password comes from the `COSIGN_PASSWORD` environment variable. |
-| `keyless` | boolean | `false` | Whether to sign without a key, through the CI system's identity. Defaults to false. |
-| `transparency_log` | boolean | `true` | Whether to record signatures in the transparency log. Defaults to true. Turn it off only where the log cannot be reached. |
+| `keyless` | boolean | `false` | Whether to sign without a key, through the CI system's identity. |
+| `transparency_log` | boolean | `true` | Whether to record signatures in the transparency log. Turn it off only where the log cannot be reached. |
 
 ### CosignTrust
 
@@ -109,7 +107,7 @@ Give either `public_key`, for key-pair signatures, or both `identity` and `issue
 | `public_key` | [SecretRef](#secretref) |  | For key-pair signatures: the public key that signatures must verify against, as a secret reference. |
 | `identity` | string |  | For keyless signatures: the signer's certificate identity, matched exactly. Give `issuer` with it. |
 | `issuer` | string |  | For keyless signatures: the OpenID Connect (OIDC) issuer, matched exactly. Give `identity` with it. |
-| `transparency_log` | boolean | `true` | Whether to require a transparency log entry. Defaults to true. Turn it off only for signatures made without one. |
+| `transparency_log` | boolean | `true` | Whether to require a transparency log entry. Turn it off only for signatures made without one. |
 
 ### EdgePolicy
 
@@ -172,7 +170,7 @@ The same input gets the same fake value of a kind in every table, so joins on th
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `faker` (required) | [FakerKind](#fakerkind) |  | The kind of fake value to generate, such as `name` or `email`. |
-| `unique` | boolean | `false` | Whether every fake value in the column must be different. The generator retries until it finds an unused value, or fails the run. Defaults to false. |
+| `unique` | boolean | `false` | Whether every fake value in the column must be different. The generator retries until it finds an unused value, or fails the run. |
 
 ### Fetch
 
@@ -182,11 +180,11 @@ Where `fetch` reads images from, and where it keeps them.
 |---|---|---|---|
 | `from` (required) | [AdapterSettings](#adaptersettings) |  | The export store to read, as one adapter: `{filesystem: ...}`, `{s3: ...}` or `{http: ...}`. The `http` store reads from a web server that serves the export store. It is read-only, and reads the index that `promote` writes. |
 | `staging` (required) | string |  | The staging directory that `fetch` unpacks images into, for `replicate` to copy from. |
-| `channel` | string | `"latest"` | The export stores' channel to fetch. Defaults to `latest`. A channel name is 1 to 63 lowercase letters, digits, `-` or `_`, starting with a letter or digit. |
-| `staging_channel` | string | `"active"` | The channel in staging that `fetch` points at each new image. `replicate` copies from it, and `activate` moves it. Defaults to `active`. It follows the same naming rules as `channel`. |
-| `format` | [ImageFormat](#imageformat) | `"physical"` | Which image format to fetch: `physical` or `logical`. Defaults to `physical`. |
+| `channel` | string | `"latest"` | The export stores' channel to fetch. A channel name is 1 to 63 lowercase letters, digits, `-` or `_`, starting with a letter or digit. |
+| `staging_channel` | string | `"active"` | The channel in staging that `fetch` points at each new image. `replicate` copies from it, and `activate` moves it. It follows the same naming rules as `channel`. |
+| `format` | [ImageFormat](#imageformat) | `"physical"` | Which image format to fetch: `physical` or `logical`. |
 | `engine_version` | string |  | Which compatibility line's images to fetch, such as `8.4` (not `8.4.13`). Defaults to the newest line. |
-| `keep` | integer | `3` | How many generations staging keeps, so `activate` can roll back to them. At least 1. Defaults to 3. |
+| `keep` | integer | `3` | How many generations staging keeps, so `activate` can roll back to them. At least 1. |
 
 ### FileSecret
 
@@ -227,7 +225,7 @@ Options for the `format_preserving` strategy.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `luhn` | boolean | `false` | Whether to keep the Luhn check digit valid, as card numbers need. Defaults to false. |
+| `luhn` | boolean | `false` | Whether to keep the Luhn check digit valid, as card numbers need. |
 
 ### FormatPreservingRule
 
@@ -243,7 +241,7 @@ Options for the `hash` strategy.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `length` | integer | `16` | How many hexadecimal characters the hash has, from 8 to 64. Defaults to 16. In integer columns, the hash is a 32-bit integer instead. |
+| `length` | integer | `16` | How many hexadecimal characters the hash has, from 8 to 64. In integer columns, the hash is a 32-bit integer instead. |
 
 ### HashRule
 
@@ -291,7 +289,7 @@ The image holds the tables that the group's `include` patterns match.
 |---|---|---|---|
 | `include` (required) | list of string |  | The tables in the image, as globs matched from the right. At least one is needed. |
 | `requires` | list of string |  | Other groups that this group's references may point into. A reference from this group to rows in another group fails the plan unless that group is listed here, directly or through a listed group's own `requires`, or the reference has `on_missing: null`. A reference with `on_missing: stub` or `drop` cannot leave its group at all. Each listed group must be a group in `images`. A standalone group cannot have any. |
-| `standalone` | boolean | `false` | Whether the image must work on its own. If true, package planning pulls into the image whatever its tables and objects need from outside the group. Defaults to false. |
+| `standalone` | boolean | `false` | Whether the image must work on its own. If true, package planning pulls into the image whatever its tables and objects need from outside the group. |
 | `objects` | list of [ObjectRoot](#objectroot) |  | Objects that code outside Datadouble expects in this image, such as `{function: public.uuid_generate_v4}`. They join the image's closure, the set of everything the image must contain. |
 | `rows` | map of [PulledRows](#pulledrows) |  | Which rows a standalone group pulls in, in place of the default `referenced`. Keys are a table name or glob, or a reference `child.column -> parent`, which wins over a table key. Values are `referenced`, `all` or `none`. Needs `standalone: true`. |
 
@@ -413,7 +411,7 @@ Where `promote` copies verified images, and what it requires of them.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `to` (required) | list of [AdapterSettings](#adaptersettings) |  | The export stores, one adapter each, such as `{filesystem: ...}` or `{s3: ...}`. At least one is needed. A filesystem store's `mode` (`"0640"` by default) decides who can read the files, such as a web server that serves them. Each store also gets an index of its images per group, `<spec>/<group>/index.json`. Stores that cannot list keys, like `http`, are read through that index. |
-| `channel` | string | `"latest"` | The channel `promote` points at each image it copies to the export stores. Defaults to `latest`. A channel name is 1 to 63 lowercase letters, digits, `-` or `_`, starting with a letter or digit. |
+| `channel` | string | `"latest"` | The channel `promote` points at each image it copies to the export stores. A channel name is 1 to 63 lowercase letters, digits, `-` or `_`, starting with a letter or digit. |
 | `strict` | [Strict](#strict) | see type | The least strict level, per kind, that an image may have been built with. `promote` refuses an image built with a lower level. By default, `data: columns` and `warn` for each kind of object. |
 
 ### PulledRows
@@ -433,9 +431,9 @@ How copies are made from staging.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `using` (required) | [AdapterSettings](#adaptersettings) |  | The replicate adapter that makes the copies, such as `{docker-volume: {...}}`. Its README lists its settings. |
-| `mode` | [ReplicateMode](#replicatemode) | `"pool"` | How `replicate` decides how many copies to make: `pool` or `on-demand`. Defaults to `pool`. |
-| `size` | integer | `2` | In pool mode, how many unclaimed copies to keep ready. In on-demand mode, how many copies each owner gets. At least 1. Defaults to 2. |
-| `expires_hours` | integer | `24` | How many hours an on-demand copy lives before `release --expired` removes it. At least 1. Defaults to 24. |
+| `mode` | [ReplicateMode](#replicatemode) | `"pool"` | How `replicate` decides how many copies to make: `pool` or `on-demand`. |
+| `size` | integer | `2` | In pool mode, how many unclaimed copies to keep ready. In on-demand mode, how many copies each owner gets. At least 1. |
+| `expires_hours` | integer | `24` | How many hours an on-demand copy lives before `release --expired` removes it. At least 1. |
 
 ### ReplicateMode
 
@@ -454,9 +452,9 @@ An image line is one image group's images for one engine version, such as `postg
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `keep` | integer | `3` | How many of the newest generations each image line keeps. At least 1. Defaults to 3. In staging, `fetch.keep` applies instead. |
-| `keep_days` | integer | `7` | Keep every generation built within this many days. 0 or more. Defaults to 7. |
-| `keep_versions` | integer | `2` | How many of a group's newest engine versions keep their generations. Older versions keep only their channels' targets, and lose their unclaimed pool copies. At least 1. Defaults to 2. |
+| `keep` | integer | `3` | How many of the newest generations each image line keeps. At least 1. In staging, `fetch.keep` applies instead. |
+| `keep_days` | integer | `7` | Keep every generation built within this many days. 0 or more. |
+| `keep_versions` | integer | `2` | How many of a group's newest engine versions keep their generations. Older versions keep only their channels' targets, and lose their unclaimed pool copies. At least 1. |
 
 ### Rule
 
@@ -516,13 +514,13 @@ Some differences fail the plan whatever the levels: a removed table or column, a
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `data` | [StrictLevel](#strictlevel) | `"columns"` | Strict mode's level for tables, columns and requirements: `off`, `tables` or `columns`. Defaults to `columns`. |
-| `functions` | [ObjectLevel](#objectlevel) | `"warn"` | Strict mode's level for functions, procedures and packages of routines: `off`, `warn` or `fail`. Defaults to `warn`. |
-| `views` | [ObjectLevel](#objectlevel) | `"warn"` | Strict mode's level for views and materialized views: `off`, `warn` or `fail`. Defaults to `warn`. |
-| `triggers` | [ObjectLevel](#objectlevel) | `"warn"` | Strict mode's level for triggers: `off`, `warn` or `fail`. Defaults to `warn`. |
-| `types` | [ObjectLevel](#objectlevel) | `"warn"` | Strict mode's level for user-defined types and domains: `off`, `warn` or `fail`. Defaults to `warn`. |
-| `sequences` | [ObjectLevel](#objectlevel) | `"warn"` | Strict mode's level for sequences: `off`, `warn` or `fail`. Defaults to `warn`. |
-| `events` | [ObjectLevel](#objectlevel) | `"warn"` | Strict mode's level for scheduled events, such as MySQL's: `off`, `warn` or `fail`. Defaults to `warn`. |
+| `data` | [StrictLevel](#strictlevel) | `"columns"` | Strict mode's level for tables, columns and requirements: `off`, `tables` or `columns`. |
+| `functions` | [ObjectLevel](#objectlevel) | `"warn"` | Strict mode's level for functions, procedures and packages of routines: `off`, `warn` or `fail`. |
+| `views` | [ObjectLevel](#objectlevel) | `"warn"` | Strict mode's level for views and materialized views: `off`, `warn` or `fail`. |
+| `triggers` | [ObjectLevel](#objectlevel) | `"warn"` | Strict mode's level for triggers: `off`, `warn` or `fail`. |
+| `types` | [ObjectLevel](#objectlevel) | `"warn"` | Strict mode's level for user-defined types and domains: `off`, `warn` or `fail`. |
+| `sequences` | [ObjectLevel](#objectlevel) | `"warn"` | Strict mode's level for sequences: `off`, `warn` or `fail`. |
+| `events` | [ObjectLevel](#objectlevel) | `"warn"` | Strict mode's level for scheduled events, such as MySQL's: `off`, `warn` or `fail`. |
 
 ### StrictLevel
 
@@ -544,13 +542,13 @@ You give starting conditions, called seeds, and say which references to follow. 
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `as_of` | string |  | The anchor time that conditions refer to as `:as_of`, with a time zone. The plan resolves it once, so every query uses the same time. Defaults to the time the plan runs. |
-| `strategy` | [Strategy](#strategy) | `"auto"` | How the planner computes the subset: `auto`, `nested` or `keys`. Defaults to `auto`. The `--strategy` option overrides it. |
+| `as_of` | string |  | The anchor time that conditions refer to as `:as_of`, with a time zone. The plan resolves it once, so every query uses the same time. Defaults to the moment the generation started, to the second, which resuming keeps. For `datadouble plan` alone, the moment it runs. |
+| `strategy` | [Strategy](#strategy) | `"auto"` | How the planner computes the subset: `auto`, `nested` or `keys`. The `--strategy` option overrides it. |
 | `seeds` | map of string |  | Starting conditions, in the source's own query language, by table. Keys are table names or globs, such as `"*": "TRUE"`. A table's own name wins over a glob. |
 | `follow` | [Follow](#follow) | see type | Which references to follow down from parent rows to child rows, listed under `down`. Parents of copied rows are always copied. |
 | `edges` | map of [EdgePolicy](#edgepolicy) |  | What to do with particular references, keyed `child.column -> parent`: copy every parent row with `follow: all`, or fall back with `on_missing`. |
 | `virtual_fks` | map of [VirtualForeignKey](#virtualforeignkey) |  | References the schema does not declare, keyed `child.column -> parent`. Subsetting follows them like declared foreign keys. |
-| `unselected` | [Unselected](#unselected) |  | What happens to a kept table that no seed or followed reference selects: `fail`, `none` or `all`. Defaults to `fail`. |
+| `unselected` | [Unselected](#unselected) |  | What happens to a kept table that no seed or followed reference selects: `fail`, `none` or `all`. Defaults to `fail`. With `jailer`, a table that Jailer doesn't reach keeps no rows, as with `none`. |
 | `jailer` | [JailerSubset](#jailersubset) |  | A subset designed in Jailer. It replaces `seeds`, `follow`, `edges`, `virtual_fks` and `unselected`, so a spec cannot give both. |
 
 ### TransformHook

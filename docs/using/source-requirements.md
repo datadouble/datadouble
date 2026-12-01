@@ -2,11 +2,9 @@
 
 Most production databases use something beyond the bare server: a PostgreSQL
 extension, a MySQL plugin, a Redis module, a search plugin. A golden image has
-to include these too, or it won't work. This page explains how Datadouble finds
-them, what it checks, and what to do when a build stops because one is
-missing.
+to include these too, or it won't work.
 
-It covers, in order:
+This page covers, in order:
 
 1. what Datadouble counts as an add-on, engine by engine;
 2. what Datadouble does with them during a build;
@@ -49,7 +47,7 @@ Three engines work differently:
 - **SQL Server** doesn't copy tables that would need an add-on, such as
   tables with CLR types or full-text indexes. Extract refuses them and names
   each one, and you exclude them from the spec.
-- **MongoDB** loads nothing into its server, so it has no requirements.
+- **MongoDB** servers load no add-ons, so MongoDB has no requirements.
 - **Salesforce** copies hold a package's objects and fields as ordinary
   tables and columns. So Datadouble records the installed packages in the
   lock, where strict mode notices one installed, removed or upgraded. But the
@@ -60,8 +58,7 @@ add-ons.
 
 ## What Datadouble does
 
-Datadouble tracks requirements the same way it tracks tables, and checks them
-before it touches the source's data:
+Datadouble tracks requirements the same way it tracks tables:
 
 1. **`datadouble lock` records them.** The catalog lock lists each
    requirement with its version, next to the tables.
@@ -94,7 +91,9 @@ Each entry in `details` names one missing requirement. Its `location` is
 `sources.<name>.image` for the source that uses it, such as
 `sources.app.image`.
 
-There are three ways to fix it. Try them in this order.
+Two settings fix it: an image that has the requirement, or leaving the
+requirement out. A third, server settings, goes with the image for add-ons
+that must load when the server starts. Work through them in this order.
 
 ### 1. Use an image that has it
 
@@ -108,7 +107,9 @@ image from the vendor's.
 ### 2. Set the server settings it needs
 
 Some add-ons must be loaded when the server starts. For PostgreSQL, list them
-in `sources.<name>.server.shared_preload_libraries`.
+in `sources.<name>.server.shared_preload_libraries`. The check asks only
+whether the image has the add-on, so these settings don't clear
+`requirement_unmet` on their own.
 
 ### 3. Leave it out, if your copies don't need it
 
@@ -119,8 +120,9 @@ which mean nothing outside that service.
 Two rules apply:
 
 - Datadouble never leaves a requirement out on its own. You have to name it.
-- Anything that uses an omitted requirement, such as a column of its type,
-  must be excluded too. Otherwise the build fails.
+- Anything that uses an omitted requirement must be excluded too. For a
+  column of its type, that means excluding the column's table. Otherwise the
+  build fails.
 
 ### All three together
 

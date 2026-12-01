@@ -12,8 +12,7 @@ trials. Corrections are welcome.
 
 No open-source tool covers more than a few of the systems Datadouble targets.
 Commercial test-data platforms come closest, and even they leave gaps: nobody
-covers Redis. Datadouble's niche is an open, pluggable toolkit across a team's
-whole estate.
+covers Redis.
 
 The table compares each tool on the systems it supports and on the two core
 jobs: subsetting (copying a consistent slice) and anonymizing.
@@ -34,10 +33,12 @@ jobs: subsetting (copying a consistent slice) and anonymizing.
 
 ## What to reuse rather than rebuild
 
-Several of these tools do one job well. Datadouble uses them where they fit:
+Several of these tools do one job well. Datadouble reuses them, or learns
+from them, where they fit:
 
-- **Native dump tools.** Engine adapters wrap each engine's own dump and
-  restore tools, such as `pg_dump`, run in the vendor's image (decision 72).
+- **Native dump tools.** Engine adapters wrap the engine's own dump and
+  restore tools where it has them, such as `pg_dump` and `mongodump`, run in
+  the vendor's image (decision 72).
 - **Jailer models.** Datadouble reads Jailer models natively, instead of
   inventing a competing GUI (see [Jailer compatibility](jailer.md)).
 - **Greenmask and Jailer's traversal** were worth studying before designing
@@ -51,4 +52,4 @@ could serve PostgreSQL thin clones as a replicate adapter.
 
 Neosync was a well-funded, MIT-licensed project in this space, and it still
 stopped. That argues for a small core with adapters the community can
-maintain, not a platform that depends on a hosted business.
+maintain, with no hosted business behind it to depend on.

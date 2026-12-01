@@ -108,7 +108,7 @@ directory under `dev/`, and each is seeded with a well-known sample dataset:
 | Oracle | Oracle Database Free (the full image, not `-lite`) | Sakila |
 | MongoDB | official `mongo`, as a one-member replica set | Generated cinema database (`dev/mongodb/seed.js`) |
 | Redis | official `redis` | Generated keyspace with every data type, such as strings, hashes, sets and streams |
-| Elasticsearch | official `elasticsearch`, as a single node | Generated indices derived from Pagila (`dev/elasticsearch`) |
+| Elasticsearch | official `elasticsearch`, as a single node | Generated indices of invented records shaped like Pagila (`dev/elasticsearch`) |
 | OpenSearch | official `opensearchproject/opensearch`, as a single node | The same indices (`dev/opensearch`) |
 | Salesforce | none (see [Salesforce](#salesforce)) | A fake org's records, and recorded org metadata and records |
 
@@ -144,9 +144,9 @@ subset planner must handle:
 
 ## Salesforce
 
-Salesforce cannot run in a container, so it needs a different approach.
-Three layers cover it (decision 111). The first two run offline, and only the
-third needs a real Salesforce org.
+Salesforce cannot run in a container. Three layers of tests cover it
+(decision 111). The first two run offline, and only the third needs a real
+Salesforce org.
 
 ### 1. A fake org behind the real client
 
@@ -173,8 +173,8 @@ those same HTTP calls. So the whole adapter, client included, runs offline.
 A fake can only behave the way its authors expect. To check the adapter
 against what Salesforce really sends, the tests also replay **cassettes**:
 the client's recorded HTTP request and response pairs, replayed without an
-org. This is a proven pattern in the Salesforce ecosystem. CumulusCI's test
-suite works this way, with pytest-vcr and simple-salesforce.
+org. CumulusCI's test suite works this way, with pytest-vcr and
+simple-salesforce.
 
 - **The recorder scrubs before it writes.** It keeps only the headers replay
   needs. It replaces access tokens, session IDs, the instance URL and other
@@ -231,7 +231,6 @@ A scheduled re-recording in CI, to catch API changes and cassette drift,
 would need a connected app. [External
 services](external-services.md#salesforce) describes how to set one up.
 
-Only re-recording needs a Salesforce org. Everything else runs offline.
 Datadouble does not load images back into an org.
 
 ## CI/CD systems {#cicd-systems}
@@ -258,10 +257,17 @@ Every database engine adapter must pass a shared suite under
 suite checks:
 
 - catalog introspection;
+- that the working database has every extension, plugin or module the
+  sample source uses;
 - consistent snapshot behavior;
 - subset correctness on the sample data, with both strategies choosing the
   same rows;
 - a whole build, from plan through store, whose images pass verification;
+- for an engine that offers `package.accounts`, that an image carries the
+  accounts;
+- that two sources build one image;
+- that one build's images share a generation and anonymize values the same
+  way;
 - excludes and strict-mode behavior;
 - that a killed run resumes.
 

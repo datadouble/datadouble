@@ -120,12 +120,20 @@ class Severity(StrEnum):
     WARN = "warn"
 
 
-RESOLUTIONS = (
+TABLE_RESOLUTIONS = (
     "exclude it",
-    "add it to the subset model and re-lock with `datadouble lock`",
-    "add anonymization rules for it, then re-lock with `datadouble lock`",
+    "list it in `structure_only`, then re-lock with `datadouble lock`",
+    "add anonymization rules for any personal data it holds, then re-lock with `datadouble lock`",
 )
-"""The ways to resolve a new table or column, in the order to consider them."""
+"""The ways to resolve a new table, in the order to consider them."""
+
+COLUMN_RESOLUTIONS = (
+    (
+        "add an anonymization rule for it if it holds personal data, "
+        "then re-lock with `datadouble lock`"
+    ),
+)
+"""The way to resolve a new column: columns can't be excluded, only their tables."""
 
 REQUIREMENT_RESOLUTIONS = (
     "check that the working image provides it, then re-lock with `datadouble lock`",
@@ -246,8 +254,8 @@ def _compare_table(live: Table, locked: Table, level: StrictLevel) -> list[Findi
             difference=Difference.NEW_COLUMN,
             severity=_severity_new_column(level),
             object=f"{live.name}.{name}",
-            detail="the column is not in the lock and has no anonymization rule on record",
-            resolutions=RESOLUTIONS,
+            detail="the column is not in the lock",
+            resolutions=COLUMN_RESOLUTIONS,
         )
         for name in live_columns
     )
@@ -353,7 +361,7 @@ class _Objects:
         """A removed object, naming what may still need it by an inferred edge.
 
         Inferred edges never fail the plan, but a removal they rest on warns
-        whatever the level.
+        even at ``off``, and fails at ``fail``.
         """
         detail = "the object is in the lock but not in the live catalog"
         maybe = self.needing(ref, inferred=True)
@@ -471,7 +479,7 @@ def check_strict(
             severity=_severity_new_table(level),
             object=str(table.name),
             detail="the table is not in the lock and matches no exclude pattern",
-            resolutions=RESOLUTIONS,
+            resolutions=TABLE_RESOLUTIONS,
         )
         for table in live.tables
         if table.name not in locked_names and table.name not in excluded

@@ -55,8 +55,7 @@ Some workflows also run at other times:
 
 ## Two kinds of database container
 
-Most of what follows comes from one fact: the integration tests use two
-different kinds of database container.
+The integration tests use two kinds of database container:
 
 1. **Source databases** stand in for production. They are the databases the
    tests copy *from*: PostgreSQL with Pagila, MySQL, SQL Server and Oracle
@@ -105,12 +104,6 @@ every test directory belongs to exactly one of them.
 | `mssql` | The SQL Server adapter | SQL Server | 10001:10001 | 2 |
 | `oracle` | The Oracle adapter | Oracle | 54321:54321 | 6 |
 | `salesforce` | The Salesforce adapter, against its fake org | None | 999:999 | 1 |
-
-Each group runs in its own CI jobs. A slow engine does not hold the others
-up, and a failure tells you at once which engine it was.
-
-The table raises two questions: what the "CI jobs" column means, and why each
-group runs as a different user. The next two sections answer them.
 
 ### Shards: one group, several jobs
 
@@ -182,8 +175,7 @@ Nothing else needs to.
 
 ## Caching, and what isn't cached
 
-Every integration job needs the test image and several database images. This
-section explains which of those CI caches, and why.
+Every integration job needs the test image and several database images.
 
 - **The test image is cached.** It holds Python and every package, and it is
   built with GitHub's build cache (`compose.cache.yaml`). A job rebuilds only
@@ -191,7 +183,7 @@ section explains which of those CI caches, and why.
 - **Database images are not cached.** They are large: SQL Server's is about
   1.6 GB, and GitHub's cache holds only 10 GB for the whole repository.
   Restoring a cached image is also no faster than downloading it from the
-  vendor's registry. The registry is the cache.
+  vendor's registry.
 - **Docker Hub images come through Google's mirror,** `mirror.gcr.io`
   (decision 138). Docker Hub limits how many images anonymous users can pull,
   counted per IP address. GitHub's runners share addresses, so a busy run
@@ -231,8 +223,6 @@ removes them, and so does the next `DOCKER=host` run.
 
 ## When a job goes red
 
-Find the case that matches what you see.
-
 **An Integration job failed.** Open that job's log. For a sharded group, open
 the shard's own job, such as **Integration (mysql 2/2)**. pytest's summary at
 the end of the log names the failing tests. The steps **Disk before** and
@@ -251,8 +241,9 @@ So a hang shows up as a timeout that names the stuck test, instead of holding
 the pull request for hours.
 
 **A setup step fails with a refused connection.** Every job a pull request
-starts blocks network traffic except to the addresses it lists. A new download needs its address
-added to that job's list, with a comment saying why it is there.
+starts blocks network traffic except to the addresses it lists. A new
+download needs its address added to that job's list, with a comment saying
+why it is there.
 
 **Pulls fail with `429 Too Many Requests`.** This is Docker Hub's rate limit.
 Check that the job has the mirror step, and that `mirror.gcr.io:443` is in

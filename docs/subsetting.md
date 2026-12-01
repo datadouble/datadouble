@@ -83,6 +83,8 @@ subset:
 query that says `:as_of` uses that same value. That fixes the `NOW()` problem:
 all tables agree on what "the last ten days" means. Without `as_of` in the
 spec, the anchor time is the moment the generation started, to the second.
+For `datadouble plan`, which starts no generation, it is the moment the plan
+runs.
 
 ### Parents always, children by choice
 
@@ -91,7 +93,7 @@ in two directions.
 
 **Up, to parents: always.** If an order is in the copy, its customer must be
 too, or the order's foreign key points at nothing. So every included row pulls
-in its parent rows. This is not optional: the copy's integrity depends on it.
+in its parent rows.
 
 **Down, to children: only when you ask.** Our seed chose customers. Do we want
 their orders? Probably. Do we want every review of every product they bought?
@@ -139,8 +141,7 @@ keyed `child.column -> parent`. There are four choices:
 | `on_missing: drop` | Don't pull in parents. Leave out the child row when its parent isn't in the copy. |
 
 An edge takes exactly one of `follow: all` or `on_missing`. The three
-`on_missing` choices are the **fallbacks**, and every edge can have one for
-when following it costs too much.
+`on_missing` choices are the **fallbacks**.
 
 For the shop, we blank the author of each review written by a customer who
 isn't otherwise in the copy. And `categories` is a short list, so we take all
@@ -160,10 +161,10 @@ subset:
 Everything so far follows foreign keys the database declares. Many
 application schemas declare few or none: the application knows that
 `orders.customer_id` points at `customers`, but the database was never told.
-So **virtual foreign keys** are a primary input, not an edge case. They
-describe relationships the schema doesn't declare, including polymorphic
-ones. Each is written `child.column -> parent`, pointing at the parent's
-primary key, or `child.column -> parent.column` to point at another column.
+**Virtual foreign keys** describe relationships the schema doesn't declare,
+including polymorphic ones. Each is written `child.column -> parent`, pointing
+at the parent's primary key, or `child.column -> parent.column` to point at
+another column.
 
 Suppose the shop also has an `events` table. Its `subject_id` column points
 at an order when `subject_type` is `'Order'`, and at other tables otherwise.
@@ -208,8 +209,6 @@ subset:
 
 ## References in detail {#references-in-detail}
 
-A few more rules about references matter once a subset grows past the basics.
-
 **A `when` condition limits a virtual reference in both directions.** Only
 the child rows that match it count as references. In the shop, following
 `orders -> events` brings in only events whose `subject_type` is `'Order'`.
@@ -242,8 +241,7 @@ That table copies no rows, so there is no parent to pull in (see
 
 The examples so far name tables with one word, like `customers`. Real sources
 often have the same table name in several schemas or databases, so a spec can
-give a longer name too. The next section uses globs over these names, so the
-naming rules come first.
+give a longer name too.
 
 A spec names a table by its parts joined with dots, and may leave out leading
 parts. Names match from the right, like a path read from its end:
@@ -316,8 +314,8 @@ A seed key is a table name or a glob, matched as in
   skips excluded and structure-only tables.
 - A table's own name wins over a glob. Above, `orders` gets its 30-day
   condition, and every other table that keeps rows gets `TRUE`.
-- A table that two globs match fails the plan. So does a glob that matches
-  nothing.
+- A table that two globs match fails the plan. So does a glob that matches no
+  table that keeps rows.
 - The plan records what each key matched.
 
 ### The `unselected` setting
@@ -374,8 +372,7 @@ complete set of files for all three sizes.
 
 ## Two execution strategies {#two-execution-strategies}
 
-That covers what a subset contains. The next question is how Datadouble reads
-it from the source. There are two strategies.
+Datadouble has two strategies for reading a subset from the source.
 
 ### A. Nested subqueries pushed to the source
 
@@ -402,13 +399,14 @@ one level deeper.
 
 Strategy B has three advantages:
 
-- it scales to terabyte sources;
+- its cost follows the subset, not the source: it reads only key columns
+  until it knows the rows, and holds only the chosen keys in memory;
 - it never needs temporary tables on the source, which read replicas usually
   forbid;
 - it knows exactly which rows it will fetch before any heavy reads.
 
-So B is the engine, and A is a shortcut the planner may choose when the graph
-is shallow. Both must produce identical row sets.
+B works on any graph, and A is a shortcut the planner may take when the
+graph has no cycle. Both must produce identical row sets.
 
 ### Choosing a strategy
 
