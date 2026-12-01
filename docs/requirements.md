@@ -38,7 +38,7 @@ copies, for every engine a team runs.
 
     - **Subsetting:** the planner that turns a subset spec into per-table
       extraction queries. See [subsetting](subsetting.md).
-    - **Anonymization:** Faker-style generators, hashing, nulling,
+    - **Anonymization:** fake values from Faker, hashing, nulling,
       format-preserving replacement, engine-native expressions such as SQL,
       and hooks for changes that aren't column-shaped. See
       [anonymization](anonymization.md).
@@ -79,8 +79,8 @@ copies, for every engine a team runs.
       The plan fails when the extract would contain a table or column that
       the catalog lock, the reviewed copy of the source's catalog, does not
       list.
-    - For functions, views, triggers and other objects, a change only warns,
-      unless it breaks something.
+    - For functions, views, triggers and other objects, a change only warns
+      by default. A change that breaks something always fails.
 
     See [excludes and strict mode](excludes-and-strict-mode.md).
 
@@ -93,13 +93,11 @@ copies, for every engine a team runs.
 
 8. **Programmatic interface.** A program sends a JSON request and gets a JSON
     response. See [interfaces](architecture.md#interfaces).
-9. **CLI.** The command line follows the usual form,
-    `datadouble <command> --switch ... args`. It is a thin layer over the JSON
-    interface, and every CLI invocation can print the JSON request it stands
-    for. See the [CLI reference](using/cli-reference.md).
-10. **CI/CD adapters** for the major CI/CD systems. Tier 1 is GitHub Actions,
-    GitLab CI, Jenkins and Argo CD, and each is tested end to end. Given a
-    spec, a team can quickly wire up any of these jobs:
+9. **CLI.** The `datadouble` command is a thin layer over the JSON
+    interface. `--dry-run` prints the JSON request a command stands for. See the [CLI reference](using/cli-reference.md).
+10. **CI/CD adapters.** Datadouble generates jobs for GitHub Actions, GitLab
+    CI, Jenkins and Argo CD, and each is tested end to end. From a spec, a
+    team can generate any of these jobs:
 
     - building the golden image inside production;
     - promoting it to an export store;
@@ -138,6 +136,5 @@ copies, for every engine a team runs.
   environment. Only a golden image with a passing verification report
   crosses into non-production. See
   [the production boundary](ci-cd.md#the-production-boundary).
-- **Fail loudly.** Datadouble never merges configuration silently, and never
-  warns and carries on about anything that could put real personal data into
-  a copy.
+- **Fail loudly.** Anything that could put real personal data into a copy
+  fails the run. Datadouble never warns about it and carries on.
