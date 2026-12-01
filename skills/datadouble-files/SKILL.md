@@ -21,6 +21,9 @@ A spec's `files` section treats each top-level directory under
   to strip photo metadata). The PII scan still reads every file afterwards.
 - A copy of a live tree is inconsistent unless it is snapshotted; the spec
   must say `accept_inconsistent: true`.
+- The files travel with the database from `promote` on: `fetch` stages
+  both, and every copy is the database plus a files volume, announced with
+  a `files_` prefix (`DATADOUBLE_FILES_PATH`). See `datadouble-provision`.
 
 ## Explain, then try
 

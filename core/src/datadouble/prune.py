@@ -6,7 +6,8 @@
 For each image line, ``prune`` keeps the newest ``prune.keep`` generations
 (``fetch.keep`` in staging), anything built within ``prune.keep_days``, and
 whatever any channel points at. Of a group's engine versions, only the newest
-``prune.keep_versions`` keep their generations; older versions keep only
+``prune.keep_versions`` of each engine keep their generations (a spec with
+``files`` has a files line beside the database's); older versions keep only
 their channels' targets, and their unclaimed pool copies are removed. A
 channel's target is never removed. ``--dry-run`` reports what would go. In
 the export stores, each group's index is rewritten to match what is left, or
@@ -23,7 +24,14 @@ from typing import TYPE_CHECKING, assert_never
 from pydantic import BaseModel, ConfigDict
 
 from datadouble.channels import Channel
-from datadouble.images import generations, image_lines, index_key, read_summary, write_index
+from datadouble.images import (
+    current_lines,
+    generations,
+    image_lines,
+    index_key,
+    read_summary,
+    write_index,
+)
 from datadouble.names import Generation
 from datadouble.replicate import CopyState, Line, Options, Replication
 from datadouble.spec import Retention, Spec
@@ -115,7 +123,7 @@ def _prune_store(
     removed: list[Pruned] = []
     for group in spec.images:
         lines = image_lines(store, spec.name, group)
-        current = set(lines[-retention.keep_versions :])
+        current = current_lines(lines, retention.keep_versions)
         for prefix in lines:
             summaries = {g: read_summary(store, prefix, g) for g in generations(store, prefix)}
             built = {g: s.built_at for g, s in summaries.items() if s is not None}
@@ -166,11 +174,8 @@ def _prune_staging(
     removed: list[Pruned] = []
     copies_removed: list[str] = []
     for group in spec.images:
-        lines = sorted(
-            staging.lines(spec.name, group),
-            key=lambda p: tuple(int(x) for x in p.rsplit("-", 1)[-1].split(".") if x.isdigit()),
-        )
-        current = set(lines[-retention.keep_versions :])
+        lines = staging.lines(spec.name, group)
+        current = current_lines(lines, retention.keep_versions)
         for prefix in lines:
             with staging.locked(prefix):
                 channel = staging.channel(prefix)

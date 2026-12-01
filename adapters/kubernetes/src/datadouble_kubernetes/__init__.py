@@ -8,7 +8,10 @@ a local volume on one node or an NFS export. The volume is both the copy's
 handle and its announcement: it carries the copy's labels, which consumers
 match with a PersistentVolumeClaim selector. A bound volume counts as claimed;
 when its claim is deleted the volume is released, and the copy is removed and
-the pool refilled.
+the pool refilled. A group's files, when the spec has them, get a second
+directory and volume, ``datadouble-<copy id>-files``, labelled with the same
+copy and ``engine: files``; the database's volume decides whether the copy is
+claimed.
 
 ``k8s-secret`` writes a Secret per copy with where it is and, for instance
 copies, its credentials, into ``namespace``; left out, the namespace
@@ -48,7 +51,17 @@ from datadouble.announce import Announced, AnnounceError, Announcer
 from datadouble.files import copy_tree
 from datadouble.images import ImageSummary
 from datadouble.programs import Completed, locate, run_program, start_program
-from datadouble.replicate import ClaimState, Copy, CopyKind, Made, ReplicateError, Replicator
+from datadouble.replicate import (
+    ClaimState,
+    Copy,
+    CopyKind,
+    Made,
+    ReplicateError,
+    Replicator,
+    StagedImage,
+    copy_names,
+    files_id,
+)
 from datadouble.secrets import SecretError, resolve_secret
 from datadouble.settings import parse_settings, remote
 from datadouble.spec import EnvSecret, FileSecret, SecretRef
@@ -353,20 +366,31 @@ class PvReplicator:
             },
         }
 
-    def create(self, copy_id: str, image: Path, summary: ImageSummary) -> Made:
-        """Copy the image, then create the volume."""
+    def create(
+        self, copy_id: str, image: Path, summary: ImageSummary, files: StagedImage | None = None
+    ) -> Made:
+        """Copy the image, then create the volume; the same for the group's files, if given."""
         self.kubectl.resolve()
+        made = Made(location=self._volume(copy_id, copy_id, image, summary))
+        if files is None:
+            return made
+        location = self._volume(copy_id, files_id(copy_id), files.path, files.summary)
+        return made.model_copy(update={"files": location})
+
+    def _volume(
+        self, copy_id: str, directory: str, image: Path, summary: ImageSummary
+    ) -> dict[str, JsonValue]:
         root = self.settings.path
         root.mkdir(parents=True, exist_ok=True)
-        partial = root / f".{copy_id}.partial"
+        partial = root / f".{directory}.partial"
         problem = copy_tree(image, partial)
         if problem:
             shutil.rmtree(partial, ignore_errors=True)
             message = f"copying {summary.identity.generation} failed: {problem}"
             raise ReplicateError(message)
-        partial.rename(root / copy_id)
+        partial.rename(root / directory)
         identity = summary.identity
-        name = f"datadouble-{copy_id}"
+        name = f"datadouble-{directory}"
         labels = _labels(
             {
                 "copy": copy_id,
@@ -388,38 +412,40 @@ class PvReplicator:
                 "persistentVolumeReclaimPolicy": "Retain",
                 "storageClassName": self.settings.storage_class,
                 "volumeMode": "Filesystem",
-                **self._source(copy_id),
+                **self._source(directory),
             },
         }
         try:
             self.kubectl(["apply", "--filename=-", "--output=name"], stdin=json.dumps(volume))
         except KubectlError as error:
-            shutil.rmtree(root / copy_id, ignore_errors=True)
+            shutil.rmtree(root / directory, ignore_errors=True)
             raise ReplicateError(str(error)) from None
-        return Made(
-            location={
-                "persistent_volume": name,
-                "storage_class": self.settings.storage_class,
-                "path": str(root / copy_id),
-            }
-        )
+        return {
+            "persistent_volume": name,
+            "storage_class": self.settings.storage_class,
+            "path": str(root / directory),
+        }
 
     def destroy(self, copy: Copy) -> None:
-        """Delete the volume and the directory."""
-        try:
-            self.kubectl(
-                [
-                    "delete",
-                    "persistentvolume",
-                    f"datadouble-{copy.id}",
-                    "--ignore-not-found",
-                    "--wait=false",
-                ]
-            )
-        except KubectlError as error:
-            raise ReplicateError(str(error)) from None
-        for path in (self.settings.path / copy.id, self.settings.path / f".{copy.id}.partial"):
-            shutil.rmtree(path, ignore_errors=True)
+        """Delete the volumes and the directories."""
+        for directory in copy_names(copy):
+            try:
+                self.kubectl(
+                    [
+                        "delete",
+                        "persistentvolume",
+                        f"datadouble-{directory}",
+                        "--ignore-not-found",
+                        "--wait=false",
+                    ]
+                )
+            except KubectlError as error:
+                raise ReplicateError(str(error)) from None
+            for path in (
+                self.settings.path / directory,
+                self.settings.path / f".{directory}.partial",
+            ):
+                shutil.rmtree(path, ignore_errors=True)
 
     def claim_state(self, copy: Copy, /) -> ClaimState:
         """The volume's phase: available, bound (claimed), or released (returned)."""

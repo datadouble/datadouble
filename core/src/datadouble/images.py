@@ -225,6 +225,19 @@ def _version_order(prefix: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.split(".") if part.isdigit())
 
 
+def line_engine(prefix: str) -> str:
+    """The engine of an image line, from its ``<spec>/<group>/<engine>-<version>`` prefix."""
+    return prefix.rsplit("/", 1)[-1].rpartition("-")[0]
+
+
+def current_lines(prefixes: list[str], keep: int) -> set[str]:
+    """Each engine's newest ``keep`` lines; a files line is never older than a database's."""
+    by_engine: dict[str, list[str]] = {}
+    for prefix in sorted(prefixes, key=_version_order):
+        by_engine.setdefault(line_engine(prefix), []).append(prefix)
+    return {prefix for lines in by_engine.values() for prefix in lines[-keep:]}
+
+
 def generations(store: Store, prefix: str) -> list[Generation]:
     """The generations with a summary under an image line, oldest first.
 

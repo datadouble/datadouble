@@ -17,6 +17,10 @@ under a temporary name and renamed when complete, under a lock, so ``replicate``
 never copies a partial image. Staging keeps the newest generations, so
 ``activate`` can move the staging channel back to an earlier one; a rollback
 holds until a newer generation is fetched.
+
+A spec with ``files`` has two lines per group: the database's and the files'
+(decision 149). They travel together: ``fetch`` stages a generation on both or
+neither, and ``activate`` moves both channels.
 """
 
 import fcntl
@@ -24,7 +28,7 @@ import os
 import shutil
 import uuid
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -33,11 +37,18 @@ from pydantic import BaseModel, ConfigDict
 
 from datadouble.channels import Channel, point_channel, read_channel
 from datadouble.engine import check_owner
-from datadouble.images import ImageSummary, digest, image_lines, read_summary, unpack
+from datadouble.images import (
+    ImageSummary,
+    digest,
+    image_lines,
+    line_engine,
+    read_summary,
+    unpack,
+)
 from datadouble.names import Generation, GroupName
 from datadouble.promote import check_signature
 from datadouble.signing import SigningError
-from datadouble.spec import CosignTrust, Fetch, Spec
+from datadouble.spec import FILES, CosignTrust, Fetch, ImageFormat, Spec
 from datadouble.storage import FilesystemStore, Store
 
 if TYPE_CHECKING:
@@ -108,8 +119,15 @@ class Staging:
         return point_channel(self.store, prefix, self.settings.staging_channel, generation)
 
     @contextmanager
-    def locked(self, prefix: str) -> Generator[None]:
-        """Hold the line's lock, so only one fetch, replicate or release works on it."""
+    def locked(self, *prefixes: str) -> Generator[None]:
+        """Hold the lines' locks, in a fixed order, so one operation works on them at once."""
+        with ExitStack() as stack:
+            for prefix in sorted(set(prefixes)):
+                stack.enter_context(self._locked(prefix))
+            yield
+
+    @contextmanager
+    def _locked(self, prefix: str) -> Generator[None]:
         line = self.line(prefix)
         try:
             line.mkdir(parents=True, exist_ok=True)
@@ -162,10 +180,29 @@ def choose_line(prefixes: list[str], engine_version: str | None, where: str) -> 
     return prefixes[-1]
 
 
-def _download(source: Store, summary: ImageSummary, settings: Fetch, partial: Path) -> None:
-    archive = next((a for a in summary.archives if a.format is settings.format), None)
+def group_lines(spec: Spec, prefixes: list[str], where: str) -> tuple[str, ...]:
+    """A group's lines, which travel together: the database's, then any files line.
+
+    ``fetch.engine_version`` chooses among the database's lines; the files' line is the
+    newest.
+    """
+    version = spec.fetch.engine_version if spec.fetch else None
+    database = choose_line([p for p in prefixes if line_engine(p) == spec.engine], version, where)
+    if spec.files is None:
+        return (database,)
+    files = [p for p in prefixes if line_engine(p) == FILES]
+    if not files:
+        message = f"there are no files images in {where}"
+        raise StagingError(message)
+    return (database, files[-1])
+
+
+def _download(
+    source: Store, summary: ImageSummary, image_format: ImageFormat, partial: Path
+) -> None:
+    archive = next((a for a in summary.archives if a.format is image_format), None)
     if archive is None:
-        message = f"{summary.identity.summary_key()} has no {settings.format} archive"
+        message = f"{summary.identity.summary_key()} has no {image_format} archive"
         raise StagingError(message)
     file = partial / "archive"
     if not source.get_file(archive.key, file):
@@ -181,7 +218,11 @@ def _download(source: Store, summary: ImageSummary, settings: Fetch, partial: Pa
 def fetch(
     spec: Spec, registry: "Registry", *, groups: tuple[GroupName, ...] = ()
 ) -> tuple[Fetched, ...]:
-    """Bring the export channel's image of each group into staging, if it is new."""
+    """Bring the export channel's image of each group into staging, if it is new.
+
+    A group's lines travel together: every line's channel must name the same
+    generation, and it is staged on all of them or none.
+    """
     if spec.fetch is None or spec.trust is None:
         message = "the spec needs `fetch` and `trust` sections to fetch images"
         raise StagingError(message)
@@ -191,28 +232,60 @@ def fetch(
     staging = Staging(settings)
     results: list[Fetched] = []
     for group in groups or tuple(spec.images):
-        prefix = choose_line(
-            image_lines(source, spec.name, group), settings.engine_version, source.describe()
-        )
-        channel = read_channel(source, prefix, settings.channel)
-        if channel is None:
-            message = f"channel {settings.channel} of {prefix} has never been promoted to"
-            raise StagingError(message)
-        with staging.locked(prefix):
-            results.append(
-                _fetch_line(spec.trust.cosign, source, staging, prefix, channel.generation)
+        lines = group_lines(spec, image_lines(source, spec.name, group), source.describe())
+        named: dict[str, Generation] = {}
+        for prefix in lines:
+            channel = read_channel(source, prefix, settings.channel)
+            if channel is None:
+                message = f"channel {settings.channel} of {prefix} has never been promoted to"
+                raise StagingError(message)
+            named[prefix] = channel.generation
+        if len(set(named.values())) > 1:
+            message = (
+                f"the {settings.channel} channels of {spec.name}/{group} name different"
+                f" generations ({', '.join(f'{p}: {g}' for p, g in named.items())});"
+                " promote may still be copying, so fetch again later"
             )
+            raise StagingError(message)
+        with staging.locked(*lines):
+            results.extend(_fetch_lines(spec.trust.cosign, source, staging, lines, named[lines[0]]))
     return tuple(results)
 
 
-def _fetch_line(
-    trust: CosignTrust, source: Store, staging: Staging, prefix: str, generation: Generation
-) -> Fetched:
-    settings = staging.settings
-    if generation in staging.staged(prefix):
-        if staging.channel(prefix) is None:
+def _fetch_lines(
+    trust: CosignTrust,
+    source: Store,
+    staging: Staging,
+    lines: tuple[str, ...],
+    generation: Generation,
+) -> list[Fetched]:
+    """Stage ``generation`` on every line that lacks it, checking them all first."""
+    missing = {
+        prefix: _checked(trust, source, prefix, generation)
+        for prefix in lines
+        if generation not in staging.staged(prefix)
+    }
+    _stage(source, staging, missing, generation)
+    results: list[Fetched] = []
+    for prefix in lines:
+        if prefix in missing:
             staging.point(prefix, generation)
-        return Fetched(prefix=prefix, generation=generation, status=FetchStatus.SKIPPED)
+            removed = staging.trim(prefix, staging.settings.keep)
+            status = FetchStatus.FETCHED
+        else:
+            if staging.channel(prefix) is None:
+                staging.point(prefix, generation)
+            removed, status = (), FetchStatus.SKIPPED
+        results.append(
+            Fetched(prefix=prefix, generation=generation, status=status, removed=removed)
+        )
+    return results
+
+
+def _checked(
+    trust: CosignTrust, source: Store, prefix: str, generation: Generation
+) -> ImageSummary:
+    """A generation's summary, with its signature checked."""
     summary = read_summary(source, prefix, generation)
     if summary is None:
         message = f"the summary of {prefix}/{generation} is missing"
@@ -222,42 +295,52 @@ def _fetch_line(
     except SigningError as error:
         message = f"{prefix}/{generation}: {error}"
         raise StagingError(message) from None
-    partial = staging.line(prefix) / f"{generation}.partial-{os.getpid()}"
-    if partial.exists():
-        shutil.rmtree(partial)
-    partial.mkdir(parents=True)
+    return summary
+
+
+def _stage(
+    source: Store, staging: Staging, missing: dict[str, ImageSummary], generation: Generation
+) -> None:
+    """Download and unpack every line's image, then rename them all into place."""
+    partials: dict[str, Path] = {}
     try:
-        _download(source, summary, settings, partial)
-        (partial / "summary.json").write_text(summary.model_dump_json(indent=2), "utf-8")
-        partial.rename(staging.line(prefix) / generation)
+        for prefix, summary in missing.items():
+            partial = staging.line(prefix) / f"{generation}.partial-{os.getpid()}"
+            if partial.exists():
+                shutil.rmtree(partial)
+            partial.mkdir(parents=True)
+            partials[prefix] = partial
+            # Files images are physical only (decision 97).
+            image_format = (
+                ImageFormat.PHYSICAL if line_engine(prefix) == FILES else staging.settings.format
+            )
+            _download(source, summary, image_format, partial)
+            (partial / "summary.json").write_text(summary.model_dump_json(indent=2), "utf-8")
+        for prefix, partial in partials.items():
+            partial.rename(staging.line(prefix) / generation)
     except BaseException:
-        shutil.rmtree(partial, ignore_errors=True)
+        for partial in partials.values():
+            shutil.rmtree(partial, ignore_errors=True)
         raise
-    staging.point(prefix, generation)
-    removed = staging.trim(prefix, settings.keep)
-    return Fetched(
-        prefix=prefix, generation=generation, status=FetchStatus.FETCHED, removed=removed
-    )
 
 
 def activate(
     spec: Spec, generation: Generation, *, groups: tuple[GroupName, ...] = ()
 ) -> tuple[Channel, ...]:
-    """Point the staging channel of each group's line at a staged generation."""
+    """Point the staging channels of each group's lines at a staged generation, together."""
     if spec.fetch is None:
         message = "the spec needs a `fetch` section to activate a generation"
         raise StagingError(message)
     staging = Staging(spec.fetch)
     channels: list[Channel] = []
     for group in groups or tuple(spec.images):
-        prefix = choose_line(
-            staging.lines(spec.name, group), spec.fetch.engine_version, str(staging.root)
-        )
-        with staging.locked(prefix):
-            if generation not in staging.staged(prefix):
-                message = f"{generation} is not staged for {prefix}; staged: " + (
-                    ", ".join(staging.staged(prefix)) or "none"
-                )
-                raise StagingError(message)
-            channels.append(staging.point(prefix, generation))
+        lines = group_lines(spec, staging.lines(spec.name, group), str(staging.root))
+        with staging.locked(*lines):
+            for prefix in lines:
+                if generation not in staging.staged(prefix):
+                    message = f"{generation} is not staged for {prefix}; staged: " + (
+                        ", ".join(staging.staged(prefix)) or "none"
+                    )
+                    raise StagingError(message)
+            channels.extend(staging.point(prefix, generation) for prefix in lines)
     return tuple(channels)

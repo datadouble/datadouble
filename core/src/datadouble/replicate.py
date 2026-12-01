@@ -16,6 +16,11 @@ completed is found and removed later.
 - **On-demand mode** makes ``replicate.size`` copies for a named owner, which
   expire after ``replicate.expires_hours``.
 
+A spec with ``files`` makes each copy a database plus its files (decision
+149): the replicate adapter makes the files as a volume beside the database's
+copy, and the copy's ``files`` records where. Its record lives with the
+database line's copies, and every operation holds both lines' locks.
+
 Replicate adapters register under ``datadouble.replicators``; the entry point
 names a callable that takes the adapter's settings and returns a
 :class:`Replicator`.
@@ -39,7 +44,7 @@ from datadouble.images import ImageSummary
 from datadouble.names import Generation, GroupName
 from datadouble.settings import parse_settings
 from datadouble.spec import Replicate, ReplicateMode, Spec
-from datadouble.staging import Staging, StagingError, choose_line
+from datadouble.staging import Staging, StagingError, group_lines
 
 if TYPE_CHECKING:
     from datadouble.registry import Registry
@@ -87,6 +92,16 @@ class Made(_Model):
     """Where the copy is: a path, a volume name, or a host, port and database."""
     secrets: dict[str, str] = {}
     """The copy's own credentials, for secret-capable announce targets only."""
+    files: dict[str, JsonValue] | None = None
+    """Where the copy of the group's files is, when the adapter was given them."""
+
+
+@dataclass(frozen=True)
+class StagedImage:
+    """A staged image a replicate adapter copies from."""
+
+    path: Path
+    summary: ImageSummary
 
 
 class Copy(_Model):
@@ -107,6 +122,9 @@ class Copy(_Model):
     expires_at: AwareDatetime | None = None
     location: dict[str, JsonValue] = {}
     secrets: dict[str, str] = {}
+    files: dict[str, JsonValue] | None = None
+    """Where the copy of the group's files is (a spec with ``files``); empty while the
+    copy is being made, and None for a spec without files."""
     announced: dict[str, tuple[str, ...]] = {}
     """The targets ``announce`` reported for the copy, by the ``announce`` entry that wrote
     them (its adapter's name, ``name#2`` for a second entry of the same adapter), so
@@ -127,12 +145,21 @@ class Replicator(Protocol):
         """The kind of copy this adapter makes."""
         ...
 
-    def create(self, copy_id: str, image: Path, summary: ImageSummary) -> Made:
-        """Copy an unpacked image; the copy must not be visible until it is complete."""
+    def create(
+        self, copy_id: str, image: Path, summary: ImageSummary, files: StagedImage | None = None
+    ) -> Made:
+        """Copy an unpacked image; the copy must not be visible until it is complete.
+
+        With ``files``, also copy the group's files as a volume, whatever kind of copy
+        the adapter makes, and report where in ``Made.files``.
+        """
         ...
 
     def destroy(self, copy: Copy) -> None:
-        """Remove a copy, complete or not; removing one that is gone is not an error."""
+        """Remove a copy, complete or not, with its files' copy if ``copy.files`` is set.
+
+        Removing one that is gone is not an error.
+        """
         ...
 
     def claim_state(self, copy: Copy, /) -> ClaimState:
@@ -152,11 +179,17 @@ def _now() -> dt.datetime:
 class Line:
     """One image line's copies, read and written under its lock."""
 
-    def __init__(self, staging: Staging, prefix: str) -> None:
-        """Work on ``prefix`` in ``staging``."""
+    def __init__(self, staging: Staging, prefix: str, files: str | None = None) -> None:
+        """Work on ``prefix`` in ``staging``; ``files`` is the group's files line, if any."""
         self.staging = staging
         self.prefix = prefix
+        self.files = files
         self.path = staging.line(prefix) / "copies.json"
+
+    @property
+    def prefixes(self) -> tuple[str, ...]:
+        """The lines a copy is made from, whose locks an operation holds."""
+        return (self.prefix,) if self.files is None else (self.prefix, self.files)
 
     def load(self) -> list[Copy]:
         """The recorded copies."""
@@ -220,12 +253,11 @@ class Replication:
 
     def each_line(self) -> list[Line]:
         """The image lines the options name, remembered for the result."""
-        version = self.spec.fetch.engine_version if self.spec.fetch else None
         for group in self.options.groups or tuple(self.spec.images):
-            prefix = choose_line(
-                self.staging.lines(self.spec.name, group), version, str(self.staging.root)
+            database, *files = group_lines(
+                self.spec, self.staging.lines(self.spec.name, group), str(self.staging.root)
             )
-            self.lines.append(Line(self.staging, prefix))
+            self.lines.append(Line(self.staging, database, files[0] if files else None))
         return self.lines
 
     def active(self, prefix: str) -> Generation:
@@ -241,6 +273,15 @@ class Replication:
         mode = self.settings.mode
         now = self.options.clock()
         summary = self.staging.summary(line.prefix, generation)
+        files = None
+        if line.files is not None:
+            if generation not in self.staging.staged(line.files):
+                message = f"{generation} is not staged for {line.files}; run fetch"
+                raise ReplicateError(message)
+            files = StagedImage(
+                self.staging.image(line.files, generation),
+                self.staging.summary(line.files, generation),
+            )
         on_demand = mode is ReplicateMode.ON_DEMAND
         record = Copy(
             id=uuid.uuid4().hex[:12],
@@ -255,14 +296,23 @@ class Replication:
             owner=self.options.owner if on_demand else None,
             claimed=on_demand,
             expires_at=now + dt.timedelta(hours=self.settings.expires_hours) if on_demand else None,
+            files=None if files is None else {},
         )
         copies.append(record)
         line.save(copies)
         made = self.replicator.create(
-            record.id, self.staging.image(line.prefix, generation), summary
+            record.id, self.staging.image(line.prefix, generation), summary, files
         )
+        if files is not None and made.files is None:
+            message = f"the {self.adapter} replicate adapter made no copy of the files"
+            raise ReplicateError(message)
         ready = record.model_copy(
-            update={"state": CopyState.READY, "location": made.location, "secrets": made.secrets}
+            update={
+                "state": CopyState.READY,
+                "location": made.location,
+                "secrets": made.secrets,
+                "files": made.files if files is not None else None,
+            }
         )
         copies[copies.index(record)] = ready
         line.save(copies)
@@ -335,7 +385,7 @@ def replicate(spec: Spec, registry: "Registry", options: Options) -> ReplicateRe
         message = "on-demand copies need an owner (the pipeline, merge request or environment)"
         raise ReplicateError(message)
     for line in work.each_line():
-        with work.staging.locked(line.prefix):
+        with work.staging.locked(*line.prefixes):
             active = work.active(line.prefix)
             copies = work.tidy(line)
             if on_demand:
@@ -356,7 +406,7 @@ def claim(spec: Spec, registry: "Registry", options: Options) -> ReplicateResult
         raise ReplicateError(message)
     work = Replication(spec, registry, options)
     for line in work.each_line():
-        with work.staging.locked(line.prefix):
+        with work.staging.locked(*line.prefixes):
             active = work.active(line.prefix)
             copies = work.tidy(line)
             free = [c for c in copies if not c.claimed and c.state is CopyState.READY]
@@ -379,7 +429,7 @@ def release(spec: Spec, registry: "Registry", options: Options) -> ReplicateResu
     work = Replication(spec, registry, options)
     now = options.clock()
     for line in work.each_line():
-        with work.staging.locked(line.prefix):
+        with work.staging.locked(*line.prefixes):
             copies = work.tidy(line)
             for copy in [
                 c
@@ -441,6 +491,16 @@ def record_announced(
             )
 
 
+def files_id(copy_id: str) -> str:
+    """The name replicate adapters give the copy of a group's files: ``<copy id>-files``."""
+    return f"{copy_id}-files"
+
+
+def copy_names(copy: Copy) -> tuple[str, ...]:
+    """The copy's ID, and its files' copy's name when it has one."""
+    return (copy.id,) if copy.files is None else (copy.id, files_id(copy.id))
+
+
 # The filesystem replicate adapter
 
 
@@ -462,23 +522,33 @@ class FilesystemReplicator:
         """Volumes."""
         return CopyKind.VOLUME
 
-    def create(self, copy_id: str, image: Path, summary: ImageSummary) -> Made:
-        """Copy under a temporary name, then rename."""
+    def create(
+        self, copy_id: str, image: Path, summary: ImageSummary, files: StagedImage | None = None
+    ) -> Made:
+        """Copy under a temporary name, then rename; the files go to ``<copy id>-files``."""
         self.root.mkdir(parents=True, exist_ok=True)
-        partial = self.root / f".{copy_id}.partial"
+        location: dict[str, JsonValue] = {"path": str(self._copy(copy_id, image, summary))}
+        if files is None:
+            return Made(location=location)
+        copied = self._copy(files_id(copy_id), files.path, files.summary)
+        return Made(location=location, files={"path": str(copied)})
+
+    def _copy(self, name: str, image: Path, summary: ImageSummary) -> Path:
+        partial = self.root / f".{name}.partial"
         problem = copy_tree(image, partial)
         if problem:
             shutil.rmtree(partial, ignore_errors=True)
             message = f"copying {summary.identity.generation} failed: {problem}"
             raise ReplicateError(message)
-        final = self.root / copy_id
+        final = self.root / name
         partial.rename(final)
-        return Made(location={"path": str(final)})
+        return final
 
     def destroy(self, copy: Copy) -> None:
-        """Remove the copy's directory, or its partial one."""
-        for path in (self.root / copy.id, self.root / f".{copy.id}.partial"):
-            shutil.rmtree(path, ignore_errors=True)
+        """Remove the copy's directories, or their partial ones."""
+        for name in copy_names(copy):
+            for path in (self.root / name, self.root / f".{name}.partial"):
+                shutil.rmtree(path, ignore_errors=True)
 
     def claim_state(self, _copy: Copy, /) -> ClaimState:
         """Claims are recorded by ``claim``; the filesystem cannot tell."""
