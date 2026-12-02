@@ -46,7 +46,9 @@ from datadouble.run import (
     catalogs,
 )
 from datadouble.spec import (
+    ExpressionRule,
     ImageFormat,
+    NullRule,
     Spec,
     Strategy,
     StrictLevel,
@@ -107,6 +109,8 @@ class EngineHarness:
     """The ``runtime`` every spec in the suite gets, such as ``{"docker": {}}``."""
     snapshot: bool = True
     """Whether the source has point-in-time snapshots; without, each read sees the data then."""
+    chunks: bool = False
+    """Whether ``transform`` splits tables into chunks of ``transform.chunk_rows``."""
 
     def with_runtime(self, spec: str) -> str:
         """``spec`` with the harness's runtime added."""
@@ -500,6 +504,50 @@ class EngineConformance:
             ),
             "utf-8",
         )
+
+    def test_chunks_anonymize_like_one_statement(
+        self, harness: EngineHarness, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Anonymizing a few rows at a time stores the same values as one statement per table.
+
+        A row anonymized twice, or not at all, would differ: a value rule
+        finds no replacement for a value it has already replaced.
+        """
+        if not harness.chunks:
+            pytest.skip("the adapter does not split transform into chunks")
+        monkeypatch.setenv("DATADOUBLE_TEST_ANONYMIZATION_KEY", uuid.uuid4().hex)
+        builds = _Builds(harness, tmp_path)
+        keyed = "secrets:\n  anonymization_key:\n    env: DATADOUBLE_TEST_ANONYMIZATION_KEY\n"
+        specs = {
+            "whole": builds.sample(f"{keyed}transform:\n  chunk_rows: 1000000\n"),
+            "chunked": builds.sample(f"{keyed}transform:\n  chunk_rows: 3\n"),
+        }
+        lock = builds.lock(specs["whole"].working.connection)
+        results = {
+            name: builds.run(spec, lock, name, stages=_BUILD) for name, spec in specs.items()
+        }
+        for result in results.values():
+            assert not result.failed(), result.verification
+        plan = _plan(results["chunked"])
+        # Only value rules are compared: Datadouble chooses their values, and
+        # one applied twice gives a different one. Expressions may use the
+        # engine's own functions, such as the time, and a null rule's column
+        # may be binary, which not every engine can read back as text.
+        compared = sorted(
+            {
+                rule.column
+                for rule in plan.anonymization
+                if rule.column.table in plan.groups[0].tables
+                and not isinstance(rule.rule, ExpressionRule | NullRule)
+            },
+            key=str,
+        )
+        assert compared
+        restored = {
+            name: builds.restored_values(result, result.images[0], compared, name)
+            for name, result in results.items()
+        }
+        assert restored["whole"] == restored["chunked"]
 
     def test_physical_images_carry_accounts(self, harness: EngineHarness, tmp_path: Path) -> None:
         """An engine offering ``accounts`` builds and verifies an image with two of them."""

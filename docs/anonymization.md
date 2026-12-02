@@ -337,10 +337,10 @@ anonymize:
       null: {}
 ```
 
-### How rules become one update
+### How rules become updates {#how-rules-become-updates}
 
-On the SQL engines, Datadouble turns each table's rules into a single
-`UPDATE` in the working database. Other engines use their own bulk updates
+On the SQL engines, Datadouble turns each table's rules into one `UPDATE`
+statement in the working database. Other engines use their own bulk updates
 (see [engines without SQL](#engines-without-sql)). So expressions run inside
 the database, with no round trip per row.
 
@@ -355,6 +355,48 @@ differ:
 - MySQL applies a table's assignments in order. So an expression that reads
   another rule's column sees that column's new value. On PostgreSQL, it sees
   the original.
+
+### Large tables {#large-tables}
+
+One `UPDATE` over a table of millions of rows is one long transaction. The
+server keeps undo records for every row it changes, holds its locks until
+the end and reports no progress. A failure near the end throws away hours of
+work, and the rollback can take as long again.
+
+So the SQL engines split large tables into chunks, and each chunk's `UPDATE`
+commits on its own. A table is split when its primary key is a single integer
+column that no rule changes. Each chunk covers a range of that column,
+`chunk_rows` rows long, and the next range is found by reading the key in
+order. The default is 10,000 rows. Tables with wide rows, such as
+large text or JSON columns, may want fewer:
+
+```yaml
+transform:
+  chunk_rows: 2000
+```
+
+Every other table is updated in one statement. That covers tables without a
+primary key, keys of several columns, keys of other types, and keys a rule
+rewrites. Keys of other types are left out because timestamps, decimals and
+text can come back from the server with less precision or in a different
+form. A range built from such a value could hold a row twice, and a value
+rule would then replace an already replaced value. A key of several columns
+can repeat its first column across many rows, so a range of it could hold far
+more than a chunk.
+
+Chunks change one thing an expression can see. An expression that reads
+other rows of its own table, such as
+`(SELECT name FROM users u WHERE u.id = manager_id)`, sees the rows earlier
+chunks have already anonymized. In one statement it would see every row as it
+was. If an expression depends on other rows of its table, read them from a
+table no rule changes, or make the change in an `after_transform` hook.
+
+No transaction spans the whole stage, so a failed `transform` leaves a copy
+in which some tables, or part of one, are anonymized. That copy is never
+packaged. The stage writes its manifest only after every rule and hook has
+run, and `package` refuses to start without it. A resumed build discards the
+half-done copy and copies the loaded database again, so the rules always start
+from the original rows.
 
 ### Why expressions are column rules
 

@@ -154,6 +154,16 @@ so later servers and copies of a physical image load it too. A plugin from
 another distribution, such as Percona's MyRocks, needs that distribution's
 image in `sources.<name>.image`.
 
+## Anonymizing
+
+`transform` runs each table's rules as one `UPDATE`, in
+[chunks](https://datadouble.tightlinesoftware.com/anonymization/#large-tables)
+of `transform.chunk_rows` rows when the table's primary key is a single
+integer column that no rule changes. Every statement commits on its own, so
+the undo log holds at most one chunk, or one table that is not split.
+Temporary tables of replacements for value rules last across a table's chunks
+and are dropped when it is done.
+
 ## Objects
 
 The catalog lists the views, stored functions and procedures, triggers and

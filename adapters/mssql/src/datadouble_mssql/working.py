@@ -14,8 +14,9 @@ rows of the group's own extract and no foreign keys into those that come
 without rows, and only the closure's sequences, modules and triggers, in the
 same dependency order. ``transform``
 copies the detached files and anonymizes the copy with its triggers disabled,
-the rules and hooks in one transaction. ``package`` writes the data and log
-files (physical) or the schema and rows in extract's format (logical);
+the rules in chunks and then the hooks, each committing on its own.
+``package`` writes the data and log files (physical) or the schema and rows
+in extract's format (logical);
 ``restore`` attaches or loads them.
 """
 
@@ -38,6 +39,9 @@ from datadouble.engine import (
     TableCount,
     Transformation,
     group_extract,
+    integer_key,
+    key_condition,
+    key_ranges,
     one_extract,
 )
 from datadouble.files import copy_tree, link_tree, move_tree
@@ -484,13 +488,17 @@ class _Anonymizer:
         self.transformation = transformation
 
     def table(self, position: int, table: TableName, rules: list[PlannedRule]) -> None:
-        """Apply every rule for one table in a single UPDATE.
+        """Apply every rule for one table, one chunk of its key at a time.
 
-        Expressions and their ``where`` clauses are the spec's SQL, as written.
+        Each chunk is one UPDATE that sets every rule's column. Expressions
+        and their ``where`` clauses are the spec's SQL, as written. The tables
+        of replacements are temporary, so they last for the session, across
+        chunks, and are dropped once the table is done.
         """
         types = self.physical.types.get(table, {})
         joins: list[str] = []
         assignments: list[str] = []
+        maps: list[str] = []
         for number, rule in enumerate(rules):
             column = compose("t.{}", quote(rule.column.column))
             system_type = types.get(rule.column.column, "nvarchar")
@@ -506,6 +514,7 @@ class _Anonymizer:
                     mapped = quote(f"m{number}")
                     temporary = quote(f"#dd_map_{position}_{number}")
                     self._replacements(temporary, rule, system_type)
+                    maps.append(temporary)
                     text = compose("{} COLLATE {}", as_text(column, system_type), _EXACT)
                     joins.append(
                         compose(
@@ -528,12 +537,43 @@ class _Anonymizer:
                         )
                     )
         update = compose(
-            "UPDATE t SET {} FROM {} AS t {}",
+            "UPDATE t SET {} FROM {} AS t {} WHERE ",
             ", ".join(assignments),
             qualified(table),
             " ".join(joins),
         )
-        _execute(self.connection, f"anonymizing {table}", update)
+        self._in_chunks(table, update)
+        for temporary in maps:
+            _execute(self.connection, "dropping replacements", compose("DROP TABLE {}", temporary))
+
+    def _in_chunks(self, table: TableName, update: str) -> None:
+        """Run ``update``, which ends in ``WHERE``, once per chunk of the table's key.
+
+        A table without a chunk key gets one statement over every row.
+        """
+        key = self.transformation.keys.get(table)
+        column = compose("t.{}", quote(key or ""))
+
+        def following(_key: str, low: int | None) -> int | None:
+            found = _rows(
+                self.connection,
+                f"splitting {table}",
+                compose(
+                    "SELECT {} FROM {} AS t WHERE {} ORDER BY {}"
+                    " OFFSET {} ROWS FETCH NEXT 1 ROWS ONLY",
+                    column,
+                    qualified(table),
+                    key_condition(column, (low, None)),
+                    column,
+                    str(self.transformation.chunk_rows - 1),
+                ),
+            )
+            return integer_key(found[0][0]) if found else None
+
+        for bounds in key_ranges(key, following):
+            _execute(
+                self.connection, f"anonymizing {table}", update + key_condition(column, bounds)
+            )
 
     def _replacements(self, temporary: str, rule: PlannedRule, system_type: str) -> None:
         """Fill a temporary table mapping each original value to its replacement."""
@@ -733,7 +773,12 @@ class MssqlWorking:
         directory: Path,
         transformation: Transformation,
     ) -> tuple[TableCount, ...]:
-        """Copy the working database and anonymize the copy."""
+        """Copy the working database and anonymize the copy.
+
+        The connection commits every statement on its own, so no transaction
+        grows with the whole transformation. If a statement fails, the run
+        discards this copy and the next attempt starts from a fresh one.
+        """
         directory.parent.mkdir(parents=True, exist_ok=True)
         _copy_tree(source, directory)
         info = DatabaseInfo.model_validate_json((directory / _INFO).read_bytes())
@@ -749,16 +794,12 @@ class MssqlWorking:
                         f"disabling the triggers of {table}",
                         compose("ALTER TABLE {} DISABLE TRIGGER ALL", qualified(table)),
                     )
-                _execute(connection, "starting the transformation", "BEGIN TRANSACTION")
-                by_table: dict[TableName, list[PlannedRule]] = {}
-                for rule in transformation.rules:
-                    by_table.setdefault(rule.column.table, []).append(rule)
+                by_table = transformation.tables()
                 anonymizer = _Anonymizer(connection, physical, transformation)
                 for position, (table, rules) in enumerate(by_table.items()):
                     anonymizer.table(position, table, rules)
                 for hook in transformation.hooks:
                     _execute(connection, "an after_transform hook", hook.sql)
-                _execute(connection, "committing the transformation", "COMMIT TRANSACTION")
                 for table in triggered:
                     _execute(
                         connection,

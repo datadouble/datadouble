@@ -29,6 +29,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its own. It works on text columns on every engine with value rules, and
   as the rule at a JSON path.
 
+- **`transform` anonymizes large tables in chunks and commits as it goes**
+  ([#171](https://github.com/datadouble/datadouble/issues/171)). The SQL
+  engines no longer run the whole stage in one transaction, which on a large
+  table meant an undo log as large as the change, locks held for hours and a
+  rollback of everything when the last statement failed. A table whose
+  primary key is a single integer column that no rule changes is updated
+  in chunks of the new `transform.chunk_rows` (10,000 rows by default), each
+  committed on its own. Other tables get one statement, as before. A failed
+  transform is still never packaged: a resumed build starts it again from a
+  fresh copy of the loaded database. Decision 156 records this.
+
 - **The plan refuses anonymization rules on generated columns**
   ([#182](https://github.com/datadouble/datadouble/issues/182)), naming the
   columns each is computed from. Such a rule used to fail in `transform`,

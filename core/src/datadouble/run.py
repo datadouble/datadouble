@@ -32,7 +32,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, JsonValue, TypeAdapte
 from datadouble import __version__
 from datadouble.anonymize import AnonymizeError, Anonymizer, new_key
 from datadouble.boundary import require_inside
-from datadouble.catalog import CatalogLock
+from datadouble.catalog import Catalog, CatalogLock, ColumnKind
 from datadouble.closure import pulled_rows
 from datadouble.engine import (
     Account,
@@ -214,6 +214,35 @@ def fingerprint(value: object) -> str:
     data = TypeAdapter(object).dump_python(value, mode="json")
     text = json.dumps(data, sort_keys=True, separators=(",", ":"))
     return "sha256:" + hashlib.sha256(text.encode()).hexdigest()
+
+
+def chunk_keys(catalog: Catalog, rules: tuple[PlannedRule, ...]) -> dict[TableName, ColumnName]:
+    """The column each ruled table's updates are split by, for the tables that have one.
+
+    It is the table's primary key, when that is a single integer column that
+    is not nullable and that no rule changes. Integers come back from the
+    server exactly, so the ranges built from them never hold a row twice. A
+    key of several columns could repeat its first column across many rows,
+    so a range could hold far more than a chunk. A nullable key (an Oracle
+    key that is not enforced) has rows no range holds. A rule that changed
+    the column would move rows between ranges already done and ranges still
+    to come.
+    """
+    changed = {(rule.column.table, rule.column.column) for rule in rules}
+    keys: dict[TableName, ColumnName] = {}
+    for name in dict.fromkeys(rule.column.table for rule in rules):
+        table = catalog.table(name)
+        if table is None or len(table.primary_key) != 1:
+            continue
+        key = table.column(table.primary_key[0])
+        if (
+            key is not None
+            and key.kind is ColumnKind.INTEGER
+            and not key.nullable
+            and (name, key.name) not in changed
+        ):
+            keys[name] = key.name
+    return keys
 
 
 def value_mapper(anonymizer: Anonymizer) -> Mapper:
@@ -667,13 +696,20 @@ class Run:
             "hooks": self.spec.hooks.after_transform,
             "key": key_id,
         }
+        transformation = Transformation(
+            rules,
+            value_mapper(anonymizer),
+            self.spec.hooks.after_transform,
+            keys=chunk_keys(planned.catalog, rules),
+            chunk_rows=self.spec.transform.chunk_rows,
+        )
 
         def work(directory: Path) -> dict[str, JsonValue]:
             counts = working.transform(
                 group,
                 self._dir(Stage.LOAD, group.name) / "db",
                 directory / "db",
-                Transformation(rules, value_mapper(anonymizer), self.spec.hooks.after_transform),
+                transformation,
             )
             return {
                 "counts": _counts(counts),

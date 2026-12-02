@@ -187,6 +187,16 @@ sources:
 `sources.<name>.server` takes `shared_preload_libraries`, a list of library names.
 Nothing else.
 
+## Anonymizing
+
+`transform` runs each table's rules as one `UPDATE`, in
+[chunks](https://datadouble.tightlinesoftware.com/anonymization/#large-tables)
+of `transform.chunk_rows` rows when the table's primary key is a single
+integer column that no rule changes. Every statement commits on its own. The
+session runs with `session_replication_role = replica`, so triggers and
+foreign key checks stay off. Temporary tables of replacements for value rules
+last across a table's chunks and are dropped when it is done.
+
 ## Objects
 
 The catalog lists functions and procedures (by name and argument types),

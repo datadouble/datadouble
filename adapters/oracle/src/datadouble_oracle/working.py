@@ -11,7 +11,8 @@ views and PL/SQL, and triggers last, so loading fires none; the schemas are
 recompiled at the end. Only the group's tables are created; a foreign key or
 view that needs a table the database does not have is left out.
 ``transform`` copies the unplugged files, plugs the copy in and anonymizes it
-with its triggers disabled, the rules and hooks in one transaction.
+with its triggers disabled, the rules in chunks and then the hooks, each
+committing on its own.
 ``package`` writes the datafiles and manifest (physical) or the schema and
 rows in extract's format (logical); ``restore`` plugs or loads them.
 
@@ -41,6 +42,9 @@ from datadouble.engine import (
     TableCount,
     Transformation,
     Unscanned,
+    integer_key,
+    key_condition,
+    key_ranges,
     one_extract,
 )
 from datadouble.files import copy_tree, link_tree, move_tree
@@ -589,7 +593,12 @@ class OracleWorking:
         directory: Path,
         transformation: Transformation,
     ) -> tuple[TableCount, ...]:
-        """Copy the working database and anonymize the copy."""
+        """Copy the working database and anonymize the copy.
+
+        Each chunk of a table commits on its own, so no transaction grows with
+        the whole transformation. If a statement fails, the run discards this
+        copy and the next attempt starts from a fresh one.
+        """
         directory.parent.mkdir(parents=True, exist_ok=True)
         _copy_tree(source, directory)
         info = DatabaseInfo.model_validate_json((directory / _INFO).read_bytes())
@@ -608,11 +617,8 @@ class OracleWorking:
                         compose("ALTER TRIGGER {}.{} DISABLE", quote(owner), quote(trigger)),
                     )
                 _prepare(connection)
-                by_table: dict[TableName, list[PlannedRule]] = {}
-                for rule in transformation.rules:
-                    by_table.setdefault(rule.column.table, []).append(rule)
                 anonymizer = _Anonymizer(connection, physical, transformation)
-                for table, rules in by_table.items():
+                for table, rules in transformation.tables().items():
                     anonymizer.table(table, rules)
                 for hook in transformation.hooks:
                     _execute(connection, "an after_transform hook", hook.sql)
@@ -732,9 +738,10 @@ _LIMIT = 4000
 
 
 def _prepare(connection: Connection) -> None:
-    """The replacements table, made before the transformation's transaction.
+    """The replacements table, made before the first rule runs.
 
-    Oracle commits on every DDL statement, so nothing is created inside it.
+    Its rows last until the session clears them, across the commit that ends
+    each chunk of a table.
     """
     _execute(
         connection,
@@ -750,7 +757,7 @@ def _prepare(connection: Connection) -> None:
         "preparing replacements",
         compose(
             "CREATE GLOBAL TEMPORARY TABLE {}.{} (dd_rule NUMBER, dd_old VARCHAR2({} BYTE),"
-            " dd_new VARCHAR2({} BYTE), PRIMARY KEY (dd_rule, dd_old)) ON COMMIT DELETE ROWS",
+            " dd_new VARCHAR2({} BYTE), PRIMARY KEY (dd_rule, dd_old)) ON COMMIT PRESERVE ROWS",
             quote(_REPLACEMENTS),
             quote("MAP"),
             str(_LIMIT),
@@ -760,6 +767,13 @@ def _prepare(connection: Connection) -> None:
 
 
 def _clean_up(connection: Connection) -> None:
+    # A session that has put rows in a temporary table which keeps them
+    # across commits cannot drop it until the table is truncated.
+    _execute(
+        connection,
+        "removing replacements",
+        compose("TRUNCATE TABLE {}.{}", quote(_REPLACEMENTS), quote("MAP")),
+    )
     _execute(
         connection,
         "removing replacements",
@@ -779,9 +793,11 @@ class _Anonymizer:
         self.map = f"{quote(_REPLACEMENTS)}.{quote('MAP')}"
 
     def table(self, table: TableName, rules: list[PlannedRule]) -> None:
-        """Apply every rule for one table in a single UPDATE.
+        """Apply every rule for one table, one chunk of its key at a time.
 
-        Value rules look each original value up in the replacements table.
+        Each chunk is one UPDATE that sets every rule's column, and commits.
+        Value rules look each original value up in the replacements table,
+        which is emptied once the table is done.
         """
         types = self.physical.types.get(table, {})
         assignments: list[str] = []
@@ -812,9 +828,40 @@ class _Anonymizer:
                             from_text(lookup, family),
                         )
                     )
-        update = compose("UPDATE {} t SET {}", qualified(table), ", ".join(assignments))
-        _execute(self.connection, f"anonymizing {table}", update)
+        update = compose("UPDATE {} t SET {} WHERE ", qualified(table), ", ".join(assignments))
+        self._in_chunks(table, update)
         _execute(self.connection, "clearing replacements", compose("DELETE FROM {}", self.map))
+        self.connection.commit()
+
+    def _in_chunks(self, table: TableName, update: str) -> None:
+        """Run ``update``, which ends in ``WHERE``, once per chunk of the table's key.
+
+        A table without a chunk key gets one statement over every row.
+        """
+        key = self.transformation.keys.get(table)
+        column = compose("t.{}", quote(key or ""))
+
+        def following(_key: str, low: int | None) -> int | None:
+            found = _rows(
+                self.connection,
+                f"splitting {table}",
+                compose(
+                    "SELECT {} FROM {} t WHERE {} ORDER BY {}"
+                    " OFFSET {} ROWS FETCH NEXT 1 ROWS ONLY",
+                    column,
+                    qualified(table),
+                    key_condition(column, (low, None)),
+                    column,
+                    str(self.transformation.chunk_rows - 1),
+                ),
+            )
+            return integer_key(found[0][0]) if found else None
+
+        for bounds in key_ranges(key, following):
+            _execute(
+                self.connection, f"anonymizing {table}", update + key_condition(column, bounds)
+            )
+            self.connection.commit()
 
     def _replacements(self, number: int, rule: PlannedRule, family: str) -> None:
         """Fill the replacements table with each original value's replacement."""
