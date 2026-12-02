@@ -1,0 +1,47 @@
+CHANGELOG.md
+  s_ad63f2bf16b775::t_d9bcdbae5e4fa1 23-30
+adapters/mysql/tests/test_mysql.py
+  s_ad63f2bf16b775::t_d94cb97e219d9f 182,186-188,204-205,209-211,228,234-240
+adapters/oracle/README.md
+  s_ad63f2bf16b775::t_73e2818390a980 34-35
+adapters/postgres/tests/test_postgres.py
+  s_ad63f2bf16b775::t_98e920724b9b4a 204,207-209,224-225,229-231,248,254-260
+adapters/salesforce/README.md
+  s_ad63f2bf16b775::t_70f4676ec23537 87-88
+core/src/datadouble/anonymize.py
+  s_ad63f2bf16b775::t_68031f0f37adf8 6-7,45-46,70-79,86,177-178,184-194
+core/src/datadouble/planner.py
+  s_ad63f2bf16b775::t_6ab169c4832e55 61,1280-1281
+core/src/datadouble/run.py
+  s_ad63f2bf16b775::t_718913ff391020 85,208
+core/src/datadouble/spec.py
+  s_ad63f2bf16b775::t_83eb552a6ce502 545-563,588,593-594,601,606
+core/tests/test_anonymize_pii.py
+  s_ad63f2bf16b775::t_ce4df01673b345 4,23-25,226-263
+core/tests/test_planner.py
+  s_ad63f2bf16b775::t_b30f7f267037d0 627-635
+docs/anonymization.md
+  s_ad63f2bf16b775::t_12895e74f2dd15 36,68,155-156,207-208,253-300
+docs/decisions.md
+  s_ad63f2bf16b775::t_9237e3e2c796eb 2238-2243
+docs/using/spec-reference.md
+  s_ad63f2bf16b775::t_6232a62d083ca7 389,475-491
+skills/datadouble-spec/SKILL.md
+  s_ad63f2bf16b775::t_ba2a701da78c17 137-144
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "3bb86f13954bc26e4d291debd6933990e63c4674",
+  "prompts": {},
+  "sessions": {
+    "s_ad63f2bf16b775": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b7695759-5257-4c98-b0c0-2e7c8cbc14ca",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
