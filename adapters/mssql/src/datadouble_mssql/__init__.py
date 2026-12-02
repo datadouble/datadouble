@@ -157,6 +157,7 @@ class MssqlEngine:
         return Capabilities(
             formats=(ImageFormat.PHYSICAL, ImageFormat.LOGICAL),
             expressions=True,
+            json_text=True,
             nested=True,
             standalone=True,
         )

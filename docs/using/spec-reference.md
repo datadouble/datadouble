@@ -384,6 +384,10 @@ Which image formats to produce, and the database accounts built into physical im
 | `formats` | list of [ImageFormat](#imageformat) |  | The image formats to produce: `physical`, `logical` or both. If given, the list must not be empty. Defaults to every format the engine supports. The `--format` option overrides it. |
 | `accounts` | list of [CopyAccount](#copyaccount) |  | Database accounts built into physical images, for consumers that serve them with the engine's own image. None by default. |
 
+### PathRule
+
+The rule for the values one JSON path finds. It names exactly one strategy: `faker`, `hash`, `null`, `format_preserving` or, for a string or object holding JSON, `paths`.
+
 ### PathsFrom
 
 A template that builds file paths from a table's columns.
@@ -395,6 +399,16 @@ For example, `path: "documents/{customer_id}/{file_name}"` builds a path from tw
 | `table` (required) | string |  | The table whose selected rows hold the file paths. |
 | `path` (required) | string |  | A template that builds a value from the row's columns, such as `documents/{customer_id}/{file_name}`. Without `match`, the value is the path, relative to the tree's root. Must not be empty. |
 | `match` | string |  | A regular expression applied to the value `path` builds. Its first group is the path. Use it for values such as URLs. |
+
+### PathsRule
+
+Rewrite values inside a JSON document, each path with its own rule.
+
+Only values that exist change. A value that is not valid JSON stays as it is.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `paths` (required) | map of [PathRule](#pathrule) |  | Each JSON path, such as `$.email` or `$.contacts[*].phone`, and the rule for the values it finds. A path starts with `$` and continues with `.name`, `["name"]`, `[0]`, `[*]` or `.*`. |
 
 ### PiiScan
 
@@ -458,7 +472,7 @@ An image line is one image group's images for one engine version, such as `postg
 
 ### Rule
 
-One column's anonymization rule. It names exactly one strategy: `faker`, `hash`, `null`, `format_preserving` or `expression`.
+One column's anonymization rule. It names exactly one strategy: `faker`, `hash`, `null`, `format_preserving`, `expression` or `paths`.
 
 ### SecretRef
 

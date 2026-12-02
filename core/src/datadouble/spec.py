@@ -31,6 +31,7 @@ from pydantic import (
 )
 
 from datadouble.catalog import ObjectKind
+from datadouble.jsonpath import parse_path
 from datadouble.names import (
     DEFAULT_GROUP,
     EngineName,
@@ -541,13 +542,49 @@ class ExpressionRule(_Model):
     change. Without it, every row changes."""
 
 
+class PathsRule(_Model):
+    """Rewrite values inside a JSON document, each path with its own rule.
+
+    Only values that exist change. A value that is not valid JSON stays as
+    it is.
+    """
+
+    paths: dict[str, "PathRule"] = Field(min_length=1)
+    """Each JSON path, such as ``$.email`` or ``$.contacts[*].phone``, and the
+    rule for the values it finds. A path starts with ``$`` and continues with
+    ``.name``, ``["name"]``, ``[0]``, ``[*]`` or ``.*``."""
+
+    @field_validator("paths")
+    @classmethod
+    def _paths(cls, value: dict[str, "PathRule"]) -> dict[str, "PathRule"]:
+        for path, rule in value.items():
+            parse_path(path)
+            if isinstance(rule, FakerRule) and rule.unique:
+                message = f"{path}: unique applies to whole columns, not to values in JSON"
+                raise ValueError(message)
+        return value
+
+
+type PathRule = Annotated[
+    FakerRule | HashRule | NullRule | FormatPreservingRule | PathsRule,
+    Field(
+        union_mode="left_to_right",
+        description=(
+            "The rule for the values one JSON path finds. It names exactly one strategy: "
+            "`faker`, `hash`, `null`, `format_preserving` or, for a string or object holding "
+            "JSON, `paths`."
+        ),
+    ),
+]
+
+
 type Rule = Annotated[
-    FakerRule | HashRule | NullRule | FormatPreservingRule | ExpressionRule,
+    FakerRule | HashRule | NullRule | FormatPreservingRule | ExpressionRule | PathsRule,
     Field(
         union_mode="left_to_right",
         description=(
             "One column's anonymization rule. It names exactly one strategy: `faker`, "
-            "`hash`, `null`, `format_preserving` or `expression`."
+            "`hash`, `null`, `format_preserving`, `expression` or `paths`."
         ),
     ),
 ]

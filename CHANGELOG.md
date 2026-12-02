@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Anonymization rules for values inside JSON documents**
+  ([#174](https://github.com/datadouble/datadouble/issues/174)). A `paths`
+  rule gives each JSON path in a column, such as `$.Email` or
+  `$.Contacts[*].Phone`, its own `faker`, `hash`, `format_preserving` or
+  `null` rule, and a string holding JSON can take `paths` again. Fakes come
+  from the same deterministic generator as whole-column rules, so the same
+  email gets the same fake inside JSON and out. Only values that exist
+  change, and text that is not JSON stays as it is. It works on text
+  columns on every engine with value rules, and on JSON columns in
+  PostgreSQL, MySQL and SQL Server. Use it instead of hooks or expressions
+  built on `JSON_SET`.
+
+### Fixed
+
+- PostgreSQL value rules no longer fail on values longer than about 2.7 kB:
+  the replacements table indexes them with a hash index rather than a
+  B-tree, whose entries cannot hold them.
+
 ### Changed
 
 - **Faker values ignore differences in case and formatting, and take the

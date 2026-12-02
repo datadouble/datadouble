@@ -6,6 +6,7 @@
 import datetime as dt
 import json
 import os
+import re
 import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -33,7 +34,14 @@ from datadouble.planner import Plan, PlanError, PlannedRule, PlanOptions
 from datadouble.registry import Registry, installed
 from datadouble.run import Run, RunOptions, RunResult, Stage
 from datadouble.runtime import Container, Server
-from datadouble.spec import AccountPrivileges, HashOptions, HashRule, Strategy, parse_spec
+from datadouble.spec import (
+    AccountPrivileges,
+    HashOptions,
+    HashRule,
+    ImageFormat,
+    Strategy,
+    parse_spec,
+)
 from datadouble.storage import filesystem_store
 from datadouble.strict import Difference
 from datadouble.subset import AllRows, Predicate
@@ -168,6 +176,56 @@ def build(
 
 def table(source: MysqlScratch, name: str) -> TableName:
     return TableName.of(source.database, name)
+
+
+LEADS = [
+    "CREATE TABLE leads (id INT PRIMARY KEY, payload JSON, raw TEXT)",
+    (
+        "INSERT INTO leads VALUES (1, JSON_OBJECT('Email', 'Alice@Example.NET',"
+        " 'Phone', '(217) 555-1234', 'Pad', REPEAT('x', 4000)),"
+        ' \'{"Contact":{"Email":"alice@example.net"}}\'), (2, NULL, \'not json\')'
+    ),
+]
+
+LEADS_RULES = """anonymize:
+  leads:
+    payload:
+      paths:
+        $.Email:
+          faker: email
+        $.Phone:
+          faker: phone_number
+    raw:
+      paths:
+        $.Contact.Email:
+          faker: email
+"""
+
+
+def test_paths_rewrite_values_inside_json(source: MysqlScratch, tmp_path: Path) -> None:
+    for statement in LEADS:
+        source.execute(statement)
+    spec = SPEC.replace(
+        '    files: "id > 0"\n', '    files: "id > 0"\n    leads: "id > 0"\n'
+    ).replace("anonymize:\n", LEADS_RULES)
+    result = build(source, tmp_path, spec=spec)
+    assert not result.failed(), result.verification
+    (summary,) = result.images
+    archive = next(a for a in summary.archives if a.format is ImageFormat.LOGICAL)
+    image, _ = unpack(tmp_path / "store" / archive.key, tmp_path / "unpacked")
+    working = working_databases(tmp_path / "check")
+    with working.restore(image, ImageFormat.LOGICAL, tmp_path / "check-db") as restored:
+        leads = table(source, "leads")
+        (payload,) = restored.text_values(ColumnRef(table=leads, column=ColumnName("payload")))
+        document = json.loads(payload)
+        assert document["Pad"] == "x" * 4000
+        assert document["Email"].endswith(("@EXAMPLE.COM", "@EXAMPLE.NET", "@EXAMPLE.ORG"))
+        assert re.fullmatch(r"\([2-9]\d\d\) 555-01\d\d", document["Phone"])
+        raws = set(restored.text_values(ColumnRef(table=leads, column=ColumnName("raw"))))
+        assert "not json" in raws
+        (raw,) = raws - {"not json"}
+        # The same person, written in another case in another column, gets the same fake.
+        assert json.loads(raw)["Contact"]["Email"] == document["Email"].lower()
 
 
 def test_fallbacks_hooks_and_odd_columns(source: MysqlScratch, tmp_path: Path) -> None:

@@ -115,6 +115,7 @@ class PostgresEngine:
         return Capabilities(
             formats=(ImageFormat.PHYSICAL, ImageFormat.LOGICAL),
             expressions=True,
+            json_text=True,
             nested=True,
             accounts=AccountNames(
                 max_bytes=63,

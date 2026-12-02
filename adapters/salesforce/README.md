@@ -84,7 +84,7 @@ Salesforce's semi-joins go only one level deep and cannot be combined with
 `OR`, so nested selections are not offered. Long `IN` lists are split across
 queries, and records chosen twice are written once.
 
-Anonymization takes the faker, hash, format-preserving and null rules;
+Anonymization takes the faker, hash, format-preserving, paths and null rules;
 expression rules and hooks are not offered. Assertions are SOQL, run against
 a restored copy: one object, plain fields, comparisons, `LIKE`, `IN`, `AND`,
 `OR`, `NOT`, `ORDER BY` and `LIMIT`. As in Salesforce, comparing text

@@ -123,6 +123,21 @@ strategy. Points people miss:
   With `unique: true`, a value that collides with another after
   normalization gets a different fake there than elsewhere, so joins on it
   break; say so if the person relies on them.
+- **JSON columns take `paths`, not hooks.** When personal data sits inside
+  JSON documents, give each JSON path a rule under `paths:`, one path per
+  line, such as `$.Email:` with `faker: email` beneath it. Paths are `$`, `.name`, `["name"]`,
+  `[0]`, `[*]` and `.*`; a string holding JSON takes `paths` again. Prefer
+  this to an `expression` or hook with `JSON_SET` and constants: those
+  break cross-table consistency, and `JSON_SET` adds members that weren't
+  there. Only existing values change, invalid JSON is left as it is (the
+  PII scan still reads it), and an object or array under a value rule fails
+  the run, so point paths at the values inside. A document that names a
+  member twice fails the run too. Documents are rewritten
+  with standard spacing. On MongoDB, Elasticsearch, OpenSearch, Redis and
+  Salesforce, `paths` applies only to text fields holding JSON; an object
+  field's nested fields get rules by field path (`address.city`). On
+  Oracle, value rules take values up to 4,000 bytes, so not `CLOB` or
+  `JSON` columns.
 
 ## When strict mode fails
 

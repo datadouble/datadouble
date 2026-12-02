@@ -2229,6 +2229,12 @@ Amends [decisions 61](#decision-61) and [97](#decision-97).
 
 **Why:** Deterministic fakes exist so the same person looks the same in every table, but sources rarely store a value byte for byte the same way twice, so equal people got unrelated fakes. No one wants `Alice@Example.com` and `alice@example.com` to be two people, so there is no switch to turn it off. Shaping keeps fakes inside the column's width and format: a fixed `+1-NXX-555-01NN` did not fit a `VARCHAR(10)` of digits. Hash and format-preserving rules serve keys, where a difference in case can be a different key.
 
+### 151. Rules for values inside JSON, computed in Datadouble {#decision-151}
+
+**Decided:** A `paths` rule maps JSON paths in a column to rules for the values they find. Paths are a subset of JSONPath: `$`, `.name`, `["name"]`, `[n]`, `[*]` and `.*`. A path's rule is `faker`, `hash`, `format_preserving`, `null` or `paths`, never `expression` or `unique`. The rule runs value by value in the Datadouble process, like `faker`: each distinct document is parsed, rewritten and applied through the adapter's existing mapping. Only values that exist change. Text that is not JSON stays as it is, and an object or array under a value rule fails the run. Adapters declare whether value rules read their JSON columns as text (`json_text`); PostgreSQL, MySQL and SQL Server do. Elsewhere `paths` applies to text columns only.
+
+**Why:** Personal data inside JSON was handled with hooks or expressions of `JSON_SET` and constants. Those gave the same person a deterministic fake in one table and a constant inside JSON, added members that weren't there, and differ on every engine. Rewriting in Python reuses the generator, normalization and per-table update every engine already has, so every adapter with value rules supports it without engine-specific JSON functions. Reading every distinct document costs what `faker` on a large text column costs. Document stores hold objects, not JSON text, and their nested fields already have field paths. Oracle reads JSON columns as `CLOB`, which its value rules cannot compare, so it doesn't declare `json_text`. Failing on an object under a value rule follows the fail-loudly principle: replacing an object with a string is almost always a mistake in the path.
+
 ## Open
 
 No questions are open at present.
