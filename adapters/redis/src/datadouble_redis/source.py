@@ -23,6 +23,7 @@ from typing import IO
 
 from pydantic import BaseModel, ConfigDict
 
+from datadouble import progress
 from datadouble.catalog import Catalog, Column, ColumnKind, Requirement, RequirementKind, Table
 from datadouble.engine import EngineError, ExtractResult, Snapshot, TableCount, Tooling, outermost
 from datadouble.names import ColumnName, EngineName, TableName
@@ -343,7 +344,7 @@ class RedisSnapshot:
         directory.mkdir(parents=True, exist_ok=True)
         extracted: list[ExtractedTable] = []
         with redacted("extracting"):
-            for position, table in enumerate(plan.extracted()):
+            for position, table in enumerate(progress.each("extracting keys", plan.extracted())):
                 client = self.source.client(table)
                 file = f"{position:05d}.keys"
                 count = 0
@@ -362,6 +363,7 @@ class RedisSnapshot:
                         for key, dump in kept:
                             write_record(out, key, dump)
                         count += len(kept)
+                        progress.count(count, progress.Unit.KEYS)
                 extracted.append(ExtractedTable(table=table, file=file, keys=count))
             version = server_version(self.source.first)
         index = ExtractIndex(layout=self.source.layout, tables=tuple(extracted))

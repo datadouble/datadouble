@@ -9,6 +9,7 @@ requests for this module, so behavior cannot differ between them.
 """
 
 import platform
+import sys
 from contextlib import ExitStack
 from enum import StrEnum
 from pathlib import Path
@@ -25,7 +26,7 @@ from pydantic import (
     model_validator,
 )
 
-from datadouble import __version__, jailer
+from datadouble import __version__, jailer, progress
 from datadouble.announce import AnnounceError, announce, withdraw
 from datadouble.anonymize import AnonymizeError
 from datadouble.boundary import BoundaryError, require_inside
@@ -267,6 +268,12 @@ class RunRequest(_Overrides):
     resume: Generation | None = None
     retry_key: str | None = Field(default=None, min_length=1)
     """The CI system's ID for this run: a retry resumes the generation it started."""
+    progress: bool = False
+    """Write progress lines to standard error while the run works: each stage starting
+    and finishing, each table, and a heartbeat after a minute without news. The
+    response is unchanged either way. Off by default here, since a caller that
+    pipes standard error without reading it would stall the run; ``datadouble run``
+    turns it on unless given ``--quiet``."""
 
     @model_validator(mode="after")
     def _one_way_to_resume(self) -> "RunRequest":
@@ -792,7 +799,9 @@ def _run(request: RunRequest, registry: Registry) -> RunResponse:
         retry_key=request.retry_key,
         plan=request.plan_options(loaded.layers),
     )
-    result = Run(loaded.spec, _lock(request), registry, options).execute()
+    reporter = progress.Reporter(sys.stderr) if request.progress else None
+    with progress.reporting(reporter):
+        result = Run(loaded.spec, _lock(request), registry, options).execute()
     if result.failed():
         outcome = Outcome.FAILURE
     elif result.warnings:

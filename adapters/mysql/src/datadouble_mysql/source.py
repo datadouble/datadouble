@@ -26,6 +26,7 @@ from pydantic import BaseModel, ConfigDict
 from pymysql.connections import Connection
 from pymysql.converters import decoders
 
+from datadouble import progress
 from datadouble.catalog import Catalog
 from datadouble.engine import EngineError, ExtractResult, Snapshot, TableCount, Tooling
 from datadouble.names import ColumnName, TableName
@@ -202,7 +203,7 @@ class MysqlSnapshot:
         tools = Tools(tooling.runtime, tooling.image or default_image(version))
         self.session.dump_schema(tools, excluded, omitted, directory)
         tables: list[ExtractedTable] = []
-        for index, table in enumerate(plan.extracted()):
+        for index, table in enumerate(progress.each("extracting table", plan.extracted())):
             names = loaded_columns(self.catalog, self.physical, table)
             raw = raw_columns(self.catalog, table)
             hexed = tuple(n for n in names if n in raw)
@@ -249,6 +250,7 @@ class MysqlSnapshot:
                     )
                     out.write(b"\t".join(fields) + b"\n")
                     rows += 1
+                    progress.count(rows)
         except pymysql.MySQLError as error:
             raise database_error(error, f"extracting {table}") from None
         return rows

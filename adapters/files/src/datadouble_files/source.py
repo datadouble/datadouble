@@ -19,6 +19,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
+from datadouble import progress
 from datadouble.catalog import Catalog
 from datadouble.engine import EngineError, ExtractResult, Snapshot, TableCount, Tooling, outermost
 from datadouble.names import ColumnName, TableName
@@ -72,7 +73,7 @@ class FilesSnapshot:
             message = "the tree's top-level directories changed since planning; plan again"
             raise EngineError(message)
         counts: list[TableCount] = []
-        for table in plan.extracted():
+        for table in progress.each("extracting directory", plan.extracted()):
             paths = sorted(chosen(self.root, table, selections[table], self.as_of))
             for path in paths:
                 target = directory / TREE / path

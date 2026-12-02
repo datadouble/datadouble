@@ -33,6 +33,7 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from pydantic import BaseModel, ConfigDict
 
+from datadouble import progress
 from datadouble.catalog import (
     Column,
     ColumnKind,
@@ -571,12 +572,19 @@ class PostgresWorking:
         own = [table for table in index.tables if database_of(table.table) == name]
         with cluster.connect(name) as connection, connection.transaction():
             connection.execute("SET LOCAL session_replication_role = replica")
-            for folder, table in _sources(group, index, extract):
-                if database_of(table.table) == name:
-                    self._copy_in(connection, folder / table.file, table.table, table.columns)
+            mine = [
+                (folder, table)
+                for folder, table in _sources(group, index, extract)
+                if database_of(table.table) == name
+            ]
+            action = f"loading database {name}, table"
+            for folder, table in progress.each(action, mine, lambda f: f[1].table):
+                self._copy_in(connection, folder / table.file, table.table, table.columns)
+            progress.step(f"applying fallbacks in database {name}")
             for fixup in group.fixups:
                 if database_of(fixup.edge.child) == name:
                     self._fixup(connection, plan, index, fixup)
+        progress.step(f"restoring indexes and constraints in database {name}")
         self._restore(cluster, name, dump, "post-data", filter_toc(listing, views | foreign))
         with cluster.connect(name) as connection:
             self._sequences(connection)
@@ -654,8 +662,11 @@ class PostgresWorking:
                 cursor.copy(statement) as copy,
                 path.open("rb") as data,
             ):
+                read = 0
                 while chunk := data.read(1 << 20):
                     copy.write(chunk)
+                    read += len(chunk)
+                    progress.count(read, progress.Unit.BYTES)
         except psycopg.Error as error:
             raise database_error(error, f"loading {table}") from None
 
@@ -774,6 +785,7 @@ class PostgresWorking:
         by_table = transformation.tables()
         cluster = Cluster(self.tools, directory / _DATADIR, directory)
         last = [name for name in info.databases if name != info.default] + [info.default]
+        done = 0
         with cluster.running():
             for database in last:
                 with cluster.connect(database) as connection:
@@ -785,10 +797,13 @@ class PostgresWorking:
                     )
                     for position, (table, rules) in enumerate(by_table.items()):
                         if database_of(table) == database:
+                            done += 1
+                            progress.item("anonymizing table", done, len(by_table), table)
                             self._anonymize(
                                 connection, (position, table), rules, transformation, partitioned
                             )
                     if database == info.default:
+                        progress.step("running after_transform hooks")
                         for hook in transformation.hooks:
                             _execute(connection, "an after_transform hook", trusted(hook.sql))
             restored = PostgresRestored(cluster.connect, info.default, partitioned)

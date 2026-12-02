@@ -25,6 +25,7 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from pydantic import BaseModel, ConfigDict
 
+from datadouble import progress
 from datadouble.catalog import Catalog, Requirement, SourceObject, Table
 from datadouble.engine import EngineError, ExtractResult, Snapshot, TableCount, Tooling
 from datadouble.names import ColumnName, TableName
@@ -207,7 +208,7 @@ class PostgresSnapshot:
                 )
             )
         tables: list[ExtractedTable] = []
-        for index, table in enumerate(plan.extracted()):
+        for index, table in enumerate(progress.each("extracting table", plan.extracted())):
             names = copied_columns(catalog, physical, table)
             renderer = Renderer(catalog, physical.partitioned, plan.as_of, selections)
             query = renderer.select(table, names, selections[table])
@@ -237,8 +238,11 @@ class PostgresSnapshot:
             connection = self.session.connections[database_of(table)]
             with connection.cursor() as cursor, path.open("wb") as out:
                 with cursor.copy(statement, params) as copy:
+                    written = 0
                     for chunk in copy:
                         out.write(chunk)
+                        written += len(chunk)
+                        progress.count(written, progress.Unit.BYTES)
                 return cursor.rowcount
         except psycopg.Error as error:
             raise database_error(error, f"extracting {table}") from None

@@ -22,6 +22,7 @@ from pathlib import Path
 
 from pydantic import JsonValue
 
+from datadouble import progress
 from datadouble.catalog import ColumnKind, Requirement
 from datadouble.engine import EngineError, RestoredImage, TableCount, Transformation, one_extract
 from datadouble.names import ColumnRef, TableName
@@ -309,7 +310,8 @@ class SalesforceWorking:
         for rule in transformation.rules:
             by_table.setdefault(rule.column.table, []).append(rule)
         with _opened(directory) as restored:
-            for table, rules in by_table.items():
+            tables = list(by_table.items())
+            for table, rules in progress.each("anonymizing object", tables, lambda t: t[0]):
                 _update(restored.connection, table, rules, transformation.mapper)
             return _counts(restored, group.tables)
 

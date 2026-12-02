@@ -222,6 +222,12 @@ Second, a spec may declare SQL **hooks**:
 Hooks run before `verify`, so their effects are verified too. See
 [anonymization](anonymization.md#hooks).
 
+While it runs, `build` writes [progress lines](architecture.md#progress) to
+standard error: each stage starting and finishing, each table, and a
+heartbeat after a minute without other news. They appear in the job's log as
+the run goes, so an operator can tell a slow stage from a stuck one without
+logging in to the runner.
+
 A run ends in one of three **outcomes**:
 
 | Outcome | Meaning | Example |

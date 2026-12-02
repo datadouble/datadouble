@@ -29,7 +29,7 @@ from pathlib import Path
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, JsonValue, TypeAdapter
 
-from datadouble import __version__
+from datadouble import __version__, progress
 from datadouble.anonymize import AnonymizeError, Anonymizer, new_key
 from datadouble.boundary import require_inside
 from datadouble.catalog import Catalog, CatalogLock, ColumnKind
@@ -398,7 +398,9 @@ class Run:
         """Run ``work`` in a fresh directory unless a manifest with these inputs exists."""
         digest = fingerprint(inputs)
         existing = self.manifest(stage, group)
+        label = self._label(stage, group)
         if existing is not None and existing.inputs == digest:
+            progress.note(f"{label}: reused, its inputs are unchanged")
             self.records.append(
                 StageRecord(
                     stage=stage,
@@ -420,7 +422,8 @@ class Run:
             self._discard(directory)
         directory.mkdir(parents=True)
         started = time.monotonic()
-        outputs = work(directory)
+        with progress.stage(label):
+            outputs = work(directory)
         seconds = round(time.monotonic() - started, 3)
         manifest = StageManifest(
             stage=stage,
@@ -441,6 +444,12 @@ class Run:
             )
         )
         return manifest
+
+    def _label(self, stage: Stage, group: GroupName | None) -> str:
+        """How progress lines name a stage: ``load [orders]``, with a second source's engine."""
+        label = str(stage) if group is None else f"{stage} [{group}]"
+        second = self._second()
+        return label if second is None else f"{label} ({second})"
 
     def _second(self) -> EngineName | None:
         """The engine, if this run builds a second source."""
@@ -792,8 +801,10 @@ class Run:
             for image_format in planned.formats:
                 files = directory / str(image_format)
                 files.mkdir()
+                progress.step(f"packaging the {image_format} format")
                 working.package(self._dir(Stage.TRANSFORM, group.name) / "db", image_format, files)
                 if accounts and image_format is ImageFormat.PHYSICAL:
+                    progress.step(f"adding {len(accounts)} account(s) to the physical format")
                     # The server adding them writes the files in place; links
                     # would carry those writes into the transformed database.
                     problem = detach_tree(files)
@@ -802,6 +813,7 @@ class Run:
                         raise RunError(message)
                     _adding_accounts(working).add_accounts(files, accounts)
                 archive = directory / identity.archive_key(image_format).rsplit("/", 1)[1]
+                progress.step(f"archiving the {image_format} format")
                 found = pack(files, manifest, archive)
                 shutil.rmtree(files)
                 entry = ImageArchive(
@@ -837,7 +849,9 @@ class Run:
                 file = self._dir(Stage.PACKAGE, group.name) / archive.key.rsplit("/", 1)[1]
                 scratch = directory / str(archive.format)
                 try:
+                    progress.step(f"unpacking the {archive.format} archive")
                     image, _ = unpack(file, scratch / "archive")
+                    progress.step(f"restoring the {archive.format} format")
                     with working.restore(image, archive.format, scratch / "restored") as restored:
                         reports.append(
                             check_image(planned, group, archive.format, restored, expected)
@@ -919,6 +933,7 @@ class Run:
             for store in stores:
                 for archive in summary.archives:
                     name = archive.key.rsplit("/", 1)[1]
+                    progress.step(f"writing the {archive.format} archive to {store.describe()}")
                     store.put_file(archive.key, self._dir(Stage.PACKAGE, group.name) / name)
                 report_key = summary.identity.summary_key().replace(".summary.json", ".verify.json")
                 store.put_bytes(report_key, report.model_dump_json(indent=2).encode())
@@ -943,6 +958,21 @@ class Run:
         generation: their extract follows the source's, and their groups' images
         come after the source's.
         """
+        stages = f"stages {','.join(self.options.stages)}"
+        detail = f"resumed, {stages}" if self.resumed else stages
+        with progress.stage(
+            f"{self.spec.name} generation {self.record.generation}", detail
+        ) as ending:
+            result = self._execute()
+            if result.failed():
+                ending.outcome = "failure"
+            elif result.warnings:
+                ending.outcome = "warning"
+            else:
+                ending.outcome = "success"
+            return result
+
+    def _execute(self) -> RunResult:
         with self._exits:
             # An unresolvable password fails the run before it reads anything.
             self.accounts()

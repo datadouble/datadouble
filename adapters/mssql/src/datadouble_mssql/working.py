@@ -32,6 +32,7 @@ import pymssql
 from pydantic import BaseModel, ConfigDict
 from pymssql import Connection
 
+from datadouble import progress
 from datadouble.catalog import Column, ColumnKind, ObjectKind, Requirement, SourceObject
 from datadouble.engine import (
     EngineError,
@@ -682,8 +683,10 @@ class MssqlWorking:
                     _execute(connection, "a before_load hook", hook.sql)
                 builder = _Builder(connection, schema, LeftOut.of(plan.catalog.objects, group))
                 builder.tables(members)
-                for folder, table in group_sources(group, index, extract):
+                loaded = list(group_sources(group, index, extract))
+                for folder, table in progress.each("loading table", loaded, lambda f: f[1].table):
                     _bulk_load(connection, folder, table, directory)
+                progress.step("applying fallbacks and creating the remaining objects")
                 as_of = as_of_value(plan.as_of)
                 for fixup in group.fixups:
                     self._fixup(connection, plan, index, fixup, as_of)
@@ -795,8 +798,12 @@ class MssqlWorking:
                     )
                 by_table = transformation.tables()
                 anonymizer = _Anonymizer(connection, physical, transformation)
-                for position, (table, rules) in enumerate(by_table.items()):
+                tables = list(by_table.items())
+                for position, (table, rules) in enumerate(
+                    progress.each("anonymizing table", tables, lambda t: t[0])
+                ):
                     anonymizer.table(position, table, rules)
+                progress.step("running after_transform hooks")
                 for hook in transformation.hooks:
                     _execute(connection, "an after_transform hook", hook.sql)
                 for table in triggered:

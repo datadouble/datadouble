@@ -33,6 +33,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
+from datadouble import progress
 from datadouble.catalog import (
     Catalog,
     Column,
@@ -320,7 +321,7 @@ class SalesforceSnapshot:
         org = self.source.org
         (directory / RECORDS).mkdir(parents=True, exist_ok=True)
         written: list[ObjectRecords] = []
-        for table in plan.extracted():
+        for table in progress.each("extracting object", plan.extracted()):
             planned = plan.catalog.table(table)
             current = _table(org.describe(table.name), frozenset())
             if planned is None or current.columns != planned.columns:

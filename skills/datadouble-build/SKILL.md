@@ -112,6 +112,17 @@ Change the spec with `datadouble-spec` first if it uses Docker. Without
   started (an image that is not published or could not be pulled, a
   registry's rate limit, an option the daemon refused), 126 and 127 that the
   command could not run or was not found in the image.
+- While `build` runs, its log shows progress lines on standard error,
+  `[datadouble HH:MM:SS] <stage> [<group>]: <what it is doing>`: each stage
+  starting and finishing with its time (the last line adds the run's
+  outcome), most tables as `n of total`, and a
+  heartbeat (`still ...`, with rows, documents, keys or bytes so far) after
+  a minute without other news. A slow table keeps producing heartbeats, so
+  read the counts before calling a build stuck. A log silent for several
+  minutes means the process stopped or is blocked: look at the runner. The
+  lines never contain data values, so they are safe to paste into a ticket.
+  `--quiet` turns them off. The JSON response on standard output is the
+  same either way.
 - Keyless signing uses the CI system's identity token, and only GitHub
   Actions jobs get one: their `build` workflow asks for `id-token: write`.
   `ci init` refuses a keyless `build` job on GitLab, Jenkins and Argo CD;

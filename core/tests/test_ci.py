@@ -1050,7 +1050,7 @@ def test_a_failed_notification_changes_nothing(
     monkeypatch.setenv("FAKE_RUN_URL", "https://ci.example.com/runs/7")
     arguments = (
         "run", "plan,extract", "--spec", str(spec), "--strict", "data=off",
-        "--work", str(tmp_path / "work"),
+        "--work", str(tmp_path / "work"), "--quiet",
     )  # fmt: skip
     code, out = run("--dry-run", "--ci", "fake-ci", "--ci-job", "build", *arguments)
     assert json.loads(out)["ci"] == {"system": "fake-ci", "job": "build"}
