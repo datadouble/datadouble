@@ -179,6 +179,11 @@ events runs `SHOW EVENTS`, which needs the `EVENT` privilege, so a read-only
 export account without it dumps no events rather than failing. What the
 account can't see, the catalog and strict mode can't see either.
 
+Every server Datadouble starts, for building and for serving a copy, runs
+without strict mode and without `NO_ZERO_DATE` and `NO_ZERO_IN_DATE`, which
+MySQL turns on by default. A source that allows zero dates can hold values
+such as `0000-00-00`, and its copy must load, anonymize and serve them.
+
 Tables need no objects in MySQL: it has no sequences or user-defined types,
 and column defaults and generated columns cannot call stored functions. A
 table's triggers depend on it, so package planning brings them, and the

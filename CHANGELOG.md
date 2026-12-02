@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- MySQL servers that build and serve copies run without strict mode and its
+  zero-date checks, so a source holding dates such as `0000-00-00` loads
+  instead of failing with error 1292.
 - The plan no longer asks for a fallback on a reference whose own table keeps
   no rows, such as one structure-only table referencing another.
 - A MySQL source dumps routines and events only when the account can see
