@@ -1,0 +1,62 @@
+core/src/datadouble/jsonpath.py
+  s_ad63f2bf16b775::t_bb8c200507e344 1-163
+core/tests/test_jsonpath.py
+  s_ad63f2bf16b775::t_610b91d3de37c8 1-183
+  s_ad63f2bf16b775::t_288957f9504060 184-193
+CHANGELOG.md
+  s_ad63f2bf16b775::t_ccbf683386c40d 10-29
+adapters/elasticsearch/README.md
+  s_ad63f2bf16b775::t_d2dbea6703710c 52-54
+adapters/mssql/src/datadouble_mssql/__init__.py
+  s_ad63f2bf16b775::t_2accf7d38bd541 160
+adapters/mysql/src/datadouble_mysql/__init__.py
+  s_ad63f2bf16b775::t_3f9883d0dcefbf 125
+adapters/mysql/tests/test_mysql.py
+  s_ad63f2bf16b775::t_3e46e44c113b93 9,37-44,181-230
+adapters/oracle/README.md
+  s_ad63f2bf16b775::t_3bfea1ce4d757d 32-40
+adapters/postgres/src/datadouble_postgres/__init__.py
+  s_ad63f2bf16b775::t_908d98ef370f02 118
+adapters/postgres/src/datadouble_postgres/working.py
+  s_ad63f2bf16b775::t_bd4458b7fdc1eb 803,810-813
+adapters/postgres/tests/test_postgres.py
+  s_ad63f2bf16b775::t_26386271df648f 203-251
+adapters/salesforce/README.md
+  s_ad63f2bf16b775::t_1f07eb02d0989e 87
+core/src/datadouble/anonymize.py
+  s_ad63f2bf16b775::t_2edc89d4e4010e 6-7,29,35,37-45,74,165-166,170-217
+core/src/datadouble/planner.py
+  s_ad63f2bf16b775::t_cd15e6be1de4de 58,165-168,423,501,915,1264,1268-1274
+core/src/datadouble/run.py
+  s_ad63f2bf16b775::t_8fe58f66fcb324 33,84,207,226-230
+core/src/datadouble/spec.py
+  s_ad63f2bf16b775::t_1156907fd0e3e1 34,545-580,582,587
+core/tests/test_planner.py
+  s_ad63f2bf16b775::t_36372927e5544c 596-626
+core/tests/test_run.py
+  s_ad63f2bf16b775::t_36525df0a0404b 11,44,471-479
+docs/anonymization.md
+  s_ad63f2bf16b775::t_8c266c561386eb 36,66-68,153-154,157-249
+docs/decisions.md
+  s_ad63f2bf16b775::t_d5348f29a2428b 2232-2237
+docs/using/spec-reference.md
+  s_ad63f2bf16b775::t_ad4ec37720d680 387-390,403-412,475
+skills/datadouble-spec/SKILL.md
+  s_ad63f2bf16b775::t_f256179a6d1a1e 123-136
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "9146b6bcfc8109470e4f23a84cc0cb7b33505b89",
+  "prompts": {},
+  "sessions": {
+    "s_ad63f2bf16b775": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b7695759-5257-4c98-b0c0-2e7c8cbc14ca",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
