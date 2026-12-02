@@ -244,3 +244,16 @@ function in the group's `objects` keeps it. A trigger is dropped on the
 table or view the database says it is on, and one already gone with its
 table or view is skipped. Foreign keys into a pulled-in table without rows are
 left out. Schemas stay, even when nothing in them is kept.
+
+## Discover
+
+`datadouble discover` profiles a PostgreSQL source with read-only queries,
+each limited by `statement_timeout`, in a session set to UTC with ISO dates. Row and size estimates come from
+`pg_class`, summed over a partitioned table's partitions; a table never
+analyzed has no row estimate. A table estimated at over 100,000 rows is
+sampled by page with `TABLESAMPLE SYSTEM`; a smaller one is read whole. The
+rows are then picked at random. Window counts and newest values are read
+only for columns that lead a valid, non-partial B-tree index, and newest
+values ignore `infinity`. PostgreSQL has no last-write time, and can't check an inferred
+reference between two databases, so neither is reported. See
+[discovering what to copy](https://datadouble.tightlinesoftware.com/using/discover/).

@@ -69,13 +69,14 @@ CI.
 
 ## Skills
 
-There is one skill per job, one for the spec, one for file trees, and one for
-a whole pipeline:
+There is one skill per job, one for the spec, one for discovering what a spec
+should say, one for file trees, and one for a whole pipeline:
 
 | Skill | Sets up | Main commands it drives |
 |---|---|---|
 | `datadouble-pipeline` | A complete pipeline, end to end, by running the skills below in order | All of them |
 | `datadouble-spec` | The spec: sources, subset (native or from a Jailer model), excludes, anonymization, hooks, verification checks, and re-locking through the `lock` job with its changes reviewed for personal data | `plan`, `import-jailer`, `lock` |
+| `datadouble-discover` | What a spec should say about a large or unfamiliar database: `discover`'s value-free evidence read with the person, the decisions only they can make, and rules that keep fake values consistent; the `sample` level only when the person asks and names where values go | `discover`, `spec`, `plan` |
 | `datadouble-files` | A spec's `files` section, which copies file trees alongside a database, with each `find` expression explained and tried on a sample first | `plan` |
 | `datadouble-build` | The `build` job on a production runner, with its scratch work directory and storage, generated with `promote`, `prune` and the manual `lock` job | `ci init --job build,promote,prune,lock` |
 | `datadouble-promote` | The export store and the `promote` job, with its verification and strict-mode requirements | `ci init --job promote` |
@@ -150,6 +151,11 @@ A skill must not:
   boundary. Elsewhere, the skill generates the `build` job and lets its first
   run plan on the production runner. The person can then share the plan's
   output, which names tables and columns but never values.
+- `datadouble-discover` works the same way. Discover's `profile` level writes
+  counts, classes and shapes, never values, so the person can share its
+  bundle. A skill reads production values only from `samples.json`, which
+  the `sample` level writes when the person asks for it and names where the
+  values go. It never repeats them (decision 162).
 
 ### Skills check version compatibility
 

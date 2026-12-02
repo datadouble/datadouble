@@ -72,6 +72,21 @@ Plan a build without extracting anything.
 | `--strategy` `STRATEGY` | Override the spec's subset strategy (one of auto, nested, keys). |
 | `--format` `FORMATS` | An image format to produce, in place of the spec's package.formats (repeatable) (one of physical, logical). |
 
+## `datadouble discover`
+
+Profile a spec's sources and write evidence for deciding what the spec should say.
+
+| Argument | Description |
+|---|---|
+| `--spec` `SPEC` | The spec file, in YAML or JSON (required). |
+| `--output` `OUTPUT` | The directory to write bundle.json, summary.md, suggested.yml, sizes/ and, at the sample level, samples.json into (required). |
+| `--level` `LEVEL` | Profile (the default) writes counts, classes and shapes only; sample also writes a few rows per table to samples.json (one of profile, sample). |
+| `--acknowledge-destination` `TEXT` | Where the sampled values will go, such as the AI endpoint a reviewer uses. Required by --level sample, and recorded with who ran discover and when. |
+| `--sample-rows` `N` | Rows sampled per table, and values checked per inferred reference (default: 1000). |
+| `--sample-values` `N` | Rows per table written to samples.json at the sample level (default: 5). |
+| `--timeout` `SECONDS` | How long each profiling query may run before discover moves on without it (default: 30). |
+| `--windows` `DAYS` | The time windows to count rows and estimate sizes for, comma-separated (default: 7,30,90,365). |
+
 ## `datadouble run`
 
 Run build stages, or resume a generation.

@@ -2320,6 +2320,52 @@ Amends [decisions 54](#decision-54) and [139](#decision-139).
 
 **Why:** A build runs for hours and its response arrives at the end, so a CI log showed nothing for hours and an operator couldn't tell a slow stage from a hung one. Standard error keeps standard output, and so `--json`, unchanged. One format for terminals and CI logs keeps the output simple and readable in logs that don't interpret carriage returns. A field on the request rather than a CLI-only flag keeps the JSON API and the CLI equal. It is off by default in JSON, because a program that pipes standard error without reading it would stall the run once the pipe filled. A context-local reporter, rather than a parameter on every adapter interface, lets adapters report progress without changing their protocols, and an adapter that reports nothing still gets stage lines and heartbeats.
 
+### 160. `discover` gathers evidence; the spec stays the person's {#decision-160}
+
+**Decided:** `datadouble discover --spec SPEC --output DIR` (the `discover` request) profiles a spec's sources and writes evidence for writing the spec. It never edits the spec.
+
+- It writes `bundle.json`, the whole result, which is also the response's `bundle`; `summary.md`, the same for people; `suggested.yml`, an overlay of suggested `exclude`, `virtual_fks` and `anonymize` entries; and `sizes/<window>.yml`, the seeds behind each size estimate.
+- The bundle has a versioned schema (`version: 1`), documented on the discover page. It is the input contract for tools and AI agents. The version changes when a field changes meaning or is removed.
+- Suggestions are heuristics, labelled as such in every file: clutter names become excludes (a glob only when it matches nothing but clutter), inferred references matched at 95% or more become virtual foreign keys, and each personal-looking column without a rule gets the first rule that fits it: a `paths` rule for named JSON paths that hold personal values, `scrub` for free text whose only matches are emails and phone numbers, and otherwise a faker, `format_preserving`, `hash` or `null` rule. A key column gets none. A generated column gets none either (decision 153); its rule goes on its source when it has exactly one.
+- It takes the spec's `exclude`, `structure_only` and `anonymize` into account, so running it again shows what is left.
+- Its core is deterministic and calls no AI model. The outcome is `warning` when a query was skipped, `success` otherwise; findings don't change it.
+
+**Why:** Writing the first spec for a large database means decisions only people can make: which tables an application reads, how big each copy should be, what to fake. They need evidence that is too slow to gather by hand. Editing the spec would make those decisions for them, and a heuristic that guesses wrong would quietly copy or drop data. A stable bundle lets any tool or agent build on the evidence without parsing prose.
+
+### 161. Discover's two levels, enforced by Datadouble {#decision-161}
+
+**Decided:** `discover` runs at one of two levels.
+
+- **`profile`**, the default, reads a bounded sample of rows into memory and reduces it there to counts, classes and shapes. No file and no response holds a data value. A JSON key appears in a path only when it looks like a field name and appears in at least 10 sampled documents and 1% of them, the PII scan's rule for naming a key; otherwise it shows as `<kind>` for a detector match or `*`. A time column's newest value is reported to the day, and a column whose name suggests personal data is never the time column. Every file discover writes is readable by its owner only, and each run removes the `samples.json` and `sizes/` files an earlier run left.
+- **`sample`** also writes up to `sample_values` rows per table (5 by default, at most 50), each value cut to 500 characters, to `samples.json`, and only there. It needs `acknowledge_destination`, free text naming where the values will go. Datadouble records it with the operating-system user and the time in the bundle, the summary and `samples.json`. The option is refused at the `profile` level, and no setting or environment variable supplies it.
+- Both levels read the source, so both need the production boundary mark (decision 98).
+
+**Why:** Some decisions need only aggregates, which decision 55 already says are safe to report. Others, such as what a free-text or JSON column holds, need someone to read values. Putting the gate in Datadouble, not in an agent's instructions, makes it hold for every caller. The acknowledgment can't check that a destination is allowed, but it makes sending values a deliberate, recorded act, per run. Keeping values in their own file leaves the profile shareable, and the bundle carries no values even at the `sample` level.
+
+### 162. AI assistance is a skill, not a client {#decision-162}
+
+**Decided:** Datadouble supports AI-assisted spec writing through the `datadouble-discover` agent skill, not an embedded model client.
+
+- The skill runs `discover` at the `profile` level, or asks the person to run it inside the boundary and share the bundle. It asks the person about sizes and which tables to keep, empty or fake, and searches the application's code for table names. It proposes rules that keep fake values consistent across tables, shows the person only aggregates and made-up examples, and checks its changes with `spec` and `plan`.
+- It moves to the `sample` level only when the person asks and names the destination. Rule 6 of the skills' rules gains one carve-out for `samples.json`: read it as the skill says, and never repeat its values.
+- An optional hook that hands the bundle to an operator's own analysis program is a separate question ([#177](https://github.com/datadouble/datadouble/issues/177)).
+
+**Why:** Agents already run where people work. Each organization has its own approved model endpoints and providers, and a client in Datadouble would have to pick some and keep up with them all. What Datadouble must own is the boundary around values (decision 161), and that is the same for every agent. The carve-out to rule 6 is what makes the `sample` level useful to an agent at all; its conditions match the gate's.
+
+### 163. Profiling through an optional engine interface {#decision-163}
+
+**Decided:** An engine adapter supports `discover` by giving its source sessions a `profile(timeout)` method (the `Profiling` protocol), which opens a `Profile`: table statistics, bounded samples as text, counts since a time, a column's newest value, reference match counts, and a seed condition for a window in the engine's language. The core holds every heuristic. PostgreSQL and MySQL implement it; for other engines `discover` fails with `discover_failed`.
+
+Every query is meant for a production replica:
+
+- Connections are set read-only and to UTC first. Each query is limited to `timeout` seconds (30 by default): `statement_timeout` on PostgreSQL, `max_execution_time` on MySQL. A query past the limit raises `ProfileTimeoutError`. That, or any other engine error, is recorded under `skipped` with its reason, and discover carries on, with an estimate from the sample where it can.
+- Statistics come from the engine's catalog (`pg_class`; `information_schema` read fresh on MySQL), without reading rows.
+- Samples return at most `sample_rows` rows. PostgreSQL samples tables estimated at over 100,000 rows by page with `TABLESAMPLE SYSTEM`, reads smaller ones whole, and picks the rows at random from what it read. MySQL has no page sampling, so it reads the newest rows by a single-column primary key, through its index.
+- Exact window counts and newest values are read only for columns that lead a B-tree index (valid and not partial, on PostgreSQL). One query counts every window, in a single range scan from the widest. Other tables' windows are estimated from the sample.
+- A reference check reads at most ten times `sample_rows` child rows, keeps up to `sample_rows` non-null values, and looks each up by the parent's primary key. PostgreSQL can't join across databases, so it doesn't check pairs that span two.
+
+**Why:** Profiling queries are engine-specific, and the core holds no engine logic. An optional protocol, checked at run time as `Accounts` is, lets other engines add support without changing the core, and lets discover fail clearly where they haven't. The source is often a production replica of hundreds of gigabytes, so every query is bounded in rows and time rather than trusted to be cheap.
+
 ## Open
 
 No questions are open at present.

@@ -36,6 +36,10 @@ stops and tells the person why.
    may be plain text in a spec, because it exists only in anonymized copies,
    if the person chooses that. Every other secret, including any source,
    store or signing credential, stays a reference.
+   Production data has one carve-out too: `samples.json`, which
+   `datadouble discover --level sample` writes only when the person asked
+   for it and named where its values go (`--acknowledge-destination`). Read
+   it as `datadouble-discover` says, and never repeat its values.
 7. **Write YAML in block style.** Every mapping you write into a spec, or
    show in an example, takes one key per line, never a flow mapping such as
    `{path: /srv, local: {node: a}}` (decision 137). A mapping in a sequence

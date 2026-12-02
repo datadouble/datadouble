@@ -77,6 +77,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the copy recomputes the generated column. The catalog lock records each
   generated column's sources as `generated_from`, so the generated columns
   in an existing lock show as changed once: re-lock after upgrading.
+- **`datadouble discover` profiles a spec's sources to help write the spec**
+  ([#176](https://github.com/datadouble/datadouble/issues/176)). It reads
+  catalog statistics and small, time-limited samples from MySQL and
+  PostgreSQL sources, and writes counts, classes and shapes: table sizes,
+  rows per time window, personal-looking columns without an anonymization
+  rule (JSON paths included), inferred references and clutter tables. It
+  also writes suggested `exclude`, `virtual_fks` and `anonymize` entries and
+  the seeds for each size, for a person to review; it never edits the spec.
+  The default `profile` level writes no data values. `--level sample` also
+  writes a few rows per table to a separate `samples.json`, and needs
+  `--acknowledge-destination` to name where those values will go. Both levels
+  run only inside the production boundary. See
+  [discovering what to copy](https://datadouble.tightlinesoftware.com/using/discover/).
+- **A `datadouble-discover` agent skill** works through discover's evidence
+  with the person: sizes, which tables to keep, and rules that keep fake
+  values consistent. It reads sampled values only when the person asks for
+  the sample level and names where they go.
 
 - **BREAKING: the PII scan finds IP addresses, unformatted phone numbers and
   personal data inside JSON documents**

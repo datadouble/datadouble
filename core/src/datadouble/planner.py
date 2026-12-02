@@ -541,8 +541,8 @@ class _Planner:
         if found is None:
             return None
         column, rule = found
-        misfit = _misfit(column, rule, json_text=self.capabilities.json_text)
-        return None if misfit is None else f"its anonymization rule no longer fits: {misfit}"
+        problem = misfit(column, rule, json_text=self.capabilities.json_text)
+        return None if problem is None else f"its anonymization rule no longer fits: {problem}"
 
     def object_breaks(self, finding: Finding, ref: ObjectRef) -> str | None:
         """What a new, changed or removed object breaks in the images, if anything."""
@@ -957,9 +957,9 @@ class _Planner:
             self.problems.append(
                 f"{ref}: the {self.catalog.engine} adapter has no expression language"
             )
-        misfit = _misfit(column, rule, json_text=self.capabilities.json_text)
-        if misfit is not None:
-            self.problems.append(f"{ref} {misfit}")
+        problem = misfit(column, rule, json_text=self.capabilities.json_text)
+        if problem is not None:
+            self.problems.append(f"{ref} {problem}")
 
     # The whole plan
 
@@ -1320,7 +1320,7 @@ def _generated(ref: ColumnRef, sources: tuple[ColumnName, ...]) -> str:
     )
 
 
-def _misfit(column: Column, rule: Rule, *, json_text: bool) -> str | None:
+def misfit(column: Column, rule: Rule, *, json_text: bool) -> str | None:
     """Why ``rule`` cannot apply to ``column``, if it cannot."""
     allowed: frozenset[ColumnKind] | None
     match rule:
