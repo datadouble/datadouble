@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The plan no longer asks for a fallback on a reference whose own table keeps
+  no rows, such as one structure-only table referencing another.
+
 ### Added
 
 - Jenkins Kubernetes agents mount the namespace's optional
