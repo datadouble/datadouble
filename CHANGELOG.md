@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Jenkins Kubernetes agents mount the namespace's optional
+  `datadouble-ssh-known-hosts` ConfigMap as the agent container's `~/.ssh`,
+  so an SSH checkout can verify the Git server from a fresh pod. `ci init`'s
+  instructions say to create it for SSH checkouts.
+
 ## [0.0.3] - 2026-12-02
 
 ### Added

@@ -383,6 +383,7 @@ def test_kubernetes_pods() -> None:
     assert spec["volumes"] == [
         {"name": "work", "persistentVolumeClaim": {"claimName": "datadouble"}},
         {"name": "boundary", "configMap": {"name": "datadouble-boundary", "optional": True}},
+        {"name": "ssh", "configMap": {"name": "datadouble-ssh-known-hosts", "optional": True}},
     ]
     assert "nodeSelector" not in spec
     containers = spec["containers"]
@@ -396,6 +397,7 @@ def test_kubernetes_pods() -> None:
             'umask 0000 && exec /usr/local/bin/jenkins-agent "$@"',
             "jenkins-agent",
         ],
+        "volumeMounts": [{"name": "ssh", "mountPath": "/home/jenkins/.ssh", "readOnly": True}],
     }
     assert container == {
         "name": "datadouble",
@@ -515,7 +517,11 @@ def test_kubernetes_instructions() -> None:
         " pods/portforward and secrets; and get and list on persistentvolumeclaims"
     )
     assert production[4].startswith("inside the production boundary only, create the ConfigMap")
-    assert production[5].startswith("create the Pipeline job datadouble-shop-build")
+    assert production[5].startswith(
+        "if Jenkins checks the repository out over SSH, create the ConfigMap"
+        " datadouble-ssh-known-hosts in shop-production"
+    )
+    assert production[6].startswith("create the Pipeline job datadouble-shop-build")
     on_demand = jenkins.instructions(SCENARIOS["kubernetes-on-demand"])
     assert "its default cloud" in on_demand[1]
     assert "ReadWriteOnce is enough" in on_demand[2]

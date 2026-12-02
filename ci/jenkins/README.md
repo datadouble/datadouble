@@ -220,6 +220,10 @@ agent {
   lays its own environment (global variables, `withEnv`) over the
   container's, so a pod in an unmarked namespace is refused `build` and
   `promote` whatever Jenkins sets.
+- **SSH checkouts verify the Git server from the namespace's**
+  `datadouble-ssh-known-hosts` ConfigMap, which the agent container mounts,
+  if it exists, as its `~/.ssh`. A fresh pod has no `known_hosts`, so with
+  strict host key checking an SSH checkout fails without it.
 - **Engine pods see only the claim.** Anything an engine pod reads must be on
   it, not in the workspace.
 - **There is no Docker,** so `--docker` and `--docker-socket` are refused.
@@ -248,6 +252,8 @@ The response's `instructions` list what to set up:
   adapter makes.
 - On the production side, the `datadouble-boundary` ConfigMap, inside the
   production boundary only.
+- For SSH checkouts, the `datadouble-ssh-known-hosts` ConfigMap with a
+  `known_hosts` key holding the Git server's host keys.
 
 The conformance suite runs Kubernetes agents end to end in their own CI job
 (`make test-ci SYSTEM=jenkins-kubernetes`): Jenkins with the plugin, whose
