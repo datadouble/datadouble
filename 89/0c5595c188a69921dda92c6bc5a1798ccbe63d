@@ -1,0 +1,55 @@
+CHANGELOG.md
+  s_ad63f2bf16b775::t_4824f2ff5c70e5 32-40
+adapters/mssql/src/datadouble_mssql/introspect.py
+  s_ad63f2bf16b775::t_2293cdf0a425d9 20,49-50,53,199,204,206-207,226-235
+adapters/mssql/tests/test_mssql.py
+  s_ad63f2bf16b775::t_017a3dc3160d12 492-502
+adapters/mysql/src/datadouble_mysql/introspect.py
+  s_ad63f2bf16b775::t_a07fa14f3e3283 45,64-65,227-237,250-258
+adapters/mysql/src/datadouble_mysql/working.py
+  s_ad63f2bf16b775::t_9b75efd94b4f9f 258-259,265-266
+adapters/mysql/tests/test_mysql.py
+  s_ad63f2bf16b775::t_afe08698bbdb16 920-930
+adapters/oracle/src/datadouble_oracle/introspect.py
+  s_ad63f2bf16b775::t_cdc4b45865758e 29,57,331,353,360-369
+adapters/oracle/tests/test_oracle.py
+  s_ad63f2bf16b775::t_d0542bd14492b7 487-497
+adapters/postgres/src/datadouble_postgres/introspect.py
+  s_ad63f2bf16b775::t_4516f0aacbea14 77-93,391-400,406-408
+adapters/postgres/tests/test_postgres.py
+  s_ad63f2bf16b775::t_36ce2aeafcf39b 938-954
+core/src/datadouble/catalog.py
+  s_ad63f2bf16b775::t_308e35529c973c 26,31,73-90,423-426
+core/src/datadouble/planner.py
+  s_ad63f2bf16b775::t_d8bd0fdb9d85ab 912-913,1267-1278
+core/src/datadouble/strict.py
+  s_ad63f2bf16b775::t_ae4329db13f1bb 15,49,246,497-504
+core/tests/test_catalog.py
+  s_ad63f2bf16b775::t_5f4085498f0a36 14,27,446-475
+core/tests/test_planner.py
+  s_ad63f2bf16b775::t_8adcd67d81ceb6 637-682
+docs/anonymization.md
+  s_ad63f2bf16b775::t_3463cd6dcb46a0 79-90
+docs/decisions.md
+  s_ad63f2bf16b775::t_b48ee616b36693 2244-2249
+docs/excludes-and-strict-mode.md
+  s_ad63f2bf16b775::t_5fabf6c71f17e7 150,307-308
+skills/datadouble-spec/SKILL.md
+  s_ad63f2bf16b775::t_b34db3a1e32180 126-131,170-171
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "890c5595c188a69921dda92c6bc5a1798ccbe63d",
+  "prompts": {},
+  "sessions": {
+    "s_ad63f2bf16b775": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b7695759-5257-4c98-b0c0-2e7c8cbc14ca",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
