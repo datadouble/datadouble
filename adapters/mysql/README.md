@@ -173,6 +173,12 @@ edges are marked inferred. Reading a routine's body needs the `SHOW_ROUTINE` pri
 owning the routine; without it the body reads as empty, so the routine's
 fingerprint cannot change and its edges are missing.
 
+The schema dump asks `mysqldump` for routines and events only when
+`information_schema` shows the account some in the databases read. Dumping
+events runs `SHOW EVENTS`, which needs the `EVENT` privilege, so a read-only
+export account without it dumps no events rather than failing. What the
+account can't see, the catalog and strict mode can't see either.
+
 Tables need no objects in MySQL: it has no sequences or user-defined types,
 and column defaults and generated columns cannot call stored functions. A
 table's triggers depend on it, so package planning brings them, and the

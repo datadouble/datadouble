@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The plan no longer asks for a fallback on a reference whose own table keeps
   no rows, such as one structure-only table referencing another.
+- A MySQL source dumps routines and events only when the account can see
+  some, so an export account without the `EVENT` privilege no longer fails
+  the extract on `SHOW EVENTS`.
 
 ### Added
 

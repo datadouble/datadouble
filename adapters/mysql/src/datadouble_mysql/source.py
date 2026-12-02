@@ -38,6 +38,12 @@ from datadouble_mysql.server import Tools, checked, default_image
 
 _LOGIN_ENV = "DATADOUBLE_PASSWORD"
 
+_VISIBLE = {
+    "routines": "SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = %s",
+    "events": "SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA = %s",
+}
+"""How many routines and events ``information_schema`` shows the account in a database."""
+
 # MySQL's own databases exist in every copy, so views over them load.
 _ELSEWHERE_VIEWS = """
 SELECT DISTINCT VIEW_SCHEMA, VIEW_NAME FROM information_schema.VIEW_TABLE_USAGE
@@ -318,6 +324,17 @@ class MysqlSession:
             row = cursor.fetchone()
         return str(row[0]) if row and row[0] else ""
 
+    def _visible(self, kind: str) -> bool:
+        """Whether ``information_schema`` shows the account any ``kind`` in the databases."""
+        query = _VISIBLE[kind]
+        with self.connection.cursor() as cursor:
+            for database in self.databases:
+                cursor.execute(query, (database,))
+                row = cursor.fetchone()
+                if row and row[0]:
+                    return True
+        return False
+
     def dump_schema(
         self,
         tools: Tools,
@@ -346,8 +363,12 @@ class MysqlSession:
             "--databases",
             *self.databases,
         ]
+        # Ask only for the kinds of object the account can see: SHOW EVENTS and the
+        # routines' definitions need rights a read-only export account may lack, and
+        # what it can't see, the catalog and strict mode can't either.
+        kinds = [f"--{kind}" for kind in ("routines", "events") if self._visible(kind)]
         dumps = {
-            "schema.sql": ["--no-data", "--skip-triggers", "--routines", "--events"],
+            "schema.sql": ["--no-data", "--skip-triggers", *kinds],
             "triggers.sql": ["--no-data", "--no-create-info", "--no-create-db", "--triggers"],
         }
         for name, options in dumps.items():
