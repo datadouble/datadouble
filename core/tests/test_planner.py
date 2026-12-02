@@ -350,6 +350,11 @@ def test_structure_only_parents_need_fallbacks() -> None:
     assert any("keeps no rows" in p for p in reasons)
 
 
+def test_a_child_without_rows_needs_no_fallback() -> None:
+    reasons = problems('structure_only: ["categories", "posts"]')
+    assert not any("posts_category_id_fkey" in p for p in reasons)
+
+
 def test_fallback_checks() -> None:
     reasons = problems(
         """

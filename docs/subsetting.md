@@ -230,7 +230,8 @@ placeholder row has nothing to put in them.
 
 **A reference to an excluded or structure-only table must have a fallback.**
 That table copies no rows, so there is no parent to pull in (see
-[excludes and strict mode](excludes-and-strict-mode.md)).
+[excludes and strict mode](excludes-and-strict-mode.md)). A reference from a
+table that keeps no rows itself needs none: it references nothing.
 
 **Not yet supported** (decision 52):
 

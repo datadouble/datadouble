@@ -673,6 +673,10 @@ class _Planner:
     def check_edge(
         self, edge: Edge, rules: dict[TableName, TableRule], excluded: frozenset[TableName]
     ) -> None:
+        child_rule = rules.get(edge.child)
+        if child_rule is None or not child_rule.rows_kept:
+            # A child without rows references nothing, so its references need no fallback.
+            return
         parent_rule = rules.get(edge.parent)
         parent_keeps_rows = parent_rule is not None and parent_rule.rows_kept
         if edge.mode in {EdgeMode.FOLLOW, EdgeMode.ALL} and not parent_keeps_rows:
