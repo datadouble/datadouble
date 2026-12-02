@@ -46,7 +46,7 @@ from datadouble.settings import NoSettings, parse_settings
 from datadouble.spec import ImageFormat, SecretRef
 from datadouble_mysql.errors import database_error
 from datadouble_mysql.introspect import ENGINE, SYSTEM_DATABASES
-from datadouble_mysql.server import USER, Tools, create_user, default_image
+from datadouble_mysql.server import SQL_MODE, USER, Tools, create_user, default_image
 from datadouble_mysql.source import MysqlSession
 from datadouble_mysql.working import DatabaseInfo, MysqlWorking
 
@@ -174,7 +174,7 @@ class MysqlEngine:
         info = DatabaseInfo.model_validate_json((image / "database.json").read_bytes())
         data = f"{MOUNT}/mysql"
         ready = f"{MOUNT}/.datadouble-ready"
-        options = f"--datadir={data} --mysqlx=OFF"
+        options = f"--datadir={data} --mysqlx=OFF --sql-mode={SQL_MODE}"
         start = (
             f"rm -f {ready}"
             f" && mysqld {options} --bind-address=127.0.0.1 --daemonize > /dev/null"

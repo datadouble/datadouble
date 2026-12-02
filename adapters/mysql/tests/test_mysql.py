@@ -62,7 +62,7 @@ SCHEMA = [
         doubled INT GENERATED ALWAYS AS (id * 2) VIRTUAL,
         CONSTRAINT fk_child_parent FOREIGN KEY (parent_id) REFERENCES parent (id)
     )""",
-    "CREATE TABLE files (id INT PRIMARY KEY, data BLOB)",
+    "CREATE TABLE files (id INT PRIMARY KEY, data BLOB, seen DATE)",
     "CREATE TABLE child_log (child_id INT, note VARCHAR(20))",
     """CREATE TRIGGER child_changed AFTER UPDATE ON child FOR EACH ROW
         INSERT INTO child_log (child_id, note) VALUES (NEW.id, 'changed')""",
@@ -75,7 +75,8 @@ SCHEMA = [
         "INSERT INTO child (id, parent_id, other_id, kind, label)"
         " VALUES (1, 1, 7, 'x', 'a'), (2, 2, 3, 'y', 'b'), (3, 3, 2, 'x', 'c')"
     ),
-    "INSERT INTO files VALUES (1, X'00090A5C0DFF41')",
+    # IGNORE stores a zero date, as a source without strict mode can hold.
+    "INSERT IGNORE INTO files VALUES (1, X'00090A5C0DFF41', '0000-00-00')",
 ]
 
 SPEC = """
@@ -202,6 +203,8 @@ def test_fallbacks_hooks_and_odd_columns(source: MysqlScratch, tmp_path: Path) -
                 restored.failing_rows("SELECT 1 FROM item_ids")
             blob = "SELECT 1 FROM files WHERE data <> X'00090A5C0DFF41'"
             assert restored.failing_rows(blob) == 0
+            seen = ColumnRef(table=table(source, "files"), column=ColumnName("seen"))
+            assert set(restored.text_values(seen)) == {"0000-00-00"}
             with pytest.raises(EngineError, match=r"running an assertion failed: \[1054\]"):
                 restored.failing_rows("SELECT nope FROM child")
             nope = ColumnRef(table=children, column=ColumnName("nope"))

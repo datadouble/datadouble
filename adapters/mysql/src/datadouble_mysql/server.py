@@ -33,6 +33,10 @@ USER = "datadouble-build"
 _VERSION = re.compile(r"Ver (\d+\.\d+\.\d+)")
 _PORT = 3306
 _LOGIN_ENV = "DATADOUBLE_PASSWORD"
+# Servers run without strict mode and its zero-date checks, which are on by
+# default: a source that allows them can hold dates such as 0000-00-00, and a
+# copy must load, change and serve every row the source holds.
+SQL_MODE = "ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION"
 
 
 def default_image(server_version: str) -> str:
@@ -136,7 +140,7 @@ class MysqlServer:
         setup_log, ready = private / "setup.log", private / "ready"
         options = (
             f"--datadir={self.datadir} --skip-log-bin --mysqlx=OFF --secure-file-priv="
-            " --local-infile=OFF"
+            f" --local-infile=OFF --sql-mode={SQL_MODE}"
         )
         start = (
             f"mysqld {options} --bind-address=127.0.0.1 --daemonize --log-error={setup_log}"
