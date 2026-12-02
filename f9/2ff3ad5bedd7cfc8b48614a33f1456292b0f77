@@ -1,0 +1,81 @@
+adapters/salesforce/src/datadouble_salesforce/working.py
+  s_ad63f2bf16b775::t_ae03200700dbd7 25,313-314
+core/src/datadouble/api.py
+  s_ad63f2bf16b775::t_77342b71b2e856 12,29,271-276,802-804
+adapters/mongodb/src/datadouble_mongodb/source.py
+  s_ad63f2bf16b775::t_0f8479aee74e67 38,237,246
+adapters/oracle/src/datadouble_oracle/source.py
+  s_ad63f2bf16b775::t_f48beb79c4f62b 29,134,235
+core/tests/test_commands.py
+  s_ad63f2bf16b775::t_f8a512065bb617 54,56,112-156,258,265-270
+docs/using/cli-reference.md
+  s_ad63f2bf16b775::t_d8fb89b3545828 89
+adapters/postgres/src/datadouble_postgres/source.py
+  s_ad63f2bf16b775::t_f19e013db67863 28,211,241,244-245
+docs/ci-cd.md
+  s_ad63f2bf16b775::t_2b58bbe8dcd5ee 225-230
+adapters/mysql/src/datadouble_mysql/source.py
+  s_ad63f2bf16b775::t_940aad0bc22197 29,206,253
+adapters/redis/src/datadouble_redis/source.py
+  s_ad63f2bf16b775::t_2bec4bce196f09 26,347,366
+adapters/files/src/datadouble_files/source.py
+  s_ad63f2bf16b775::t_a3a5fc663f5376 22,76
+adapters/salesforce/src/datadouble_salesforce/source.py
+  s_ad63f2bf16b775::t_8f38ea89397571 36,324
+core/src/datadouble/cli.py
+  s_ad63f2bf16b775::t_adf5579a1091e9 72,475-479,517
+skills/datadouble-build/SKILL.md
+  s_ad63f2bf16b775::t_f42776b640db6f 94-104
+adapters/mysql/src/datadouble_mysql/working.py
+  s_ad63f2bf16b775::t_ae6124421e1400 33,435,442,445,449,616-619,621
+adapters/mssql/src/datadouble_mssql/source.py
+  s_ad63f2bf16b775::t_9a369d33574394 32,104,191
+docs/decisions.md
+  s_ad63f2bf16b775::t_9dc3d82fad9941 2226-2231
+docs/architecture.md
+  s_ad63f2bf16b775::t_1479b96ab266b8 787-855
+core/tests/test_progress.py
+  s_ad63f2bf16b775::t_e8cf353b586541 1-123
+  s_ad63f2bf16b775::t_b097251e8ceb6c 124-187
+adapters/oracle/src/datadouble_oracle/working.py
+  s_ad63f2bf16b775::t_713201e0ef7a69 35,480-483,579-580,582
+core/src/datadouble/run.py
+  s_ad63f2bf16b775::t_a32476032cc63f 32,365,367,389-390,412-417,761,764,767,803,805,887,912-926
+core/src/datadouble/progress.py
+  s_ad63f2bf16b775::t_1f8668e62d418e 250-277
+  s_ad63f2bf16b775::t_999a78715587b7 1-249
+adapters/elasticsearch/src/datadouble_elasticsearch/source.py
+  s_ad63f2bf16b775::t_95804f94c0f53f 31,318
+CHANGELOG.md
+  s_ad63f2bf16b775::t_10ac3b7a0493f7 10-25
+adapters/mssql/src/datadouble_mssql/working.py
+  s_ad63f2bf16b775::t_c994ef29512b25 34,645-646,648,758-761,763
+adapters/redis/src/datadouble_redis/working.py
+  s_ad63f2bf16b775::t_f4ba928d0b9924 31,231-233,256-258
+adapters/mongodb/src/datadouble_mongodb/working.py
+  s_ad63f2bf16b775::t_e563edb1c98d15 25,191,218-220
+adapters/elasticsearch/src/datadouble_elasticsearch/working.py
+  s_ad63f2bf16b775::t_1f3a8313e883f1 27,378-379
+core/tests/test_ci.py
+  s_ad63f2bf16b775::t_8be06390670fbc 1053
+core/src/datadouble/verify.py
+  s_ad63f2bf16b775::t_bd8dd2f37ee4a4 17,92,94,97-98,151-152
+adapters/postgres/src/datadouble_postgres/working.py
+  s_ad63f2bf16b775::t_3e583e4dc3ad7d 35,528-536,540,618,621-622,740,747-748,753
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "f92ff3ad5bedd7cfc8b48614a33f1456292b0f77",
+  "prompts": {},
+  "sessions": {
+    "s_ad63f2bf16b775": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b7695759-5257-4c98-b0c0-2e7c8cbc14ca",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
