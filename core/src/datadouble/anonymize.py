@@ -3,8 +3,8 @@
 
 """Replacement values for the strategies that work value by value.
 
-Faker, hash, format-preserving and paths rules map each distinct original value
-to a replacement here, in the Datadouble process; the engine adapter then applies
+Faker, hash, format-preserving, scrub and paths rules map each distinct
+original value to a replacement here, in the Datadouble process; the engine adapter then applies
 the mapping in one native update per table. Every replacement is keyed by the
 run's anonymization key, so the same input gets the same output in every
 table and every image group of a build, and nothing about the original can be
@@ -50,6 +50,8 @@ from datadouble.spec import (
     NullRule,
     PathRule,
     PathsRule,
+    ScrubKind,
+    ScrubRule,
 )
 
 _MAX_ATTEMPTS = 100
@@ -74,13 +76,28 @@ _CASEFOLDED = frozenset(
 """Kinds whose values are equal when they differ only in case and spacing."""
 _CASED = _CASEFOLDED | {FakerKind.EMAIL}
 """Kinds whose fakes follow the input's case."""
+_EMAIL_IN_TEXT = re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}")
+"""An email. The lookbehind starts a match only where a local part starts,
+which keeps long runs of text without an ``@`` from taking quadratic time."""
+_PHONE_IN_TEXT = re.compile(
+    r"(?<![0-9])(?:[+]?1[-. ]?)?[(]?[2-9][0-9]{2}[)]?[-. ]?[0-9]{3}[-. ]?[0-9]{4}(?![0-9])"
+)
+"""A North American ten-digit number, after an optional ``1`` or ``+1``:
+optional parentheses around the area code, and an optional ``-``, ``.`` or
+space between the groups. Longer digit runs, such as twelve-digit
+identifiers, are left alone."""
+_SCRUBBED: tuple[tuple[ScrubKind, re.Pattern[str], FakerKind], ...] = (
+    (ScrubKind.EMAIL, _EMAIL_IN_TEXT, FakerKind.EMAIL),
+    (ScrubKind.PHONE_NUMBER, _PHONE_IN_TEXT, FakerKind.PHONE_NUMBER),
+)
+"""Emails come first, so the digits of an address are replaced with it."""
 
 
 class AnonymizeError(Exception):
     """Replacement values that cannot be generated as the rules require."""
 
 
-type ValueRule = FakerRule | HashRule | FormatPreservingRule | PathsRule
+type ValueRule = FakerRule | HashRule | FormatPreservingRule | ScrubRule | PathsRule
 """Rules whose replacements are computed here, value by value."""
 
 
@@ -171,10 +188,23 @@ class Anonymizer:
             case FormatPreservingRule():
                 luhn = rule.format_preserving.luhn
                 return self.preserve_format(value, luhn=luhn, attempt=attempt)
+            case ScrubRule():
+                return self.scrub(rule.scrub, value)
             case PathsRule():
                 return self.rewrite_json(rule, value)
             case _:
                 assert_never(rule)
+
+    def scrub(self, kinds: Iterable[ScrubKind], value: str) -> str:
+        """``value`` with each email or phone number of ``kinds`` replaced by its fake."""
+        wanted = frozenset(kinds)
+        for kind, pattern, faker in _SCRUBBED:
+            if kind in wanted:
+                value = pattern.sub(partial(self._fake_match, faker), value)
+        return value
+
+    def _fake_match(self, kind: FakerKind, found: re.Match[str]) -> str:
+        return self.fake(kind, found[0])
 
     def rewrite_json(self, rule: PathsRule, value: str) -> str:
         """``value`` with each path's values replaced; text that is not JSON stays as it is.

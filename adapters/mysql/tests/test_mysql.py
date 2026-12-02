@@ -179,11 +179,13 @@ def table(source: MysqlScratch, name: str) -> TableName:
 
 
 LEADS = [
-    "CREATE TABLE leads (id INT PRIMARY KEY, payload JSON, raw TEXT)",
+    "CREATE TABLE leads (id INT PRIMARY KEY, payload JSON, raw TEXT, notes TEXT)",
     (
         "INSERT INTO leads VALUES (1, JSON_OBJECT('Email', 'Alice@Example.NET',"
         " 'Phone', '(217) 555-1234', 'Pad', REPEAT('x', 4000)),"
-        ' \'{"Contact":{"Email":"alice@example.net"}}\'), (2, NULL, \'not json\')'
+        """ '{"Contact":{"Email":"alice@example.net"}}',"""
+        " 'Call 2175551234 or mail ALICE@EXAMPLE.NET about order 123456789012.'),"
+        " (2, NULL, 'not json', NULL)"
     ),
 ]
 
@@ -199,10 +201,14 @@ LEADS_RULES = """anonymize:
       paths:
         $.Contact.Email:
           faker: email
+    notes:
+      scrub: [email, phone_number]
 """
 
 
-def test_paths_rewrite_values_inside_json(source: MysqlScratch, tmp_path: Path) -> None:
+def test_paths_and_scrub_rewrite_values_inside_documents(
+    source: MysqlScratch, tmp_path: Path
+) -> None:
     for statement in LEADS:
         source.execute(statement)
     spec = SPEC.replace(
@@ -219,13 +225,19 @@ def test_paths_rewrite_values_inside_json(source: MysqlScratch, tmp_path: Path) 
         (payload,) = restored.text_values(ColumnRef(table=leads, column=ColumnName("payload")))
         document = json.loads(payload)
         assert document["Pad"] == "x" * 4000
-        assert document["Email"].endswith(("@EXAMPLE.COM", "@EXAMPLE.NET", "@EXAMPLE.ORG"))
+        assert document["Email"].endswith(("@example.com", "@example.net", "@example.org"))
         assert re.fullmatch(r"\([2-9]\d\d\) 555-01\d\d", document["Phone"])
         raws = set(restored.text_values(ColumnRef(table=leads, column=ColumnName("raw"))))
         assert "not json" in raws
         (raw,) = raws - {"not json"}
         # The same person, written in another case in another column, gets the same fake.
-        assert json.loads(raw)["Contact"]["Email"] == document["Email"].lower()
+        assert json.loads(raw)["Contact"]["Email"] == document["Email"]
+        # Free text keeps its words, and the same person gets the same fakes.
+        (notes,) = restored.text_values(ColumnRef(table=leads, column=ColumnName("notes")))
+        digits = re.sub(r"\D", "", document["Phone"])
+        assert (
+            notes == f"Call {digits} or mail {document['Email'].upper()} about order 123456789012."
+        )
 
 
 def test_fallbacks_hooks_and_odd_columns(source: MysqlScratch, tmp_path: Path) -> None:

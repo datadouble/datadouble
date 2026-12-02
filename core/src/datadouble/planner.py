@@ -58,6 +58,7 @@ from datadouble.spec import (
     PathsRule,
     PulledRows,
     Rule,
+    ScrubRule,
     Spec,
     SpecLayer,
     Strategy,
@@ -1277,6 +1278,8 @@ def _misfit(column: Column, rule: Rule, *, json_text: bool) -> str | None:
             allowed = _FAKER_KINDS.get(rule.faker, _TEXT)
         case HashRule() | FormatPreservingRule():
             allowed = _TEXT_OR_INTEGER
+        case ScrubRule():
+            allowed = _TEXT
         case NullRule():
             return None if column.nullable else "cannot be null, so the null rule cannot apply"
         case ExpressionRule():

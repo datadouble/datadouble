@@ -2235,6 +2235,12 @@ Amends [decisions 61](#decision-61) and [97](#decision-97).
 
 **Why:** Personal data inside JSON was handled with hooks or expressions of `JSON_SET` and constants. Those gave the same person a deterministic fake in one table and a constant inside JSON, added members that weren't there, and differ on every engine. Rewriting in Python reuses the generator, normalization and per-table update every engine already has, so every adapter with value rules supports it without engine-specific JSON functions. Reading every distinct document costs what `faker` on a large text column costs. Document stores hold objects, not JSON text, and their nested fields already have field paths. Oracle reads JSON columns as `CLOB`, which its value rules cannot compare, so it doesn't declare `json_text`. Failing on an object under a value rule follows the fail-loudly principle: replacing an object with a string is almost always a mistake in the path.
 
+### 152. Scrubbing free text in Datadouble, with the deterministic fakes {#decision-152}
+
+**Decided:** A `scrub` rule lists `email`, `phone_number` or both. It finds emails with `(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}` and North American ten-digit phone numbers, with an optional `1` or `+1` in front, with `(?<![0-9])(?:[+]?1[-. ]?)?[(]?[2-9][0-9]{2}[)]?[-. ]?[0-9]{3}[-. ]?[0-9]{4}(?![0-9])`, and replaces each match with the `faker` value of the same kind, normalized and shaped as for a whole column. The rest of the text stays. It runs value by value in the Datadouble process, like `faker`, and can be the rule at a JSON path.
+
+**Why:** Free text is worth keeping in copies, but holds whatever people typed. Running the patterns in each engine's SQL with constant replacements would avoid reading every distinct text through Datadouble. It would also lose consistency, since an address in a note would no longer match the same customer's fake email, and regular expression support differs: MySQL before 8.0 has no `REGEXP_REPLACE`, and SQL Server only gained it in 2025. Reading distinct values is what `faker` already does. The patterns are narrow on purpose: requiring that a phone number not touch other digits leaves order numbers and dates alone. Other countries' formats and other kinds of personal data are not attempted. A strategy that claimed to find names in text would invite trust it cannot earn.
+
 ## Open
 
 No questions are open at present.

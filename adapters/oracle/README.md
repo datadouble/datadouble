@@ -31,7 +31,8 @@ the rows are the same.
 
 ## Anonymization
 
-The value-by-value rules (`faker`, `hash`, `format_preserving` and `paths`)
+The value-by-value rules (`faker`, `hash`, `format_preserving`, `scrub` and
+`paths`)
 read each distinct value of a column and write its replacement through a
 table of `VARCHAR2(4000 BYTE)` columns. A value or replacement longer than
 4,000 bytes fails the run, so these rules suit `VARCHAR2` and `NVARCHAR2`

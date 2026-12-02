@@ -625,6 +625,15 @@ anonymize:
     )
 
 
+def test_scrub_rules_need_text() -> None:
+    body = "anonymize:\n  users:\n    note:\n      scrub: [email, phone_number]\n"
+    assert len(planned(body).anonymization) == 1
+    integer = _with_column("note", kind=ColumnKind.INTEGER, type="integer")
+    with pytest.raises(PlanError) as caught:
+        planned(body, live=integer, lock=integer)
+    assert caught.value.problems == ("public.users.note is a integer column; this rule needs text",)
+
+
 def test_formats() -> None:
     assert planned("package: {formats: [logical]}").formats == (ImageFormat.LOGICAL,)
     override = PlanOptions(now=NOW, formats=(ImageFormat.PHYSICAL, ImageFormat.PHYSICAL))

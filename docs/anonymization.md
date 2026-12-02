@@ -33,6 +33,7 @@ Each rule picks one strategy:
 | null | Set to `NULL` | Free-text notes |
 | format-preserving | Replace with a value of the same shape | Card numbers, national IDs |
 | expression | Replace with an engine-native expression over the row, optionally only where a condition holds | `CONCAT('user-', id, '@example.com')` |
+| scrub | Replace the emails and phone numbers found inside text, and keep the rest | Support notes, survey answers |
 | paths | Apply a rule to each value a JSON path finds inside a JSON document | `$.Email`, `$.Contacts[*].Phone` |
 
 Here are rules for the shop's `customers` table:
@@ -64,6 +65,7 @@ The plan checks that each rule fits its column:
   and timestamp columns;
 - `hash` and `format_preserving` need a text or integer column;
 - `null` needs a column that can be null;
+- `scrub` needs a text column;
 - `paths` needs a text column, or a JSON column on the SQL engines that
   support it (see [values inside JSON documents](#json-paths)).
 
@@ -154,7 +156,8 @@ does not mistake them for real data:
 
 ### How value-by-value strategies run
 
-The faker, hash, format-preserving and paths strategies work value by value.
+The faker, hash, format-preserving, scrub and paths strategies work value by
+value.
 Each distinct value of the column is read once and mapped in the Datadouble
 process. The engine then applies the mapping.
 
@@ -205,8 +208,8 @@ A path starts with `$`, the whole document, and continues with steps:
 
 A bad path fails when the spec is read.
 
-The rule at a path can be `faker`, `hash`, `format_preserving` or `null`. It
-can also be `paths` again, for a string that holds JSON of its own (`$.Extra`
+The rule at a path can be `faker`, `hash`, `format_preserving`, `scrub` or
+`null`. It can also be `paths` again, for a string that holds JSON of its own (`$.Extra`
 above), or to group rules under an object. `expression` is not allowed,
 because it runs in the engine, and neither is `unique`, which applies to
 whole columns.
@@ -255,6 +258,55 @@ Which columns take `paths` depends on how the engine holds JSON:
 | Oracle | Text columns up to 4,000 bytes, the limit of every value-by-value rule on Oracle. Not `JSON` or `CLOB` columns. |
 | MongoDB, Elasticsearch, OpenSearch, Redis, Salesforce | Text fields holding JSON. A field holding an object is not JSON text: give its nested fields their own rules by field path, such as `address.city`. |
 | Files (`files:`) | None |
+
+### Emails and phone numbers in free text {#scrub}
+
+Free-text columns are worth keeping in copies. Support notes, survey answers
+and email bodies are what developers test search, layout and reports
+against. They also hold whatever people typed, including email addresses
+and phone numbers: "call me at (217) 555-1234 or alice@example.net".
+
+A `null` rule throws the text away, and `faker: text` replaces it with
+nonsense. The `scrub` strategy replaces only the emails and phone numbers it
+finds, and keeps the rest of the text:
+
+```yaml
+anonymize:
+  support_tickets:
+    body:
+      scrub: [email, phone_number]
+```
+
+A rule lists one or both kinds, named after the faker kinds that replace
+them. Each match gets the fake that the same value would get in a column of
+its own, with the same [normalization](#normalization). So
+`Alice@Example.com` in a note gets the same fake as `alice@example.com` in
+`customers.email`, and `(217) 555-1234` keeps its layout with fictional
+`555-01xx` digits. The replacements pass verification's
+[personal data scan](#values-kept-on-purpose).
+
+The patterns are deliberately plain:
+
+- An email is `[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}`, starting
+  where a run of those local-part characters starts.
+- A phone number is a North American ten-digit number, with an optional
+  `1` or `+1` in front, optional parentheses around the area code and an
+  optional `-`, `.` or space between the groups:
+  `(?<![0-9])(?:[+]?1[-. ]?)?[(]?[2-9][0-9]{2}[)]?[-. ]?[0-9]{3}[-. ]?[0-9]{4}(?![0-9])`.
+  The number may not touch other digits, so longer runs such as twelve-digit
+  order numbers, and dates such as `2024-05-01`, are left alone. A leading
+  `1` or `+1` stays as written, in front of the fake's ten digits.
+
+Phone numbers in other countries' formats are not found. Neither are names,
+addresses or anything else a person might type. Use `null` for text that
+may hold those, or check it with verification's assertions.
+
+Emails are replaced first, so digits inside an address go with it. Like the
+other value-by-value strategies, `scrub` reads each distinct value through
+the Datadouble process, so a large free-text column takes time and memory in
+proportion to its distinct text. It works on the text columns of every
+engine with value rules, and on text values inside JSON as the rule at a
+path. On Oracle, the 4,000-byte limit of value rules applies.
 
 ## Expressions
 

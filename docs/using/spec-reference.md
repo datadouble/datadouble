@@ -386,7 +386,7 @@ Which image formats to produce, and the database accounts built into physical im
 
 ### PathRule
 
-The rule for the values one JSON path finds. It names exactly one strategy: `faker`, `hash`, `null`, `format_preserving` or, for a string or object holding JSON, `paths`.
+The rule for the values one JSON path finds. It names exactly one strategy: `faker`, `hash`, `null`, `format_preserving`, `scrub` or, for a string or object holding JSON, `paths`.
 
 ### PathsFrom
 
@@ -472,7 +472,23 @@ An image line is one image group's images for one engine version, such as `postg
 
 ### Rule
 
-One column's anonymization rule. It names exactly one strategy: `faker`, `hash`, `null`, `format_preserving`, `expression` or `paths`.
+One column's anonymization rule. It names exactly one strategy: `faker`, `hash`, `null`, `format_preserving`, `expression`, `scrub` or `paths`.
+
+### ScrubKind
+
+The kinds of personal data the `scrub` strategy finds in text.
+
+One of `email` or `phone_number`.
+
+### ScrubRule
+
+Replace the emails and phone numbers found inside text, and keep the rest.
+
+Each one found gets the fake its faker kind gives the same value in a column of its own.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `scrub` (required) | list of [ScrubKind](#scrubkind) |  | What to find and replace: `email`, `phone_number` or both. Phone numbers are North American ten-digit numbers. |
 
 ### SecretRef
 
