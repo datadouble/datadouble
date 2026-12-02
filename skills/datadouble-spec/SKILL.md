@@ -123,6 +123,12 @@ strategy. Points people miss:
   With `unique: true`, a value that collides with another after
   normalization gets a different fake there than elsewhere, so joins on it
   break; say so if the person relies on them.
+- **Generated columns take no rules.** A generated or computed column
+  (`generated_from` in the lock) is computed by the engine, so the plan
+  refuses any rule on it and names the columns it is computed from. Put the
+  rule on those columns instead: for a column computed from a JSON
+  document, a `paths` rule on the document. The copy recomputes the
+  generated column from the anonymized values.
 - **JSON columns take `paths`, not hooks.** When personal data sits inside
   JSON documents, give each JSON path a rule under `paths:`, one path per
   line, such as `$.Email:` with `faker: email` beneath it. Paths are `$`, `.name`, `["name"]`,
@@ -161,8 +167,8 @@ or accept it in the lock once someone has checked it holds none. Show the person
 them choose (rule 4). `datadouble lock` records the current catalog after
 they have.
 
-A known column whose type or nullability changed fails at `data: columns`
-and warns at `tables` and `off`. If the change means its anonymization rule
+A known column whose type, nullability or generated-from columns changed
+fails at `data: columns` and warns at `tables` and `off`. If the change means its anonymization rule
 no longer fits (a `faker` column that is no longer text, a `null` rule on a
 column that can no longer be null), it fails at every level, saying so:
 change the rule, not the level. Removed tables and columns and changed keys

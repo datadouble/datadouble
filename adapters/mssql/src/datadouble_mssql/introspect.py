@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 
 from pymssql import Connection
 
-from datadouble.catalog import Catalog, Column, ColumnKind, ForeignKey, Table
+from datadouble.catalog import Catalog, Column, ColumnKind, ForeignKey, Table, generated_from
 from datadouble.names import ColumnName, EngineName, TableName
 from datadouble_mssql.objects import read_objects
 
@@ -46,9 +46,11 @@ SELECT s.name, t.name, c.name,
        CASE WHEN ty.is_assembly_type = 1 OR ty.system_type_id = ty.user_type_id THEN ty.name
             ELSE TYPE_NAME(ty.system_type_id) END,
        ty.name, CAST(ty.is_user_defined AS INT),
-       c.max_length, c.precision, c.scale, CAST(c.is_nullable AS INT), CAST(c.is_computed AS INT)
+       c.max_length, c.precision, c.scale, CAST(c.is_nullable AS INT), CAST(c.is_computed AS INT),
+       cc.definition
 FROM sys.columns c
 JOIN sys.tables t ON t.object_id = c.object_id
+LEFT JOIN sys.computed_columns cc ON cc.object_id = c.object_id AND cc.column_id = c.column_id
 JOIN sys.schemas s ON s.schema_id = t.schema_id
 JOIN sys.types ty ON ty.user_type_id = c.user_type_id
 WHERE t.is_ms_shipped = 0
@@ -194,12 +196,15 @@ def introspect(connection: Connection) -> tuple[Catalog, Physical]:
         columns: defaultdict[TableName, list[Column]] = defaultdict(list)
         types: defaultdict[TableName, dict[ColumnName, str]] = defaultdict(dict)
         unloadable: defaultdict[TableName, set[ColumnName]] = defaultdict(set)
+        definitions: dict[tuple[TableName, ColumnName], str] = {}
         cursor.execute(_COLUMNS)
         for row in cursor.fetchall():
             schema, table, column, system_type, declared = (str(v) for v in row[:5])
             user_defined, max_length, precision, scale, nullable, computed = (
-                int(str(v)) for v in row[5:]
+                int(str(v)) for v in row[5:11]
             )
+            if computed:
+                definitions[TableName.of(schema, table), ColumnName(column)] = str(row[11])
             name = TableName.of(schema, table)
             columns[name].append(
                 Column(
@@ -218,6 +223,16 @@ def introspect(connection: Connection) -> tuple[Catalog, Physical]:
                 unsupported.setdefault(
                     name, f"has column {column} of type {declared}, which is not supported yet"
                 )
+        for (owner, computed_name), definition in definitions.items():
+            # SQL Server stores a computed column's definition with each
+            # column name in brackets.
+            sources = generated_from(
+                definition, [c.name for c in columns[owner]], lambda n: f"[{n}]"
+            )
+            columns[owner] = [
+                c.model_copy(update={"generated_from": sources}) if c.name == computed_name else c
+                for c in columns[owner]
+            ]
         primary: defaultdict[TableName, list[ColumnName]] = defaultdict(list)
         cursor.execute(_PRIMARY_KEYS)
         for key_row in cursor.fetchall():

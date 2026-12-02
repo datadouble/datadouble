@@ -255,13 +255,15 @@ def _kept(connection: Connection, table: TableName, alias: str) -> list[str]:
 
     MySQL changes a ``TIMESTAMP ... ON UPDATE CURRENT_TIMESTAMP`` column on
     any update unless the statement assigns it; anonymization must change only
-    the columns its rules name.
+    the columns its rules name. A generated column can never be assigned, so
+    none is listed.
     """
     found = _rows(
         connection,
         f"reading {table}",
         "SELECT COLUMN_NAME FROM information_schema.COLUMNS"
-        " WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s AND EXTRA LIKE %s",
+        " WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s AND EXTRA LIKE %s"
+        " AND GENERATION_EXPRESSION = ''",
         [table.namespace[0], table.name, "%on update%"],
     )
     return [compose("{}.{} = {}.{}", alias, quote(str(n)), alias, quote(str(n))) for (n,) in found]

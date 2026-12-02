@@ -26,6 +26,7 @@ from datadouble.catalog import (
     Requirement,
     RequirementKind,
     Table,
+    generated_from,
 )
 from datadouble.names import ColumnName, EngineName, TableName
 from datadouble_oracle.driver import Connection, Cursor, Value
@@ -53,7 +54,7 @@ ORDER BY t.owner, t.table_name
 _COLUMNS = """
 SELECT c.owner, c.table_name, c.column_name, c.data_type, c.data_type_owner,
        c.data_length, c.data_precision, c.data_scale, c.char_length, c.char_used,
-       c.nullable, c.virtual_column, c.identity_column
+       c.nullable, c.virtual_column, c.identity_column, c.data_default
 FROM all_tab_cols c
 JOIN all_tables t ON t.owner = c.owner AND t.table_name = c.table_name
 WHERE c.owner IN ({}) AND c.hidden_column = 'NO'
@@ -327,6 +328,7 @@ def introspect(connection: Connection, schemas: tuple[str, ...]) -> tuple[Catalo
         types: defaultdict[TableName, dict[ColumnName, str]] = defaultdict(dict)
         virtual: defaultdict[TableName, set[ColumnName]] = defaultdict(set)
         identity: dict[TableName, ColumnName] = {}
+        expressions: dict[tuple[TableName, ColumnName], str] = {}
         cursor.execute(_COLUMNS.format(names), params)
         for row in cursor.fetchall():
             owner, table, column, data_type = (str(v) for v in row[:4])
@@ -348,12 +350,23 @@ def introspect(connection: Connection, schemas: tuple[str, ...]) -> tuple[Catalo
             types[name][column_name] = family(data_type)
             if row[11] == "YES":
                 virtual[name].add(column_name)
+                expressions[name, column_name] = str(row[13] or "")
             elif type_owner is not None or family(data_type) not in FAMILIES:
                 unsupported.setdefault(
                     name, f"has column {column} of type {data_type}, which is not supported yet"
                 )
             if row[12] == "YES":
                 identity[name] = column_name
+        for (owner_table, virtual_name), expression in expressions.items():
+            # A virtual column's expression (DATA_DEFAULT) names each column in
+            # double quotes.
+            sources = generated_from(
+                expression, [c.name for c in columns[owner_table]], lambda n: f'"{n}"'
+            )
+            columns[owner_table] = [
+                c.model_copy(update={"generated_from": sources}) if c.name == virtual_name else c
+                for c in columns[owner_table]
+            ]
         primary, references = keys(cursor, schemas)
         requirements = index_types(cursor, schemas)
         objects, needs = read_objects(cursor, schemas, frozenset(tables), names)

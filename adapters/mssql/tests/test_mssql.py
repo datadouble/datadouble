@@ -489,3 +489,14 @@ def test_unbound_references_are_matched_by_name(source: MssqlScratch) -> None:
         {"table dbo.not_yet"},
         {"table dbo.not_yet (inferred)"},
     )
+
+
+def test_generated_columns_name_their_sources(source: MssqlScratch) -> None:
+    with MssqlEngine().connect(source.connection) as session:
+        catalog = session.catalog()
+    child = next(t for t in catalog.tables if t.name.name.lower() == "child")
+    columns = {column.name.lower(): column for column in child.columns}
+    sources = columns["doubled"].generated_from
+    assert sources is not None
+    assert [source.lower() for source in sources] == ["id"]
+    assert columns["label"].generated_from is None

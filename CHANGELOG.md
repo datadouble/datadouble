@@ -29,6 +29,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its own. It works on text columns on every engine with value rules, and
   as the rule at a JSON path.
 
+- **The plan refuses anonymization rules on generated columns**
+  ([#182](https://github.com/datadouble/datadouble/issues/182)), naming the
+  columns each is computed from. Such a rule used to fail in `transform`,
+  hours into a build, because MySQL, PostgreSQL, SQL Server and Oracle
+  refuse to update a generated column. Anonymize the source columns instead;
+  the copy recomputes the generated column. The catalog lock records each
+  generated column's sources as `generated_from`, so the generated columns
+  in an existing lock show as changed once: re-lock after upgrading.
+
 ### Fixed
 
 - PostgreSQL value rules no longer fail on values longer than about 2.7 kB:

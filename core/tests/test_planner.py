@@ -634,6 +634,52 @@ def test_scrub_rules_need_text() -> None:
     assert caught.value.problems == ("public.users.note is a integer column; this rule needs text",)
 
 
+def test_rules_on_generated_columns_are_refused() -> None:
+    body = "anonymize:\n  users:\n    note:\n      null: {}\n    name:\n      faker: name\n"
+    live = _with_column("note", generated_from=(ColumnName("email"), ColumnName("name")))
+    live = live.model_copy(
+        update={
+            "tables": (
+                live.tables[0].model_copy(
+                    update={
+                        "columns": tuple(
+                            c.model_copy(update={"generated_from": ()}) if c.name == "name" else c
+                            for c in live.tables[0].columns
+                        )
+                    }
+                ),
+                *live.tables[1:],
+            )
+        }
+    )
+    with pytest.raises(PlanError) as caught:
+        planned(body, live=live, lock=live)
+    computed = (
+        "public.users.note is a generated column, computed from email, name; anonymize those "
+        "columns instead, and the copy computes it from the anonymized values"
+    )
+    assert caught.value.problems == (
+        computed,
+        "public.users.name is a generated column; the engine computes it, so it takes no rules",
+    )
+    one_source = _with_column("note", generated_from=(ColumnName("email"),))
+    with pytest.raises(PlanError) as caught:
+        planned(
+            "anonymize:\n  users:\n    note:\n      null: {}\n", live=one_source, lock=one_source
+        )
+    assert "anonymize that column instead" in caught.value.problems[0]
+
+
+def test_a_column_that_becomes_generated_has_changed() -> None:
+    live = _with_column("note", generated_from=(ColumnName("email"),))
+    with pytest.raises(PlanError) as caught:
+        planned(live=live, lock=shop())
+    assert caught.value.problems[0] == (
+        "strict mode: column-changed public.users.note: locked as text (null), "
+        "now text (null) generated from (email)"
+    )
+
+
 def test_formats() -> None:
     assert planned("package: {formats: [logical]}").formats == (ImageFormat.LOGICAL,)
     override = PlanOptions(now=NOW, formats=(ImageFormat.PHYSICAL, ImageFormat.PHYSICAL))

@@ -23,11 +23,12 @@ nothing more.
 
 import hashlib
 import json
+from collections.abc import Callable, Iterable
 from enum import StrEnum
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from datadouble.names import ColumnName, EngineName, TableName
 
@@ -69,6 +70,24 @@ class Column(_Model):
     type: str
     kind: ColumnKind
     nullable: bool
+    generated_from: tuple[ColumnName, ...] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    """For a generated or computed column, the table's columns its expression
+    reads; None for a column that holds its own values. The engine computes
+    a generated column, so it is anonymized through these columns."""
+
+
+def generated_from(
+    expression: str, columns: Iterable[ColumnName], quoted: Callable[[str], str]
+) -> tuple[ColumnName, ...]:
+    """The ``columns`` whose quoted names appear in a generated column's expression.
+
+    Engines quote column names in the expressions they store (MySQL with
+    backticks, SQL Server with brackets, Oracle with double quotes), so the
+    quoted form finds each one without parsing the expression.
+    """
+    return tuple(column for column in columns if quoted(column) in expression)
 
 
 class ForeignKey(_Model):
@@ -401,7 +420,10 @@ class LockChange(_Model):
 
 
 def _column(column: Column) -> str:
-    return f"{column.type} ({column.kind}) {'null' if column.nullable else 'not null'}"
+    text = f"{column.type} ({column.kind}) {'null' if column.nullable else 'not null'}"
+    if column.generated_from is None:
+        return text
+    return f"{text} generated from {_key(column.generated_from)}"
 
 
 def _key(columns: tuple[ColumnName, ...]) -> str:
