@@ -33,10 +33,12 @@ USER = "datadouble-build"
 _VERSION = re.compile(r"Ver (\d+\.\d+\.\d+)")
 _PORT = 3306
 _LOGIN_ENV = "DATADOUBLE_PASSWORD"
-# Servers run without strict mode and its zero-date checks, which are on by
-# default: a source that allows them can hold dates such as 0000-00-00, and a
-# copy must load, change and serve every row the source holds.
-SQL_MODE = "ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION"
+# MySQL's default mode without its zero-date checks: a source that allows
+# them can hold dates such as 0000-00-00, and a copy must load, change and
+# serve every row the source holds. Strict mode stays on.
+SQL_MODE = (
+    "ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION"
+)
 
 
 def default_image(server_version: str) -> str:
