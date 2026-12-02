@@ -1,0 +1,23 @@
+CHANGELOG.md
+  s_ad63f2bf16b775::t_461f776d196610 14-16
+adapters/mysql/README.md
+  s_ad63f2bf16b775::t_b84502f6417415 176-181
+adapters/mysql/src/datadouble_mysql/source.py
+  s_ad63f2bf16b775::t_2b0c1532456f2b 41-46,327-337,366-369,371
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.0",
+  "base_commit_sha": "4a9111cf9c39ef45d94a0db113ce10170cc91409",
+  "prompts": {},
+  "sessions": {
+    "s_ad63f2bf16b775": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b7695759-5257-4c98-b0c0-2e7c8cbc14ca",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
