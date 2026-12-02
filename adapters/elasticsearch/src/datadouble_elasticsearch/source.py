@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
+from datadouble import progress
 from datadouble.catalog import Catalog, Column, ColumnKind, Requirement, RequirementKind, Table
 from datadouble.engine import EngineError, ExtractResult, Snapshot, TableCount, Tooling, outermost
 from datadouble.names import ColumnName, TableName
@@ -314,7 +315,7 @@ class ElasticSnapshot:
             raise EngineError(message)
         directory.mkdir(parents=True, exist_ok=True)
         files: list[IndexFile] = []
-        for number, table in enumerate(plan.extracted()):
+        for number, table in enumerate(progress.each("extracting index", plan.extracted())):
             found = current.table(table)
             known = {str(column.name) for column in found.columns} if found else set[str]()
             chosen = query(selections[table], self.as_of, _fields(current, table))

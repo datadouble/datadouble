@@ -86,6 +86,7 @@ Run build stages, or resume a generation.
 | `--strategy` `STRATEGY` | Override the spec's subset strategy (one of auto, nested, keys). |
 | `--format` `FORMATS` | An image format to produce, in place of the spec's package.formats (repeatable) (one of physical, logical). |
 | `--work` `WORK` | The work directory (default: .datadouble). |
+| `--quiet` | Write no progress lines to standard error while the run works. |
 | `--resume` `GENERATION` | Resume this generation. |
 | `--retry-key` `KEY` | The CI system's ID for this run. A retry of the run resumes the generation it started. |
 

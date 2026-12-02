@@ -51,9 +51,9 @@ def adapters(engine: FakeEngine, monkeypatch: pytest.MonkeyPatch) -> Registry:
     return registry
 
 
-def cli_run(*argv: str) -> tuple[int, str]:
+def cli_run(*argv: str, stdin: str = "") -> tuple[int, str]:
     out = io.StringIO()
-    code = cli.main(list(argv), stdin=io.StringIO(""), stdout=out)
+    code = cli.main(list(argv), stdin=io.StringIO(stdin), stdout=out)
     return code, out.getvalue()
 
 
@@ -107,6 +107,51 @@ def test_lock_then_plan_then_run(spec_file: Path, tmp_path: Path) -> None:
     )
     assert "  verify [all]: passed" in out
     assert "  stored filesystem:" in out
+
+
+def test_run_reports_progress_on_stderr_only(
+    spec_file: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cli_run("lock", "--spec", str(spec_file))
+    work = str(tmp_path / "work")
+    stages = ",".join(Stage)
+    code, out = cli_run("--json", "run", stages, "--spec", str(spec_file), "--work", work)
+    assert code == ExitCode.SUCCESS
+    generation = json.loads(out)["result"]["generation"]
+    lines = capsys.readouterr().err.splitlines()
+    assert all(line.startswith("[datadouble ") for line in lines)
+    text = [line.split("] ", 1)[1] for line in lines]
+    assert text[0] == f"shop generation {generation}: started, stages {stages}"
+    assert text[-1].startswith(f"shop generation {generation}: finished in ")
+    assert text[-1].endswith(", success")
+    for label in ("plan", "extract", "load [all]", "transform [all]", "package [all]"):
+        assert f"{label}: started" in text
+        assert any(t.startswith(f"{label}: finished in ") for t in text)
+    assert "package [all]: archiving the physical format" in text
+    assert "verify [all]: restoring the logical format" in text
+    assert "verify [all]: scanning for personal data, table 1 of 4, public.users" in text
+
+    code, out = cli_run(
+        "--json", "run", stages, "--spec", str(spec_file), "--work", work, "--resume", generation
+    )
+    assert json.loads(out)["result"]["generation"] == generation
+    text = [line.split("] ", 1)[1] for line in capsys.readouterr().err.splitlines()]
+    assert text[0] == f"shop generation {generation}: started, resumed, stages {stages}"
+    assert "load [all]: reused, its inputs are unchanged" in text
+
+    code, out = cli_run("run", "plan", "--spec", str(spec_file), "--work", work, "--quiet")
+    assert code == ExitCode.SUCCESS
+    assert capsys.readouterr().err == ""
+    code, out = cli_run("--dry-run", "run", "plan", "--spec", "s.yml", "--quiet")
+    assert json.loads(out)["progress"] is False
+
+    # The JSON API writes progress only when the request asks for it.
+    request = {"command": "run", "spec": str(spec_file), "stages": ["plan"], "work": work}
+    code, out = cli_run("api", stdin=json.dumps(request))
+    assert json.loads(out)["outcome"] == "success"
+    assert capsys.readouterr().err == ""
+    code, out = cli_run("api", stdin=json.dumps({**request, "progress": True}))
+    assert "plan: started" in capsys.readouterr().err
 
 
 def test_plan_warnings(spec_file: Path) -> None:
@@ -224,13 +269,19 @@ def test_dry_run_builds_complete_requests() -> None:
         "stages": ["plan", "extract"],
         "work": "w",
         "resume": "g",
+        "progress": True,
     }
     assert isinstance(api.parse_request(out), api.RunRequest)
 
 
 def test_minimal_dry_run() -> None:
     _, out = cli_run("--dry-run", "run", "plan", "--spec", "s.yml")
-    assert json.loads(out) == {"command": "run", "spec": "s.yml", "stages": ["plan"]}
+    assert json.loads(out) == {
+        "command": "run",
+        "spec": "s.yml",
+        "stages": ["plan"],
+        "progress": True,
+    }
 
 
 def test_removed_tables_have_no_resolutions(spec_file: Path, tmp_path: Path) -> None:

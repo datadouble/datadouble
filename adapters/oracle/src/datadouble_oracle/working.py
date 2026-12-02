@@ -35,6 +35,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
+from datadouble import progress
 from datadouble.catalog import Column, ColumnKind, Requirement, RequirementKind
 from datadouble.engine import (
     SCAN_LIMIT,
@@ -519,9 +520,10 @@ class OracleWorking:
                     _execute(connection, "a before_load hook", hook.sql)
                 builder.tables(members)
                 _identities(connection, schema, members, loading=True)
-                for table in index.tables:
-                    if table.table in members:
-                        _load_table(connection, extract, table)
+                loaded = [table for table in index.tables if table.table in members]
+                for table in progress.each("loading table", loaded, lambda t: t.table):
+                    _load_table(connection, extract, table)
+                progress.step("applying fallbacks and creating the remaining objects")
                 for fixup in group.fixups:
                     self._fixup(connection, plan, index, fixup)
                 connection.commit()
@@ -619,8 +621,10 @@ class OracleWorking:
                     )
                 _prepare(connection)
                 anonymizer = _Anonymizer(connection, physical, transformation)
-                for table, rules in transformation.tables().items():
+                tables = list(transformation.tables().items())
+                for table, rules in progress.each("anonymizing table", tables, lambda t: t[0]):
                     anonymizer.table(table, rules)
+                progress.step("running after_transform hooks and committing")
                 for hook in transformation.hooks:
                     _execute(connection, "an after_transform hook", hook.sql)
                 connection.commit()

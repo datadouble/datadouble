@@ -28,6 +28,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
+from datadouble import progress
 from datadouble.catalog import Requirement
 from datadouble.engine import EngineError, RestoredImage, TableCount, Transformation, one_extract
 from datadouble.names import ColumnName, ColumnRef, TableName
@@ -227,9 +228,9 @@ class RedisWorking:
         members = set(group.tables)
         with self._open(directory / _DATA, directory, index.layout) as database:
             with redacted("loading"):
-                for extracted in index.tables:
-                    if extracted.table in members:
-                        _restore(database.client(extracted.table), extract / extracted.file)
+                loaded = [extracted for extracted in index.tables if extracted.table in members]
+                for extracted in progress.each("loading keys", loaded, lambda e: e.table):
+                    _restore(database.client(extracted.table), extract / extracted.file)
                 for fixup in group.fixups:
                     apply_fixup(database, fixup)
             counts = RedisRestored(database).counts(group.tables)
@@ -252,7 +253,9 @@ class RedisWorking:
         shutil.copyfile(source / _INFO, directory / _INFO)
         info = DatabaseInfo.model_validate_json((directory / _INFO).read_bytes())
         with self._open(directory / _DATA, directory, info.layout) as database:
-            for rule in transformation.rules:
+            for rule in progress.each(
+                "anonymizing field", transformation.rules, lambda r: r.column
+            ):
                 with redacted(f"anonymizing {rule.column}"):
                     _anonymize(database, rule, transformation)
             counts = RedisRestored(database).counts(group.tables)

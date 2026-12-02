@@ -69,6 +69,7 @@ class _Arguments(argparse.Namespace):
     target: str
     report_only: bool
     retry_key: str | None
+    quiet: bool
     system: str
     jobs: list[list[str]]
     runner: str | None
@@ -471,6 +472,11 @@ def build_parser() -> CommandParser:
     _spec_arguments(run)
     _override_arguments(run)
     run.add_argument("--work", help="the work directory (default: .datadouble)")
+    run.add_argument(
+        "--quiet",
+        action="store_true",
+        help="write no progress lines to standard error while the run works",
+    )
     resuming = run.add_mutually_exclusive_group()
     resuming.add_argument("--resume", metavar="GENERATION", help="resume this generation")
     resuming.add_argument(
@@ -508,6 +514,7 @@ def _run_fields(arguments: _Arguments) -> dict[str, JsonValue]:
     fields["stages"] = list(arguments.stages)
     if arguments.work:
         fields["work"] = arguments.work
+    fields["progress"] = not arguments.quiet
     return _set(fields, arguments, "resume", "retry_key")
 
 

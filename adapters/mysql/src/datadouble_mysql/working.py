@@ -30,6 +30,7 @@ import pymysql
 from pydantic import BaseModel, ConfigDict
 from pymysql.connections import Connection
 
+from datadouble import progress
 from datadouble.catalog import Column, ColumnKind, ObjectKind, Requirement, RequirementKind
 from datadouble.closure import ordered
 from datadouble.engine import (
@@ -446,18 +447,21 @@ class MysqlWorking:
                 _execute(
                     connection, "preparing to load", "SET foreign_key_checks = 0, unique_checks = 0"
                 )
-                for folder, table in loaded:
+                for folder, table in progress.each("loading table", loaded, lambda f: f[1].table):
                     _execute(
                         connection,
                         f"loading {table.table}",
                         load_statement(table),
                         [str(folder / table.file)],
                     )
+                progress.step("applying fallbacks")
                 for fixup in group.fixups:
                     self._fixup(connection, plan, index, fixup)
+            progress.step("creating triggers")
             for _, triggers_script in scripts:
                 server.tool("mysql", [], directory / triggers_script)
             with server.connect(index.default) as connection:
+                progress.step("dropping what the image leaves out")
                 self._trim(connection, plan, group, index)
                 counts = MysqlRestored(connection).counts(group.packaged())
         info = DatabaseInfo(
@@ -625,9 +629,12 @@ class MysqlWorking:
         server = MysqlServer(self.tools, directory / _DATADIR, directory)
         with server.running(), server.connect(info.default) as connection:
             triggers = self._set_aside_triggers(connection, info.databases)
-            by_table = transformation.tables()
-            for position, (table, rules) in enumerate(by_table.items()):
+            tables = list(transformation.tables().items())
+            for position, (table, rules) in enumerate(
+                progress.each("anonymizing table", tables, lambda t: t[0])
+            ):
                 self._anonymize(connection, position, table, rules, transformation)
+            progress.step("running after_transform hooks")
             for hook in transformation.hooks:
                 _execute(connection, "an after_transform hook", hook.sql)
             for database, statement in triggers:

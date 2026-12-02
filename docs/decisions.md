@@ -2314,6 +2314,12 @@ Amends [decision 154](#decision-154).
 
 Amends [decisions 54](#decision-54) and [139](#decision-139).
 
+### 159. Progress lines on standard error while a run works {#decision-159}
+
+**Decided:** `datadouble run` writes progress to standard error as it works. Each stage writes a line when it starts and one when it finishes or fails, with its time, and the run's last line adds its outcome. The core and the adapters write a line for each step, such as `extracting table 3 of 40, shop.orders`. After a minute without other lines, a heartbeat says what the stage is still doing and the latest running count. Lines are plain text with an elapsed-time stamp, never carriage returns or terminal codes, whether or not standard error is a terminal. They name objects and give counts, never data values. The core marks stages. Adapters call `progress.each`, `progress.item`, `progress.step` and `progress.count`, which do nothing when no reporter is open. The run request's `progress` turns it on. It is `false` by default, and the CLI's `run` sets it to `true` unless given `--quiet`.
+
+**Why:** A build runs for hours and its response arrives at the end, so a CI log showed nothing for hours and an operator couldn't tell a slow stage from a hung one. Standard error keeps standard output, and so `--json`, unchanged. One format for terminals and CI logs keeps the output simple and readable in logs that don't interpret carriage returns. A field on the request rather than a CLI-only flag keeps the JSON API and the CLI equal. It is off by default in JSON, because a program that pipes standard error without reading it would stall the run once the pipe filled. A context-local reporter, rather than a parameter on every adapter interface, lets adapters report progress without changing their protocols, and an adapter that reports nothing still gets stage lines and heartbeats.
+
 ## Open
 
 No questions are open at present.

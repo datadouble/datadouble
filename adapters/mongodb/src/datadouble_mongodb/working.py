@@ -23,6 +23,7 @@ from pymongo import UpdateMany
 from pymongo.database import Database
 from pymongo.errors import PyMongoError
 
+from datadouble import progress
 from datadouble.catalog import Requirement
 from datadouble.engine import EngineError, RestoredImage, TableCount, Transformation, one_extract
 from datadouble.files import copy_tree, move_tree
@@ -190,6 +191,7 @@ class MongoWorking:
                 if c.table in members
             ]
             if includes:
+                progress.step(f"restoring {len(includes)} collection(s) with mongorestore")
                 server.tool("mongorestore", [*includes, str(extract)])
             database = client[index.database]
             for fixup in group.fixups:
@@ -216,7 +218,9 @@ class MongoWorking:
         server = MongoServer(self.tools, directory / _DBPATH, directory)
         with server.running(), server.client() as client:
             database = client[info.database]
-            for rule in transformation.rules:
+            for rule in progress.each(
+                "anonymizing field", transformation.rules, lambda r: r.column
+            ):
                 self._anonymize(database, rule, transformation)
             counts = MongoRestored(database).counts(group.tables)
         return tuple(TableCount(table=t, rows=n) for t, n in counts.items())

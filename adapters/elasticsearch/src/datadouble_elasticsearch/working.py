@@ -24,6 +24,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, JsonValue
 
+from datadouble import progress
 from datadouble.catalog import Requirement
 from datadouble.engine import EngineError, RestoredImage, TableCount, Transformation, one_extract
 from datadouble.files import copy_tree
@@ -374,7 +375,8 @@ class ElasticWorking:
             by_index[rule.column.table.name].append(rule)
         server = ElasticServer(self.tools, directory / DATA, directory)
         with server.running() as client:
-            for index, rules in by_index.items():
+            indices = list(by_index.items())
+            for index, rules in progress.each("anonymizing index", indices, lambda i: i[0]):
                 anonymize(client, index, rules, transformation)
             counts = ElasticRestored(client).counts(group.tables)
         return tuple(TableCount(table=t, rows=n) for t, n in counts.items())

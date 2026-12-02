@@ -25,6 +25,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`datadouble run` reports its progress on standard error while it works**
+  ([#189](https://github.com/datadouble/datadouble/issues/189)). A build
+  used to write nothing until it ended, so a CI log stayed empty for hours
+  and a slow stage looked the same as a hung one. Each stage now writes a
+  line when it starts and when it finishes, with its time, and the last
+  line gives the run's outcome. Most adapters name each table they extract,
+  load and anonymize as `n of total`, and verify, package and store name
+  their steps. A heartbeat after a minute without other output says what is
+  still running, with rows, documents, keys or bytes so far where the
+  adapter counts them. The lines are plain text for CI logs and never show
+  data values. Standard output, and so `--json`, is unchanged. `--quiet`
+  turns them off. A JSON request to `datadouble api` writes them only with
+  `"progress": true`.
 - **Anonymization rules for values inside JSON documents**
   ([#174](https://github.com/datadouble/datadouble/issues/174)). A `paths`
   rule gives each JSON path in a column, such as `$.Email` or

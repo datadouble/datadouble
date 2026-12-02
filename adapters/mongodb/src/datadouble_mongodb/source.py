@@ -35,6 +35,7 @@ from pymongo.client_session import ClientSession
 from pymongo.database import Database
 from pymongo.errors import PyMongoError
 
+from datadouble import progress
 from datadouble.catalog import Catalog, Column, ColumnKind, Table
 from datadouble.engine import EngineError, ExtractResult, Snapshot, TableCount, Tooling, outermost
 from datadouble.names import ColumnName, EngineName, TableName
@@ -233,7 +234,7 @@ class MongoSnapshot:
                 str(info["name"]): info
                 for info in database.list_collections(filter={"type": "collection"})
             }
-            for table in plan.extracted():
+            for table in progress.each("extracting collection", plan.extracted()):
                 collection = raw_database[table.name]
                 count = 0
                 with (target / f"{table.name}.bson").open("wb") as out:
@@ -242,6 +243,7 @@ class MongoSnapshot:
                     ):
                         out.write(bson.encode(document))
                         count += 1
+                        progress.count(count, progress.Unit.DOCUMENTS)
                 metadata = {
                     "options": infos.get(table.name, {}).get("options", {}),
                     "indexes": list(database[table.name].list_indexes()),

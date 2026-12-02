@@ -844,6 +844,75 @@ values as the first attempt:
     From `extract` on, the work directory holds real personal data. It is
     production scratch space, like the working databases.
 
+### Progress while a run works {#progress}
+
+A build of a large source can run for hours, and its response only arrives
+when it ends. So while it works, `datadouble run` writes progress lines to
+standard error. Standard output carries only the response, so `--json`
+output is the same with or without them.
+
+Each line starts with the time since the run started, and says one thing:
+
+```
+[datadouble 00:00:00] shop generation 0193a7c21b4e9f30: started, stages plan,extract,load,transform,package,verify,store
+[datadouble 00:00:02] plan: started
+[datadouble 00:00:04] plan: finished in 2.1s
+[datadouble 00:00:04] extract: started
+[datadouble 00:00:05] extract: extracting table 1 of 40, shop.customers
+[datadouble 00:01:05] extract: still extracting table 1 of 40, shop.customers, for 1m00s, 1,250,000 rows so far (1m01s in this stage)
+[datadouble 00:02:10] extract: extracting table 2 of 40, shop.orders
+...
+[datadouble 03:07:41] verify [orders]: scanning for personal data, table 12 of 40, shop.notes
+[datadouble 03:12:02] shop generation 0193a7c21b4e9f30: finished in 3h12m, success
+```
+
+Every stage writes a line when it starts and one when it finishes, or fails,
+with how long it took. The run's last line adds its outcome: success,
+warning or failure. A group's stages name the group, as in
+`load [orders]`, and the stages of a spec's `files` name their engine too.
+A stage that a resumed run reuses writes one line saying so.
+
+Within a stage, the line says which step it is on, as `n of total` where
+there are several:
+
+- Every adapter's `extract` reports each table, collection, index, object or
+  directory it reads.
+- The PostgreSQL, MySQL, SQL Server, Oracle and Redis adapters' `load`
+  reports each table, or key pattern, it loads. PostgreSQL counts the tables
+  of each database separately, and names the database. MongoDB's `load` is
+  one `mongorestore` and says so. Elasticsearch, Salesforce and files loads
+  report no steps.
+- `transform` reports each table it anonymizes. MongoDB and Redis count
+  rules rather than tables, since each rule there is its own pass.
+- The SQL adapters also name the long steps after their loops: applying
+  fallbacks, restoring indexes and constraints, creating triggers, running
+  `after_transform` hooks and committing.
+- `package` reports each format it packages and archives, `verify` each
+  restore and check, with the PII scan table by table, and `store` each
+  archive it writes.
+
+Some steps take a long time with nothing new to report, such as one large
+table's extract or a `LOAD DATA` of millions of rows. When nothing has been
+written for a minute, a **heartbeat** line says what the stage is still
+doing, for how long, and the latest count where the adapter keeps one:
+rows written by the MySQL, SQL Server and Oracle extracts, documents from
+MongoDB, keys from Redis, and bytes through PostgreSQL's `COPY` in both
+directions. Steps the server carries out in one statement, such as MySQL's
+`LOAD DATA`, keep no count, so their heartbeat gives only the time. So the log
+of a working run never goes quiet for much more than a minute. A log that
+has been silent for several minutes means the process is not running, or is
+blocked so badly that its heartbeat thread can't write.
+
+The lines are plain text, one per event, with no carriage returns or
+terminal control codes, so a CI log shows exactly what a terminal does. They
+name stages, tables, formats and stores, and give counts. Like errors
+(see [below](#errors)), they never show a value read from a database.
+
+`datadouble run` writes them unless given `--quiet`. A JSON `run` request
+sent to `datadouble api` writes them only with `"progress": true`. A program
+that sets it must read standard error as the run goes, or the run stalls
+once the pipe's buffer fills. Other commands write no progress lines.
+
 ### Working space and storage {#working-space-and-storage}
 
 Datadouble keeps two kinds of space apart:

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict
 
+from datadouble import progress
 from datadouble.catalog import ColumnKind
 from datadouble.engine import RestoredImage, TableCount, Unscanned
 from datadouble.names import ColumnRef
@@ -95,9 +96,13 @@ def check_image(
 ) -> FormatReport:
     """Run every check against a restored format."""
     checks = [Check(kind=CheckKind.RESTORE, name="restore", passed=True)]
+    progress.step(f"counting the {image_format} format's rows")
     checks.append(_row_counts(restored, expected))
+    progress.step(f"checking the {image_format} format's references")
     checks.extend(_references(plan, group, restored))
     checks.extend(_pii_scan(plan, group, restored))
+    if plan.assertions:
+        progress.step(f"running {len(plan.assertions)} assertion(s)")
     checks.extend(
         Check(
             kind=CheckKind.ASSERTION,
@@ -157,9 +162,8 @@ def _pii_scan(plan: Plan, group: PlannedGroup, restored: RestoredImage) -> list[
         patterns.extend(like_pattern(p) for p in rule.patterns)
     checks: list[Check] = []
     members = set(group.packaged())
-    for table in plan.catalog.tables:
-        if table.name not in members:
-            continue
+    scanned = [table for table in plan.catalog.tables if table.name in members]
+    for table in progress.each("scanning for personal data, table", scanned, lambda t: t.name):
         for column in table.columns:
             if column.kind not in _SCANNED:
                 continue

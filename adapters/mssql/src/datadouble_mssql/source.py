@@ -29,6 +29,7 @@ import pymssql
 from pydantic import BaseModel, ConfigDict
 from pymssql import Connection
 
+from datadouble import progress
 from datadouble.catalog import Catalog
 from datadouble.engine import EngineError, ExtractResult, Snapshot, TableCount, Tooling, outermost
 from datadouble.names import ColumnName, TableName
@@ -100,6 +101,7 @@ def write_rows(cursor: pymssql.Cursor, out: BinaryIO) -> int:
     for row in cursor:
         out.write(b"".join(field(value) for value in row))
         rows += 1
+        progress.count(rows)
     return rows
 
 
@@ -186,7 +188,7 @@ class MssqlSnapshot:
         schema = schema_for(script(self.connection), plan.excludes.excluded())
         (directory / "schema.json").write_text(schema.model_dump_json(indent=2), "utf-8")
         tables: list[ExtractedTable] = []
-        for index, table in enumerate(extracted):
+        for index, table in enumerate(progress.each("extracting table", extracted)):
             query = Renderer(self.as_of, selections).select(
                 table, text_columns(self.physical, table), selections[table]
             )
