@@ -542,6 +542,25 @@ class ExpressionRule(_Model):
     change. Without it, every row changes."""
 
 
+class ScrubKind(StrEnum):
+    """The kinds of personal data the ``scrub`` strategy finds in text."""
+
+    EMAIL = "email"
+    PHONE_NUMBER = "phone_number"
+
+
+class ScrubRule(_Model):
+    """Replace the emails and phone numbers found inside text, and keep the rest.
+
+    Each one found gets the fake its faker kind gives the same value in a
+    column of its own.
+    """
+
+    scrub: tuple[ScrubKind, ...] = Field(min_length=1)
+    """What to find and replace: ``email``, ``phone_number`` or both. Phone
+    numbers are North American ten-digit numbers."""
+
+
 class PathsRule(_Model):
     """Rewrite values inside a JSON document, each path with its own rule.
 
@@ -566,25 +585,25 @@ class PathsRule(_Model):
 
 
 type PathRule = Annotated[
-    FakerRule | HashRule | NullRule | FormatPreservingRule | PathsRule,
+    FakerRule | HashRule | NullRule | FormatPreservingRule | ScrubRule | PathsRule,
     Field(
         union_mode="left_to_right",
         description=(
             "The rule for the values one JSON path finds. It names exactly one strategy: "
-            "`faker`, `hash`, `null`, `format_preserving` or, for a string or object holding "
-            "JSON, `paths`."
+            "`faker`, `hash`, `null`, `format_preserving`, `scrub` or, for a string or object "
+            "holding JSON, `paths`."
         ),
     ),
 ]
 
 
 type Rule = Annotated[
-    FakerRule | HashRule | NullRule | FormatPreservingRule | ExpressionRule | PathsRule,
+    FakerRule | HashRule | NullRule | FormatPreservingRule | ExpressionRule | ScrubRule | PathsRule,
     Field(
         union_mode="left_to_right",
         description=(
             "One column's anonymization rule. It names exactly one strategy: `faker`, "
-            "`hash`, `null`, `format_preserving`, `expression` or `paths`."
+            "`hash`, `null`, `format_preserving`, `expression`, `scrub` or `paths`."
         ),
     ),
 ]

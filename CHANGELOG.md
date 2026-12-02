@@ -20,6 +20,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   columns on every engine with value rules, and on JSON columns in
   PostgreSQL, MySQL and SQL Server. Use it instead of hooks or expressions
   built on `JSON_SET`.
+- **A `scrub` strategy for free text**
+  ([#175](https://github.com/datadouble/datadouble/issues/175)).
+  `scrub: [email, phone_number]` replaces the emails and North American
+  ten-digit phone numbers it finds inside text and keeps the rest, so notes
+  and survey answers stay useful without hand-written `REGEXP_REPLACE`
+  expressions. Each match gets the same fake its value gets in a column of
+  its own. It works on text columns on every engine with value rules, and
+  as the rule at a JSON path.
 
 ### Fixed
 

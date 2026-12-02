@@ -1,7 +1,9 @@
 # Copyright (c) 2026- Tight Line LLC
 # SPDX-License-Identifier: MIT
 
+import json
 import re
+import time
 from pathlib import Path
 
 import pytest
@@ -19,6 +21,9 @@ from datadouble.spec import (
     FormatPreservingRule,
     HashOptions,
     HashRule,
+    PathsRule,
+    ScrubKind,
+    ScrubRule,
 )
 
 KEY = b"k" * 32
@@ -221,3 +226,53 @@ def test_secrets(tmp_path: Path) -> None:
     assert resolve_secret(FileSecret(file=path)) == "value"
     with pytest.raises(SecretError, match="cannot read secret file"):
         resolve_secret(FileSecret(file=tmp_path / "missing"))
+
+
+NOTE = (
+    "Call Alice at (217) 555-1234 or 217.555.9876, or write to Alice@Example.NET. "
+    "Order 123456789012 shipped 2024-05-01; ref 2175551234x."
+)
+
+
+def test_scrub_replaces_emails_and_phone_numbers_in_text() -> None:
+    a = Anonymizer(KEY)
+    both = (ScrubKind.EMAIL, ScrubKind.PHONE_NUMBER)
+    out = a.scrub(both, NOTE)
+    assert out.startswith("Call Alice at ")
+    assert a.fake(FakerKind.PHONE_NUMBER, "(217) 555-1234") in out
+    assert a.fake(FakerKind.PHONE_NUMBER, "217.555.9876") in out
+    assert a.fake(FakerKind.EMAIL, "alice@example.net").upper() not in out
+    assert a.fake(FakerKind.EMAIL, "Alice@Example.NET") in out
+    assert "Order 123456789012 shipped 2024-05-01;" in out
+    assert "ref 2175551234x." not in out
+    assert not detect(out)
+    assert a.scrub((ScrubKind.EMAIL,), NOTE).count("555-1234") == 1
+    assert "Alice@Example.NET" in a.scrub((ScrubKind.PHONE_NUMBER,), NOTE)
+    assert a.scrub(both, "nothing to see") == "nothing to see"
+    for stored in ("+12175551234", "12175551234", "+1 (217) 555-1234"):
+        scrubbed = a.scrub(both, f"tel {stored}.")
+        assert scrubbed == f"tel {a.fake(FakerKind.PHONE_NUMBER, stored)}."
+        assert scrubbed[4] == stored[0]
+    assert a.scrub(both, "id 312175551234") == "id 312175551234"
+
+
+def test_scrubbing_long_text_without_an_address_is_fast() -> None:
+    blob = "a" * 200_000
+    started = time.perf_counter()
+    assert Anonymizer(KEY).scrub((ScrubKind.EMAIL,), blob) == blob
+    assert time.perf_counter() - started < 2
+
+
+def test_scrub_through_the_mapping_and_inside_json() -> None:
+    a = Anonymizer(KEY)
+    rule = ScrubRule(scrub=(ScrubKind.PHONE_NUMBER,))
+    mapping = a.mapping(rule, ColumnKind.TEXT, ["call 2175551234", "none"], unique=False)
+    assert mapping == {
+        "call 2175551234": "call " + a.fake(FakerKind.PHONE_NUMBER, "2175551234"),
+        "none": "none",
+    }
+    inside = PathsRule.model_validate_json('{"paths": {"$.note": {"scrub": ["email"]}}}')
+    rewritten = a.rewrite_json(inside, '{"note": "mail bob@example.net today"}')
+    assert rewritten == json.dumps(
+        {"note": f"mail {a.fake(FakerKind.EMAIL, 'bob@example.net')} today"}
+    )

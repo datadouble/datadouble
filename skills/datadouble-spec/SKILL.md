@@ -138,6 +138,14 @@ strategy. Points people miss:
   field's nested fields get rules by field path (`address.city`). On
   Oracle, value rules take values up to 4,000 bytes, so not `CLOB` or
   `JSON` columns.
+- **Free text takes `scrub`.** For notes, survey answers and email bodies
+  worth keeping, suggest `scrub: [email, phone_number]` rather than `null`
+  or a hand-written `REGEXP_REPLACE`. It replaces each email and North
+  American ten-digit phone number it finds with the same fake the value gets
+  elsewhere, and keeps the rest of the text. It finds nothing else: other
+  countries' phone numbers, names and addresses stay, so tell the person and
+  suggest `null` when the text may hold those. It also works as the rule at
+  a JSON path.
 
 ## When strict mode fails
 

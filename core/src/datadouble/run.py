@@ -82,6 +82,7 @@ from datadouble.spec import (
     HashRule,
     ImageFormat,
     PathsRule,
+    ScrubRule,
     Spec,
     Strict,
 )
@@ -204,7 +205,7 @@ _MANIFEST = "manifest.json"
 _PATHS = "paths.json"
 """The extract's file of the values of ``files.paths_from`` for the chosen rows."""
 _PATH_LIST: TypeAdapter[list[str]] = TypeAdapter(list[str])
-_VALUE_RULES = (FakerRule, HashRule, FormatPreservingRule, PathsRule)
+_VALUE_RULES = (FakerRule, HashRule, FormatPreservingRule, ScrubRule, PathsRule)
 
 
 def fingerprint(value: object) -> str:
