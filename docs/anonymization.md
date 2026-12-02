@@ -356,6 +356,12 @@ differ:
   another rule's column sees that column's new value. On PostgreSQL, it sees
   the original.
 
+The plan refuses rules on generated columns (see
+[strategies](#strategies)), but a hook is SQL as written. A hook that assigns a
+generated column fails in `transform`, and the error explains why (see
+[reading an engine error](architecture.md#reading-errors)). Assign the
+columns it is computed from instead, and the server recomputes it.
+
 ### Large tables {#large-tables}
 
 One `UPDATE` over a table of millions of rows is one long transaction. The

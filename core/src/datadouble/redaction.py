@@ -12,15 +12,55 @@ values are hidden, and the words that say a quoted string names an object
 quoted string is hidden too, so a message nobody has classified stays as
 safe as before. A message a user raised (a trigger's or procedure's own
 error) can quote anything, so every quoted string in it is hidden.
+
+An error code alone, such as MySQL's ``[3105]``, tells most readers nothing.
+So each adapter also keeps a table of meanings (:class:`Meaning`) for the
+codes it sees most: the engine's symbolic name and a plain explanation,
+which :func:`labelled` and :func:`explained` add to the message. The explanations are fixed text, so
+they never carry data.
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 
-__all__ = ["MASK", "Redactor", "kinds"]
+__all__ = ["MASK", "Meaning", "Redactor", "explained", "kinds", "labelled"]
 
 MASK = "…"
 """What a hidden value becomes."""
+
+
+@dataclass(frozen=True, slots=True)
+class Meaning:
+    """What an engine's error code means, for someone who doesn't know the engine's codes."""
+
+    text: str
+    """A plain, one-line explanation: what went wrong and, where it helps, why."""
+    name: str = ""
+    """The engine's symbolic name for the code, such as ``ER_LOCK_DEADLOCK``, if it has one."""
+
+
+def labelled(code: object, message: str, meaning: Meaning | None) -> str:
+    """``[code NAME] message (explanation)``, or ``[code] message`` without a meaning.
+
+    ``message`` must already be redacted.
+    """
+    if meaning is None:
+        return f"[{code}] {message}"
+    label = f"{code} {meaning.name}" if meaning.name else str(code)
+    return f"[{label}] {message} ({meaning.text})"
+
+
+def explained[K](codes: Sequence[K], meanings: Mapping[K, Meaning]) -> str:
+    """`` (NAME: explanation)`` for the first of ``codes`` with a meaning, or nothing.
+
+    For a command-line tool's output, whose lines carry their own codes.
+    """
+    for code in codes:
+        meaning = meanings.get(code)
+        if meaning is not None:
+            return f" ({meaning.name}: {meaning.text})" if meaning.name else f" ({meaning.text})"
+    return ""
 
 
 def _string(mark: str) -> str:

@@ -9,7 +9,7 @@ from collections.abc import Generator, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from types import TracebackType
+from types import SimpleNamespace, TracebackType
 from typing import Self
 
 import pytest
@@ -32,7 +32,7 @@ from datadouble.subset import (
 )
 from datadouble_oracle import OracleEngine, parse_url
 from datadouble_oracle.driver import Binds, Error, Row, Value, read
-from datadouble_oracle.errors import redact
+from datadouble_oracle.errors import database_error, redact
 from datadouble_oracle.introspect import (
     Declared,
     Physical,
@@ -110,6 +110,25 @@ def test_nested_selections() -> None:
     assert keys.text == 'SELECT DISTINCT t."ID" FROM "SHOP"."ORDERS" t WHERE 1 = 1'
     with pytest.raises(EngineError, match="no selection"):
         Renderer(AS_OF).condition(SelectedBy((C("A"),), parent, (C("X"),)))
+
+
+def test_errors_say_what_they_mean() -> None:
+    def failed(message: str) -> str:
+        return str(database_error(Error(SimpleNamespace(message=message)), "anonymizing"))
+
+    assert failed("ORA-54017: UPDATE operation disallowed on virtual columns") == (
+        "anonymizing failed: ORA-54017: UPDATE operation disallowed on virtual columns (a"
+        " statement gave a value to a virtual column, which the server computes from other"
+        " columns; an anonymization rule cannot name one, so anonymize the columns it is"
+        " computed from)"
+    )
+    assert failed("ORA-20001: no user 'a@b.c'") == (
+        "anonymizing failed: ORA-20001: no user '…' (a trigger or procedure raised this error"
+        " itself, with RAISE_APPLICATION_ERROR)"
+    )
+    assert failed("ORA-99999: something new") == "anonymizing failed: ORA-99999: something new"
+    assert failed(" ") == "anonymizing failed: "
+    assert str(database_error(Error(), "anonymizing")) == "anonymizing failed: Error"
 
 
 def test_quoting_and_errors() -> None:

@@ -135,7 +135,38 @@ def test_raised_database_errors_hide_everything(monkeypatch: pytest.MonkeyPatch)
 
         monkeypatch.setattr(psycopg.errors.RaiseException, "diag", property(read))
         error = database_error(psycopg.errors.RaiseException(), "loading")
-        assert str(error) == f'loading failed: [{sqlstate}] unknown user "…" for role "…"'
+        assert str(error) == (
+            f'loading failed: [{sqlstate}] unknown user "…" for role "…"'
+            " (a function or trigger raised this error itself)"
+        )
+
+
+def test_database_errors_say_what_they_mean(monkeypatch: pytest.MonkeyPatch) -> None:
+    diag = SimpleNamespace(
+        sqlstate="428C9",
+        context=None,
+        message_primary='column "full_name" can only be updated to DEFAULT',
+        schema_name=None,
+        table_name=None,
+        column_name=None,
+        constraint_name=None,
+    )
+    monkeypatch.setattr(psycopg.errors.GeneratedAlways, "diag", property(lambda _: diag))
+    error = database_error(psycopg.errors.GeneratedAlways(), "anonymizing public.users")
+    assert str(error) == (
+        'anonymizing public.users failed: [428C9 generated_always] column "full_name" can'
+        " only be updated to DEFAULT (a statement gave a value to a generated column, which the"
+        " server computes from other columns; an anonymization rule cannot name one, so"
+        " anonymize the columns it is computed from)"
+    )
+    diag.sqlstate = "XX999"
+    assert str(database_error(psycopg.errors.GeneratedAlways(), "x")).startswith(
+        "x failed: [XX999] "
+    )
+    diag.sqlstate = None
+    assert str(database_error(psycopg.errors.GeneratedAlways(), "x")) == (
+        'x failed: column "full_name" can only be updated to DEFAULT'
+    )
 
 
 def test_database_errors_without_details() -> None:

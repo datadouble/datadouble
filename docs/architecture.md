@@ -1068,7 +1068,39 @@ name the objects involved, but never data values (decisions 54 and 139).
   hidden.
 - **MySQL error numbers.** MySQL lets a trigger raise any error number. So on
   MySQL, a message keeps names only when it is the server's own text for its
-  number.
+  number. The one exception is a statement in which no user code can run:
+  transform's `UPDATE` for a table whose rules are all `null`, `faker`,
+  `hash` or `format_preserving`, since triggers are set aside then. Its
+  message keeps the names that kind words introduce, and still hides every
+  other quoted string (decision 158).
+
+#### Reading an engine error {#reading-errors}
+
+An error code such as `[3105]` means nothing to most readers. So for the codes
+they see most, the SQL engine adapters say what the code means. The message
+then has four parts:
+
+```text
+an after_transform hook failed: [3105 ER_NON_DEFAULT_VALUE_FOR_GENERATED_COLUMN] The value specified for generated column 'full_name' in table 'users' is not allowed. (a statement gave a value to a generated column, which the server computes from other columns; an anonymization rule cannot name one, so anonymize the columns it is computed from)
+```
+
+- **What Datadouble was doing,** here running a hook. A transform error
+  names the table and the columns whose rules ran in the failing `UPDATE`,
+  as in `anonymizing shop.users with the rules for email, phone failed:`.
+- **The code,** with the engine's symbolic name where it has one: MySQL's
+  `ER_...` names and PostgreSQL's condition names, such as
+  `[23505 unique_violation]`. SQL Server and Oracle have no such names, so
+  their codes stand alone (`[2627]`, `ORA-00001`).
+- **The engine's message,** with data values hidden as described above.
+- **An explanation** in plain words, in parentheses at the end. For a
+  message a user raised, it says so, since such a message's code is whatever
+  the trigger or procedure chose. The explanations are fixed text in each
+  adapter, so they never carry data.
+
+A failed `mysql`, `mysqldump` or `sqlcmd` ends its summary with the
+explanation of the last error code in its output, where the adapter knows
+one. PostgreSQL's tools don't print the SQLSTATE, so their summaries carry
+none.
 
 Errors from the container runtime are the one exception. When a tool exits
 with status 125, 126 or 127, its output is shown whole:

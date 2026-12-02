@@ -202,8 +202,8 @@ def _in_chunks(
     update: sql.Composed,
     transformation: Transformation,
     partitioned: frozenset[TableName],
-) -> None:
-    """Run ``update``, which ends in ``WHERE``, once per chunk of the table's key.
+) -> Iterator[sql.Composed]:
+    """``update``, which ends in ``WHERE``, once per chunk of the table's key.
 
     A table without a chunk key gets one statement over every row.
     """
@@ -234,7 +234,7 @@ def _in_chunks(
         return integer_key(found[0]) if found else None
 
     for bounds in key_ranges(key, following):
-        _execute(connection, f"anonymizing {table}", update + within(bounds))
+        yield update + within(bounds)
 
 
 class PostgresRestored:
@@ -839,7 +839,10 @@ class PostgresWorking:
         update = sql.SQL("UPDATE {} AS t SET {} WHERE ").format(
             _table(table, partitioned), _commas(assignments)
         )
-        _in_chunks(connection, table, update, transformation, partitioned)
+        columns = ", ".join(str(rule.column.column) for rule in rules)
+        action = f"anonymizing {table} with the rules for {columns}"
+        for statement in _in_chunks(connection, table, update, transformation, partitioned):
+            _execute(connection, action, statement)
         for name in maps:
             _execute(connection, "dropping replacements", sql.SQL("DROP TABLE {}").format(name))
 

@@ -542,11 +542,12 @@ class _Anonymizer:
             qualified(table),
             " ".join(joins),
         )
-        self._in_chunks(table, update)
+        columns = ", ".join(str(rule.column.column) for rule in rules)
+        self._in_chunks(table, update, f"anonymizing {table} with the rules for {columns}")
         for temporary in maps:
             _execute(self.connection, "dropping replacements", compose("DROP TABLE {}", temporary))
 
-    def _in_chunks(self, table: TableName, update: str) -> None:
+    def _in_chunks(self, table: TableName, update: str, action: str) -> None:
         """Run ``update``, which ends in ``WHERE``, once per chunk of the table's key.
 
         A table without a chunk key gets one statement over every row.
@@ -571,9 +572,7 @@ class _Anonymizer:
             return integer_key(found[0][0]) if found else None
 
         for bounds in key_ranges(key, following):
-            _execute(
-                self.connection, f"anonymizing {table}", update + key_condition(column, bounds)
-            )
+            _execute(self.connection, action, update + key_condition(column, bounds))
 
     def _replacements(self, temporary: str, rule: PlannedRule, system_type: str) -> None:
         """Fill a temporary table mapping each original value to its replacement."""
