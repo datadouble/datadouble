@@ -10,13 +10,13 @@ for missing parents, then the triggers, so loading does not fire them. Tables
 of other groups are dropped, with the foreign keys and views that would point
 at nothing. ``transform`` copies the stopped server's files and anonymizes the
 copy; MySQL cannot switch triggers off for a session, so they are set aside
-while the rules and hooks run, and put back. ``package``
-writes the data directory (physical) or a ``mysqldump`` script (logical);
-``restore`` brings either back up. A working database holds every database the
-source read, under its own name. A standalone group's holds exactly its
-closure: the tables it pulls in, with the rows of the group's own extract and
-no foreign keys into those that come without rows, and none of the routines,
-triggers, events and views the closure lacks.
+while the rules and hooks run, and put back. ``package`` writes a
+``mysqldump`` script (logical) or the data directory of a fresh server loaded
+from one (physical); ``restore`` brings either back up. A working database
+holds every database the source read, under its own name. A standalone
+group's holds exactly its closure: the tables it pulls in, with the rows of
+the group's own extract and no foreign keys into those that come without rows,
+and none of the routines, triggers, events and views the closure lacks.
 """
 
 import re
@@ -43,18 +43,20 @@ from datadouble.engine import (
     key_condition,
     key_ranges,
 )
-from datadouble.files import copy_tree, link_tree, move_tree
+from datadouble.files import copy_tree, move_tree
 from datadouble.names import ColumnRef, TableName
 from datadouble.planner import Fixup, Plan, PlannedGroup, PlannedRule
 from datadouble.spec import AccountPrivileges, ExpressionRule, Hook, ImageFormat, NullRule
 from datadouble.subset import Edge, EdgeMode
 from datadouble_mysql.errors import database_error
+from datadouble_mysql.introspect import Plugin
 from datadouble_mysql.render import columns, compose, qualified, quote
 from datadouble_mysql.server import MysqlServer, Tools
 from datadouble_mysql.source import ExtractedTable, ExtractIndex
 
 _DATADIR = "mysql"
 _DUMP = "database.sql"
+_PERSISTED = "mysqld-auto.cnf"
 _INFO = "database.json"
 _DEFINER = re.compile(r"DEFINER=`[^`]*`@`[^`]*`\s*")
 _BATCH = 1000
@@ -780,14 +782,58 @@ class MysqlWorking:
     # package and restore
 
     def package(self, source: Path, image_format: ImageFormat, directory: Path) -> None:
-        """Write one format of the image into ``directory``."""
+        """Write one format of the image into ``directory``.
+
+        A physical image is never a copy of the working database's files.
+        Those hold the values anonymization replaced: in undo and redo logs,
+        doublewrite files, temporary tablespaces and freed pages. So the
+        anonymized rows are dumped and loaded into a freshly initialized
+        server, and the image is that server's data directory.
+        """
         info = DatabaseInfo.model_validate_json((source / _INFO).read_bytes())
         shutil.copyfile(source / _INFO, directory / _INFO)
-        if image_format is ImageFormat.PHYSICAL:
-            _copy_tree(source / _DATADIR, directory / _DATADIR, link_tree)
+        if image_format is ImageFormat.LOGICAL:
+            self._dump(source, info, directory)
             return
+        dumped = directory.parent / f".{directory.name}-dump"
+        dumped.mkdir(parents=True, exist_ok=True)
+        try:
+            plugins = self._dump(source, info, dumped)
+            server = MysqlServer(self.tools, directory / _DATADIR, directory, [dumped])
+            server.initialize()
+            with server.running():
+                with server.connect() as connection:
+                    for plugin in plugins:
+                        _execute(
+                            connection,
+                            f"installing plugin {plugin.name}",
+                            f"INSTALL PLUGIN {plugin.name} SONAME '{plugin.library}'",
+                        )
+                server.tool("mysql", [], dumped / _DUMP)
+            # Values set with SET PERSIST live in this file, not in the dump. It
+            # is copied once the server has stopped: a setting such as
+            # super_read_only would otherwise stop the load.
+            persisted = source / _DATADIR / _PERSISTED
+            if persisted.is_file():
+                shutil.copyfile(persisted, directory / _DATADIR / _PERSISTED)
+        finally:
+            shutil.rmtree(dumped, ignore_errors=True)
+
+    def _dump(self, source: Path, info: "DatabaseInfo", directory: Path) -> list[Plugin]:
+        """Dump the working database's databases into ``directory``.
+
+        Returns the plugins installed from a library, by name and library,
+        which a dump does not carry.
+        """
         server = MysqlServer(self.tools, source / _DATADIR, directory, [directory])
         with server.running():
+            with server.connect() as connection:
+                plugins = _rows(
+                    connection,
+                    "listing plugins",
+                    "SELECT name, dl FROM mysql.plugin ORDER BY 1",
+                    [],
+                )
             server.tool(
                 "mysqldump",
                 [
@@ -803,6 +849,8 @@ class MysqlWorking:
                     *info.databases,
                 ],
             )
+        # Validated, since the names go into INSTALL PLUGIN as written.
+        return [Plugin(name=str(name), library=str(library)) for name, library in plugins]
 
     def add_accounts(self, image: Path, accounts: Sequence[Account]) -> None:
         """Give the physical image each account as ``'user'@'%'``, with its privileges.

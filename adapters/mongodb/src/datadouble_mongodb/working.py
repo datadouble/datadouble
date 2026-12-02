@@ -7,8 +7,9 @@
 ``mongod`` with ``mongorestore`` (which also builds the indexes) and applies
 the fallbacks for missing parents. ``transform`` copies the stopped data
 directory and anonymizes the copy, so an interrupted transform leaves the
-loaded database untouched. ``package`` writes the data directory (physical) or
-a ``mongodump`` archive (logical); ``restore`` brings either back up.
+loaded database untouched. ``package`` writes a ``mongodump`` archive (logical) or
+the data directory of a fresh server restored from one (physical); ``restore``
+brings either back up.
 """
 
 import datetime as dt
@@ -24,7 +25,7 @@ from pymongo.errors import PyMongoError
 
 from datadouble.catalog import Requirement
 from datadouble.engine import EngineError, RestoredImage, TableCount, Transformation, one_extract
-from datadouble.files import copy_tree, link_tree, move_tree
+from datadouble.files import copy_tree, move_tree
 from datadouble.names import ColumnRef, TableName
 from datadouble.planner import Fixup, Plan, PlannedGroup, PlannedRule
 from datadouble.spec import ExpressionRule, Hook, ImageFormat, NullRule
@@ -256,11 +257,29 @@ class MongoWorking:
     # package and restore
 
     def package(self, source: Path, image_format: ImageFormat, directory: Path) -> None:
-        """Write one format of the image into ``directory``."""
+        """Write one format of the image into ``directory``.
+
+        A physical image is never a copy of the working server's files. Those
+        hold the values anonymization replaced: in the journal and in blocks
+        WiredTiger freed. So the database is dumped and restored into a fresh
+        server, and the image is that server's data directory.
+        """
         shutil.copyfile(source / _INFO, directory / _INFO)
-        if image_format is ImageFormat.PHYSICAL:
-            _copy_tree(source / _DBPATH, directory / _DBPATH, link_tree)
+        if image_format is ImageFormat.LOGICAL:
+            self._dump(source, directory)
             return
+        dumped = directory.parent / f".{directory.name}-dump"
+        dumped.mkdir(parents=True, exist_ok=True)
+        try:
+            self._dump(source, dumped)
+            server = MongoServer(self.tools, directory / _DBPATH, directory, [dumped])
+            with server.running():
+                server.tool("mongorestore", [f"--archive={dumped / _ARCHIVE}", "--gzip"])
+        finally:
+            shutil.rmtree(dumped, ignore_errors=True)
+
+    def _dump(self, source: Path, directory: Path) -> None:
+        """Dump the working server's database into ``directory``."""
         info = DatabaseInfo.model_validate_json((source / _INFO).read_bytes())
         server = MongoServer(self.tools, source / _DBPATH, directory, [directory])
         with server.running():

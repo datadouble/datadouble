@@ -11,6 +11,12 @@ image of the source's exact version, through the spec's container runtime. A
 golden image is a snapshot repository (`physical`) or each index's mappings,
 settings and documents as NDJSON (`logical`).
 
+A physical image is a snapshot of a fresh node loaded from the logical dump,
+never of the working node: rewriting a document only marks the old one
+deleted, and its segment keeps it until a merge, so the working node's
+segments can still hold replaced values. See
+[what a physical image holds](https://datadouble.tightlinesoftware.com/architecture/#what-a-physical-image-holds).
+
 ```yaml
 sources:
   app:

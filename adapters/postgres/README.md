@@ -10,6 +10,14 @@ PostgreSQL image of the source's exact version, through the spec's container
 runtime; a source that uses extensions names an image that has them in
 `sources.<name>.image`.
 
+A physical image is the data directory of a fresh cluster that each
+database's dump was restored into, never the working cluster's own files,
+whose old row versions and write-ahead log still hold replaced values. The
+fresh cluster gets each extension at the working cluster's version and its
+`ALTER SYSTEM` settings (`postgresql.auto.conf`); roles, and `ALTER DATABASE ... SET` and
+`ALTER ROLE ... SET` settings, don't come along. See
+[what a physical image holds](https://datadouble.tightlinesoftware.com/architecture/#what-a-physical-image-holds).
+
 ## Accounts
 
 A physical image carries no account that logs in over the network, so a

@@ -7,6 +7,7 @@ import datetime as dt
 import json
 import os
 import re
+import secrets
 import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -53,7 +54,7 @@ from datadouble.spec import (
 from datadouble.storage import filesystem_store
 from datadouble.strict import Difference
 from datadouble.subset import AllRows, Predicate
-from datadouble_conformance.engine import ScratchSource, runtime_for_tests
+from datadouble_conformance.engine import ScratchSource, files_holding, runtime_for_tests
 from datadouble_postgres import PostgresEngine, list_databases
 from datadouble_postgres import working as postgres_working
 from datadouble_postgres.cluster import Cluster, Tools, default_image
@@ -963,3 +964,91 @@ def test_generated_columns_name_their_sources(source: PostgresScratch) -> None:
     assert sources is not None
     assert [source.lower() for source in sources] == ["label"]
     assert columns["label"].generated_from is None
+
+
+CANARY_SPEC = """
+name: canary
+sources:
+  app:
+    engine: postgres
+    connection: CONNECTION
+subset:
+  unselected: all
+hooks:
+  before_load:
+    - sql: "ALTER SYSTEM SET work_mem = '7MB'"
+anonymize:
+  people:
+    email:
+      hash: {}
+    note:
+      null: {}
+"""
+
+CANARY_SCHEMA = """
+CREATE TABLE people (
+    id serial PRIMARY KEY,
+    email text COLLATE "C",
+    note text,
+    position integer,
+    doubled integer GENERATED ALWAYS AS (position * 2) STORED
+);
+CREATE TABLE visits (id integer, at date NOT NULL) PARTITION BY RANGE (at);
+CREATE TABLE visits_2026 PARTITION OF visits FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+CREATE TABLE audit (person_id integer);
+CREATE VIEW people_ids AS SELECT id FROM people;
+CREATE FUNCTION twice(n integer) RETURNS integer LANGUAGE sql IMMUTABLE RETURN n * 2;
+CREATE FUNCTION remember() RETURNS trigger LANGUAGE plpgsql AS
+    $$BEGIN INSERT INTO audit VALUES (NEW.id); RETURN NEW; END$$;
+CREATE TRIGGER people_added AFTER INSERT ON people FOR EACH ROW EXECUTE FUNCTION remember();
+INSERT INTO visits VALUES (1, '2026-05-01');
+"""
+
+
+COLLATED = """
+SELECT 1 FROM pg_attribute WHERE attrelid = 'people'::regclass AND attname = 'email'
+AND attcollation = 'pg_catalog."C"'::regcollation
+"""
+
+
+def test_physical_images_hold_no_replaced_value_and_keep_the_schema(tmp_path: Path) -> None:
+    """A physical image is built on a clean cluster, so no file holds an old value."""
+    canary = f"canary-{uuid.uuid4().hex}"
+    with scratch() as made:
+        assert isinstance(made, PostgresScratch)
+        made.execute(sql.SQL(CANARY_SCHEMA))
+        for number in range(50):
+            made.execute(
+                sql.SQL("INSERT INTO people (email, note, position) VALUES ({}, {}, {})").format(
+                    f"{canary}-{number}@example.com",
+                    f"{canary} {secrets.token_hex(2000)}",
+                    number,
+                )
+            )
+        result = build(made, tmp_path, spec=CANARY_SPEC, stages=tuple(Stage)[:6])
+        assert not result.failed(), result.verification
+        (summary,) = result.images
+        package = tmp_path / "work" / "canary" / result.generation / "package" / "all"
+        images: dict[ImageFormat, Path] = {}
+        for archive in summary.archives:
+            images[archive.format], _ = unpack(
+                package / archive.key.rsplit("/", 1)[1], tmp_path / f"image-{archive.format}"
+            )
+            leaked = files_holding(images[archive.format], canary)
+            assert not leaked, (archive.format, leaked)
+        with working_databases(tmp_path / "check").restore(
+            images[ImageFormat.PHYSICAL], ImageFormat.PHYSICAL, tmp_path / "restored"
+        ) as restored:
+            for query, rows in (
+                ("SELECT 1 FROM people_ids", 50),
+                ("SELECT 1 FROM people WHERE note IS NULL AND doubled = position * 2", 50),
+                ("SELECT 1 FROM visits", 1),
+                ("SELECT 1 FROM audit", 50),
+                ("SELECT twice(2) WHERE twice(2) = 4", 1),
+                ("SELECT 1 FROM pg_trigger WHERE tgname = 'people_added'", 1),
+                ("SELECT 1 FROM pg_inherits WHERE inhparent = 'visits'::regclass", 1),
+                (COLLATED, 1),
+                ("SELECT 1 FROM pg_sequences WHERE last_value = 50", 1),
+                ("SELECT 1 FROM pg_file_settings WHERE name = 'work_mem' AND setting = '7MB'", 1),
+            ):
+                assert restored.failing_rows(query) == rows, query

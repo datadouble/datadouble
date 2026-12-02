@@ -364,6 +364,66 @@ Each engine produces these:
 | Salesforce | Not offered | Records and metadata |
 | Filesystem | The file tree | Not offered |
 
+### What a physical image holds {#what-a-physical-image-holds}
+
+A database's files hold more than its current rows. Engines keep earlier
+versions of data for their own use: undo and redo logs, write-ahead logs,
+doublewrite buffers, temporary tablespaces, and pages that rows used to
+fill. After `transform`, the working database's files still hold many of the
+values anonymization replaced. A copy of those files would carry them into
+every copy of the image, where anyone who reads the files directly can find
+them.
+
+So a physical image is never a copy of the working database's files. The
+package stage dumps the anonymized rows, restores them into a freshly
+initialized server, stops it cleanly, and packages that server's files. The
+new server never sees a value from before anonymization, so no file in the
+image can hold one. The image is also compact: rows a rule shortened or
+blanked take no more space than they need.
+
+| Engine | Physical image | Built from |
+|---|---|---|
+| MySQL | Data directory | A fresh server loaded from `mysqldump` |
+| PostgreSQL | Data directory | A fresh cluster loaded with `pg_restore` |
+| SQL Server | Detached data and log files | A new database on a fresh instance, loaded from the logical image |
+| Oracle | Unplugged pluggable database | A new pluggable database, loaded from the logical image |
+| MongoDB | WiredTiger data directory | A fresh server loaded with `mongorestore` |
+| Elasticsearch, OpenSearch | Snapshot repository | A fresh node loaded from the logical dump |
+| Redis | RDB file | The working server's save |
+
+Redis is the exception: its RDB file is written fresh by each save and holds
+only the current keys, so the working server's save is already clean.
+
+A physical image therefore holds what its logical image holds, in the
+engine's own format. That includes the schema, views, routines, triggers
+(created after the rows, so loading fires none), events, sequences and
+auto-increment counters, collations and character sets, generated and
+invisible columns, and partitioning. Server state outside the databases
+comes along only where the adapter carries it:
+
+- MySQL: the plugins `load` installed, and settings made with `SET PERSIST`
+  that are still persisted when `transform` ends. Accounts, components and
+  other `mysql` system tables a hook changes don't come along, and neither
+  do general tablespaces: tables in one are created in their own file.
+- PostgreSQL: settings made with `ALTER SYSTEM`, and each extension at the
+  version the working cluster had. Roles, and settings made with
+  `ALTER DATABASE ... SET` or `ALTER ROLE ... SET`, don't come along.
+- SQL Server and Oracle: the database's own settings that the logical image
+  records (compatibility level and snapshot isolation on SQL Server). Logins
+  and instance settings don't come along.
+- Oracle: the logical image's schema is the one the extract read, so a table
+  or other object a hook creates is in neither image.
+- MongoDB: users and roles defined in the database don't come along.
+
+Accounts from `package.accounts` are added to the finished image, as before
+(see [accounts in physical images](#accounts-in-physical-images)).
+
+Building on a clean server costs one more restore of the whole database per
+physical image, about as long as `load` takes for the same rows. On the
+test suite's sample databases, a few thousand rows each, it adds about 13
+seconds to a MySQL build and 4 to a PostgreSQL one. A build that makes only
+logical images doesn't pay it.
+
 ### Several images from one build {#several-images-from-one-build}
 
 Different consumers often want different parts of a source. One team needs
@@ -827,9 +887,12 @@ For a physical image, the stages handle the working database like this:
 | Stage | What happens to the files | Why |
 | --- | --- | --- |
 | `transform` | Copies the loaded database | It anonymizes the copy, and the loaded database stays intact so a changed rule re-runs from `transform` |
-| `package` | Hard-links the transformed database into the image, archives it, then removes the links | Archiving only reads the files |
-| `package`, with `package.accounts` | Replaces the links with copies before adding the accounts | Adding accounts starts a server, which writes the image's files |
+| `package` | Dumps the transformed database and restores the dump into a fresh server, whose files become the image; SQL Server and Oracle move them in | The transformed database's files still hold replaced values ([what a physical image holds](#what-a-physical-image-holds)), and the fresh server is removed straight afterwards |
 | `verify` | Unpacks the archive, then moves the files into the restored database | The unpacked archive is removed straight afterwards |
+
+The filesystem adapter's physical image is a file tree, not a server's
+files, so its `package` hard-links the transformed tree into the image and
+removes the links after archiving: archiving only reads them.
 
 For a logical image, `package` runs a server on the transformed database and
 dumps it, and `verify` loads the dump into an empty server. Oracle and SQL
@@ -847,8 +910,11 @@ image needs at its peak:
   anonymization changed, plus the archive.
 - **Without clones** (ext4 and most others), `transform` makes a second full
   copy. A run needs about two databases' size plus the archive, and room for
-  one more copy while `package` adds accounts or `verify` unpacks the
-  archive.
+  one more copy while `verify` unpacks the archive.
+
+On either kind, building a physical image needs room for one more copy
+while `package` runs: the dump, and the fresh server it is restored into,
+which is compact because it holds only the anonymized rows.
 
 Each stage's output stays in the work directory so a run can resume, so
 every group of a spec needs this space until the generation's directory is
