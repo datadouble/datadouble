@@ -357,6 +357,105 @@ class WorkingDatabases(Protocol):
         ...
 
 
+class ProfileTimeoutError(EngineError):
+    """A profiling query that ran past ``discover``'s time limit; discover carries on without it."""
+
+
+class TableStats(_Model):
+    """What the engine's own statistics say about a table, without reading its rows."""
+
+    table: TableName
+    rows: int | None
+    """Estimated rows; None when the engine has no estimate yet, such as a table never analyzed."""
+    bytes: int | None
+    """Estimated size on disk, indexes included; None when the engine has no estimate."""
+    written: dt.datetime | None = None
+    """When the table was last written, for engines that keep it (MySQL), in UTC."""
+    indexed: tuple[ColumnName, ...] = ()
+    """Columns that lead an index, so a range count on them is cheap."""
+
+
+type SampleRow = tuple[str | None, ...]
+"""One sampled row's values as text, in the order the columns were asked for."""
+
+
+class Profile(Protocol):
+    """Read-only, bounded queries for ``discover``, under its per-query time limit.
+
+    Every method raises :class:`ProfileTimeoutError` when a query runs past the
+    limit, and :class:`EngineError` for any other failure.
+    """
+
+    def stats(self) -> tuple[TableStats, ...]:
+        """Every table's statistics, from the engine's catalog."""
+        ...
+
+    def sample(
+        self, table: TableName, columns: tuple[ColumnName, ...], rows: int, estimate: int | None
+    ) -> Sequence[SampleRow]:
+        """At most ``rows`` rows of ``columns``, read without scanning the whole table.
+
+        ``estimate`` is the table's estimated row count, for engines that sample a
+        fraction of its pages.
+        """
+        ...
+
+    def counts_since(
+        self, table: TableName, column: ColumnName, cutoffs: tuple[dt.datetime, ...]
+    ) -> tuple[int, ...]:
+        """Rows whose ``column`` is at or after each cutoff, in one pass over the widest.
+
+        Asked only of columns that lead an index.
+        """
+        ...
+
+    def newest(self, table: TableName, column: ColumnName) -> dt.datetime | None:
+        """The latest value of ``column``, in UTC; asked only of indexed columns."""
+        ...
+
+    def matched(
+        self, child: TableName, column: ColumnName, parent: TableName, key: ColumnName, rows: int
+    ) -> tuple[int, int] | None:
+        """How many of a sample of ``child.column``'s values ``parent.key`` holds.
+
+        Returns how many distinct non-null values were checked, at most
+        ``rows``, and how many of them the parent has; None when the engine
+        cannot join the two tables, such as PostgreSQL tables in different
+        databases.
+        """
+        ...
+
+    def since(self, column: ColumnName, days: int) -> str:
+        """A seed condition for rows from the ``days`` days before ``:as_of``.
+
+        It is written in the engine's own query language, as a spec's seeds are.
+        """
+        ...
+
+
+@runtime_checkable
+class Profiling(Protocol):
+    """A source session that ``discover`` can profile."""
+
+    def profile(self, timeout: int) -> AbstractContextManager[Profile]:
+        """Open read-only profiling, each query limited to ``timeout`` seconds."""
+        ...
+
+
+def utc(value: object) -> dt.datetime | None:
+    """A date or time the engine returned, as an aware UTC time; None for anything else.
+
+    A date is taken as its midnight, and a time without a zone as UTC.
+    """
+    if isinstance(value, dt.datetime):
+        if value.tzinfo is None:
+            return value.replace(tzinfo=dt.UTC)
+        return value.astimezone(dt.UTC)
+    if isinstance(value, dt.date):
+        return dt.datetime(value.year, value.month, value.day, tzinfo=dt.UTC)
+    return None
+
+
 @dataclass(frozen=True)
 class Account:
     """One of ``package.accounts``, with its password resolved; the password never prints."""

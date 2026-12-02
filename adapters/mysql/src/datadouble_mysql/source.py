@@ -28,12 +28,20 @@ from pymysql.converters import decoders
 
 from datadouble import progress
 from datadouble.catalog import Catalog
-from datadouble.engine import EngineError, ExtractResult, Snapshot, TableCount, Tooling
+from datadouble.engine import (
+    EngineError,
+    ExtractResult,
+    Profile,
+    Snapshot,
+    TableCount,
+    Tooling,
+)
 from datadouble.names import ColumnName, TableName
 from datadouble.planner import Plan
 from datadouble.subset import Condition, KeyTuple
 from datadouble_mysql.errors import database_error
 from datadouble_mysql.introspect import SYSTEM_DATABASES, Physical, Plugin, introspect
+from datadouble_mysql.profile import prepare
 from datadouble_mysql.render import Renderer, compose
 from datadouble_mysql.server import Tools, checked, default_image
 
@@ -379,6 +387,11 @@ class MysqlSession:
             )
             secrets = {_LOGIN_ENV: self.settings["password"]}
             checked("mysqldump", tools.runtime.run(replace(container, secrets=secrets)))
+
+    @contextmanager
+    def profile(self, timeout: int) -> Generator[Profile]:
+        """Profile for ``discover``: the connection read-only, each query time-limited."""
+        yield prepare(self.connection, self.databases, self.catalog(), timeout)
 
     @contextmanager
     def snapshot(self, as_of: dt.datetime) -> Generator[Snapshot]:

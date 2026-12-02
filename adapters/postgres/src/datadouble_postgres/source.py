@@ -27,13 +27,21 @@ from pydantic import BaseModel, ConfigDict
 
 from datadouble import progress
 from datadouble.catalog import Catalog, Requirement, SourceObject, Table
-from datadouble.engine import EngineError, ExtractResult, Snapshot, TableCount, Tooling
+from datadouble.engine import (
+    EngineError,
+    ExtractResult,
+    Profile,
+    Snapshot,
+    TableCount,
+    Tooling,
+)
 from datadouble.names import ColumnName, TableName
 from datadouble.planner import Plan
 from datadouble.subset import Condition, KeyTuple
 from datadouble_postgres.cluster import Tools, default_image
 from datadouble_postgres.errors import database_error
 from datadouble_postgres.introspect import ENGINE, Extension, Physical, introspect
+from datadouble_postgres.profile import prepare
 from datadouble_postgres.render import Renderer, Statement, database_of, unqualified
 
 type Connection = psycopg.Connection[tuple[object, ...]]
@@ -367,6 +375,11 @@ class PostgresSession:
         arguments.extend(f"--exclude-table={_pattern(t)}" for t in sorted(excluded))
         secrets = {"PGPASSWORD": self.password} if self.password else {}
         tools.run("pg_dump", arguments, path.parent.parent, [path.parent], secrets)
+
+    @contextmanager
+    def profile(self, timeout: int) -> Generator[Profile]:
+        """Profile for ``discover``: every connection read-only, each query time-limited."""
+        yield prepare(self.connections, timeout)
 
     @contextmanager
     def snapshot(self, as_of: dt.datetime) -> Generator[Snapshot]:

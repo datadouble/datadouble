@@ -29,6 +29,7 @@ from pydantic import JsonValue
 from datadouble import api
 from datadouble.catalog import describe_changes
 from datadouble.ci import Agent, JobKind, Side, SpecSourceKind, masking
+from datadouble.discover import Level, Severity
 from datadouble.outcome import ExitCode
 from datadouble.prune import PruneTarget
 from datadouble.registry import RegistryError, installed
@@ -88,6 +89,12 @@ class _Arguments(argparse.Namespace):
     spec_credential: str | None
     manual: bool
     library_remote: str | None
+    level: str | None
+    acknowledge_destination: str | None
+    sample_rows: int | None
+    sample_values: int | None
+    timeout: int | None
+    windows: list[int] | None
 
 
 class UsageError(Exception):
@@ -143,6 +150,84 @@ def _jobs(text: str) -> list[str]:
         message = f"jobs are a comma-separated list of: {', '.join(JobKind)}"
         raise argparse.ArgumentTypeError(message)
     return names
+
+
+def _windows(text: str) -> list[int]:
+    try:
+        days = [int(part) for part in text.split(",") if part.strip()]
+    except ValueError:
+        days = []
+    if not days or any(day < 1 for day in days):
+        message = "windows are a comma-separated list of days, such as 7,30,90,365"
+        raise argparse.ArgumentTypeError(message)
+    return days
+
+
+def _discover_parser(add: _Add) -> None:
+    found = add(
+        api.Command.DISCOVER,
+        "profile a spec's sources and write evidence for deciding what the spec should say",
+    )
+    found.add_argument("--spec", required=True, help="the spec file, in YAML or JSON")
+    found.add_argument(
+        "--output",
+        required=True,
+        help="the directory to write bundle.json, summary.md, suggested.yml, sizes/ and, at the"
+        " sample level, samples.json into",
+    )
+    found.add_argument(
+        "--level",
+        choices=[level.value for level in Level],
+        help="profile (the default) writes counts, classes and shapes only; sample also writes"
+        " a few rows per table to samples.json",
+    )
+    found.add_argument(
+        "--acknowledge-destination",
+        metavar="TEXT",
+        help="where the sampled values will go, such as the AI endpoint a reviewer uses."
+        " Required by --level sample, and recorded with who ran discover and when",
+    )
+    found.add_argument(
+        "--sample-rows",
+        type=int,
+        metavar="N",
+        help="rows sampled per table, and values checked per inferred reference (default: 1000)",
+    )
+    found.add_argument(
+        "--sample-values",
+        type=int,
+        metavar="N",
+        help="rows per table written to samples.json at the sample level (default: 5)",
+    )
+    found.add_argument(
+        "--timeout",
+        type=int,
+        metavar="SECONDS",
+        help="how long each profiling query may run before discover moves on without it"
+        " (default: 30)",
+    )
+    found.add_argument(
+        "--windows",
+        type=_windows,
+        metavar="DAYS",
+        help="the time windows to count rows and estimate sizes for, comma-separated"
+        " (default: 7,30,90,365)",
+    )
+
+
+def _discover_fields(arguments: _Arguments) -> dict[str, JsonValue]:
+    fields: dict[str, JsonValue] = {"spec": arguments.spec, "output": arguments.output}
+    if arguments.windows:
+        fields["windows"] = list[JsonValue](arguments.windows)
+    return _set(
+        fields,
+        arguments,
+        "level",
+        "acknowledge_destination",
+        "sample_rows",
+        "sample_values",
+        "timeout",
+    )
 
 
 def _spec_arguments(parser: argparse.ArgumentParser) -> None:
@@ -465,6 +550,7 @@ def build_parser() -> CommandParser:
     planning = add(api.Command.PLAN, "plan a build without extracting anything")
     _spec_arguments(planning)
     _override_arguments(planning)
+    _discover_parser(add)
     run = add(api.Command.RUN, "run build stages, or resume a generation")
     run.add_argument(
         "stages", type=_stages, help=f"the stages to run, comma-separated: {','.join(Stage)}"
@@ -644,6 +730,7 @@ _FIELDS: dict[str, Callable[[_Arguments], dict[str, JsonValue]]] = {
         "output": arguments.output,
     },
     api.Command.PLAN: _override_fields,
+    api.Command.DISCOVER: _discover_fields,
     api.Command.RUN: _run_fields,
     api.Command.PROMOTE: _promote_fields,
     api.Command.FETCH: _group_fields,
@@ -709,6 +796,20 @@ def _plan_lines(response: api.PlanResponse) -> list[str]:
     ]
     lines.extend(f"  image {g.name}: {len(g.tables)} tables" for g in planned.groups)
     lines.extend(f"warning: {w}" for w in planned.warnings)
+    return lines
+
+
+def _discover_lines(response: api.DiscoverResponse) -> list[str]:
+    bundle = response.bundle
+    high = sum(1 for gap in bundle.gaps if gap.severity is Severity.HIGH)
+    cluttered = sum(1 for table in bundle.tables if table.clutter)
+    lines = [
+        f"discover ({bundle.level}): {len(bundle.tables)} tables",
+        f"  {len(bundle.gaps)} columns look personal and have no rule ({high} high)",
+        f"  {len(bundle.references)} inferred references, {cluttered} clutter tables",
+    ]
+    lines.extend(f"  wrote {path}" for path in response.files)
+    lines.extend(f"warning: {item}" for item in bundle.skipped)
     return lines
 
 
@@ -819,6 +920,7 @@ def _simple(
     | api.SchemaResponse
     | api.SpecResponse
     | api.LockResponse
+    | api.DiscoverResponse
     | api.CiInitResponse,
 ) -> str:
     match response:
@@ -836,6 +938,8 @@ def _simple(
             return "\n".join(lines)
         case api.CiInitResponse():
             return "\n".join(_ci_lines(response))
+        case api.DiscoverResponse():
+            return "\n".join(_discover_lines(response))
         case _:
             assert_never(response)
 
@@ -848,6 +952,7 @@ def summarize(response: api.Response) -> str:
             | api.SchemaResponse()
             | api.SpecResponse()
             | api.LockResponse()
+            | api.DiscoverResponse()
             | api.CiInitResponse()
         ):
             return _simple(response)

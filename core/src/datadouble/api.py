@@ -27,6 +27,7 @@ from pydantic import (
 )
 
 from datadouble import __version__, jailer, progress
+from datadouble import discover as discovering
 from datadouble.announce import AnnounceError, announce, withdraw
 from datadouble.anonymize import AnonymizeError
 from datadouble.boundary import BoundaryError, require_inside
@@ -55,6 +56,7 @@ from datadouble.ci import (
     pipeline,
     spec_path,
 )
+from datadouble.discover import DEFAULT_WINDOWS, Bundle, DiscoverError, Level
 from datadouble.engine import EngineError, RequirementError
 from datadouble.images import ImageError
 from datadouble.jailer import JailerError
@@ -113,6 +115,7 @@ class Command(StrEnum):
     LOCK = "lock"
     IMPORT_JAILER = "import-jailer"
     PLAN = "plan"
+    DISCOVER = "discover"
     RUN = "run"
     PROMOTE = "promote"
     FETCH = "fetch"
@@ -152,6 +155,7 @@ class ErrorCode(StrEnum):
     OUTSIDE_BOUNDARY = "outside_boundary"
     CI_FAILED = "ci_failed"
     REQUIREMENT_UNMET = "requirement_unmet"
+    DISCOVER_FAILED = "discover_failed"
 
 
 class _Message(BaseModel):
@@ -257,6 +261,42 @@ class PlanRequest(_Overrides):
     """Plan a build against the live catalog without extracting anything."""
 
     command: Literal[Command.PLAN]
+
+
+class DiscoverRequest(_Request):
+    """Profile the spec's sources and write evidence for deciding what the spec should say."""
+
+    command: Literal[Command.DISCOVER]
+    spec: Path
+    output: Path
+    """The directory to write ``bundle.json``, ``summary.md``, ``suggested.yml``, ``sizes/``
+    and, at the sample level, ``samples.json`` into."""
+    level: Level = Level.PROFILE
+    """``profile`` writes counts, classes and shapes only; ``sample`` also writes a few rows
+    per table to ``samples.json``."""
+    acknowledge_destination: str | None = Field(default=None, min_length=1)
+    """Where the sampled values will go, such as the AI endpoint a reviewer uses. The
+    sample level requires it and records it, with who ran discover and when."""
+    sample_rows: int = Field(default=1000, ge=1, le=100_000)
+    """Rows sampled per table, and values checked per inferred reference."""
+    sample_values: int = Field(default=5, ge=1, le=50)
+    """Rows per table written to ``samples.json`` at the sample level."""
+    timeout: int = Field(default=30, ge=1, le=3600)
+    """Seconds each profiling query may run before discover moves on without it."""
+    windows: tuple[Annotated[int, Field(ge=1)], ...] = Field(default=DEFAULT_WINDOWS, min_length=1)
+    """The time windows, in days, to count rows and estimate sizes for."""
+
+    def options(self) -> discovering.Options:
+        """The request as discover's options."""
+        return discovering.Options(
+            output=self.output,
+            level=self.level,
+            destination=self.acknowledge_destination,
+            sample_rows=self.sample_rows,
+            sample_values=self.sample_values,
+            timeout=self.timeout,
+            windows=tuple(sorted(set(self.windows))),
+        )
 
 
 class RunRequest(_Overrides):
@@ -413,6 +453,7 @@ type Request = (
     | LockRequest
     | ImportJailerRequest
     | PlanRequest
+    | DiscoverRequest
     | RunRequest
     | PromoteRequest
     | FetchRequest
@@ -434,6 +475,7 @@ _REQUEST: TypeAdapter[Request] = TypeAdapter(
         | LockRequest
         | ImportJailerRequest
         | PlanRequest
+        | DiscoverRequest
         | RunRequest
         | PromoteRequest
         | FetchRequest
@@ -515,6 +557,15 @@ class PlanResponse(_Message):
     command: Literal[Command.PLAN] = Command.PLAN
     outcome: Literal[Outcome.SUCCESS, Outcome.WARNING]
     plan: Plan
+
+
+class DiscoverResponse(_Message):
+    """What discover found, and the files it wrote; ``warning`` when a query was skipped."""
+
+    command: Literal[Command.DISCOVER] = Command.DISCOVER
+    outcome: Literal[Outcome.SUCCESS, Outcome.WARNING]
+    bundle: Bundle
+    files: tuple[str, ...]
 
 
 class RunResponse(_Message):
@@ -609,6 +660,7 @@ type Response = (
     | LockResponse
     | ImportJailerResponse
     | PlanResponse
+    | DiscoverResponse
     | RunResponse
     | PromoteResponse
     | FetchResponse
@@ -641,6 +693,7 @@ _ERRORS: tuple[tuple[type[Exception], ErrorCode], ...] = (
     (PruneError, ErrorCode.PRUNE_FAILED),
     (BoundaryError, ErrorCode.OUTSIDE_BOUNDARY),
     (CiError, ErrorCode.CI_FAILED),
+    (DiscoverError, ErrorCode.DISCOVER_FAILED),
 )
 _HANDLED: tuple[type[Exception], ...] = (
     SpecError,
@@ -788,6 +841,14 @@ def _plan(request: PlanRequest, registry: Registry) -> PlanResponse:
     if planned.warnings:
         return PlanResponse(outcome=Outcome.WARNING, plan=planned)
     return PlanResponse(outcome=Outcome.SUCCESS, plan=planned)
+
+
+def _discover(request: DiscoverRequest, registry: Registry) -> DiscoverResponse:
+    found = discovering.discover(load_spec(request.spec), registry, request.options())
+    files = tuple(str(path) for path in found.files)
+    if found.bundle.skipped:
+        return DiscoverResponse(outcome=Outcome.WARNING, bundle=found.bundle, files=files)
+    return DiscoverResponse(outcome=Outcome.SUCCESS, bundle=found.bundle, files=files)
 
 
 def _run(request: RunRequest, registry: Registry) -> RunResponse:
@@ -957,7 +1018,8 @@ def _operate(request: Request, registry: Registry) -> Response:
 
 
 def _build(
-    request: LockRequest | ImportJailerRequest | PlanRequest | RunRequest, registry: Registry
+    request: LockRequest | ImportJailerRequest | PlanRequest | DiscoverRequest | RunRequest,
+    registry: Registry,
 ) -> Response:
     match request:
         case LockRequest():
@@ -966,6 +1028,8 @@ def _build(
             return _import_jailer(request, registry)
         case PlanRequest():
             return _plan(request, registry)
+        case DiscoverRequest():
+            return _discover(request, registry)
         case RunRequest():
             return _run(request, registry)
         case _:
@@ -994,7 +1058,13 @@ def handle(request: Request, registry: Registry | None = None) -> Response:
         match request:
             case VersionRequest() | SchemaRequest() | SpecRequest():
                 return _describe(request)
-            case LockRequest() | ImportJailerRequest() | PlanRequest() | RunRequest():
+            case (
+                LockRequest()
+                | ImportJailerRequest()
+                | PlanRequest()
+                | DiscoverRequest()
+                | RunRequest()
+            ):
                 return _build(request, registry or installed())
             case (
                 PromoteRequest()
