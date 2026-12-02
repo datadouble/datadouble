@@ -253,13 +253,24 @@ class WorkingDatabases(Protocol):
         ...
 
     def package(self, source: Path, image_format: ImageFormat, directory: Path) -> None:
-        """Write the working database in ``source`` as an image in ``directory``."""
+        """Write the working database in ``source`` as an image in ``directory``.
+
+        A physical image's files may be hard links to the working database's
+        (:func:`~datadouble.files.link_tree`): nothing writes them before they
+        are archived, except accounts, and the run gives the image files of its
+        own (:func:`~datadouble.files.detach_tree`) before adding those.
+        """
         ...
 
     def restore(
         self, image: Path, image_format: ImageFormat, directory: Path
     ) -> AbstractContextManager[RestoredImage]:
-        """Restore an image into ``directory`` and open it for checks."""
+        """Restore an image into ``directory`` and open it for checks.
+
+        ``image`` is an unpacked archive the caller removes afterwards, so a
+        physical image's files may be moved into ``directory``
+        (:func:`~datadouble.files.move_tree`) rather than copied.
+        """
         ...
 
 

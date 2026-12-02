@@ -800,6 +800,60 @@ and serve each stage's database on it in turn. Oracle does this, since its
 server takes most of a minute to start. The run closes its working databases
 when its builds end, even after a failure (decision 110).
 
+### How stages copy databases {#stage-copies}
+
+A group's working database passes through several stages, and some of them
+need a copy of it. For a database of tens of gigabytes, each copy can take
+minutes and needs that much free space in the work directory. So Datadouble
+copies only where a stage writes files that must stay intact somewhere else.
+Otherwise it links or moves them (decision 154).
+
+A full copy is made the cheapest way the filesystem allows. Datadouble first
+tries a **clone**: a new file that shares the source's data blocks until one
+side writes. That is the `FICLONE` ioctl on Linux (btrfs, XFS, bcachefs and
+OpenZFS 2.2 or later) and `clonefile` on macOS (APFS). A clone takes no time
+and no space up front. Where the filesystem can't clone, Linux's
+`copy_file_range` copies inside the kernel, and lets NFS 4.2 and SMB servers
+copy on the server. Otherwise the bytes are copied.
+
+A **hard link** costs even less: it is a second name for the same file. But
+a write through either name changes both, and database servers write their
+files in place. So Datadouble links only files that nothing writes while the
+source still matters. Where linking fails, such as across two filesystems,
+it copies instead.
+
+For a physical image, the stages handle the working database like this:
+
+| Stage | What happens to the files | Why |
+| --- | --- | --- |
+| `transform` | Copies the loaded database | It anonymizes the copy, and the loaded database stays intact so a changed rule re-runs from `transform` |
+| `package` | Hard-links the transformed database into the image, archives it, then removes the links | Archiving only reads the files |
+| `package`, with `package.accounts` | Replaces the links with copies before adding the accounts | Adding accounts starts a server, which writes the image's files |
+| `verify` | Unpacks the archive, then moves the files into the restored database | The unpacked archive is removed straight afterwards |
+
+For a logical image, `package` runs a server on the transformed database and
+dumps it, and `verify` loads the dump into an empty server. Oracle and SQL
+Server copy the transformed database for that server first, because
+attaching the files writes them. `replicate` makes its copies the same cheapest way, but never links
+or moves: a copy's server writes its files, and the staged image must stay
+intact for the next copy.
+
+So the work directory's filesystem decides how much disk a group's physical
+image needs at its peak:
+
+- **With clones** (btrfs, XFS, APFS, recent OpenZFS), the transformed
+  database shares blocks with the loaded one until anonymization rewrites
+  them. A run needs about one database's size, plus the blocks
+  anonymization changed, plus the archive.
+- **Without clones** (ext4 and most others), `transform` makes a second full
+  copy. A run needs about two databases' size plus the archive, and room for
+  one more copy while `package` adds accounts or `verify` unpacks the
+  archive.
+
+Each stage's output stays in the work directory so a run can resume, so
+every group of a spec needs this space until the generation's directory is
+removed.
+
 ### Engine software runs in the vendor's images {#engine-software-runs-in-the-vendors-images}
 
 Datadouble installs no engine software (decision 72). Instead, these run in

@@ -22,7 +22,7 @@ triggers, events and views the closure lacks.
 import re
 import secrets
 import shutil
-from collections.abc import Generator, Iterable, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -40,7 +40,7 @@ from datadouble.engine import (
     Transformation,
     group_extract,
 )
-from datadouble.files import copy_tree
+from datadouble.files import copy_tree, link_tree, move_tree
 from datadouble.names import ColumnRef, TableName
 from datadouble.planner import Fixup, Plan, PlannedGroup, PlannedRule
 from datadouble.spec import AccountPrivileges, ExpressionRule, Hook, ImageFormat, NullRule
@@ -341,9 +341,11 @@ class MysqlRestored:
         )
 
 
-def _copy_tree(source: Path, destination: Path) -> None:
-    """Copy a directory, sharing blocks where the filesystem allows."""
-    problem = copy_tree(source, destination)
+def _copy_tree(
+    source: Path, destination: Path, copy: Callable[[Path, Path], str | None] = copy_tree
+) -> None:
+    """Copy a directory with ``copy``, sharing blocks where the filesystem allows."""
+    problem = copy(source, destination)
     if problem:
         message = f"cannot copy {source.name}: {problem}"
         raise EngineError(message)
@@ -749,7 +751,7 @@ class MysqlWorking:
         info = DatabaseInfo.model_validate_json((source / _INFO).read_bytes())
         shutil.copyfile(source / _INFO, directory / _INFO)
         if image_format is ImageFormat.PHYSICAL:
-            _copy_tree(source / _DATADIR, directory / _DATADIR)
+            _copy_tree(source / _DATADIR, directory / _DATADIR, link_tree)
             return
         server = MysqlServer(self.tools, source / _DATADIR, directory, [directory])
         with server.running():
@@ -795,7 +797,7 @@ class MysqlWorking:
         directory.mkdir(parents=True, exist_ok=True)
         server = MysqlServer(self.tools, directory / _DATADIR, directory, [image])
         if image_format is ImageFormat.PHYSICAL:
-            _copy_tree(image / _DATADIR, directory / _DATADIR)
+            _copy_tree(image / _DATADIR, directory / _DATADIR, move_tree)
         else:
             server.initialize()
         with server.running():

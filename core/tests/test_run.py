@@ -8,11 +8,13 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 
+import datadouble.run as run_module
+from datadouble import images
 from datadouble.anonymize import AnonymizeError, Anonymizer
 from datadouble.boundary import BoundaryError
 from datadouble.catalog import Catalog, CatalogLock, ColumnKind, Requirement, RequirementKind
 from datadouble.engine import Account, EngineError, RequirementError, Tooling, one_extract
-from datadouble.images import ImageSummary, unpack
+from datadouble.images import Digest, ImageSummary, unpack
 from datadouble.names import (
     ColumnName,
     ColumnRef,
@@ -774,6 +776,40 @@ def test_physical_images_get_the_accounts(
     package = (tmp_path / "work" / "shop" / result.generation / "package" / "all").glob("*.json")
     for file in package:
         assert value.encode() not in file.read_bytes()
+    # Adding the accounts wrote the image, not the transformed database it was linked to.
+    transformed = tmp_path / "work" / "shop" / result.generation / "transform" / "all" / "db"
+    assert not (transformed / "db.json").read_bytes().endswith(b" ")
+
+
+def test_images_that_cannot_be_detached_fail(
+    tmp_path: Path, registry: Registry, engine: FakeEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine.capabilities_ = engine.capabilities_.model_copy(update={"accounts": AccountNames()})
+    monkeypatch.setenv("COPY_PASSWORD", "x")
+
+    def full(_root: Path) -> str:
+        return "No space left on device: db"
+
+    monkeypatch.setattr(run_module, "detach_tree", full)
+    spec = SPEC.replace("store:", ACCOUNTS.replace("PLAIN", "y"))
+    with pytest.raises(RunError, match="before adding accounts: No space left on device"):
+        run(tmp_path, registry, spec=spec)
+    assert engine.accounts == []
+
+
+def test_physical_images_without_accounts_link_the_working_files(
+    tmp_path: Path, registry: Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    linked: list[int] = []
+    original = images.pack
+
+    def pack(source: Path, manifest: bytes, destination: Path) -> Digest:
+        linked.extend(file.stat().st_nlink for file in source.iterdir())
+        return original(source, manifest, destination)
+
+    monkeypatch.setattr(run_module, "pack", pack)
+    assert not run(tmp_path, registry).failed()
+    assert 2 in linked
 
 
 def test_a_changed_password_packages_again(

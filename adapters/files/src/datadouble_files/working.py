@@ -18,13 +18,13 @@ import datetime as dt
 import re
 import shlex
 from collections import Counter
-from collections.abc import Generator, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
 from datadouble.catalog import Requirement
 from datadouble.engine import EngineError, RestoredImage, TableCount, Transformation, one_extract
-from datadouble.files import copy_tree
+from datadouble.files import copy_tree, link_tree, move_tree
 from datadouble.names import ColumnRef, TableName
 from datadouble.planner import Plan, PlannedGroup
 from datadouble.runtime import Container, ContainerRuntime
@@ -41,8 +41,10 @@ _PRINTABLE = re.compile(rb"[\x20-\x7e]{6,}")
 _EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
 
 
-def _copy(source: Path, destination: Path) -> None:
-    problem = copy_tree(source, destination)
+def _copy(
+    source: Path, destination: Path, copy: Callable[[Path, Path], str | None] = copy_tree
+) -> None:
+    problem = copy(source, destination)
     if problem:
         message = f"cannot copy {source.name}: {problem}"
         raise EngineError(message)
@@ -163,16 +165,16 @@ class FilesWorking:
         if image_format is not ImageFormat.PHYSICAL:
             message = "file trees have only physical images"
             raise EngineError(message)
-        _copy(source / TREE, directory / TREE)
+        _copy(source / TREE, directory / TREE, link_tree)
 
     @contextmanager
     def restore(
         self, image: Path, image_format: ImageFormat, directory: Path
     ) -> Generator[RestoredImage]:
-        """Copy an image's tree into scratch space for checks."""
+        """Move an image's tree into scratch space for checks."""
         if image_format is not ImageFormat.PHYSICAL:
             message = "file trees have only physical images"
             raise EngineError(message)
         directory.mkdir(parents=True, exist_ok=True)
-        _copy(image / TREE, directory / TREE)
+        _copy(image / TREE, directory / TREE, move_tree)
         yield FilesRestored(directory / TREE)

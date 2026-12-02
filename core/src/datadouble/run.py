@@ -52,6 +52,7 @@ from datadouble.engine import (
     group_extract_path,
     unmet,
 )
+from datadouble.files import detach_tree
 from datadouble.images import (
     ImageArchive,
     ImageError,
@@ -757,6 +758,12 @@ class Run:
                 files.mkdir()
                 working.package(self._dir(Stage.TRANSFORM, group.name) / "db", image_format, files)
                 if accounts and image_format is ImageFormat.PHYSICAL:
+                    # The server adding them writes the files in place; links
+                    # would carry those writes into the transformed database.
+                    problem = detach_tree(files)
+                    if problem:
+                        message = f"cannot copy the image before adding accounts: {problem}"
+                        raise RunError(message)
                     _adding_accounts(working).add_accounts(files, accounts)
                 archive = directory / identity.archive_key(image_format).rsplit("/", 1)[1]
                 found = pack(files, manifest, archive)

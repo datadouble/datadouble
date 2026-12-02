@@ -2247,6 +2247,18 @@ Amends [decisions 61](#decision-61) and [97](#decision-97).
 
 **Why:** Engines refuse to update generated columns, so such a rule failed in `transform`, hours into a build. Even where it could run, it would leave the real value in the source column. Recording the sources in the lock lets the plan say which column to anonymize without reading the source again. Matching quoted names, rather than parsing each engine's expression language, is enough to point at the right column; a quoted name inside a string literal can add a false source, which only widens the advice.
 
+### 154. Stages link or move a database's files where nothing writes them {#decision-154}
+
+**Decided:** Every copy of a directory tree tries the cheapest method first: a clone that shares data blocks (`FICLONE` on Linux, `clonefile` on macOS), then Linux's `copy_file_range`, then an ordinary copy. Where a stage's copy is never written while its source still matters, the stage makes hard links or moves the files instead:
+
+- **`package`** hard-links a physical image's files to the transformed database's (`link_tree`). Archiving only reads them, and the links are removed afterwards. Before adding `package.accounts`, the run gives the image files of its own (`detach_tree`), because adding accounts starts a server on the image.
+- **`restore`** may move a physical image's files out of the unpacked archive (`move_tree`). The `WorkingDatabases.restore` contract says the caller passes an unpacked archive it removes afterwards, which holds for `verify` and the conformance suite.
+- **`transform`** and `replicate` keep full copies, cloned where possible. `transform` writes its copy, and the loaded database must stay intact so a run can resume from `transform`. A copy's server writes its files, and the staged image must stay intact for the next copy.
+
+A link or move falls back to a copy where it fails, such as across two filesystems.
+
+**Why:** On filesystems without block sharing, such as ext4, every stage copy was a full copy, so a run of a large database needed several times its size in scratch space and spent minutes per copy. Hard links take no space, but a write through either name changes both, and database servers write their files in place. Linking only where nothing writes, and detaching before the one step that does, keeps the transformed database unchanged. A contract on `restore`, rather than a new parameter, keeps the adapter interface as it was; an adapter that still copies stays correct.
+
 ## Open
 
 No questions are open at present.

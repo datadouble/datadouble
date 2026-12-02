@@ -57,6 +57,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   layout instead of always becoming `+1-NXX-555-01NN`. Fakes of values that
   were not already in normalized form differ from earlier releases' fakes.
 
+- **Runs need much less scratch space and time for physical images on
+  filesystems without reflinks**
+  ([#179](https://github.com/datadouble/datadouble/issues/179)). `package`
+  hard-links the transformed database into the image instead of copying it,
+  except where it adds `package.accounts`, and `verify` moves the unpacked
+  image into its restored database instead of copying it. Copies that remain
+  clone with `clonefile` on macOS (APFS) as well as with `FICLONE` on Linux,
+  and otherwise use `copy_file_range` on Linux, which NFS 4.2 and SMB servers
+  can carry out on the server. The
+  [architecture](https://datadouble.tightlinesoftware.com/architecture/#stage-copies)
+  page says how much disk a run needs on each kind of filesystem. Third-party
+  engine adapters keep working unchanged; their `restore` may now move a
+  physical image's files instead of copying them.
+
 ## [0.0.4] - 2026-12-02
 
 ### Fixed

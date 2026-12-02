@@ -18,6 +18,14 @@ here happens inside the production boundary.
   retried run resumes its generation (`--retry-key`, decision 100). A
   resumed run reuses every stage whose inputs are unchanged. A change to
   `signing` re-runs only `store`, which signs the images the new way.
+  Size it from its filesystem (architecture, "How stages copy databases").
+  One that clones files (btrfs, XFS, APFS, OpenZFS 2.2 or later) needs about
+  one copy of each group's database plus its archive. One that doesn't
+  (ext4 and most others) needs about three: `transform` keeps a full copy
+  beside the loaded database, and adding `package.accounts` or unpacking
+  the image in `verify` briefly needs a third. Suggest XFS or btrfs for
+  large databases. Keep the work directory on one filesystem, since the
+  links and moves between its stages become full copies across two.
 
 ## Generate it
 
