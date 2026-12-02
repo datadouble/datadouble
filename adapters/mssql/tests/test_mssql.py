@@ -25,7 +25,7 @@ from datadouble.run import Run, RunOptions, RunResult, Stage
 from datadouble.spec import HashOptions, HashRule, ImageFormat, Strategy, parse_spec
 from datadouble.storage import filesystem_store
 from datadouble.subset import AllRows, Predicate
-from datadouble_conformance.engine import runtime_for_tests
+from datadouble_conformance.engine import files_holding, runtime_for_tests
 from datadouble_mssql import MssqlEngine
 from datadouble_mssql.server import MssqlServer, Tools, default_image
 from datadouble_mssql.source import MssqlSession
@@ -500,3 +500,85 @@ def test_generated_columns_name_their_sources(source: MssqlScratch) -> None:
     assert sources is not None
     assert [source.lower() for source in sources] == ["id"]
     assert columns["label"].generated_from is None
+
+
+CANARY_SPEC = """
+name: canary
+sources:
+  app:
+    engine: mssql
+    connection: CONNECTION
+    server:
+      accept_eula: true
+subset:
+  unselected: all
+anonymize:
+  people:
+    email:
+      hash: {}
+    note:
+      null: {}
+"""
+
+CANARY_SCHEMA = [
+    """CREATE TABLE people (
+        id INT IDENTITY PRIMARY KEY,
+        email NVARCHAR(100) COLLATE Latin1_General_BIN2,
+        note NVARCHAR(MAX),
+        position INT,
+        doubled AS (position * 2) PERSISTED
+    )""",
+    "CREATE TABLE audit (person_id INT)",
+    "CREATE VIEW people_ids AS SELECT id FROM people",
+    "CREATE FUNCTION twice (@n INT) RETURNS INT AS BEGIN RETURN @n * 2 END",
+    """CREATE TRIGGER people_added ON people AFTER INSERT AS
+        INSERT INTO audit SELECT id FROM inserted""",
+]
+
+
+# Fifty people, each with the canary in a short and a long column.
+CANARY_ROWS = (
+    "INSERT INTO people (email, note, position)"
+    " SELECT CONCAT(N'CANARY-', n, N'@example.com'),"
+    " CONCAT(N'CANARY ', REPLICATE(CONVERT(NVARCHAR(MAX), NEWID()), 100)), n"
+    " FROM (SELECT TOP 50 ROW_NUMBER() OVER (ORDER BY (SELECT 1)) AS n"
+    " FROM sys.all_objects) AS numbers"
+)
+COLLATED = (
+    "SELECT 1 AS found FROM sys.columns WHERE name = 'email'"
+    " AND collation_name = 'Latin1_General_BIN2'"
+)
+
+
+def test_physical_images_hold_no_replaced_value_and_keep_the_schema(tmp_path: Path) -> None:
+    """A physical image is built on a fresh instance, so no file holds an old value."""
+    canary = f"canary-{uuid.uuid4().hex}"
+    with scratch() as made:
+        assert isinstance(made, MssqlScratch)
+        for statement in CANARY_SCHEMA:
+            made.execute(statement)
+        made.execute(CANARY_ROWS.replace("CANARY", canary))
+        result = build(made, tmp_path, spec=CANARY_SPEC, stages=tuple(Stage)[:6])
+        assert not result.failed(), result.verification
+        (summary,) = result.images
+        package = tmp_path / "work" / "canary" / result.generation / "package" / "all"
+        images: dict[ImageFormat, Path] = {}
+        for archive in summary.archives:
+            images[archive.format], _ = unpack(
+                package / archive.key.rsplit("/", 1)[1], tmp_path / f"image-{archive.format}"
+            )
+            leaked = files_holding(images[archive.format], canary)
+            assert not leaked, (archive.format, leaked)
+        with working_databases(tmp_path / "check").restore(
+            images[ImageFormat.PHYSICAL], ImageFormat.PHYSICAL, tmp_path / "restored"
+        ) as restored:
+            for query, rows in (
+                ("SELECT 1 AS found FROM people_ids", 50),
+                ("SELECT 1 AS found FROM people WHERE note IS NULL AND doubled = position * 2", 50),
+                ("SELECT 1 AS found FROM audit", 50),
+                ("SELECT 1 AS found WHERE dbo.twice(2) = 4", 1),
+                ("SELECT 1 AS found FROM sys.triggers WHERE name = 'people_added'", 1),
+                ("SELECT 1 AS found WHERE IDENT_CURRENT('people') = 50", 1),
+                (COLLATED, 1),
+            ):
+                assert restored.failing_rows(query) == rows, query

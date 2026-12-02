@@ -180,6 +180,7 @@ known-first-party = [
     "test_mysql_conformance",
     "test_oracle_conformance",
     "test_redis_conformance",
+    "test_elasticsearch",
     "test_elasticsearch_conformance",
     "test_opensearch_conformance",
     "test_jenkins_conformance",

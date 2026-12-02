@@ -9,6 +9,11 @@ images as the database's data and log files (`physical`) or its schema and rows
 (`logical`). Instances run in Microsoft's SQL Server image of the source's
 version, through the spec's container runtime.
 
+A physical image is a new database on a fresh instance, loaded from the
+logical image and detached, never the working database's own files, whose
+transaction log and freed pages still hold replaced values. See
+[what a physical image holds](https://datadouble.tightlinesoftware.com/architecture/#what-a-physical-image-holds).
+
 ```yaml
 sources:
   app:

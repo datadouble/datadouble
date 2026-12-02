@@ -380,13 +380,28 @@ class ElasticWorking:
         return tuple(TableCount(table=t, rows=n) for t, n in counts.items())
 
     def package(self, source: Path, image_format: ImageFormat, directory: Path) -> None:
-        """Write one format of the image into ``directory``."""
+        """Write one format of the image into ``directory``.
+
+        A physical image is never a snapshot of the working node. Rewriting a
+        document only marks the old one deleted, and its segment can keep it
+        after a merge too, while a retention lease holds it. So the logical
+        dump is loaded into a fresh node, and the snapshot is that node's.
+        """
         shutil.copyfile(source / INFO, directory / INFO)
         info = DatabaseInfo.read(source)
-        if image_format is ImageFormat.PHYSICAL:
+        if image_format is ImageFormat.LOGICAL:
+            self._dump(source, info, directory)
+            return
+        dumped = directory.parent / f".{directory.name}-dump"
+        clean = directory.parent / f".{directory.name}-clean"
+        dumped.mkdir(parents=True, exist_ok=True)
+        clean.mkdir(parents=True, exist_ok=True)
+        try:
+            self._dump(source, info, dumped)
             repo = directory / REPO
-            server = ElasticServer(self.tools, source / DATA, directory, repo)
+            server = ElasticServer(self.tools, clean / DATA, directory, repo)
             with server.running() as client:
+                load(client, dumped / _DUMP)
                 client.request(
                     "PUT",
                     _REPOSITORY,
@@ -402,7 +417,12 @@ class ElasticWorking:
                 )
                 check_snapshot(reply)
                 client.request("DELETE", _REPOSITORY, "releasing the snapshot repository")
-            return
+        finally:
+            shutil.rmtree(dumped, ignore_errors=True)
+            shutil.rmtree(clean, ignore_errors=True)
+
+    def _dump(self, source: Path, info: DatabaseInfo, directory: Path) -> None:
+        """Write the working node's indices as a logical dump into ``directory``."""
         target = directory / _DUMP
         target.mkdir()
         server = ElasticServer(self.tools, source / DATA, directory)

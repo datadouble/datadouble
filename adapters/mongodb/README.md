@@ -9,6 +9,12 @@ data directory (`physical`) or a `mongodump` archive (`logical`). Servers,
 `mongodump` and `mongorestore` run in the official MongoDB image of the
 source's exact version, through the spec's container runtime.
 
+A physical image is the data directory of a fresh server that the
+anonymized dump was restored into, never the working server's own files,
+whose journal and freed blocks can still hold replaced values. Users and
+roles defined in the database don't come along. See
+[what a physical image holds](https://datadouble.tightlinesoftware.com/architecture/#what-a-physical-image-holds).
+
 ```yaml
 sources:
   app:

@@ -23,11 +23,15 @@ here happens inside the production boundary.
   Size it from its filesystem (architecture, "How stages copy databases").
   One that clones files (btrfs, XFS, APFS, OpenZFS 2.2 or later) needs about
   one copy of each group's database plus its archive. One that doesn't
-  (ext4 and most others) needs about three: `transform` keeps a full copy
-  beside the loaded database, and adding `package.accounts` or unpacking
-  the image in `verify` briefly needs a third. Suggest XFS or btrfs for
-  large databases. Keep the work directory on one filesystem, since the
-  links and moves between its stages become full copies across two.
+  (ext4 and most others) needs about two: `transform` keeps a full copy
+  beside the loaded database. Unpacking the image in `verify` briefly needs
+  one more copy. Suggest XFS or btrfs for large databases. Keep the work
+  directory on one filesystem, since the moves between its stages become
+  full copies across two.
+- Time and scratch space for packaging. A physical image is built by
+  restoring the anonymized data into a fresh server, so `package` takes
+  about as long as `load` and needs room for a dump and a second copy of the
+  database while it runs.
 
 ## Generate it
 

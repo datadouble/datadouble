@@ -15,9 +15,9 @@ without rows, and only the closure's sequences, modules and triggers, in the
 same dependency order. ``transform``
 copies the detached files and anonymizes the copy with its triggers disabled,
 the rules in chunks and then the hooks, each committing on its own.
-``package`` writes the data and log files (physical) or the schema and rows
-in extract's format (logical);
-``restore`` attaches or loads them.
+``package`` writes the schema and rows in extract's format (logical) or the
+data and log files of a new database loaded from them on a fresh instance
+(physical); ``restore`` attaches or loads them.
 """
 
 import datetime as dt
@@ -44,7 +44,7 @@ from datadouble.engine import (
     key_ranges,
     one_extract,
 )
-from datadouble.files import copy_tree, link_tree, move_tree
+from datadouble.files import copy_tree, move_tree
 from datadouble.names import ColumnRef, TableName
 from datadouble.planner import Fixup, Plan, PlannedGroup, PlannedRule
 from datadouble.spec import ExpressionRule, Hook, ImageFormat, NullRule
@@ -825,12 +825,36 @@ class MssqlWorking:
     # package and restore
 
     def package(self, source: Path, image_format: ImageFormat, directory: Path) -> None:
-        """Write one format of the image into ``directory``."""
+        """Write one format of the image into ``directory``.
+
+        A physical image is never a copy of the working database's files.
+        Those hold the values anonymization replaced: in the transaction log
+        and in pages freed inside the data file. So the logical image is
+        loaded into a new database on a fresh instance, and the physical image
+        is that database's files, detached.
+        """
         info = DatabaseInfo.model_validate_json((source / _INFO).read_bytes())
         shutil.copyfile(source / _INFO, directory / _INFO)
-        if image_format is ImageFormat.PHYSICAL:
-            _copy_tree(source / DATA, directory / DATA, link_tree)
+        if image_format is ImageFormat.LOGICAL:
+            self._logical(source, info, directory)
             return
+        dumped = directory.parent / f".{directory.name}-logical"
+        clean = directory.parent / f".{directory.name}-clean"
+        dumped.mkdir(parents=True, exist_ok=True)
+        clean.mkdir(parents=True, exist_ok=True)
+        try:
+            self._logical(source, info, dumped)
+            server = MssqlServer(self.tools, clean, directory, (dumped,))
+            with server.running():
+                self._load_logical(server, info, dumped, clean)
+                server.detach(info.database)
+            _copy_tree(clean / DATA, directory / DATA, move_tree)
+        finally:
+            shutil.rmtree(dumped, ignore_errors=True)
+            shutil.rmtree(clean, ignore_errors=True)
+
+    def _logical(self, source: Path, info: DatabaseInfo, directory: Path) -> None:
+        """Write the working database's logical image into ``directory``."""
         scratch = directory.parent / f".{directory.name}-instance"
         scratch.mkdir(parents=True, exist_ok=True)
         _copy_tree(source / DATA, scratch / DATA)

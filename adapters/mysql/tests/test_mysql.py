@@ -45,7 +45,7 @@ from datadouble.spec import (
 from datadouble.storage import filesystem_store
 from datadouble.strict import Difference
 from datadouble.subset import AllRows, Predicate
-from datadouble_conformance.engine import runtime_for_tests
+from datadouble_conformance.engine import files_holding, runtime_for_tests
 from datadouble_mysql import MysqlEngine, list_databases
 from datadouble_mysql import working as mysql_working
 from datadouble_mysql.render import quote
@@ -451,9 +451,9 @@ def test_plugins_the_data_needs_are_installed(source: MysqlScratch, tmp_path: Pa
         with MysqlEngine().connect(source.connection) as session:
             catalog = session.catalog()
         assert "plugin mypluglib.so" in {str(r) for r in catalog.requirements}
-        result = build(
-            source, tmp_path, spec=PLUGIN_SPEC, stages=(Stage.PLAN, Stage.EXTRACT, Stage.LOAD)
-        )
+        # The physical image's clean server gets the plugin too, or the table
+        # using it would not load there.
+        result = build(source, tmp_path, spec=PLUGIN_SPEC, stages=tuple(Stage)[:5])
         assert not result.failed()
         assert tuple(
             r.name
@@ -978,3 +978,99 @@ def test_transform_chunks_large_tables(tmp_path: Path) -> None:
             assert restored.failing_rows("SELECT 1 FROM notes WHERE body IS NOT NULL") == 0
             assert restored.failing_rows("SELECT 1 FROM plain WHERE body IS NOT NULL") == 0
             assert restored.counts([table(made, "notes")]) == {table(made, "notes"): 200}
+
+
+CANARY_SPEC = """
+name: canary
+sources:
+  app:
+    engine: mysql
+    connection: CONNECTION
+subset:
+  unselected: all
+hooks:
+  before_load:
+    - sql: "SET PERSIST max_connections = 321"
+    - sql: "SET PERSIST wait_timeout = 1234"
+  after_transform:
+    - sql: "RESET PERSIST wait_timeout"
+anonymize:
+  people:
+    email:
+      hash: {}
+    note:
+      null: {}
+"""
+
+
+PERSISTED = "SELECT 1 FROM performance_schema.persisted_variables WHERE VARIABLE_NAME ="
+
+
+def test_physical_images_hold_no_replaced_value_and_keep_the_schema(tmp_path: Path) -> None:
+    """A physical image is built on a clean server, so no engine file holds an old value."""
+    canary = f"canary-{uuid.uuid4().hex}"
+    with scratch() as made:
+        assert isinstance(made, MysqlScratch)
+        for statement in [
+            """CREATE TABLE people (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                email VARCHAR(100) CHARACTER SET latin1 COLLATE latin1_swedish_ci,
+                note LONGTEXT,
+                position INT,
+                doubled INT GENERATED ALWAYS AS (position * 2) VIRTUAL INVISIBLE,
+                hidden VARCHAR(10) INVISIBLE DEFAULT 'h'
+            ) AUTO_INCREMENT = 1000 PARTITION BY HASH (id) PARTITIONS 2""",
+            "CREATE TABLE audit (person_id INT, at_id INT)",
+            "CREATE VIEW people_ids AS SELECT id FROM people",
+            "CREATE FUNCTION twice (n INT) RETURNS INT DETERMINISTIC RETURN n * 2",
+            "CREATE PROCEDURE touch () SELECT 1",
+            """CREATE TRIGGER people_added AFTER INSERT ON people FOR EACH ROW
+                INSERT INTO audit VALUES (NEW.id, 1)""",
+            "CREATE EVENT tidy ON SCHEDULE EVERY 1 DAY DISABLE DO DELETE FROM audit",
+        ]:
+            made.execute(statement)
+        for number in range(50):
+            made.execute(
+                "INSERT INTO people (email, note, position) VALUES (%s, %s, %s)",
+                [f"{canary}-{number}@example.com", f"{canary} " * 200, number],
+            )
+        result = build(made, tmp_path, spec=CANARY_SPEC, stages=tuple(Stage)[:6])
+        assert not result.failed(), result.verification
+        (summary,) = result.images
+        package = tmp_path / "work" / "canary" / result.generation / "package" / "all"
+        images: dict[ImageFormat, Path] = {}
+        for archive in summary.archives:
+            images[archive.format], _ = unpack(
+                package / archive.key.rsplit("/", 1)[1], tmp_path / f"image-{archive.format}"
+            )
+            leaked = files_holding(images[archive.format], canary)
+            assert not leaked, (archive.format, leaked)
+        image = images[ImageFormat.PHYSICAL]
+        with working_databases(tmp_path / "check").restore(
+            image, ImageFormat.PHYSICAL, tmp_path / "restored"
+        ) as restored:
+            assert isinstance(restored, mysql_working.MysqlRestored)
+            cursor = restored.connection.cursor()
+            cursor.execute(f"SHOW CREATE TABLE {quote(made.database)}.people")
+            row = cursor.fetchone()
+            assert row is not None
+            created = str(row[1])
+            for part in (
+                "AUTO_INCREMENT=1050",
+                "latin1_swedish_ci",
+                "GENERATED ALWAYS AS ((`position` * 2)) VIRTUAL /*!80023 INVISIBLE */",
+                "DEFAULT 'h' /*!80023 INVISIBLE */",
+                "PARTITION BY HASH (`id`)",
+            ):
+                assert part in created, created
+            for query, rows in (
+                ("SELECT 1 FROM information_schema.VIEWS WHERE TABLE_SCHEMA = DATABASE()", 1),
+                ("SELECT 1 FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = DATABASE()", 2),
+                ("SELECT 1 FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE()", 1),
+                ("SELECT 1 FROM information_schema.EVENTS WHERE EVENT_SCHEMA = DATABASE()", 1),
+                ("SELECT 1 FROM people WHERE hidden = 'h' AND doubled = position * 2", 50),
+                ("SELECT 1 FROM people WHERE note IS NULL", 50),
+                (f"{PERSISTED} 'max_connections' AND VARIABLE_VALUE = '321'", 1),
+                (f"{PERSISTED} 'wait_timeout'", 0),
+            ):
+                assert restored.failing_rows(query) == rows, query

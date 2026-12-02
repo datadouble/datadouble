@@ -9,6 +9,13 @@ and packages golden images as a data directory (`physical`) or a `mysqldump`
 script (`logical`). Servers, restores and `mysqldump` run in the official MySQL
 image of exactly the source's version, through the spec's container runtime.
 
+A physical image is the data directory of a fresh server loaded from the
+anonymized dump, never the working server's own files, whose undo and redo
+logs, doublewrite file and freed pages still hold replaced values. The fresh
+server gets the working server's plugins and its `SET PERSIST` settings
+(`mysqld-auto.cnf`); accounts, components and other `mysql` system tables
+don't come along, and tables in a general tablespace get their own file. See [what a physical image holds](https://datadouble.tightlinesoftware.com/architecture/#what-a-physical-image-holds).
+
 The adapter needs MySQL 8.0.13 or later, the first release that lists the
 tables a view reads; reading an older server's catalog fails, naming its
 version.
@@ -149,8 +156,9 @@ audit, replication) change how a server behaves, not what it can load, and
 are not. Before reading the source, a build lists the libraries in the
 working image's plugin directory and fails with `requirement_unmet` if one
 is missing; the version is the server's, so it is not compared. `load`
-installs each plugin in the working server, and the data directory keeps it,
-so later servers and copies of a physical image load it too. A plugin from
+installs each plugin in the working server, and the data directory keeps it.
+`package` installs the same plugins in the fresh server it builds a physical
+image on, so copies of the image load them too. A plugin from
 another distribution, such as Percona's MyRocks, needs that distribution's
 image in `sources.<name>.image`.
 

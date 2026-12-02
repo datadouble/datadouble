@@ -13,8 +13,9 @@ view that needs a table the database does not have is left out.
 ``transform`` copies the unplugged files, plugs the copy in and anonymizes it
 with its triggers disabled, the rules in chunks and then the hooks, each
 committing on its own.
-``package`` writes the datafiles and manifest (physical) or the schema and
-rows in extract's format (logical); ``restore`` plugs or loads them.
+``package`` writes the schema and rows in extract's format (logical) or the
+datafiles and manifest of a new pluggable database loaded from them
+(physical); ``restore`` plugs or loads them.
 
 Each of these runs on one container the working databases keep for their
 lifetime, plugging one pluggable database in and out after another, since
@@ -47,7 +48,7 @@ from datadouble.engine import (
     key_ranges,
     one_extract,
 )
-from datadouble.files import copy_tree, link_tree, move_tree
+from datadouble.files import copy_tree, move_tree
 from datadouble.names import ColumnRef, TableName
 from datadouble.planner import Fixup, Plan, PlannedGroup, PlannedRule
 from datadouble.spec import ExpressionRule, Hook, ImageFormat, NullRule
@@ -656,12 +657,39 @@ class OracleWorking:
     # package and restore
 
     def package(self, source: Path, image_format: ImageFormat, directory: Path) -> None:
-        """Write one format of the image into ``directory``."""
+        """Write one format of the image into ``directory``.
+
+        A physical image is never a copy of the working database's datafiles.
+        Those hold the values anonymization replaced: in the pluggable
+        database's undo tablespace and in freed blocks. So the logical image is
+        loaded into a new pluggable database, and the physical image is that
+        database, unplugged.
+        """
         info = DatabaseInfo.model_validate_json((source / _INFO).read_bytes())
-        shutil.copyfile(source / _INFO, directory / _INFO)
-        if image_format is ImageFormat.PHYSICAL:
-            _copy_tree(source / DATA, directory / DATA, link_tree)
+        if image_format is ImageFormat.LOGICAL:
+            shutil.copyfile(source / _INFO, directory / _INFO)
+            self._logical(source, info, directory)
             return
+        # Oracle refuses a datafile path holding "..", which a hidden folder
+        # would give the logical image's own scratch folder (".<name>-instance").
+        dumped = directory.parent / f"{directory.name}-logical"
+        clean = directory.parent / f"{directory.name}-clean"
+        dumped.mkdir(parents=True, exist_ok=True)
+        clean.mkdir(parents=True, exist_ok=True)
+        try:
+            self._logical(source, info, dumped)
+            with self._serving(clean, directory, (dumped,)) as server:
+                self._load_logical(server, dumped)
+                unplugged = server.unplug()
+            _copy_tree(clean / DATA, directory / DATA, move_tree)
+        finally:
+            shutil.rmtree(dumped, ignore_errors=True)
+            shutil.rmtree(clean, ignore_errors=True)
+        updated = info.model_copy(update={"unplugged_from": unplugged})
+        (directory / _INFO).write_text(updated.model_dump_json(indent=2), "utf-8")
+
+    def _logical(self, source: Path, info: DatabaseInfo, directory: Path) -> None:
+        """Write the working database's logical image into ``directory``."""
         scratch = directory.parent / f".{directory.name}-instance"
         scratch.mkdir(parents=True, exist_ok=True)
         _copy_tree(source / DATA, scratch / DATA)

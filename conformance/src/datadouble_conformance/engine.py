@@ -127,6 +127,25 @@ def runtime_for_tests() -> dict[str, dict[str, JsonValue]]:
     return _RUNTIME.validate_json(os.environ.get("DATADOUBLE_TEST_RUNTIME", '{"docker": {}}'))
 
 
+def files_holding(root: Path, value: str) -> list[str]:
+    """The files under ``root`` whose bytes hold ``value``, as paths relative to it.
+
+    The value is looked for as UTF-8, as UTF-16 little-endian (how SQL Server
+    stores ``nvarchar``) and as UTF-16 big-endian (how Oracle stores a
+    ``CLOB`` in a multibyte database). Every file is read whole, including
+    logs, temporary files and free space, so a value anonymization replaced
+    is found wherever an engine left it. A test should plant values a
+    compressing engine can't shorten, such as random strings with no shared
+    prefix.
+    """
+    wanted = (value.encode(), value.encode("utf-16-le"), value.encode("utf-16-be"))
+    return sorted(
+        str(path.relative_to(root))
+        for path in root.rglob("*")
+        if path.is_file() and any(needle in path.read_bytes() for needle in wanted)
+    )
+
+
 class _Builds:
     """Runs against one harness, in one temporary directory."""
 

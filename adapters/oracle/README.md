@@ -8,6 +8,11 @@ bulk-load files, builds working databases as pluggable databases in throwaway
 Oracle Database Free containers, and packages golden images as an unplugged
 pluggable database (`physical`) or the schema and rows (`logical`).
 
+A physical image is a new pluggable database loaded from the logical image
+and unplugged, never the working database's own datafiles, whose undo
+tablespace and freed blocks still hold replaced values. See
+[what a physical image holds](https://datadouble.tightlinesoftware.com/architecture/#what-a-physical-image-holds).
+
 ```yaml
 sources:
   app:

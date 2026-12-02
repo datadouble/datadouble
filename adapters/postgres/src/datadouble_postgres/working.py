@@ -15,9 +15,10 @@ dropped, dependents first and without ``CASCADE``, so a dependency the
 catalog missed stops the load rather than silently removing something.
 ``transform`` copies the stopped cluster and anonymizes the copy, a chunk of
 each table at a time, every statement committing on its own. ``package``
-writes the data directory (physical) or a ``pg_dump`` archive per database
-(logical); ``restore`` brings either back up for verification. Spec SQL that
-names no table (hooks and assertions) runs in the default database.
+writes a ``pg_dump`` archive per database (logical) or the data directory of
+a fresh cluster restored from them (physical); ``restore`` brings either back
+up for verification. Spec SQL that names no table (hooks and assertions)
+runs in the default database.
 """
 
 import re
@@ -53,13 +54,14 @@ from datadouble.engine import (
     integer_key,
     key_ranges,
 )
-from datadouble.files import copy_tree, link_tree, move_tree
+from datadouble.files import copy_tree, move_tree
 from datadouble.names import ColumnName, ColumnRef, TableName
 from datadouble.planner import Fixup, Plan, PlannedGroup, PlannedRule
 from datadouble.spec import AccountPrivileges, ExpressionRule, Hook, ImageFormat, NullRule
 from datadouble.subset import Edge, EdgeMode
 from datadouble_postgres.cluster import SUPERUSER, Cluster, Tools
 from datadouble_postgres.errors import database_error, redact
+from datadouble_postgres.introspect import Extension
 from datadouble_postgres.render import (
     Statement,
     columns,
@@ -73,6 +75,7 @@ type Connection = psycopg.Connection[tuple[object, ...]]
 
 _DATADIR = "pgdata"
 _INFO = "database.json"
+_AUTO_CONF = "postgresql.auto.conf"
 # An entry ends with its owner; extensions have none, so their lines end in a space.
 _TOC = re.compile(r"^\d+; \d+ \d+ (.+) \S*$")
 _DESCRIPTIONS = (
@@ -873,15 +876,86 @@ class PostgresWorking:
     # package and restore
 
     def package(self, source: Path, image_format: ImageFormat, directory: Path) -> None:
-        """Write one format of the image into ``directory``."""
+        """Write one format of the image into ``directory``.
+
+        A physical image is never a copy of the working cluster's files. Those
+        hold the values anonymization replaced: in old row versions, and in
+        full-page images in the write-ahead log. So each database is dumped and
+        restored into a freshly initialized cluster, and the image is that
+        cluster's data directory. Settings made with ``ALTER SYSTEM`` come
+        along in ``postgresql.auto.conf``.
+        """
         info = DatabaseInfo.model_validate_json((source / _INFO).read_bytes())
         shutil.copyfile(source / _INFO, directory / _INFO)
-        if image_format is ImageFormat.PHYSICAL:
-            _copy_tree(source / _DATADIR, directory / _DATADIR, link_tree)
+        if image_format is ImageFormat.LOGICAL:
+            self._dump(source, info, directory)
             return
+        dumped = directory.parent / f".{directory.name}-dump"
+        dumped.mkdir(parents=True, exist_ok=True)
+        try:
+            extensions = self._dump(source, info, dumped)
+            datadir = directory / _DATADIR
+            cluster = Cluster(self.tools, datadir, directory, [dumped])
+            cluster.initialize()
+            with cluster.running():
+                for position, database in enumerate(info.databases):
+                    cluster.create_database(database)
+                    self._restore_at_versions(
+                        cluster, database, dumped / dump_name(position), extensions[database]
+                    )
+            # Copied once the cluster has stopped: a setting such as
+            # default_transaction_read_only would otherwise stop the restore.
+            shutil.copyfile(source / _DATADIR / _AUTO_CONF, datadir / _AUTO_CONF)
+        finally:
+            shutil.rmtree(dumped, ignore_errors=True)
+
+    def _restore_at_versions(
+        self, cluster: Cluster, database: str, dump: Path, extensions: list[Extension]
+    ) -> None:
+        """Restore ``dump`` into ``database``, with each extension at its version.
+
+        ``pg_dump`` writes ``CREATE EXTENSION`` without a version, which would
+        install the image's default, so the schemas are restored first, then
+        each extension is created as the working cluster had it, then the rest.
+        """
+        listing = cluster.execute("pg_restore", ["--list", str(dump)])
+        schemas, schema_entries = only_toc(listing, "SCHEMA")
+        _, extension_entries = only_toc(listing, "EXTENSION")
+        self._restore(cluster, database, dump, "pre-data", schemas)
+        with cluster.connect(database) as connection:
+            for extension in extensions:
+                _execute(
+                    connection,
+                    f"creating extension {extension.name} {extension.version}",
+                    sql.SQL("CREATE EXTENSION IF NOT EXISTS {} WITH SCHEMA {} VERSION {}").format(
+                        sql.Identifier(extension.name),
+                        sql.Identifier(extension.schema_),
+                        sql.Literal(extension.version),
+                    ),
+                )
+        rest = filter_toc(filter_toc(listing, extension_entries), schema_entries, comments=False)
+        for section in ("pre-data", "data", "post-data"):
+            self._restore(cluster, database, dump, section, rest)
+
+    def _dump(
+        self, source: Path, info: DatabaseInfo, directory: Path
+    ) -> dict[str, list[Extension]]:
+        """Dump each of the working cluster's databases into ``directory``.
+
+        Returns each database's extensions, in the order they were created.
+        """
         cluster = Cluster(self.tools, source / _DATADIR, directory, [directory])
+        extensions: dict[str, list[Extension]] = {}
         with cluster.running():
             for position, database in enumerate(info.databases):
+                with cluster.connect(database) as connection:
+                    extensions[database] = [
+                        Extension(name=str(name), schema_=str(schema), version=str(version))
+                        for name, schema, version in connection.execute(
+                            "SELECT e.extname, n.nspname, e.extversion FROM pg_extension e"
+                            " JOIN pg_namespace n ON n.oid = e.extnamespace ORDER BY e.oid"
+                        ).fetchall()
+                    ]
                 cluster.execute(
                     "pg_dump",
                     [
@@ -892,6 +966,7 @@ class PostgresWorking:
                         f"--dbname={cluster.local_conninfo(database)}",
                     ],
                 )
+        return extensions
 
     def add_accounts(self, image: Path, accounts: Sequence[Account]) -> None:
         """Give the physical image each account as a role that logs in with a password.
@@ -961,21 +1036,26 @@ class PostgresWorking:
             cluster.initialize()
         with cluster.running(), ExitStack() as stack:
             if image_format is ImageFormat.LOGICAL:
-                for position, database in enumerate(info.databases):
-                    cluster.create_database(database)
-                    cluster.execute(
-                        "pg_restore",
-                        [
-                            "--no-owner",
-                            "--no-privileges",
-                            "--exit-on-error",
-                            f"--dbname={cluster.local_conninfo(database)}",
-                            str(image / dump_name(position)),
-                        ],
-                    )
+                _restore_dumps(cluster, info, image)
             restored = PostgresRestored(cluster.connect, info.default, frozenset(info.partitioned))
             stack.callback(restored.close)
             yield restored
+
+
+def _restore_dumps(cluster: Cluster, info: DatabaseInfo, folder: Path) -> None:
+    """Create each database in the running ``cluster`` and restore its dump from ``folder``."""
+    for position, database in enumerate(info.databases):
+        cluster.create_database(database)
+        cluster.execute(
+            "pg_restore",
+            [
+                "--no-owner",
+                "--no-privileges",
+                "--exit-on-error",
+                f"--dbname={cluster.local_conninfo(database)}",
+                str(folder / dump_name(position)),
+            ],
+        )
 
 
 def _copy_tree(

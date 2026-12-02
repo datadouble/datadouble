@@ -406,6 +406,28 @@ fails with `requirement_unmet` when the working image lacks one.
 - **Out of scope:** names and street addresses in free text. Say so if the
   person assumes the scan covers them; rules must.
 
+## What a physical image holds
+
+A physical image is built on a clean server: `package` restores the
+anonymized rows into a fresh server and packages its files, so no engine log
+or free space carries a value anonymization replaced (Redis's save is
+already clean). When a person asks
+whether a physical image is safe to hand out, or why it is smaller than the
+source, this is the reason.
+
+- **It holds what the logical image holds.** Schema, views, routines,
+  triggers, events, sequences and counters, collations, generated and
+  invisible columns and partitioning survive. Server state outside the
+  databases mostly doesn't: accounts or roles a hook creates, MySQL
+  components and general tablespaces, PostgreSQL's `ALTER DATABASE ... SET`
+  and `ALTER ROLE ... SET`, SQL Server logins, MongoDB users. On Oracle, an
+  object a hook creates is in neither image.
+  MySQL `SET PERSIST` settings and PostgreSQL `ALTER SYSTEM` settings do come
+  along. For logins on copies, use `package.accounts`, not a hook.
+- **It costs one more restore.** Packaging a physical image takes about as
+  long as `load`. If no consumer needs physical copies, suggest
+  `package.formats: [logical]`.
+
 ## Accounts for copies
 
 `package.accounts` gives physical images accounts that log in over TCP, for

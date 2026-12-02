@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Physical images no longer hold values that anonymization replaced**
+  ([#185](https://github.com/datadouble/datadouble/issues/185)). A physical
+  image was a copy of the working database's files, and those files kept
+  replaced values in undo and redo logs, write-ahead logs, doublewrite files
+  and freed pages. The package stage now restores the anonymized data into a
+  freshly initialized server and packages that server's files (MySQL,
+  PostgreSQL, SQL Server, Oracle, MongoDB, Elasticsearch, OpenSearch). Rebuild
+  physical images made by earlier releases, and treat existing copies of them
+  as holding production values. Packaging a physical image now takes about one
+  more restore of the database; logical-only builds are unchanged. Server
+  state outside the databases that a logical image doesn't carry, such as
+  accounts a hook creates, no longer reaches physical images. Decision 157
+  records this.
+
 ### Added
 
 - **Anonymization rules for values inside JSON documents**
@@ -70,6 +86,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Physical images shrink when anonymization frees space**
+  ([#172](https://github.com/datadouble/datadouble/issues/172)). Since a
+  physical image is now built on a clean server, a rule that blanks a large
+  column no longer leaves the image as large as the original data.
+
 - PostgreSQL value rules no longer fail on values longer than about 2.7 kB:
   the replacements table indexes them with a hash index rather than a
   B-tree, whose entries cannot hold them.
@@ -103,10 +124,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Runs need much less scratch space and time for physical images on
   filesystems without reflinks**
-  ([#179](https://github.com/datadouble/datadouble/issues/179)). `package`
-  hard-links the transformed database into the image instead of copying it,
-  except where it adds `package.accounts`, and `verify` moves the unpacked
-  image into its restored database instead of copying it. Copies that remain
+  ([#179](https://github.com/datadouble/datadouble/issues/179)). `verify`
+  moves the unpacked image into its restored database instead of copying it,
+  and SQL Server and Oracle move the fresh database a physical image is built
+  from into the image. Copies that remain
   clone with `clonefile` on macOS (APFS) as well as with `FICLONE` on Linux,
   and otherwise use `copy_file_range` on Linux, which NFS 4.2 and SMB servers
   can carry out on the server. The

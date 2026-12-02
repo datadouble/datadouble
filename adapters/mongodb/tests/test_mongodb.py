@@ -6,6 +6,7 @@
 import datetime as dt
 import json
 import shutil
+import uuid
 from collections.abc import Generator
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from pymongo.errors import PyMongoError
 
 from datadouble.catalog import CatalogLock, ColumnKind
 from datadouble.engine import EngineError, Tooling, Transformation
+from datadouble.images import unpack
 from datadouble.names import ColumnName, ColumnRef, Generation, TableName
 from datadouble.planner import Fixup, Plan, PlannedRule, PlanOptions
 from datadouble.registry import Registry, installed
@@ -31,7 +33,7 @@ from datadouble.spec import (
 )
 from datadouble.storage import filesystem_store
 from datadouble.subset import Edge, EdgeMode, Predicate
-from datadouble_conformance.engine import runtime_for_tests
+from datadouble_conformance.engine import files_holding, runtime_for_tests
 from datadouble_mongodb import MongoEngine
 from datadouble_mongodb.server import USER, MongoServer, Tools, default_image
 from datadouble_mongodb.source import ExtractIndex, MongoSource
@@ -300,8 +302,12 @@ def test_working_failures(source: MongoScratch, tmp_path: Path) -> None:
         working.transform(
             group, loaded_db, tmp_path / "t3", Transformation((bogus,), lambda _r, _v: {}, ())
         )
-    with pytest.raises(EngineError, match="cannot copy db"):
-        working.package(empty, ImageFormat.PHYSICAL, tmp_path)
+    # A physical image without its data directory can't be restored.
+    with (
+        pytest.raises(EngineError, match="cannot copy db"),
+        working.restore(empty, ImageFormat.PHYSICAL, tmp_path / "restored"),
+    ):
+        pass
 
 
 def test_fixup_failures(source: MongoScratch) -> None:
@@ -329,3 +335,43 @@ def test_the_build_user_must_be_removable(tmp_path: Path) -> None:
         server.client() as client,
     ):
         client.admin.command("dropUser", USER)
+
+
+CANARY_SPEC = """
+name: canary
+sources:
+  app:
+    engine: mongodb
+    connection: CONNECTION
+subset:
+  unselected: all
+anonymize:
+  people:
+    email:
+      hash: {}
+"""
+
+
+def test_physical_images_hold_no_replaced_value(tmp_path: Path) -> None:
+    """A physical image is a fresh server's data directory, so no file holds an old value.
+
+    Each value is a random hex string with no shared prefix, so WiredTiger's
+    compression stores it as written.
+    """
+    canaries = [uuid.uuid4().hex for _ in range(20)]
+    with scratch() as made:
+        assert isinstance(made, MongoScratch)
+        with made.client() as client:
+            client[made.database].people.insert_many(
+                [{"_id": n, "email": value} for n, value in enumerate(canaries)]
+            )
+        result = build(made, tmp_path, spec=CANARY_SPEC, stages=tuple(Stage)[:6])
+        assert not result.failed(), result.verification
+        (summary,) = result.images
+        package = tmp_path / "work" / "canary" / result.generation / "package" / "all"
+        for archive in summary.archives:
+            image, _ = unpack(
+                package / archive.key.rsplit("/", 1)[1], tmp_path / f"image-{archive.format}"
+            )
+            leaked = {value: files_holding(image, value) for value in canaries}
+            assert not any(leaked.values()), (archive.format, leaked)

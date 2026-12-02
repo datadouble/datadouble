@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from datadouble_conformance.engine import wait_for_stage
+from datadouble_conformance.engine import files_holding, wait_for_stage
 
 
 def test_a_run_that_stops_early_fails(tmp_path: Path) -> None:
@@ -100,3 +100,12 @@ def test_a_run_past_the_deadline_is_reported_as_still_running(
     monkeypatch.setattr("datadouble_conformance.engine.time.sleep", _no_sleep)
     with pytest.raises(AssertionError, match="never reached transform and is still running"):
         wait_for_stage(tmp_path, "transform", _Running(lambda: None, ""))
+
+
+def test_files_holding_a_value_are_found_in_either_encoding(tmp_path: Path) -> None:
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / "redo").write_bytes(b"\x00old canary-1 value\x00")
+    (tmp_path / "data.mdf").write_bytes(b"\x01" + "canary-1".encode("utf-16-le"))
+    (tmp_path / "users.dbf").write_bytes("canary-1".encode("utf-16-be"))
+    (tmp_path / "clean").write_bytes(b"replaced")
+    assert files_holding(tmp_path, "canary-1") == ["data.mdf", "logs/redo", "users.dbf"]

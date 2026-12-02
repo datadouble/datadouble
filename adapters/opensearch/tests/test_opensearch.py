@@ -25,6 +25,7 @@ from datadouble_elasticsearch.client import Client, document, items, path
 from datadouble_elasticsearch.server import LOGIN_ENV, PORT, Tools, ready_command
 from datadouble_elasticsearch.working import ElasticWorking, serve_command
 from datadouble_opensearch import OPENSEARCH, engine
+from test_elasticsearch import physical_images_hold_no_replaced_value
 from test_elasticsearch_conformance import scratch
 from test_opensearch_conformance import URL
 
@@ -88,3 +89,8 @@ def test_served_copies(tmp_path: Path) -> None:
             hits = items(document(reply.get("hits"), "hits").get("hits"), "hits")
             assert sorted(str(document(hit, "a hit").get("_id")) for hit in hits) == ["1", "2"]
             client.close()
+
+
+def test_physical_images_hold_no_replaced_value(tmp_path: Path) -> None:
+    """OpenSearch builds its snapshot on a fresh node too (the Elasticsearch adapter's code)."""
+    physical_images_hold_no_replaced_value(tmp_path, URL, OPENSEARCH, engine)

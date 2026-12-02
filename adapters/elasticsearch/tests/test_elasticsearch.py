@@ -7,6 +7,7 @@ import datetime as dt
 import json
 import os
 import shutil
+import uuid
 from collections.abc import Callable, Generator, Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -16,6 +17,7 @@ from pydantic import JsonValue
 
 from datadouble.catalog import CatalogLock, ColumnKind
 from datadouble.engine import EngineError, Tooling, Transformation
+from datadouble.images import unpack
 from datadouble.names import ColumnName, ColumnRef, Generation, TableName
 from datadouble.planner import Fixup, Plan, PlannedRule, PlanOptions
 from datadouble.registry import Registry, installed
@@ -33,12 +35,12 @@ from datadouble.spec import (
 )
 from datadouble.storage import filesystem_store
 from datadouble.subset import AllRows, Edge, EdgeMode, Predicate
-from datadouble_conformance.engine import runtime_for_tests
+from datadouble_conformance.engine import files_holding, runtime_for_tests
 from datadouble_elasticsearch import ElasticEngine
 from datadouble_elasticsearch.client import Client, Document, document, items, path
 from datadouble_elasticsearch.documents import Dump
 from datadouble_elasticsearch.indices import put, refresh
-from datadouble_elasticsearch.product import ELASTICSEARCH
+from datadouble_elasticsearch.product import ELASTICSEARCH, Product
 from datadouble_elasticsearch.server import (
     LOGIN_ENV,
     PORT,
@@ -507,3 +509,74 @@ def test_served_copies(source: Scratch, tmp_path: Path) -> None:
             )
             assert set(sources(client, "child")) == {"1", "2"}
             client.close()
+
+
+CANARY_SPEC = """
+name: canary
+sources:
+  app:
+    engine: ENGINE
+    connection: CONNECTION
+subset:
+  unselected: all
+anonymize:
+  dd_canary_people:
+    email:
+      hash: {}
+"""
+
+
+def physical_images_hold_no_replaced_value(
+    tmp_path: Path, url: str, product: Product, adapter: Callable[[], ElasticEngine]
+) -> None:
+    """The snapshot is a fresh node's, so no file of a physical image holds a replaced value.
+
+    Each value is a random hex string with no shared prefix, so the stored
+    fields' compression and the terms dictionary keep it as written.
+    """
+    canaries = [uuid.uuid4().hex for _ in range(20)]
+    client = Client.from_url(os.environ[url], product)
+    index = "dd_canary_people"
+    client.request("DELETE", path(index), "deleting", params={"ignore_unavailable": True})
+    try:
+        client.request(
+            "PUT", path(index), "creating", body={"mappings": {"properties": {"email": KEYWORD}}}
+        )
+        bulk: list[dict[str, JsonValue]] = []
+        for number, value in enumerate(canaries):
+            action: dict[str, JsonValue] = {"index": {"_index": index, "_id": str(number)}}
+            row: dict[str, JsonValue] = {"email": value}
+            bulk += [action, row]
+        client.bulk(bulk, "seeding")
+        client.request("POST", path(index, "_refresh"), "refreshing")
+        connection = json.dumps({"url": {"env": url}, "indices": [index]})
+        name = adapter().name
+        spec = parse_spec(
+            CANARY_SPEC.replace("ENGINE", str(name)).replace("CONNECTION", connection)
+            + f"\nruntime: {json.dumps(runtime_for_tests())}\n"
+        )
+        with adapter().connect(json.loads(connection)) as session:
+            lock = CatalogLock.of(session.catalog())
+        registry = Registry(
+            engines={str(name): adapter},
+            stores={"filesystem": filesystem_store},
+            runtimes=installed().runtimes,
+        )
+        options = RunOptions(stages=tuple(Stage)[:6], work=tmp_path / "work", plan=PlanOptions())
+        result = Run(spec, lock, registry, options).execute()
+        assert not result.failed(), result.verification
+        (summary,) = result.images
+        package = tmp_path / "work" / "canary" / result.generation / "package" / "all"
+        for archive in summary.archives:
+            image, _ = unpack(
+                package / archive.key.rsplit("/", 1)[1], tmp_path / f"image-{archive.format}"
+            )
+            leaked = {value: files_holding(image, value) for value in canaries}
+            assert not any(leaked.values()), (archive.format, leaked)
+    finally:
+        client.request("DELETE", path(index), "deleting", params={"ignore_unavailable": True})
+        client.close()
+
+
+def test_physical_images_hold_no_replaced_value(tmp_path: Path) -> None:
+    physical_images_hold_no_replaced_value(tmp_path, URL, ELASTICSEARCH, ElasticEngine)
