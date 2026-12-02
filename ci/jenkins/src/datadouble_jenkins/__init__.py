@@ -35,7 +35,9 @@ and the engine pods start there too when the runtime names no namespace;
 the pinned image is one of its containers, running as the engine's user, and
 the step runs ``datadouble`` in it. The production boundary mark is then only
 the namespace's ``datadouble-boundary`` ConfigMap, mounted as a file, and
-``--cloud`` names the plugin's cloud.
+``--cloud`` names the plugin's cloud. The agent container mounts the
+namespace's optional ``datadouble-ssh-known-hosts`` ConfigMap as its
+``~/.ssh``, so a checkout over SSH can verify the Git server's host key.
 
 With a ``git`` spec source, a first ``spec`` stage checks out the spec's
 repository into the workspace with the named credential. With a ``mounted``
@@ -87,6 +89,11 @@ CONTAINER = "datadouble"
 BOUNDARY = PurePosixPath("/etc/datadouble-boundary")
 """Where the pod mounts the namespace's ``datadouble-boundary`` ConfigMap, the only mark
 the step reads on a Kubernetes agent."""
+KNOWN_HOSTS = "datadouble-ssh-known-hosts"
+"""The namespace's optional ConfigMap of SSH host keys, mounted as the agent container's
+``~/.ssh``, so an SCM checkout over SSH can verify the Git server from a fresh pod."""
+AGENT_HOME_SSH = PurePosixPath("/home/jenkins/.ssh")
+"""Where the plugin's agent image keeps its SSH files: its user's home."""
 AGENT_COMMAND = 'umask 0000 && exec /usr/local/bin/jenkins-agent "$@"'
 """The plugin's agent container, started with a umask that lets Datadouble's container,
 running as another user, write the workspace they share."""
@@ -287,9 +294,11 @@ def pod(pipeline: Pipeline, job: Job) -> dict[str, JsonValue]:
         # The spec's directory, from a ConfigMap someone else manages.
         mounts.append({"name": "spec", "mountPath": str(mounted.path), "readOnly": True})
         volumes.append({"name": "spec", "configMap": {"name": mounted.config_map}})
+    volumes.append({"name": "ssh", "configMap": {"name": KNOWN_HOSTS, "optional": True}})
     agent: dict[str, JsonValue] = {
         "name": "jnlp",
         "command": ["/bin/sh", "-c", AGENT_COMMAND, "jenkins-agent"],
+        "volumeMounts": [{"name": "ssh", "mountPath": str(AGENT_HOME_SSH), "readOnly": True}],
     }
     container: dict[str, JsonValue] = {
         "name": CONTAINER,
@@ -560,6 +569,12 @@ def _kubernetes(pipeline: Pipeline) -> list[str]:
             f"inside the production boundary only, create the ConfigMap datadouble-boundary"
             f" in {namespace} with DATADOUBLE_BOUNDARY=inside; nothing else marks the pods"
         )
+    steps.append(
+        f"if Jenkins checks the repository out over SSH, create the ConfigMap {KNOWN_HOSTS}"
+        f" in {namespace} with a known_hosts key holding the Git server's host keys"
+        " (ssh-keyscan); a fresh pod has none, and strict host key checking refuses the"
+        " checkout"
+    )
     return steps
 
 

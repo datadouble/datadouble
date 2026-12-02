@@ -22,7 +22,10 @@ Inspect first (rule 3), then ask in one round for what is missing:
   runner is its own namespace (never shared, ideally a separate cluster) and
   `--cloud` the plugin's cloud; jobs that start engines need the spec's
   `kubernetes` runtime on the claim `datadouble`, every path the jobs mount
-  under its `mount`, and RBAC for engine pods. Paths no engine touches,
+  under its `mount`, and RBAC for engine pods. If Jenkins checks the repo
+  out over SSH, each namespace also needs the `datadouble-ssh-known-hosts`
+  ConfigMap (a `known_hosts` key from `ssh-keyscan`), or the pod's checkout
+  fails host key verification. Paths no engine touches,
   such as a filesystem export a web server serves, can live on another
   claim listed in the runtime's `claims`; ask whether the export's share
   is served, and keep it off the work claim if so. A job mounts only the

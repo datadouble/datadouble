@@ -1540,6 +1540,13 @@ namespace's `datadouble-boundary` ConfigMap, mounted as a file. An
 environment variable won't do, because the CI system lays its own environment
 over the container's.
 
+**SSH checkouts.** Jenkins checks the job's repository out in the plugin's
+agent container. Over SSH, with strict host key checking, a fresh pod has no
+`known_hosts` and the checkout fails. So the agent container mounts the
+namespace's optional `datadouble-ssh-known-hosts` ConfigMap as its `~/.ssh`.
+Give it a `known_hosts` key holding the Git server's host keys, from
+`ssh-keyscan`. A checkout over HTTPS needs none of this.
+
 **The spec's directory.** With `--spec-source mounted`, the pod also
 mounts a ConfigMap that holds the spec's directory, read-only, in the
 Datadouble container. It is not on the work PVC, so its path need not be

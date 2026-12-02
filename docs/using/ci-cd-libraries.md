@@ -272,6 +272,10 @@ Then the cluster. `ci init` lists each of these steps in its `instructions`:
    needs PersistentVolumes.
 5. Mark the production namespace with the `datadouble-boundary` ConfigMap.
    On Kubernetes agents, this is the only boundary mark that counts.
+6. If Jenkins checks the repository out over SSH, create the
+   `datadouble-ssh-known-hosts` ConfigMap in each namespace, with a
+   `known_hosts` key holding the Git server's host keys
+   (`ssh-keyscan git.example.com`).
 
 ## Re-lock after a schema change {#re-lock-after-a-schema-change}
 
