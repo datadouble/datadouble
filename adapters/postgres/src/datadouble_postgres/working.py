@@ -50,7 +50,7 @@ from datadouble.engine import (
     Transformation,
     group_extract,
 )
-from datadouble.files import copy_tree
+from datadouble.files import copy_tree, link_tree, move_tree
 from datadouble.names import ColumnName, ColumnRef, TableName
 from datadouble.planner import Fixup, Plan, PlannedGroup, PlannedRule
 from datadouble.spec import AccountPrivileges, ExpressionRule, Hook, ImageFormat, NullRule
@@ -819,7 +819,7 @@ class PostgresWorking:
         info = DatabaseInfo.model_validate_json((source / _INFO).read_bytes())
         shutil.copyfile(source / _INFO, directory / _INFO)
         if image_format is ImageFormat.PHYSICAL:
-            _copy_tree(source / _DATADIR, directory / _DATADIR)
+            _copy_tree(source / _DATADIR, directory / _DATADIR, link_tree)
             return
         cluster = Cluster(self.tools, source / _DATADIR, directory, [directory])
         with cluster.running():
@@ -897,7 +897,7 @@ class PostgresWorking:
         directory.mkdir(parents=True, exist_ok=True)
         cluster = Cluster(self.tools, datadir, directory, [image])
         if image_format is ImageFormat.PHYSICAL:
-            _copy_tree(image / _DATADIR, datadir)
+            _copy_tree(image / _DATADIR, datadir, move_tree)
             datadir.chmod(0o700)
         else:
             cluster.initialize()
@@ -920,9 +920,11 @@ class PostgresWorking:
             yield restored
 
 
-def _copy_tree(source: Path, destination: Path) -> None:
-    """Copy a directory, sharing blocks where the filesystem allows."""
-    problem = copy_tree(source, destination)
+def _copy_tree(
+    source: Path, destination: Path, copy: Callable[[Path, Path], str | None] = copy_tree
+) -> None:
+    """Copy a directory with ``copy``, sharing blocks where the filesystem allows."""
+    problem = copy(source, destination)
     if problem:
         message = f"cannot copy {source.name}: {problem}"
         raise EngineError(message)

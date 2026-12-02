@@ -21,7 +21,7 @@ files (physical) or the schema and rows in extract's format (logical);
 
 import datetime as dt
 import shutil
-from collections.abc import Generator, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -40,7 +40,7 @@ from datadouble.engine import (
     group_extract,
     one_extract,
 )
-from datadouble.files import copy_tree
+from datadouble.files import copy_tree, link_tree, move_tree
 from datadouble.names import ColumnRef, TableName
 from datadouble.planner import Fixup, Plan, PlannedGroup, PlannedRule
 from datadouble.spec import ExpressionRule, Hook, ImageFormat, NullRule
@@ -237,9 +237,11 @@ class MssqlRestored:
             raise database_error(error, "running an assertion") from None
 
 
-def _copy_tree(source: Path, destination: Path) -> None:
-    """Copy a directory, sharing blocks where the filesystem allows."""
-    problem = copy_tree(source, destination)
+def _copy_tree(
+    source: Path, destination: Path, copy: Callable[[Path, Path], str | None] = copy_tree
+) -> None:
+    """Copy a directory with ``copy``, sharing blocks where the filesystem allows."""
+    problem = copy(source, destination)
     if problem:
         message = f"cannot copy {source.name}: {problem}"
         raise EngineError(message)
@@ -786,7 +788,7 @@ class MssqlWorking:
         info = DatabaseInfo.model_validate_json((source / _INFO).read_bytes())
         shutil.copyfile(source / _INFO, directory / _INFO)
         if image_format is ImageFormat.PHYSICAL:
-            _copy_tree(source / DATA, directory / DATA)
+            _copy_tree(source / DATA, directory / DATA, link_tree)
             return
         scratch = directory.parent / f".{directory.name}-instance"
         scratch.mkdir(parents=True, exist_ok=True)
@@ -830,7 +832,7 @@ class MssqlWorking:
         directory.mkdir(parents=True, exist_ok=True)
         server = MssqlServer(self.tools, directory, directory, (image,))
         if image_format is ImageFormat.PHYSICAL:
-            _copy_tree(image / DATA, directory / DATA)
+            _copy_tree(image / DATA, directory / DATA, move_tree)
         with server.running():
             if image_format is ImageFormat.PHYSICAL:
                 server.attach(info.database)

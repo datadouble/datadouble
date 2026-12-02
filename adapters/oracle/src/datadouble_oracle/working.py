@@ -25,7 +25,7 @@ gets a container of its own.
 import datetime as dt
 import shutil
 import struct
-from collections.abc import Generator, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import ExitStack, contextmanager
 from itertools import batched
 from pathlib import Path
@@ -34,7 +34,7 @@ from pydantic import BaseModel, ConfigDict
 
 from datadouble.catalog import Column, ColumnKind, Requirement, RequirementKind
 from datadouble.engine import EngineError, RestoredImage, TableCount, Transformation, one_extract
-from datadouble.files import copy_tree
+from datadouble.files import copy_tree, link_tree, move_tree
 from datadouble.names import ColumnRef, TableName
 from datadouble.planner import Fixup, Plan, PlannedGroup, PlannedRule
 from datadouble.spec import ExpressionRule, Hook, ImageFormat, NullRule
@@ -227,9 +227,11 @@ def use_schemas(connection: Connection, schemas: tuple[str, ...]) -> Connection:
     return connection
 
 
-def _copy_tree(source: Path, destination: Path) -> None:
-    """Copy a directory, sharing blocks where the filesystem allows."""
-    problem = copy_tree(source, destination)
+def _copy_tree(
+    source: Path, destination: Path, copy: Callable[[Path, Path], str | None] = copy_tree
+) -> None:
+    """Copy a directory with ``copy``, sharing blocks where the filesystem allows."""
+    problem = copy(source, destination)
     if problem:
         message = f"cannot copy {source.name}: {problem}"
         raise EngineError(message)
@@ -616,7 +618,7 @@ class OracleWorking:
         info = DatabaseInfo.model_validate_json((source / _INFO).read_bytes())
         shutil.copyfile(source / _INFO, directory / _INFO)
         if image_format is ImageFormat.PHYSICAL:
-            _copy_tree(source / DATA, directory / DATA)
+            _copy_tree(source / DATA, directory / DATA, link_tree)
             return
         scratch = directory.parent / f".{directory.name}-instance"
         scratch.mkdir(parents=True, exist_ok=True)
@@ -659,7 +661,7 @@ class OracleWorking:
         info = DatabaseInfo.model_validate_json((image / _INFO).read_bytes())
         directory.mkdir(parents=True, exist_ok=True)
         if image_format is ImageFormat.PHYSICAL:
-            _copy_tree(image / DATA, directory / DATA)
+            _copy_tree(image / DATA, directory / DATA, move_tree)
         with self._serving(directory, directory, (image,)) as server:
             if image_format is ImageFormat.PHYSICAL:
                 server.plug(info.unplugged_from)

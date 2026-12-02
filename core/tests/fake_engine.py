@@ -295,9 +295,14 @@ class FakeWorking:
         return _counts(rows)
 
     def package(self, source: Path, image_format: ImageFormat, directory: Path) -> None:
-        shutil.copyfile(source / "db.json", directory / f"{image_format}.json")
+        image = directory / f"{image_format}.json"
         if image_format in self.engine.corrupt:
-            (directory / f"{image_format}.json").write_text("{not json", encoding="utf-8")
+            image.write_text("{not json", encoding="utf-8")
+        elif image_format is ImageFormat.PHYSICAL:
+            # As the engine adapters do: a link, until accounts need the file to themselves.
+            image.hardlink_to(source / "db.json")
+        else:
+            shutil.copyfile(source / "db.json", image)
 
     @contextmanager
     def restore(
@@ -316,6 +321,12 @@ class FakeWorking:
 class FakeAccountsWorking(FakeWorking):
     def add_accounts(self, image: Path, accounts: Sequence[Account]) -> None:
         assert any(image.iterdir()), "the physical image is written first"
+        for file in image.iterdir():
+            assert file.stat().st_nlink == 1, "the image shares a file with the working database"
+            # A server adding accounts writes the image's files in place.
+            with file.open("r+b") as written:
+                written.seek(0, 2)
+                written.write(b" ")
         self.engine.accounts.append((image, tuple(accounts)))
 
 

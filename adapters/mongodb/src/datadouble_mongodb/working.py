@@ -13,7 +13,7 @@ a ``mongodump`` archive (logical); ``restore`` brings either back up.
 
 import datetime as dt
 import shutil
-from collections.abc import Generator, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -24,7 +24,7 @@ from pymongo.errors import PyMongoError
 
 from datadouble.catalog import Requirement
 from datadouble.engine import EngineError, RestoredImage, TableCount, Transformation, one_extract
-from datadouble.files import copy_tree
+from datadouble.files import copy_tree, link_tree, move_tree
 from datadouble.names import ColumnRef, TableName
 from datadouble.planner import Fixup, Plan, PlannedGroup, PlannedRule
 from datadouble.spec import ExpressionRule, Hook, ImageFormat, NullRule
@@ -114,9 +114,11 @@ class MongoRestored:
             raise failure(error, "running an assertion") from None
 
 
-def _copy_tree(source: Path, destination: Path) -> None:
-    """Copy a directory, sharing blocks where the filesystem allows."""
-    problem = copy_tree(source, destination)
+def _copy_tree(
+    source: Path, destination: Path, copy: Callable[[Path, Path], str | None] = copy_tree
+) -> None:
+    """Copy a directory with ``copy``, sharing blocks where the filesystem allows."""
+    problem = copy(source, destination)
     if problem:
         message = f"cannot copy {source.name}: {problem}"
         raise EngineError(message)
@@ -257,7 +259,7 @@ class MongoWorking:
         """Write one format of the image into ``directory``."""
         shutil.copyfile(source / _INFO, directory / _INFO)
         if image_format is ImageFormat.PHYSICAL:
-            _copy_tree(source / _DBPATH, directory / _DBPATH)
+            _copy_tree(source / _DBPATH, directory / _DBPATH, link_tree)
             return
         info = DatabaseInfo.model_validate_json((source / _INFO).read_bytes())
         server = MongoServer(self.tools, source / _DBPATH, directory, [directory])
@@ -275,7 +277,7 @@ class MongoWorking:
         info = DatabaseInfo.model_validate_json((image / _INFO).read_bytes())
         directory.mkdir(parents=True, exist_ok=True)
         if image_format is ImageFormat.PHYSICAL:
-            _copy_tree(image / _DBPATH, directory / _DBPATH)
+            _copy_tree(image / _DBPATH, directory / _DBPATH, move_tree)
         server = MongoServer(self.tools, directory / _DBPATH, directory, [image])
         with server.running(), server.client() as client:
             if image_format is ImageFormat.LOGICAL:
