@@ -246,6 +246,7 @@ jobs:
             api.github.com:443
             upload.pypi.org:443
             pypi.org:443
+            pypi.python.org:443
             ghcr.io:443
             pkg-containers.githubusercontent.com:443
             fulcio.sigstore.dev:443
