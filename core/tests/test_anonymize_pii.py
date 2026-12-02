@@ -1,11 +1,12 @@
 # Copyright (c) 2026- Tight Line LLC
 # SPDX-License-Identifier: MIT
 
+import re
 from pathlib import Path
 
 import pytest
 
-from datadouble.anonymize import AnonymizeError, Anonymizer, ValueRule, new_key
+from datadouble.anonymize import AnonymizeError, Anonymizer, ValueRule, new_key, normalized
 from datadouble.catalog import ColumnKind
 from datadouble.pii import Detector, allowed, detect, like_pattern
 from datadouble.secrets import SecretError, resolve_secret
@@ -45,6 +46,58 @@ def test_fake_values_look_right() -> None:
     assert a.fake(FakerKind.URL, "x").startswith("https://example.")
     assert len(a.fake(FakerKind.DATE_OF_BIRTH, "x")) == 10
     assert a.fake(FakerKind.FIRST_NAME, "x") != a.fake(FakerKind.FIRST_NAME, "x", attempt=1)
+
+
+@pytest.mark.parametrize(
+    ("kind", "inputs"),
+    [
+        (FakerKind.EMAIL, ["alice@example.net", "Alice@Example.NET", "  alice@example.net "]),
+        (FakerKind.PHONE_NUMBER, ["2175551234", "(217) 555-1234", "+1 217.555.1234"]),
+        (FakerKind.LAST_NAME, ["Smith", "SMITH", " smith "]),
+        (FakerKind.STREET_ADDRESS, ["12 Main St", "12  MAIN  ST"]),
+    ],
+)
+def test_inputs_that_normalize_alike_share_a_fake(kind: FakerKind, inputs: list[str]) -> None:
+    a = Anonymizer(KEY)
+    fakes = {normalized(kind, a.fake(kind, value)) for value in inputs}
+    assert len(fakes) == 1
+
+
+def test_exact_kinds_are_not_normalized() -> None:
+    a = Anonymizer(KEY)
+    assert normalized(FakerKind.URL, " https://A.example/ ") == " https://A.example/ "
+    assert a.fake(FakerKind.TEXT, "Hello") != a.fake(FakerKind.TEXT, "hello")
+
+
+def test_fakes_follow_the_input_case() -> None:
+    a = Anonymizer(KEY)
+    upper = a.fake(FakerKind.EMAIL, "ALICE@EXAMPLE.NET")
+    assert upper == upper.upper()
+    assert upper.lower() == a.fake(FakerKind.EMAIL, "alice@example.net")
+    assert a.fake(FakerKind.FIRST_NAME, "alice").islower()
+    assert a.fake(FakerKind.FIRST_NAME, "ALICE").isupper()
+    assert a.fake(FakerKind.FIRST_NAME, "Alice")[0].isupper()
+    assert not detect(upper)
+
+
+@pytest.mark.parametrize(
+    ("value", "pattern"),
+    [
+        ("2175551234", r"[2-9]\d\d55501\d\d"),
+        ("(217) 555-1234", r"\([2-9]\d\d\) 555-01\d\d"),
+        ("217.555.1234", r"[2-9]\d\d\.555\.01\d\d"),
+        ("+1 217 555 1234", r"\+1 [2-9]\d\d 555 01\d\d"),
+        ("12175551234", r"1[2-9]\d\d55501\d\d"),
+        ("+44 20 7946 0958", r"\+1-[2-9]\d\d-555-01\d\d"),
+        ("unknown", r"\+1-[2-9]\d\d-555-01\d\d"),
+        ("Alice cell 217-555-1234", r"\+1-[2-9]\d\d-555-01\d\d"),
+        ("2175551234 (mobile)", r"\+1-[2-9]\d\d-555-01\d\d"),
+    ],
+)
+def test_phone_numbers_keep_their_layout(value: str, pattern: str) -> None:
+    fake = Anonymizer(KEY).fake(FakerKind.PHONE_NUMBER, value)
+    assert re.fullmatch(pattern, fake)
+    assert not detect(fake)
 
 
 def test_hash() -> None:

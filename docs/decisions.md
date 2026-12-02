@@ -2223,6 +2223,12 @@ A spec without `files` has one line per group and works as before.
 
 Amends [decisions 61](#decision-61) and [97](#decision-97).
 
+### 150. Faker inputs are normalized per kind, and fakes take their shape {#decision-150}
+
+**Decided:** A `faker` value is seeded from the input normalized for its kind. Emails are trimmed and case-folded. Phone numbers keep their digits, less the leading `1` of an 11-digit number. Names, addresses, postcodes and companies are trimmed, case-folded and have their spacing collapsed. URLs, IP addresses, text and dates of birth are used as they are. The fake then follows the input's case (all upper, all lower, or as generated), and a phone number of ten digits, or eleven starting with `1`, keeps its layout with the fake's digits in place of its own. This is always on. `hash` and `format_preserving` stay exact.
+
+**Why:** Deterministic fakes exist so the same person looks the same in every table, but sources rarely store a value byte for byte the same way twice, so equal people got unrelated fakes. No one wants `Alice@Example.com` and `alice@example.com` to be two people, so there is no switch to turn it off. Shaping keeps fakes inside the column's width and format: a fixed `+1-NXX-555-01NN` did not fit a `VARCHAR(10)` of digits. Hash and format-preserving rules serve keys, where a difference in case can be a different key.
+
 ## Open
 
 No questions are open at present.

@@ -10,6 +10,12 @@ run's anonymization key, so the same input gets the same output in every
 table and every image group of a build, and nothing about the original can be
 recovered without the key.
 
+A faker value is seeded from the input after normalizing it for its kind, so
+``Alice@Example.com`` and ``alice@example.com`` get the same fake email, and
+``(217) 555-1234`` and ``2175551234`` the same fake phone number. The fake is
+then shaped like the input: upper case for upper case, lower case for lower
+case, and a ten-digit phone number keeps its layout.
+
 Generated emails, URLs, phone numbers and IP addresses use reserved example
 domains and documentation ranges, so the PII scan does not mistake them for
 real data.
@@ -17,6 +23,7 @@ real data.
 
 import hashlib
 import hmac
+import re
 import secrets
 from collections.abc import Callable, Iterable
 from typing import assert_never
@@ -30,6 +37,25 @@ from datadouble.spec import FakerKind, FakerRule, FormatPreservingRule, HashRule
 _MAX_ATTEMPTS = 100
 _INT32_MAX = 2**31 - 1
 _LUHN_CARRY = 9
+_NANP_DIGITS = 10
+_NANP_PREFIXED = 11
+_PHONE_PUNCTUATION = frozenset("+()-. ")
+_WHITESPACE = re.compile(r"\s+")
+_CASEFOLDED = frozenset(
+    {
+        FakerKind.FIRST_NAME,
+        FakerKind.LAST_NAME,
+        FakerKind.NAME,
+        FakerKind.USER_NAME,
+        FakerKind.STREET_ADDRESS,
+        FakerKind.CITY,
+        FakerKind.POSTCODE,
+        FakerKind.COMPANY,
+    }
+)
+"""Kinds whose values are equal when they differ only in case and spacing."""
+_CASED = _CASEFOLDED | {FakerKind.EMAIL}
+"""Kinds whose fakes follow the input's case."""
 
 
 class AnonymizeError(Exception):
@@ -61,9 +87,16 @@ class Anonymizer:
         return int.from_bytes(self._digest(*parts)[:8], "big")
 
     def fake(self, kind: FakerKind, value: str, attempt: int = 0) -> str:
-        """A fake value of ``kind`` for ``value``; ``attempt`` varies it on collisions."""
+        """A fake value of ``kind`` for ``value``; ``attempt`` varies it on collisions.
+
+        Inputs that normalize alike get the same fake, shaped like each input.
+        """
+        generated = self._generate(kind, normalized(kind, value), attempt)
+        return shaped(kind, value, generated)
+
+    def _generate(self, kind: FakerKind, key: str, attempt: int) -> str:
         fake = self._faker
-        fake.seed_instance(self._seed("faker", kind, str(attempt), value))
+        fake.seed_instance(self._seed("faker", kind, str(attempt), key))
         generators: dict[FakerKind, Callable[[], str]] = {
             FakerKind.FIRST_NAME: fake.first_name,
             FakerKind.LAST_NAME: fake.last_name,
@@ -147,6 +180,75 @@ class Anonymizer:
             taken.add(replacement)
             result[value] = replacement
         return result
+
+
+def normalized(kind: FakerKind, value: str) -> str:
+    """The form of ``value`` a fake of ``kind`` is seeded from.
+
+    Emails are trimmed and case-folded. Phone numbers keep their digits, less
+    a leading North American ``1``. Names, addresses and companies are
+    trimmed, case-folded and have their spacing collapsed. Other kinds use
+    the value as it is.
+    """
+    if kind is FakerKind.EMAIL:
+        return value.strip().casefold()
+    if kind is FakerKind.PHONE_NUMBER:
+        digits = _digits(value)
+        if len(digits) == _NANP_PREFIXED and digits.startswith("1"):
+            return digits[1:]
+        return digits or value.strip().casefold()
+    if kind in _CASEFOLDED:
+        return _WHITESPACE.sub(" ", value.strip()).casefold()
+    return value
+
+
+def shaped(kind: FakerKind, value: str, fake: str) -> str:
+    """``fake`` in the shape of ``value``: its case, and a phone number's layout."""
+    if kind is FakerKind.PHONE_NUMBER:
+        return _phone_layout(value, fake)
+    if kind in _CASED:
+        letters = [char for char in value if char.isalpha() and char.lower() != char.upper()]
+        if letters and all(char.isupper() for char in letters):
+            return fake.upper()
+        if letters and all(char.islower() for char in letters):
+            return fake.lower()
+    return fake
+
+
+def _digits(value: str) -> str:
+    return "".join(char for char in value if char.isascii() and char.isdigit())
+
+
+def _phone_layout(value: str, fake: str) -> str:
+    """The fake's ten digits in the input's places, when the input is only a phone number.
+
+    The input must have ten digits, or 1 and ten, and nothing but ``+``,
+    parentheses, ``-``, ``.`` and spaces between them. Anything else, such as
+    a name beside the number, gets the generated fake whole.
+    """
+    if any(
+        not (char.isascii() and char.isdigit()) and char not in _PHONE_PUNCTUATION for char in value
+    ):
+        return fake
+    digits = _digits(value)
+    if len(digits) == _NANP_PREFIXED and digits.startswith("1"):
+        skip = 1
+    elif len(digits) == _NANP_DIGITS:
+        skip = 0
+    else:
+        return fake
+    replacements = iter(_digits(fake)[-_NANP_DIGITS:])
+    out: list[str] = []
+    for char in value:
+        if char.isascii() and char.isdigit():
+            if skip:
+                skip -= 1
+                out.append(char)
+            else:
+                out.append(next(replacements))
+        else:
+            out.append(char)
+    return "".join(out)
 
 
 def _with_luhn_check(digits_and_more: str) -> str:
