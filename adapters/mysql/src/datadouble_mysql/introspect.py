@@ -42,6 +42,7 @@ from datadouble.catalog import (
     SourceObject,
     Table,
     definition_fingerprint,
+    generated_from,
 )
 from datadouble.engine import EngineError
 from datadouble.names import ColumnName, EngineName, TableName
@@ -60,7 +61,8 @@ ORDER BY TABLE_SCHEMA, TABLE_NAME
 """
 
 _COLUMNS = """
-SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, DATA_TYPE, IS_NULLABLE, EXTRA
+SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, DATA_TYPE, IS_NULLABLE, EXTRA,
+       GENERATION_EXPRESSION
 FROM information_schema.COLUMNS
 WHERE TABLE_SCHEMA IN ({})
 ORDER BY TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION
@@ -222,7 +224,17 @@ def introspect(connection: Connection, databases: tuple[str, ...]) -> tuple[Cata
         columns: defaultdict[TableName, list[Column]] = defaultdict(list)
         generated: defaultdict[TableName, set[ColumnName]] = defaultdict(set)
         cursor.execute(compose(_COLUMNS, listed), databases)
-        for db, table, name, column_type, data_type, nullable, extra in cursor.fetchall():
+        expressions: dict[tuple[TableName, ColumnName], str] = {}
+        for (
+            db,
+            table,
+            name,
+            column_type,
+            data_type,
+            nullable,
+            extra,
+            expression,
+        ) in cursor.fetchall():
             column = Column(
                 name=ColumnName(_text(name)),
                 type=_text(column_type),
@@ -235,6 +247,15 @@ def introspect(connection: Connection, databases: tuple[str, ...]) -> tuple[Cata
             # columns, and DEFAULT_GENERATED for ones with a default expression.
             if _text(extra).upper().split(" ")[0] in {"VIRTUAL", "STORED"}:
                 generated[owner].add(column.name)
+                expressions[owner, column.name] = _text(expression)
+        for (owner, generated_name), expression in expressions.items():
+            sources = generated_from(
+                expression, [c.name for c in columns[owner]], lambda n: f"`{n}`"
+            )
+            columns[owner] = [
+                c.model_copy(update={"generated_from": sources}) if c.name == generated_name else c
+                for c in columns[owner]
+            ]
         primary: defaultdict[TableName, list[ColumnName]] = defaultdict(list)
         foreign: dict[
             tuple[TableName, str], tuple[TableName, list[ColumnName], list[ColumnName]]

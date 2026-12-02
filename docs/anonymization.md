@@ -76,6 +76,18 @@ structure-only. Or an `after_transform` [hook](#hooks) can rewrite the key in
 every one of those tables, and keeping the references matching is then up to
 the hook.
 
+Rules on generated columns are refused too. A generated column (MySQL's
+`VIRTUAL` and `STORED GENERATED`, PostgreSQL's `GENERATED ALWAYS AS`, SQL
+Server's computed columns and Oracle's virtual columns) holds no value of
+its own: the engine computes it from other columns, and refuses to update
+it. Personal data in a generated column is anonymized through the columns it
+is computed from. Take a `leads` table whose `email_upper` column is
+`UPPER(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.Email')))`. A rule on
+`email_upper` fails the plan, naming `payload`. A `paths` rule on `payload`
+for `$.Email` anonymizes both, because the copy computes `email_upper` from
+the anonymized document. The catalog lock records each generated column's
+sources (`generated_from`), and the plan finds them there.
+
 ### Faker values are deterministic
 
 A naive faker would give `alice@example.com` a different fake address every

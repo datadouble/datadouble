@@ -11,6 +11,7 @@ from datadouble.catalog import (
     CatalogLock,
     Change,
     ChangeKind,
+    Column,
     ColumnKind,
     Dependency,
     LockChange,
@@ -23,6 +24,7 @@ from datadouble.catalog import (
     changes,
     definition_fingerprint,
     describe_changes,
+    generated_from,
     normalize,
     read_lock,
     write_lock,
@@ -441,3 +443,33 @@ def test_describing_changes() -> None:
         "1 change(s) from the earlier lock; check new and changed columns for personal data:",
         "  added table public.tags",
     )
+
+
+def test_generated_from_finds_quoted_names() -> None:
+    names = [ColumnName("id"), ColumnName("email"), ColumnName("e")]
+    expression = "upper(json_extract(`email`, '$.e'))"
+    assert generated_from(expression, names, lambda n: f"`{n}`") == (ColumnName("email"),)
+
+
+def test_ordinary_columns_leave_generated_from_out_of_the_lock() -> None:
+    plain = Column(name=ColumnName("a"), type="text", kind=ColumnKind.TEXT, nullable=True)
+    assert "generated_from" not in plain.model_dump()
+    computed = plain.model_copy(update={"generated_from": (ColumnName("b"),)})
+    assert computed.model_dump()["generated_from"] == ("b",)
+
+
+def test_changes_show_what_a_column_is_generated_from() -> None:
+    old = catalog(table("users", ["id", "email", "shout"], kinds={"shout": ColumnKind.TEXT}))
+    users = old.tables[0]
+    columns = tuple(
+        column.model_copy(update={"generated_from": (ColumnName("email"),)})
+        if column.name == "shout"
+        else column
+        for column in users.columns
+    )
+    new = old.model_copy(update={"tables": (users.model_copy(update={"columns": columns}),)})
+    expected = (
+        "changed column public.users.shout: text (text) not null generated from (email),"
+        " was text (text) not null"
+    )
+    assert [str(change) for change in changes(old, new)] == [expected]

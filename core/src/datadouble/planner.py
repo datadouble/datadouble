@@ -909,6 +909,8 @@ class _Planner:
                 f"{ref} is part of a primary or foreign key; anonymizing key columns "
                 "is not supported"
             )
+        if column.generated_from is not None:
+            self.problems.append(_generated(ref, column.generated_from))
         if isinstance(rule, ExpressionRule) and not self.capabilities.expressions:
             self.problems.append(
                 f"{ref}: the {self.catalog.engine} adapter has no expression language"
@@ -1260,6 +1262,18 @@ class _Planner:
 def _declarer(group: GroupName | None) -> str:
     """Who declares roots: ``the spec`` or ``group 'billing'``."""
     return "the spec" if group is None else f"group {group!r}"
+
+
+def _generated(ref: ColumnRef, sources: tuple[ColumnName, ...]) -> str:
+    """Why a rule cannot apply to a generated column, and what to anonymize instead."""
+    if not sources:
+        return f"{ref} is a generated column; the engine computes it, so it takes no rules"
+    named = ", ".join(str(source) for source in sources)
+    which = "that column" if len(sources) == 1 else "those columns"
+    return (
+        f"{ref} is a generated column, computed from {named}; anonymize {which} instead, "
+        "and the copy computes it from the anonymized values"
+    )
 
 
 def _misfit(column: Column, rule: Rule, *, json_text: bool) -> str | None:

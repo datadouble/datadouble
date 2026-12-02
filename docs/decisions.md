@@ -2241,6 +2241,12 @@ Amends [decisions 61](#decision-61) and [97](#decision-97).
 
 **Why:** Free text is worth keeping in copies, but holds whatever people typed. Running the patterns in each engine's SQL with constant replacements would avoid reading every distinct text through Datadouble. It would also lose consistency, since an address in a note would no longer match the same customer's fake email, and regular expression support differs: MySQL before 8.0 has no `REGEXP_REPLACE`, and SQL Server only gained it in 2025. Reading distinct values is what `faker` already does. The patterns are narrow on purpose: requiring that a phone number not touch other digits leaves order numbers and dates alone. Other countries' formats and other kinds of personal data are not attempted. A strategy that claimed to find names in text would invite trust it cannot earn.
 
+### 153. Generated columns are anonymized through their sources {#decision-153}
+
+**Decided:** The catalog records, for each generated or computed column, the columns its expression reads (`generated_from`). PostgreSQL reads them from `pg_depend`. MySQL, SQL Server and Oracle find the table's quoted column names in the stored expression. The plan refuses every anonymization rule on a generated column and names its sources. A change to a column's sources is a column change for strict mode.
+
+**Why:** Engines refuse to update generated columns, so such a rule failed in `transform`, hours into a build. Even where it could run, it would leave the real value in the source column. Recording the sources in the lock lets the plan say which column to anonymize without reading the source again. Matching quoted names, rather than parsing each engine's expression language, is enough to point at the right column; a quoted name inside a string literal can add a false source, which only widens the advice.
+
 ## Open
 
 No questions are open at present.

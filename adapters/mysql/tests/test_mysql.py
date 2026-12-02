@@ -917,3 +917,14 @@ def test_a_standalone_slice_holds_its_closure(tmp_path: Path, rows: str, custome
                 for suffix in ("_a", "_b", "_c")
             ),
         )
+
+
+def test_generated_columns_name_their_sources(source: MysqlScratch) -> None:
+    with MysqlEngine().connect(source.connection) as session:
+        catalog = session.catalog()
+    child = next(t for t in catalog.tables if t.name.name.lower() == "child")
+    columns = {column.name.lower(): column for column in child.columns}
+    sources = columns["doubled"].generated_from
+    assert sources is not None
+    assert [source.lower() for source in sources] == ["id"]
+    assert columns["label"].generated_from is None

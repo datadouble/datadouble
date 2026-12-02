@@ -74,7 +74,23 @@ ORDER BY n.nspname, c.relname
 
 _COLUMNS = """
 SELECT a.attrelid, a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod),
-       a.attnotnull, a.attgenerated <> '', bt.typname, bt.typcategory
+       a.attnotnull, a.attgenerated <> '', bt.typname, bt.typcategory,
+       -- A generated column depends on the columns its expression reads: the
+       -- column itself does on recent servers, its default entry on older ones.
+       CASE WHEN a.attgenerated <> '' THEN ARRAY(
+         SELECT ra.attname
+         FROM pg_catalog.pg_depend d
+         JOIN pg_catalog.pg_attribute ra
+           ON ra.attrelid = d.refobjid AND ra.attnum = d.refobjsubid
+         WHERE d.refclassid = 'pg_catalog.pg_class'::regclass AND d.refobjid = a.attrelid
+           AND d.refobjsubid > 0 AND d.refobjsubid <> a.attnum
+           AND ((d.classid = 'pg_catalog.pg_class'::regclass
+                 AND d.objid = a.attrelid AND d.objsubid = a.attnum)
+             OR (d.classid = 'pg_catalog.pg_attrdef'::regclass AND d.objid IN (
+                   SELECT ad.oid FROM pg_catalog.pg_attrdef ad
+                   WHERE ad.adrelid = a.attrelid AND ad.adnum = a.attnum)))
+         GROUP BY ra.attnum, ra.attname
+         ORDER BY ra.attnum) END
 FROM pg_catalog.pg_attribute a
 JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
 JOIN pg_catalog.pg_type bt ON bt.oid = CASE WHEN t.typtype = 'd' THEN t.typbasetype ELSE t.oid END
@@ -372,12 +388,24 @@ def introspect(
         columns: defaultdict[int, list[Column]] = defaultdict(list)
         generated: defaultdict[TableName, set[ColumnName]] = defaultdict(set)
         cursor.execute(_COLUMNS, [oids])
-        for relid, name, type_name, not_null, is_generated, base, category in cursor.fetchall():
+        for (
+            relid,
+            name,
+            type_name,
+            not_null,
+            is_generated,
+            base,
+            category,
+            sources,
+        ) in cursor.fetchall():
             column = Column(
                 name=ColumnName(str(name)),
                 type=str(type_name),
                 kind=kind_of(str(base), str(category)),
                 nullable=not not_null,
+                generated_from=(
+                    tuple(ColumnName(n) for n in _strings(sources)) if is_generated else None
+                ),
             )
             columns[int(str(relid))].append(column)
             if is_generated:

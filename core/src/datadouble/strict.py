@@ -12,7 +12,7 @@ Difference from the lock                   off      tables    columns
 =========================================  =======  ========  ===========
 Known table or column removed              fail     fail      fail
 Known table's keys changed                 fail     fail      fail
-Known column's type or nullability changed warn     warn      fail
+Known column's type or definition changed  warn     warn      fail
 New table matching an exclude pattern      ignored  ignored   ignored
 New table, not excluded                    warn     fail      fail
 New column in a known table                warn     warn      fail
@@ -46,6 +46,7 @@ from pydantic import BaseModel, ConfigDict
 from datadouble.catalog import (
     Catalog,
     CatalogLock,
+    Column,
     Dependency,
     ObjectKind,
     ObjectRef,
@@ -242,10 +243,7 @@ def _compare_table(live: Table, locked: Table, level: StrictLevel) -> list[Findi
                     difference=Difference.COLUMN_CHANGED,
                     severity=_severity_new_column(level),
                     object=name,
-                    detail=(
-                        f"locked as {column.type} ({'null' if column.nullable else 'not null'}),"
-                        f" now {found.type} ({'null' if found.nullable else 'not null'})"
-                    ),
+                    detail=f"locked as {_described(column)}, now {_described(found)}",
                     resolutions=CHANGE_RESOLUTIONS,
                 )
             )
@@ -496,3 +494,11 @@ def check_strict(
         if not ignored or result.breaks is not None:
             judged.append(result)
     return StrictReport(strict=strict, lock_fingerprint=locked.fingerprint, findings=tuple(judged))
+
+
+def _described(column: Column) -> str:
+    """``text (null)``, and what a generated column is computed from."""
+    text = f"{column.type} ({'null' if column.nullable else 'not null'})"
+    if column.generated_from is None:
+        return text
+    return f"{text} generated from ({', '.join(column.generated_from)})"

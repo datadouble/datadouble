@@ -147,7 +147,7 @@ of difference from the lock:
 |---|---|---|---|
 | Known table or column removed | **Fail** | **Fail** | **Fail** |
 | Known table's primary key or foreign keys changed | **Fail** | **Fail** | **Fail** |
-| Known column's type, kind or nullability changed | Warn | Warn | **Fail** |
+| Known column's type, kind, nullability or generation changed | Warn | Warn | **Fail** |
 | New table matching an exclude pattern | Ignored | Ignored | Ignored |
 | New table, not excluded | Warn, include | **Fail** | **Fail** |
 | New column in a known table | Warn | Warn | **Fail** |
@@ -304,7 +304,8 @@ replaces, under `changes`:
   changed;
 - for each, its type, key or version, or, for an object, whether its
   definition or what it depends on changed;
-- for a column, changes to its type, its kind and its nullability;
+- for a column, changes to its type, its kind, its nullability and the
+  columns it is generated from;
 - for a table, changes to its column order and to the objects it needs.
 
 The CLI prints the same list.

@@ -484,3 +484,14 @@ def test_domain_indexes_need_their_index_types(source: OracleScratch, tmp_path: 
         ]
         assert loaded
         assert all(("IX_NOTES_BODY" in schema) == (not omit) for schema in loaded)
+
+
+def test_generated_columns_name_their_sources(source: OracleScratch) -> None:
+    with OracleEngine().connect(source.connection) as session:
+        catalog = session.catalog()
+    child = next(t for t in catalog.tables if t.name.name.lower() == "child")
+    columns = {column.name.lower(): column for column in child.columns}
+    sources = columns["doubled"].generated_from
+    assert sources is not None
+    assert [source.lower() for source in sources] == ["id"]
+    assert columns["label"].generated_from is None

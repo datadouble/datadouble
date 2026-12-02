@@ -935,3 +935,20 @@ def test_a_dependency_the_catalog_lacks_stops_a_standalone_load(tmp_path: Path) 
         assert str(caught.value).endswith(
             "); declare function public.add_up in the group's `objects` to keep it"
         )
+
+
+def test_generated_columns_name_their_sources(source: PostgresScratch) -> None:
+    source.execute(
+        trusted(
+            "ALTER TABLE public.child ADD COLUMN shout text"
+            " GENERATED ALWAYS AS (upper(label)) STORED"
+        )
+    )
+    with PostgresEngine().connect(source.connection) as session:
+        catalog = session.catalog()
+    child = next(t for t in catalog.tables if t.name.name.lower() == "child")
+    columns = {column.name.lower(): column for column in child.columns}
+    sources = columns["shout"].generated_from
+    assert sources is not None
+    assert [source.lower() for source in sources] == ["label"]
+    assert columns["label"].generated_from is None
