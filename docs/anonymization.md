@@ -93,6 +93,44 @@ next. Set the key if fake values must stay the same from build to build.
 A rule can require uniqueness (`unique: true`). The generator then retries
 until it finds a unique value, or fails the run.
 
+### Values written differently {#normalization}
+
+Deterministic fakes only help when the inputs match exactly, and real tables
+often don't. One table stores `Alice@Example.com` and another
+`alice@example.com`. A support tool stores `(217) 555-1234` where the orders
+table stores `2175551234`. Each pair is one person.
+
+So before seeding, Datadouble normalizes the input for its faker kind.
+Inputs that normalize to the same text get the same fake:
+
+| Kinds | Normalization |
+|---|---|
+| `email` | Trim surrounding whitespace and case-fold |
+| `phone_number` | Keep only the digits, and drop the leading `1` of an 11-digit number (the North American country code) |
+| `first_name`, `last_name`, `name`, `user_name`, `street_address`, `city`, `postcode`, `company` | Trim, collapse runs of whitespace, and case-fold |
+| `url`, `ipv4`, `text`, `date_of_birth` | None: the exact value |
+
+The `hash` and `format_preserving` strategies don't normalize. They are used
+for keys, where every character counts.
+
+The fake then takes the input's shape, so it fits where the input was:
+
+- For emails, names, addresses and companies, an input whose letters are all
+  upper case gets an upper-case fake. An input whose letters are all lower
+  case gets a lower-case fake. Mixed case keeps the generated fake's case.
+- A phone number with ten digits, or eleven starting with `1`, keeps its
+  layout when nothing but `+`, parentheses, `-`, `.` and spaces sits
+  between the digits. The fake's digits take the places of the input's, so
+  `(217) 555-1234` becomes something like `(468) 555-0142`, and `2175551234`
+  becomes `4685550142`. Any other value, such as a number with a name or
+  note beside it, becomes a generated `+1-468-555-0142` whole.
+
+With `unique: true`, two inputs that normalize alike start from the same
+fake. The second one is retried until it gets a fake of its own. That fake
+differs from the one the same input gets in columns without `unique`, so a
+join on that value between the two columns no longer matches. Only values
+that collide this way are affected.
+
 ### Faker kinds
 
 The faker kinds are:

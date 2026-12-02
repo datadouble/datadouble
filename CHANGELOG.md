@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Faker values ignore differences in case and formatting, and take the
+  input's shape** ([#173](https://github.com/datadouble/datadouble/issues/173)).
+  `Alice@Example.com` and `alice@example.com` now get the same fake email,
+  and `(217) 555-1234` and `2175551234` the same fake phone number, so the
+  same person stays the same across tables that store them differently.
+  Emails compare without case or surrounding spaces, phone numbers by their
+  digits, and names, addresses and companies without case or extra spaces.
+  The fake follows the input's case, and a ten-digit phone number keeps its
+  layout instead of always becoming `+1-NXX-555-01NN`. Fakes of values that
+  were not already in normalized form differ from earlier releases' fakes.
+
 ## [0.0.4] - 2026-12-02
 
 ### Fixed

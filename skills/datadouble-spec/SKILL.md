@@ -102,6 +102,28 @@ and columns but never values. The first lock comes the same way, from the
   as it does between its databases. Foreign tables between servers are not
   handled yet.
 
+## Anonymization rules
+
+`docs/anonymization.md` in the Datadouble documentation describes every
+strategy. Points people miss:
+
+- **Fakes are consistent across tables.** A `faker` value is seeded from the
+  input and the anonymization key, so the same customer gets the same fake
+  email everywhere. Inputs are normalized per kind first: emails ignore case
+  and surrounding spaces, phone numbers compare by digits (less a leading
+  North American `1`), and names, addresses and companies ignore case and
+  spacing. So `Alice@Example.com` and `alice@example.com` share a fake, and
+  so do `(217) 555-1234` and `2175551234`. `hash` and `format_preserving`
+  compare exact values.
+- **Fakes take the input's shape.** All-upper-case input gives an
+  upper-case fake, all-lower-case a lower-case one. A ten-digit phone number
+  keeps its layout (`(217) 555-1234` becomes `(NXX) 555-01NN`), so a
+  `VARCHAR(10)` of bare digits still fits. Other phone numbers become
+  `+1-NXX-555-01NN`, 15 characters: check the column is wide enough.
+  With `unique: true`, a value that collides with another after
+  normalization gets a different fake there than elsewhere, so joins on it
+  break; say so if the person relies on them.
+
 ## When strict mode fails
 
 `strict` is a mapping with a level per kind; `data: columns` is the
