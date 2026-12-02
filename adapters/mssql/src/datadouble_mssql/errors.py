@@ -7,13 +7,16 @@ SQL Server messages can quote the data that caused them (``The duplicate key
 value is (x)``, ``converting the varchar value 'x'``). Messages leaving this
 adapter keep the error number and the message with data values hidden;
 quoted object names and identifiers in brackets are kept (decisions 54 and
-139). The driver's own trailer is dropped.
+139). The number comes with a plain explanation where the adapter knows one
+(decision 158). The driver's own trailer is dropped.
 """
+
+import re
 
 import pymssql
 
 from datadouble.engine import EngineError
-from datadouble.redaction import Redactor, kinds
+from datadouble.redaction import Meaning, Redactor, explained, kinds, labelled
 from datadouble.runtime import runtime_failure
 
 _TRAILER = "DB-Lib error message"
@@ -44,6 +47,44 @@ _NAMES = (
 # any value, so every quoted string in it is hidden.
 _USER_ERRORS = 50000
 _RAISED = (r"\bMsg (?:[5-9]\d{4}|\d{6,})\b",)
+# sqlcmd's line for an error: Msg 208, Level 16, State 1, ...
+_MSG = re.compile(r"\bMsg (\d+),")
+
+# What the common error numbers mean, added to the message. SQL Server has no
+# symbolic names for its errors.
+_MEANINGS = {
+    102: Meaning("the server could not parse a statement"),
+    156: Meaning("the server could not parse a statement"),
+    207: Meaning("no column has that name"),
+    208: Meaning("no table or view has that name"),
+    229: Meaning("the login lacks a permission the statement needs"),
+    245: Meaning("a value does not convert to the type it is compared or stored as"),
+    248: Meaning("a value is outside the range of the type it is converted to"),
+    271: Meaning(
+        "a statement gave a value to a computed column, which the server computes from"
+        " other columns; an anonymization rule cannot name one, so anonymize the columns"
+        " it is computed from"
+    ),
+    515: Meaning("a NOT NULL column was given NULL"),
+    547: Meaning("a row fails a foreign key or CHECK constraint"),
+    1105: Meaning("a filegroup is full: the database cannot grow"),
+    1205: Meaning("two sessions waited for each other's locks; the server cancelled this one"),
+    1222: Meaning("a lock another session holds was not granted in time"),
+    1776: Meaning("a foreign key refers to columns with no primary key or unique constraint"),
+    1785: Meaning("a foreign key's cascading actions would form a cycle or multiple paths"),
+    2601: Meaning("a row repeats the value of a unique index"),
+    2627: Meaning("a row repeats the value of a primary key or unique constraint"),
+    2628: Meaning("a value is longer than the column allows"),
+    2714: Meaning("an object of that name exists already"),
+    3701: Meaning("there is no object of that name to drop"),
+    4060: Meaning("the login cannot open that database"),
+    4405: Meaning("the target is a view that cannot be updated this way"),
+    8115: Meaning("a value is outside the range of the type it is converted to"),
+    8134: Meaning("an expression divided by zero"),
+    8152: Meaning("a value is longer than the column allows"),
+    9002: Meaning("the transaction log is full"),
+    18456: Meaning("the server refused the login"),
+}
 
 redact = Redactor(values=_VALUES, names=_NAMES, marks="'\"", raised=_RAISED)
 """Hide the data values in a SQL Server message, keeping the objects it names."""
@@ -56,8 +97,13 @@ def database_error(error: pymssql.Error, action: str) -> EngineError:
         raw = arguments[1]
         detail = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
         detail = detail.split(_TRAILER, 1)[0].strip()
-        raised = arguments[0] >= _USER_ERRORS
-        return EngineError(f"{action} failed: [{arguments[0]}] {redact(detail, raised=raised)}")
+        code, raised = arguments[0], arguments[0] >= _USER_ERRORS
+        if raised:
+            hint = " (a trigger or procedure raised this error itself, with THROW or RAISERROR)"
+            return EngineError(f"{action} failed: [{code}] {redact(detail, raised=True)}{hint}")
+        return EngineError(
+            f"{action} failed: {labelled(code, redact(detail), _MEANINGS.get(code))}"
+        )
     return EngineError(f"{action} failed: {type(error).__name__}")
 
 
@@ -75,4 +121,6 @@ def tool_error(tool: str, status: int, output: str) -> EngineError:
         if line.strip()
     ]
     summary = "; ".join(lines[-3:]) or "no output"
-    return EngineError(f"{tool} exited with status {status}: {summary}")
+    codes = [int(m[1]) for line in reversed(lines) if (m := _MSG.search(line))]
+    note = "" if keep else explained(codes, _MEANINGS)
+    return EngineError(f"{tool} exited with status {status}: {summary}{note}")

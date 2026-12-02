@@ -138,6 +138,7 @@ def test_errors() -> None:
     assert str(database_error(error, "loading")) == (
         "loading failed: [2627] Violation of PRIMARY KEY constraint 'PK_x'."
         " The duplicate key value is (…)."
+        " (a row repeats the value of a primary key or unique constraint)"
     )
     assert str(database_error(pymssql.OperationalError(241, "converting 'x'"), "loading")) == (
         "loading failed: [241] converting '…'"
@@ -148,6 +149,27 @@ def test_errors() -> None:
     assert redact('name "secret" here') == 'name "…" here'
     assert str(tool_error("sqlcmd", 1, "line 'one'\n\n")) == "sqlcmd exited with status 1: line '…'"
     assert str(tool_error("sqlcmd", 2, "")) == "sqlcmd exited with status 2: no output"
+
+
+def test_errors_say_what_they_mean() -> None:
+    computed = pymssql.OperationalError(
+        271,
+        b'The column "full_name" cannot be modified because it is either a computed column'
+        b" or is the result of a UNION operator.",
+    )
+    assert str(database_error(computed, "anonymizing dbo.users with the rules for full_name")) == (
+        "anonymizing dbo.users with the rules for full_name failed: [271] The column"
+        ' "full_name" cannot be modified because it is either a computed column or is the'
+        " result of a UNION operator. (a statement gave a value to a computed column, which"
+        " the server computes from other columns; an anonymization rule cannot name one, so"
+        " anonymize the columns it is computed from)"
+    )
+    missing = tool_error("sqlcmd", 1, "Msg 208, Level 16, State 1\nInvalid object name 'dbo.t'.")
+    assert str(missing) == (
+        "sqlcmd exited with status 1: Msg 208, Level 16, State 1; Invalid object name 'dbo.t'."
+        " (no table or view has that name)"
+    )
+    assert str(tool_error("sqlcmd", 1, "Msg 9999, Level 16\nodd")).endswith("; odd")
 
 
 def test_redaction() -> None:
@@ -179,6 +201,7 @@ def test_redaction() -> None:
     thrown = pymssql.OperationalError(50001, b"unknown user 'a@b.c' in table 'users'")
     assert str(database_error(thrown, "loading")) == (
         "loading failed: [50001] unknown user '…' in table '…'"
+        " (a trigger or procedure raised this error itself, with THROW or RAISERROR)"
     )
     raised = tool_error("sqlcmd", 1, "Msg 50001, Level 16, State 1\nno user 'a@b.c' in table 'u'")
     assert str(raised) == (

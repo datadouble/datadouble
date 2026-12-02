@@ -99,7 +99,14 @@ Change the spec with `datadouble-spec` first if it uses Docker. Without
   entry '…' for key 'users.email'`), and so is any quoted string the engine
   adapter cannot tell is an object's name, or any quoted string at all in a
   message a trigger or procedure raised. A `…` is never something to ask
-  the person to reveal. When a build fails with `<tool> exited with status
+  the person to reveal. SQL engine errors give the code, the engine's name
+  for it where one exists, and a plain explanation at the end
+  (`[3105 ER_NON_DEFAULT_VALUE_FOR_GENERATED_COLUMN] ... (a statement gave a
+  value to a generated column, ...)`); use the explanation before guessing
+  from the number. A transform error names the table and the columns whose
+  rules ran: when it is about a generated or computed column, change the
+  spec to anonymize the columns that column is computed from
+  (`datadouble-spec`). When a build fails with `<tool> exited with status
   N: ...` and N is 125, 126 or 127, the message is the container runtime's
   own and is shown whole: 125 means `docker run` failed before the tool
   started (an image that is not published or could not be pulled, a

@@ -1,7 +1,7 @@
 # Copyright (c) 2026- Tight Line LLC
 # SPDX-License-Identifier: MIT
 
-from datadouble.redaction import Redactor, kinds
+from datadouble.redaction import Meaning, Redactor, explained, kinds, labelled
 
 REDACT = Redactor(
     values=[r"entry '(?P<value>.*)' for", r"row \((?P<value>.*)\)"],
@@ -37,3 +37,21 @@ def test_raised_messages_hide_names_too() -> None:
 
 def test_without_names_every_string_is_hidden() -> None:
     assert Redactor(values=[], names=[], marks="'")("table 'x'") == "table '…'"
+
+
+def test_meanings_label_and_explain_codes() -> None:
+    deadlock = Meaning("two sessions waited for each other's locks", "ER_LOCK_DEADLOCK")
+    plain = Meaning("the transaction log is full")
+    assert labelled(1213, "Deadlock found", deadlock) == (
+        "[1213 ER_LOCK_DEADLOCK] Deadlock found (two sessions waited for each other's locks)"
+    )
+    assert labelled(9002, "The log is full.", plain) == (
+        "[9002] The log is full. (the transaction log is full)"
+    )
+    assert labelled(4000, "odd", None) == "[4000] odd"
+    meanings = {1213: deadlock, 9002: plain}
+    assert explained([4000, 1213, 9002], meanings) == (
+        " (ER_LOCK_DEADLOCK: two sessions waited for each other's locks)"
+    )
+    assert explained([9002], meanings) == " (the transaction log is full)"
+    assert explained([4000], meanings) == ""

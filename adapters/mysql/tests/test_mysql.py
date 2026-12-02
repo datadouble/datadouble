@@ -269,27 +269,44 @@ def test_fallbacks_hooks_and_odd_columns(source: MysqlScratch, tmp_path: Path) -
             assert restored.failing_rows("SELECT 1 FROM child_log") == 0
             assert restored.failing_rows("SELECT 1 FROM child WHERE doubled <> id * 2") == 0
             # The view over the excluded table is left out.
-            with pytest.raises(EngineError, match=r"\[1146\]"):
+            with pytest.raises(EngineError, match=r"\[1146\b"):
                 restored.failing_rows("SELECT 1 FROM item_ids")
             blob = "SELECT 1 FROM files WHERE data <> X'00090A5C0DFF41'"
             assert restored.failing_rows(blob) == 0
             seen = ColumnRef(table=table(source, "files"), column=ColumnName("seen"))
             assert set(restored.text_values(seen)) == {"0000-00-00"}
-            with pytest.raises(EngineError, match=r"running an assertion failed: \[1054\]"):
+            with pytest.raises(EngineError, match=r"running an assertion failed: \[1054\b"):
                 restored.failing_rows("SELECT nope FROM child")
             nope = ColumnRef(table=children, column=ColumnName("nope"))
             with pytest.raises(EngineError, match=r"scanning .*child\.nope failed"):
                 list(restored.text_values(nope))
 
 
+def test_a_hook_on_a_generated_column_is_explained(source: MysqlScratch, tmp_path: Path) -> None:
+    # The plan refuses rules on generated columns, but a hook is SQL as written.
+    generated = SPEC.replace(
+        "UPDATE child SET label = 'done', changed = changed", "UPDATE child SET doubled = 1"
+    )
+    assert generated != SPEC
+    with pytest.raises(EngineError) as caught:
+        build(source, tmp_path, spec=generated)
+    message = str(caught.value)
+    assert message.startswith(
+        "an after_transform hook failed:"
+        " [3105 ER_NON_DEFAULT_VALUE_FOR_GENERATED_COLUMN] The value specified for generated"
+        " column 'doubled' in table 'child' is not allowed."
+    ), message
+    assert "anonymize the columns it is computed from" in message
+
+
 def test_failing_hooks_name_objects_not_values(source: MysqlScratch, tmp_path: Path) -> None:
     broken = SPEC.replace(
         "UPDATE child SET label = 'done', changed = changed", "UPDATE parent SET name = NULL"
     )
-    with pytest.raises(EngineError, match=r"an after_transform hook failed: \[1048\]"):
+    with pytest.raises(EngineError, match=r"an after_transform hook failed: \[1048\b"):
         build(source, tmp_path, spec=broken)
     before = SPEC.replace("SELECT 1", "SELEKT 1")
-    with pytest.raises(EngineError, match=r"a before_load hook failed: \[1064\]"):
+    with pytest.raises(EngineError, match=r"a before_load hook failed: \[1064\b"):
         build(source, tmp_path / "again", spec=before)
 
 
@@ -331,7 +348,7 @@ def test_corrupt_extracts_fail_to_load(source: MysqlScratch, tmp_path: Path) -> 
     data = tmp_path / "work" / "scratch" / extracted.generation / "extract" / "data" / "app"
     for file in data.glob("*.tsv"):
         file.write_text("not\ta\trow\tat\tall\tof\tthe\tright\tshape\n", encoding="utf-8")
-    with pytest.raises(EngineError, match=r"loading .*\.\w+ failed: \[\d+\]"):
+    with pytest.raises(EngineError, match=r"loading .*\.\w+ failed: \[\d+\b"):
         build(source, tmp_path, stages=(Stage.LOAD,), resume=extracted.generation)
 
 
@@ -405,7 +422,7 @@ def test_working_servers_need_their_password(tmp_path: Path) -> None:
     running.__enter__()
     with server.connect() as connection:
         connection.cursor().execute("ALTER USER 'datadouble-build'@'%' IDENTIFIED BY 'x'")
-    refused = r"connecting to the working database failed: \[1045\]"
+    refused = r"connecting to the working database failed: \[1045\b"
     with pytest.raises(EngineError, match=refused):
         server.connect()
     # Stopping needs the build user too, to drop it.

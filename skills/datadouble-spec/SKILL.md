@@ -174,6 +174,11 @@ column that can no longer be null), it fails at every level, saying so:
 change the rule, not the level. Removed tables and columns and changed keys
 always fail; re-lock once the spec suits the new schema.
 
+An `after_transform` hook must not assign a generated (computed, virtual)
+column either: the server refuses the update, and `transform` fails with an
+error that says so (MySQL 3105, PostgreSQL 428C9, SQL Server 271, Oracle
+ORA-54017). Assign the columns it is computed from instead.
+
 ## Re-locking
 
 `datadouble lock` reads the source, so it runs only inside the production

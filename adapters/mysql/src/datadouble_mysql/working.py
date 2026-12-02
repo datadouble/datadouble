@@ -235,13 +235,19 @@ def _listed(values: tuple[str, ...]) -> str:
 
 
 def _execute(
-    connection: Connection, action: str, statement: str, params: list[object] | None = None
+    connection: Connection,
+    action: str,
+    statement: str,
+    params: list[object] | None = None,
+    *,
+    unraised: bool = False,
 ) -> None:
+    """Run a statement; ``unraised`` says no user code can run in it (see database_error)."""
     try:
         with connection.cursor() as cursor:
             cursor.execute(statement, params)
     except pymysql.MySQLError as error:
-        raise database_error(error, action) from None
+        raise database_error(error, action, unraised=unraised) from None
 
 
 def _rows(
@@ -719,6 +725,11 @@ class MysqlWorking:
             " ".join(joins),
             ", ".join([*assignments, *kept]),
         )
+        columns = ", ".join(str(rule.column.column) for rule in rules)
+        # Triggers are set aside while the rules run (``transform``), so only
+        # an expression rule, which may call a stored function, can run user
+        # code here and raise a message of its own (decision 158).
+        user_code = any(isinstance(rule.rule, ExpressionRule) for rule in rules)
         key = transformation.keys.get(table)
         column = compose("t.{}", quote(key or ""))
 
@@ -739,7 +750,12 @@ class MysqlWorking:
             return integer_key(found[0][0]) if found else None
 
         for bounds in key_ranges(key, following):
-            _execute(connection, f"anonymizing {table}", update + key_condition(column, bounds))
+            _execute(
+                connection,
+                f"anonymizing {table} with the rules for {columns}",
+                update + key_condition(column, bounds),
+                unraised=not user_code,
+            )
         for alias in maps:
             _execute(connection, "dropping replacements", compose("DROP TEMPORARY TABLE {}", alias))
 

@@ -6,13 +6,15 @@
 PostgreSQL messages can quote the data that caused them (a duplicate key, a
 value that does not parse). Messages leaving this adapter keep the SQLSTATE,
 the primary message with data values hidden, and the names of the objects
-involved, which are identifiers rather than data (decisions 54 and 139).
+involved, which are identifiers rather than data (decisions 54 and 139). The
+SQLSTATE comes with its condition name and a plain explanation where the
+adapter knows them (decision 158).
 """
 
 import psycopg
 
 from datadouble.engine import EngineError
-from datadouble.redaction import Redactor, kinds
+from datadouble.redaction import Meaning, Redactor, kinds, labelled
 from datadouble.runtime import runtime_failure
 
 _NOISE = ("DETAIL:", "CONTEXT:", "HINT:", "LINE ", "QUERY:", "STATEMENT:")
@@ -66,6 +68,68 @@ _NAMES = (
 # language (``PL/Python function "f"``), and psql and pg_restore print it.
 _RAISED = (r"\bP0001\b", r"\bPL/\w+")
 
+# What the common SQLSTATEs mean: the condition name PL/pgSQL uses for each,
+# and a plain explanation, added to the message.
+_MEANINGS = {
+    "0A000": Meaning(
+        "the server does not support what the statement asks", "feature_not_supported"
+    ),
+    "08006": Meaning("the connection to the server failed", "connection_failure"),
+    "22001": Meaning("a value is longer than the column allows", "string_data_right_truncation"),
+    "22003": Meaning("a value is outside the range of its type", "numeric_value_out_of_range"),
+    "22007": Meaning(
+        "a date or time is not in a format the server reads", "invalid_datetime_format"
+    ),
+    "22008": Meaning("a date or time field is out of range", "datetime_field_overflow"),
+    "22012": Meaning("an expression divided by zero", "division_by_zero"),
+    "22021": Meaning(
+        "a string's bytes are not valid in the database's encoding", "character_not_in_repertoire"
+    ),
+    "22P02": Meaning("a value does not convert to its type", "invalid_text_representation"),
+    "23502": Meaning("a NOT NULL column was given NULL", "not_null_violation"),
+    "23503": Meaning(
+        "a row refers to a missing parent row, or a referenced row was removed",
+        "foreign_key_violation",
+    ),
+    "23505": Meaning("a row repeats the value of a unique key", "unique_violation"),
+    "23514": Meaning("a row fails a CHECK constraint", "check_violation"),
+    "25P02": Meaning(
+        "an earlier statement in the transaction failed, so the server refuses the rest",
+        "in_failed_sql_transaction",
+    ),
+    "28P01": Meaning("the server refused the user name or password", "invalid_password"),
+    "2BP01": Meaning(
+        "other objects depend on the object being dropped", "dependent_objects_still_exist"
+    ),
+    "3D000": Meaning("no database has that name", "invalid_catalog_name"),
+    "40P01": Meaning(
+        "two sessions waited for each other's locks; the server cancelled this one",
+        "deadlock_detected",
+    ),
+    "428C9": Meaning(
+        "a statement gave a value to a generated column, which the server computes from"
+        " other columns; an anonymization rule cannot name one, so anonymize the columns"
+        " it is computed from",
+        "generated_always",
+    ),
+    "42501": Meaning("the role lacks a privilege the statement needs", "insufficient_privilege"),
+    "42601": Meaning("the server could not parse a statement", "syntax_error"),
+    "42701": Meaning("a definition names a column twice", "duplicate_column"),
+    "42703": Meaning("no column has that name", "undefined_column"),
+    "42704": Meaning("no object of that kind has that name", "undefined_object"),
+    "42710": Meaning("an object of that name exists already", "duplicate_object"),
+    "42804": Meaning("an expression's type does not match the column's", "datatype_mismatch"),
+    "42883": Meaning("no function or operator takes those argument types", "undefined_function"),
+    "42P01": Meaning("no table or view has that name", "undefined_table"),
+    "42P07": Meaning("a table of that name exists already", "duplicate_table"),
+    "53100": Meaning("the server's disk is full", "disk_full"),
+    "53200": Meaning("the server ran out of memory", "out_of_memory"),
+    "55P03": Meaning("a lock another session holds was not granted in time", "lock_not_available"),
+    "57014": Meaning("the statement was cancelled, by a timeout or an operator", "query_canceled"),
+    "57P01": Meaning("the server is shutting down", "admin_shutdown"),
+}
+_USER_RAISED = Meaning("a function or trigger raised this error itself")
+
 redact = Redactor(values=_VALUES, names=_NAMES, marks="\"'", raised=_RAISED)
 """Hide the data values in a PostgreSQL message, keeping the objects it names."""
 
@@ -86,8 +150,11 @@ def database_error(error: psycopg.Error, action: str) -> EngineError:
         if value
     ]
     where = f" ({', '.join(names)})" if names else ""
-    code = f"[{diag.sqlstate}] " if diag.sqlstate else ""
-    return EngineError(f"{action} failed: {code}{primary}{where}")
+    # A raised error's SQLSTATE is whatever its author chose, so it means only that.
+    meaning = _USER_RAISED if raised else _MEANINGS.get(diag.sqlstate or "")
+    if not diag.sqlstate:
+        return EngineError(f"{action} failed: {primary}{where}")
+    return EngineError(f"{action} failed: {labelled(diag.sqlstate, primary + where, meaning)}")
 
 
 def tool_error(tool: str, status: int, stderr: str) -> EngineError:

@@ -196,7 +196,7 @@ def test_fallbacks_hooks_and_partition_references(source: PostgresScratch, tmp_p
         assert set(restored.text_values(ColumnRef(table=children, column=ColumnName("label")))) == {
             "done"
         }
-        with pytest.raises(EngineError, match=r"running an assertion failed: \[42703\]"):
+        with pytest.raises(EngineError, match=r"running an assertion failed: \[42703\b"):
             restored.failing_rows("SELECT nope FROM public.child")
         scanning = rf"scanning {re.escape(source.database)}\.public\.child\.nope failed"
         with pytest.raises(EngineError, match=scanning):
@@ -291,11 +291,12 @@ def test_failing_hooks_name_objects_not_values(source: PostgresScratch, tmp_path
     with pytest.raises(EngineError) as caught:
         build(source, tmp_path, spec=broken)
     assert str(caught.value) == (
-        'an after_transform hook failed: [23502] null value in column "name" of relation "parent" '
-        "violates not-null constraint (schema public, table parent, column name)"
+        "an after_transform hook failed: [23502 not_null_violation] null value in column"
+        ' "name" of relation "parent" violates not-null constraint (schema public, table parent,'
+        " column name) (a NOT NULL column was given NULL)"
     )
     before = SPEC.replace("SELECT 1", "SELEKT 1")
-    with pytest.raises(EngineError, match=r"a before_load hook failed: \[42601\]"):
+    with pytest.raises(EngineError, match=r"a before_load hook failed: \[42601 syntax_error\]"):
         build(source, tmp_path / "again", spec=before)
 
 
@@ -340,7 +341,7 @@ def test_corrupt_extracts_fail_to_load(source: PostgresScratch, tmp_path: Path) 
     for file in data.glob("*.copy"):
         file.write_text("not\ta\trow\tat\tall\n", encoding="utf-8")
     table = rf"{re.escape(source.database)}\.public\.\w+"
-    with pytest.raises(EngineError, match=rf"loading {table} failed: \[22P02\]"):
+    with pytest.raises(EngineError, match=rf"loading {table} failed: \[22P02\b"):
         build(source, tmp_path, spec=spec, stages=(Stage.LOAD,), resume=extracted.generation)
 
 

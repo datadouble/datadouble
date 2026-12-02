@@ -27,7 +27,14 @@ from datadouble.subset import (
     ValuesIn,
 )
 from datadouble_mysql import MysqlEngine, parse_url
-from datadouble_mysql.errors import database_error, redact, tool_error
+from datadouble_mysql.errors import (
+    MEANINGS,
+    TEMPLATES,
+    database_error,
+    genuine,
+    redact,
+    tool_error,
+)
 from datadouble_mysql.introspect import kind_of, require_view_usage
 from datadouble_mysql.render import Renderer, native, quote
 from datadouble_mysql.server import MysqlServer, Tools, create_user, default_image
@@ -97,7 +104,8 @@ def test_errors() -> None:
     )
     error = pymysql.err.IntegrityError(1062, "Duplicate entry 'x' for key 'p'")
     assert str(database_error(error, "loading")) == (
-        "loading failed: [1062] Duplicate entry '…' for key 'p'"
+        "loading failed: [1062 ER_DUP_ENTRY] Duplicate entry '…' for key 'p'"
+        " (a row repeats the value of a unique key)"
     )
     assert str(database_error(pymysql.err.InterfaceError(), "loading")) == (
         "loading failed: InterfaceError"
@@ -154,30 +162,36 @@ def test_redaction() -> None:
     # A user-raised message (SIGNAL) hides every quoted string.
     signal = pymysql.err.OperationalError(1644, "unknown user 'a@b.c' for table 'users'")
     assert str(database_error(signal, "loading")) == (
-        "loading failed: [1644] unknown user '…' for table '…'"
+        "loading failed: [1644 ER_SIGNAL_EXCEPTION] unknown user '…' for table '…'"
+        " (a trigger or stored routine raised this error itself, with SIGNAL)"
     )
     # A trigger can SIGNAL with any number, a real one included: only the
     # server's own text for that number keeps names.
-    for errno in (5001, 1062):
+    # The number's meaning is still given: it is the number's, whoever chose it.
+    for errno, label in ((5001, "5001"), (1062, "1062 ER_DUP_ENTRY")):
         custom = pymysql.err.OperationalError(errno, "unknown user 'x' for table 'users'")
-        assert str(database_error(custom, "loading")) == (
-            f"loading failed: [{errno}] unknown user '…' for table '…'"
+        assert str(database_error(custom, "loading")).startswith(
+            f"loading failed: [{label}] unknown user '…' for table '…'"
         )
     duplicate = pymysql.err.IntegrityError(1062, "Duplicate entry 'a@b.c' for key 'users.email'")
     assert str(database_error(duplicate, "loading")) == (
-        "loading failed: [1062] Duplicate entry '…' for key 'users.email'"
+        "loading failed: [1062 ER_DUP_ENTRY] Duplicate entry '…' for key 'users.email'"
+        " (a row repeats the value of a unique key)"
     )
     unknown = pymysql.err.OperationalError(1054, "Unknown column 'nope' in 'field list'")
     assert str(database_error(unknown, "loading")) == (
-        "loading failed: [1054] Unknown column 'nope' in 'field list'"
+        "loading failed: [1054 ER_BAD_FIELD_ERROR] Unknown column 'nope' in 'field list'"
+        " (no column has that name)"
     )
     genuine = tool_error("mysql", 1, "ERROR 1146 (42S02) at line 3: Table 'shop.t' doesn't exist")
     assert str(genuine) == (
         "mysql exited with status 1: ERROR 1146 (42S02) at line 3: Table 'shop.t' doesn't exist"
+        " (ER_NO_SUCH_TABLE: no table has that name)"
     )
     signalled = tool_error("mysql", 1, "ERROR 1062 (23000) at line 1: no user 'x' in table 'u'")
     assert str(signalled) == (
         "mysql exited with status 1: ERROR 1062 (23000) at line 1: no user '…' in table '…'"
+        " (ER_DUP_ENTRY: a row repeats the value of a unique key)"
     )
     for errno, message in (
         (1064, "You have an error in your SQL syntax; unknown user 'SECRET' near 'x' at line 1"),
@@ -190,7 +204,7 @@ def test_redaction() -> None:
         "You have an error in your SQL syntax; check the manual that corresponds to your MySQL"
         " server version for the right syntax to use near 'x' at line 1",
     )
-    assert str(database_error(syntax, "loading")).endswith("near '…' at line 1")
+    assert "near '…' at line 1 (the server" in str(database_error(syntax, "loading"))
     child = pymysql.err.IntegrityError(
         1452,
         "Cannot add or update a child row: a foreign key constraint fails"
@@ -218,6 +232,7 @@ def test_redaction() -> None:
     assert str(locked) == (
         "mysqldump exited with status 2:"
         " mysqldump: Got error: 1146: Table 'd.t' doesn't exist when using LOCK TABLES"
+        " (ER_NO_SUCH_TABLE: no table has that name)"
     )
     two = tool_error(
         "mysql",
@@ -233,6 +248,153 @@ def test_redaction() -> None:
     assert (
         str(raised)
         == "mysql exited with status 1: ERROR 1644 (45000) at line 1: no user '…' in table '…'"
+        " (ER_SIGNAL_EXCEPTION: a trigger or stored routine raised this error itself, with SIGNAL)"
+    )
+
+
+# The server's own text for every template, as messages_to_clients.txt words it.
+_SAMPLES = {
+    1030: "Got error 28 - 'No space left on device' from storage engine",
+    1036: "Table 'orders' is read only",
+    1044: "Access denied for user 'app'@'%' to database 'shop'",
+    1045: "Access denied for user 'app'@'10.0.0.5' (using password: YES)",
+    1048: "Column 'email' cannot be null",
+    1049: "Unknown database 'shop'",
+    1050: "Table 'orders' already exists",
+    1051: "Unknown table 'shop.orders'",
+    1052: "Column 'id' in field list is ambiguous",
+    1054: "Unknown column 'nope' in 'field list'",
+    1060: "Duplicate column name 'email'",
+    1061: "Duplicate key name 'idx_email'",
+    1062: "Duplicate entry 'a@b.c' for key 'users.email'",
+    1064: (
+        "You have an error in your SQL syntax; check the manual that corresponds to your MySQL"
+        " server version for the right syntax to use near 'x' at line 1"
+    ),
+    1068: "Multiple primary key defined",
+    1075: (
+        "Incorrect table definition; there can be only one auto column and it must be defined"
+        " as a key"
+    ),
+    1091: "Can't DROP 'idx_email'; check that column/key exists",
+    1093: "You can't specify target table 'orders' for update in FROM clause",
+    1109: "Unknown table 'o' in MULTI DELETE",
+    1114: "The table 'orders' is full",
+    1136: "Column count doesn't match value count at row 1",
+    1142: "UPDATE command denied to user 'app'@'%' for table 'orders'",
+    1143: "SELECT command denied to user 'app'@'%' for column 'email' in table 'users'",
+    1146: "Table 'shop.orders' doesn't exist",
+    1205: "Lock wait timeout exceeded; try restarting transaction",
+    1213: "Deadlock found when trying to get lock; try restarting transaction",
+    1215: "Cannot add foreign key constraint",
+    1227: (
+        "Access denied; you need (at least one of) the SUPER, SET_USER_ID privilege(s) for this"
+        " operation"
+    ),
+    1231: "Variable 'sql_mode' can't be set to the value of 'NOPE'",
+    1264: "Out of range value for column 'qty' at row 1",
+    1265: "Data truncated for column 'status' at row 1",
+    1288: "The target table v_orders of the UPDATE is not updatable",
+    1292: "Truncated incorrect DOUBLE value: '1x'",
+    1300: "Invalid utf8mb4 character string: 'F09F'",
+    1305: "FUNCTION shop.mask_email does not exist",
+    1347: "'shop.v_orders' is not BASE TABLE",
+    1356: (
+        "View 'shop.v_orders' references invalid table(s) or column(s) or function(s) or"
+        " definer/invoker of view lack rights to use them"
+    ),
+    1364: "Field 'email' doesn't have a default value",
+    1366: "Incorrect integer value: 'abc' for column 'age' at row 1",
+    1406: "Data too long for column 'name' at row 1",
+    1449: "The user specified as a definer ('root'@'%') does not exist",
+    1451: (
+        "Cannot delete or update a parent row: a foreign key constraint fails"
+        " (`shop`.`orders`, CONSTRAINT `fk` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`))"
+    ),
+    1452: (
+        "Cannot add or update a child row: a foreign key constraint fails"
+        " (`shop`.`orders`, CONSTRAINT `fk` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`))"
+    ),
+    1471: "The target table v_orders of the INSERT is not insertable-into",
+    1525: "Incorrect DATE value: '2026-13-01'",
+    1822: (
+        "Failed to add the foreign key constraint. Missing index for constraint 'fk_user' in"
+        " the referenced table 'users'"
+    ),
+    1824: "Failed to open the referenced table 'users'",
+    2006: "MySQL server has gone away",
+    2013: "Lost connection to MySQL server during query (timed out)",
+    3102: "Expression of generated column 'total' contains a disallowed function.",
+    3104: "Cannot define foreign key with ON UPDATE SET NULL clause on a generated column.",
+    3105: "The value specified for generated column 'full_name' in table 'users' is not allowed.",
+    3106: "'Defining a generated column as primary key' is not supported for generated columns.",
+    3107: "Generated column 'code' cannot refer to auto-increment column.",
+    3108: "Column 'first_name' has a generated column dependency.",
+    3730: (
+        "Cannot drop table 'users' referenced by a foreign key constraint 'fk_user' on table"
+        " 'orders'."
+    ),
+    3780: (
+        "Referencing column 'user_id' and referenced column 'id' in foreign key constraint"
+        " 'fk_user' are incompatible."
+    ),
+    3819: "Check constraint 'orders_chk_1' is violated.",
+    3854: "Cannot convert string 'x\\xF0' from binary to utf8mb4",
+}
+
+
+@pytest.mark.parametrize("code", sorted(_SAMPLES))
+def test_every_template_matches_the_servers_text(code: int) -> None:
+    sample = _SAMPLES[code]
+    assert genuine(code, sample)
+    meaning = MEANINGS[code]
+    error = database_error(pymysql.err.OperationalError(code, sample), "loading")
+    # The server's own text is redacted as a message nobody raised: names stay.
+    assert str(error) == (
+        f"loading failed: [{code} {meaning.name}] {redact(sample)} ({meaning.text})"
+    )
+
+
+def test_templates_and_meanings_cover_each_other() -> None:
+    assert set(_SAMPLES) == set(TEMPLATES)
+    assert set(TEMPLATES) <= set(MEANINGS)
+    assert all(meaning.name and meaning.text for meaning in MEANINGS.values())
+
+
+def test_generated_columns_and_schema_errors_keep_their_names() -> None:
+    generated = pymysql.err.OperationalError(3105, _SAMPLES[3105])
+    assert str(
+        database_error(generated, "anonymizing shop.users with the rules for full_name")
+    ) == (
+        "anonymizing shop.users with the rules for full_name failed:"
+        " [3105 ER_NON_DEFAULT_VALUE_FOR_GENERATED_COLUMN] The value specified for generated"
+        " column 'full_name' in table 'users' is not allowed. (a statement gave a value to a"
+        " generated column, which the server computes from other columns; an anonymization"
+        " rule cannot name one, so anonymize the columns it is computed from)"
+    )
+    for code in (1060, 1061, 1091, 1364, 3780):
+        assert "…" not in redact(_SAMPLES[code]), code
+    # A message whose number has no template, from a statement in which no user
+    # code ran, keeps the names it gives and still hides anything else quoted.
+    unknown = pymysql.err.OperationalError(4000, "Column 'c' of table 't' broke on 'secret'")
+    assert str(database_error(unknown, "anonymizing", unraised=True)) == (
+        "anonymizing failed: [4000] Column 'c' of table 't' broke on '…'"
+    )
+    assert str(database_error(unknown, "anonymizing")) == (
+        "anonymizing failed: [4000] Column '…' of table '…' broke on '…'"
+    )
+    # A raised value-shaped message still hides its value with unraised.
+    forged = pymysql.err.OperationalError(1062, "Duplicate entry 'a@b.c' for key 'k'")
+    assert "a@b.c" not in str(database_error(forged, "anonymizing", unraised=True))
+    # Errors with no template are hidden whole when anything could have raised them.
+    lost = pymysql.err.OperationalError(2013, "Lost connection to MySQL server ('secret')")
+    assert "secret" not in str(database_error(lost, "loading"))
+    # A runtime failure's own output is not explained as a server error.
+    assert "(ER_" not in str(
+        tool_error("mysql", 125, "ERROR 1146 (42S02): Table 't' doesn't exist")
+    )
+    assert str(tool_error("mysql", 1, "ERROR 4000 (HY000): odd")) == (
+        "mysql exited with status 1: ERROR 4000 (HY000): odd"
     )
 
 

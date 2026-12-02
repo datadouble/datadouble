@@ -580,7 +580,7 @@ directory is production scratch space and never leaves production.
 
 ### 54. No data values in messages {#decision-54}
 
-*Amended by [decisions 121](#decision-121) and [139](#decision-139).*
+*Amended by [decisions 121](#decision-121), [139](#decision-139) and [158](#decision-158).*
 
 **Decided:** Messages from engines and stores name objects, codes and states,
 but never data values. PostgreSQL messages have quoted strings redacted. S3
@@ -1998,6 +1998,8 @@ Images are pinned by digest, so the mirror cannot change what a job runs.
 
 ### 139. Engine messages hide only data values {#decision-139}
 
+*Amended by [decision 158](#decision-158).*
+
 **Decided:** Engine messages hide only data values, not every quoted string.
 
 **Data-bearing message shapes.** Each SQL engine adapter lists, in one place, the message shapes its engine uses to report data values:
@@ -2298,6 +2300,19 @@ The integration tests of MySQL, PostgreSQL, SQL Server, Oracle, MongoDB, Elastic
 **Why:** The working database's files keep values anonymization replaced. On MySQL the test found them in an undo tablespace, the redo log, the doublewrite file and the table's own files; on PostgreSQL in the heap and the write-ahead log; on SQL Server in the data and log files; on Oracle in the pluggable database's undo tablespace and data file; on MongoDB in the collection's own file. Elasticsearch's test found none in the working node's snapshot at its small size, but Lucene keeps a rewritten document's old version until a merge, and a retention lease can keep it through one, so the snapshot is taken on a fresh node too. Anyone with a copy of a physical image could read them. Scrubbing each engine's logs, temporary files and free space in place depends on server internals that differ by version, and every missed corner leaks. A server that never saw the old values can't hold them anywhere, and the same step makes the image compact, so rules that blank large columns shrink it. The cost is one restore of the whole database per physical image, about as long as `load`; logical-only builds don't pay it. A physical image now holds what the logical image holds, which `verify` already checks restores and passes; server state outside the databases that the logical image doesn't carry is listed in the architecture page, under what a physical image holds.
 
 Amends [decision 154](#decision-154).
+
+### 158. Engine errors explain their codes, and trust statements that run no user code {#decision-158}
+
+**Decided:** Engine errors say what their codes mean, name the rules a failing transform ran, and keep schema names in more messages:
+
+- **Meanings.** Each SQL engine adapter keeps a table of meanings for the codes it sees most: the engine's symbolic name, where it has one (MySQL's `ER_...`, PostgreSQL's condition names), and a one-line plain explanation. The message becomes `[code NAME] <redacted message> (<explanation>)`; Oracle's codes lead the message already, so only the explanation is added. A message a user raised says so instead, since its code is whatever its author chose. A failed tool gets the explanation of the last code in its output. The core holds the `Meaning` type and the formatting; the tables stay in the adapters.
+- **Rules.** Transform's per-table `UPDATE` reports `anonymizing <table> with the rules for <columns>`.
+- **More MySQL templates.** The table of the server's own texts covers the common schema errors that name objects and never quote data: generated columns, non-updatable targets, views, foreign keys, duplicate and missing columns and keys, lock waits and deadlocks, full tables and lost connections. Each has a test with the server's text.
+- **Statements that run no user code.** MySQL's transform `UPDATE` for a table whose rules include no `expression` rule is passed to the redactor as not raised, whatever its number and text. Its message keeps the names kind words introduce and still hides data-bearing shapes and every unclassified quoted string. Hooks, expression rules and every other statement keep the template check.
+
+**Why:** `[3105]` with its names hidden told the reader neither what failed nor where. A plain explanation of the code costs nothing, since it is fixed text and carries no data. The template check exists because a trigger or routine can SIGNAL any number with any text ([decision 139](#decision-139)). In transform, triggers are set aside while the rules run, and a `null`, `faker`, `hash` or `format_preserving` rule compiles to an `UPDATE` that calls no stored function: the replacements come from a temporary table Datadouble fills. So no user code runs in that statement and no message in it can be a user's own. An `expression` rule can call a stored function that SIGNALs, and a hook is user SQL, so neither is trusted. PostgreSQL, SQL Server and Oracle tell user-raised errors from the code and context the driver reports, so they need no such exception.
+
+Amends [decisions 54](#decision-54) and [139](#decision-139).
 
 ## Open
 

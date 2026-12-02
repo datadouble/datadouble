@@ -135,6 +135,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   page says how much disk a run needs on each kind of filesystem. Third-party
   engine adapters keep working unchanged; their `restore` may now move a
   physical image's files instead of copying them.
+- **Engine errors explain their codes and name more objects**
+  ([#190](https://github.com/datadouble/datadouble/issues/190)). An error
+  such as `[3105] The value specified for generated column '…' in table '…'
+  is not allowed.` gave neither the meaning of the number nor the names. SQL
+  engine errors now carry the engine's name for the code where it has one,
+  and a plain explanation at the end:
+  `[3105 ER_NON_DEFAULT_VALUE_FOR_GENERATED_COLUMN] ... (a statement gave a
+  value to a generated column, ...)`. A transform error names the table and
+  the columns whose rules ran. MySQL keeps the names in many more of the
+  server's own messages (generated columns, foreign keys, views, duplicate
+  columns and keys, deadlocks, lost connections), and in any message from a
+  transform `UPDATE` with no `expression` rule, since no user code runs
+  there. Data values stay hidden.
 
 ## [0.0.4] - 2026-12-02
 

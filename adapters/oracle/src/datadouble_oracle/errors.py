@@ -9,13 +9,14 @@ naming the row's key values (``row with column values (ID:1) already
 exists``). Messages leaving this adapter keep the first line, with data
 values hidden, and only the error codes of the lines after it; identifiers
 in double quotes name objects rather than data and are kept (decisions 54
-and 139).
+and 139). The code comes with a plain explanation where the adapter knows one
+(decision 158).
 """
 
 import re
 
 from datadouble.engine import EngineError
-from datadouble.redaction import Redactor, kinds
+from datadouble.redaction import Meaning, Redactor, explained, kinds
 from datadouble_oracle.driver import Error
 
 _CODE = re.compile(r"\b(?:ORA|DPY|PLS|TNS)-\d{4,5}\b")
@@ -37,6 +38,43 @@ _NAMES = (kinds("file directory user role tablespace"),)
 # A message a user raised (RAISE_APPLICATION_ERROR, ORA-20000 to ORA-20999)
 # can quote any value, so every quoted string in it is hidden.
 _RAISED = (r"\bORA-20\d{3}\b",)
+
+# What the common error codes mean, added to the message. Oracle's codes are
+# their own names.
+_MEANINGS = {
+    "ORA-00001": Meaning("a row repeats the value of a primary key or unique constraint"),
+    "ORA-00054": Meaning("a lock another session holds was not granted"),
+    "ORA-00060": Meaning(
+        "two sessions waited for each other's locks; the server cancelled this statement"
+    ),
+    "ORA-00904": Meaning("no column has that name, or the name is not valid"),
+    "ORA-00933": Meaning("the server could not parse a statement"),
+    "ORA-00936": Meaning("the server could not parse a statement"),
+    "ORA-00942": Meaning("no table or view has that name, or the user may not see it"),
+    "ORA-00955": Meaning("an object of that name exists already"),
+    "ORA-01017": Meaning("the server refused the user name or password"),
+    "ORA-01031": Meaning("the user lacks a privilege the statement needs"),
+    "ORA-01400": Meaning("a NOT NULL column was given NULL"),
+    "ORA-01407": Meaning("a NOT NULL column was set to NULL"),
+    "ORA-01438": Meaning("a number has more digits than the column allows"),
+    "ORA-01555": Meaning("undo data a long query needed was overwritten (snapshot too old)"),
+    "ORA-01652": Meaning("the temporary tablespace is full"),
+    "ORA-01653": Meaning("a tablespace is full: the table cannot grow"),
+    "ORA-01722": Meaning("a string does not convert to a number"),
+    "ORA-01861": Meaning("a string does not match the date format it is read with"),
+    "ORA-02291": Meaning("a row refers to a parent row that does not exist"),
+    "ORA-02292": Meaning("other rows refer to the row being deleted"),
+    "ORA-02449": Meaning("other tables' foreign keys refer to the table being dropped"),
+    "ORA-03113": Meaning("the connection to the server broke; the server may have stopped"),
+    "ORA-04091": Meaning("a trigger reads or changes the table whose change fired it"),
+    "ORA-12541": Meaning("nothing listens for connections at that address"),
+    "ORA-12899": Meaning("a value is longer than the column allows"),
+    "ORA-54017": Meaning(
+        "a statement gave a value to a virtual column, which the server computes from"
+        " other columns; an anonymization rule cannot name one, so anonymize the columns"
+        " it is computed from"
+    ),
+}
 
 _redact = Redactor(values=_VALUES, names=_NAMES, marks="'", raised=_RAISED)
 
@@ -62,5 +100,12 @@ def database_error(error: Error, action: str) -> EngineError:
     detail = arguments[0] if arguments else None
     message = getattr(detail, "message", None)
     if isinstance(message, str) and message:
-        return EngineError(f"{action} failed: {redact(message)}")
+        first = _CODE.findall(message.strip().partition("\n")[0])
+        user = any(code.startswith("ORA-20") for code in first)
+        hint = (
+            " (a trigger or procedure raised this error itself, with RAISE_APPLICATION_ERROR)"
+            if user
+            else explained(first, _MEANINGS)
+        )
+        return EngineError(f"{action} failed: {redact(message)}{hint}")
     return EngineError(f"{action} failed: {type(error).__name__}")
