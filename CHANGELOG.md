@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A MySQL source dumps routines and events only when the account can see
   some, so an export account without the `EVENT` privilege no longer fails
   the extract on `SHOW EVENTS`.
+- A MySQL extract that outlasts the server's `wait_timeout` no longer fails
+  at the end: the snapshot's GTID set is read when the snapshot opens, not
+  on the planning connection after the copy.
 
 ### Added
 

@@ -149,11 +149,14 @@ def loaded_columns(
 class MysqlSnapshot:
     """The snapshot transaction, on a connection that returns values unconverted."""
 
-    def __init__(self, connection: Connection, session: "MysqlSession", as_of: dt.datetime) -> None:
-        """Wrap an open snapshot transaction."""
+    def __init__(
+        self, connection: Connection, session: "MysqlSession", as_of: dt.datetime, gtid: str
+    ) -> None:
+        """Wrap an open snapshot transaction, whose GTID set ``gtid`` identifies it."""
         self.connection = connection
         self.session = session
         self.as_of = as_of
+        self.gtid = gtid
         self.opened = time.monotonic()
         self.catalog, self.physical = introspect(session.connection, session.databases)
 
@@ -222,7 +225,7 @@ class MysqlSnapshot:
         )
         return ExtractResult(
             server_version=version,
-            snapshot=self.session.gtid_executed(),
+            snapshot=self.gtid,
             snapshot_seconds=round(time.monotonic() - self.opened, 3),
             counts=tuple(TableCount(table=t.table, rows=t.rows) for t in tables),
         )
@@ -317,13 +320,6 @@ class MysqlSession:
             row = cursor.fetchone()
         return str(row[0] if row else "").split("-", maxsplit=1)[0]
 
-    def gtid_executed(self) -> str:
-        """The source's executed GTID set, which identifies the snapshot; empty without GTIDs."""
-        with self.connection.cursor() as cursor:
-            cursor.execute("SELECT @@GLOBAL.gtid_executed")
-            row = cursor.fetchone()
-        return str(row[0]) if row and row[0] else ""
-
     def _visible(self, kind: str) -> bool:
         """Whether ``information_schema`` shows the account any ``kind`` in the databases."""
         query = _VISIBLE[kind]
@@ -402,7 +398,12 @@ class MysqlSession:
             with connection.cursor() as cursor:
                 cursor.execute("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ")
                 cursor.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
-            yield MysqlSnapshot(connection, self, as_of)
+                # Read now: a long extract leaves the other connection idle past the
+                # server's wait_timeout, and the set belongs to the snapshot's start.
+                cursor.execute("SELECT @@GLOBAL.gtid_executed")
+                row = cursor.fetchone()
+            gtid = str(row[0]) if row and row[0] else ""
+            yield MysqlSnapshot(connection, self, as_of, gtid)
             connection.rollback()
         except pymysql.MySQLError as error:
             raise database_error(error, "reading the snapshot") from None
