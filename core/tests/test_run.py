@@ -37,6 +37,7 @@ from datadouble.run import (
 )
 from datadouble.secrets import SecretError
 from datadouble.spec import (
+    CHUNK_ROWS,
     AccountPrivileges,
     HashOptions,
     HashRule,
@@ -1106,3 +1107,35 @@ def test_the_newest_version_wins() -> None:
     assert newest(("16.0.4135.4", "16.0.4135.4")) == "16.0.4135.4"
     with pytest.raises(ValueError, match="no versions"):
         newest(())
+
+
+def test_transform_gets_the_chunks(tmp_path: Path, registry: Registry, engine: FakeEngine) -> None:
+    run(tmp_path / "a", registry, spec=SPEC + "transform:\n  chunk_rows: 2\n")
+    (chunked,) = engine.transformations
+    assert chunked.chunk_rows == 2
+    assert dict(chunked.keys) == {T("public", "users"): "id", T("public", "comments"): "id"}
+    run(tmp_path / "b", registry)
+    assert engine.transformations[1].chunk_rows == CHUNK_ROWS
+
+
+def test_a_failed_transform_is_never_packaged_and_starts_again(
+    tmp_path: Path, registry: Registry, engine: FakeEngine
+) -> None:
+    engine.fail_transform = True
+    with pytest.raises(Exception, match="transform told to fail"):
+        run(tmp_path, registry)
+    (generation,) = (tmp_path / "work" / "shop").iterdir()
+    transformed = generation / "transform" / "all"
+    # The adapter wrote part of its copy, but no manifest says the stage finished.
+    assert (transformed / "db" / "db.json").is_file()
+    assert not (transformed / "manifest.json").exists()
+    with pytest.raises(RunError, match="stage transform has to run"):
+        run(tmp_path, registry, resume=Generation(generation.name), stages=(Stage.PACKAGE,))
+    engine.fail_transform = False
+    resumed = run(tmp_path, registry, resume=Generation(generation.name))
+    assert statuses(resumed)["load/all"] == "reused"
+    assert statuses(resumed)["transform/all"] == "ran"
+    users = stored_rows(tmp_path, resumed)["public.users"]
+    assert all(
+        str(u["email"]).endswith(("example.com", "example.net", "example.org")) for u in users
+    )

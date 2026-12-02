@@ -10,7 +10,7 @@ for missing parents, then the triggers, so loading does not fire them. Tables
 of other groups are dropped, with the foreign keys and views that would point
 at nothing. ``transform`` copies the stopped server's files and anonymizes the
 copy; MySQL cannot switch triggers off for a session, so they are set aside
-while the rules and hooks run in one transaction, and put back. ``package``
+while the rules and hooks run, and put back. ``package``
 writes the data directory (physical) or a ``mysqldump`` script (logical);
 ``restore`` brings either back up. A working database holds every database the
 source read, under its own name. A standalone group's holds exactly its
@@ -39,6 +39,9 @@ from datadouble.engine import (
     TableCount,
     Transformation,
     group_extract,
+    integer_key,
+    key_condition,
+    key_ranges,
 )
 from datadouble.files import copy_tree, link_tree, move_tree
 from datadouble.names import ColumnRef, TableName
@@ -602,22 +605,23 @@ class MysqlWorking:
         directory: Path,
         transformation: Transformation,
     ) -> tuple[TableCount, ...]:
-        """Copy the working database and anonymize the copy."""
+        """Copy the working database and anonymize the copy.
+
+        The connection commits every statement on its own, so no transaction
+        grows with the whole transformation. If a statement fails, the run
+        discards this copy and the next attempt starts from a fresh one.
+        """
         directory.parent.mkdir(parents=True, exist_ok=True)
         _copy_tree(source, directory)
         info = DatabaseInfo.model_validate_json((directory / _INFO).read_bytes())
         server = MysqlServer(self.tools, directory / _DATADIR, directory)
         with server.running(), server.connect(info.default) as connection:
             triggers = self._set_aside_triggers(connection, info.databases)
-            _execute(connection, "starting the transformation", "START TRANSACTION")
-            by_table: dict[TableName, list[PlannedRule]] = {}
-            for rule in transformation.rules:
-                by_table.setdefault(rule.column.table, []).append(rule)
+            by_table = transformation.tables()
             for position, (table, rules) in enumerate(by_table.items()):
                 self._anonymize(connection, position, table, rules, transformation)
             for hook in transformation.hooks:
                 _execute(connection, "an after_transform hook", hook.sql)
-            _execute(connection, "committing the transformation", "COMMIT")
             for database, statement in triggers:
                 # A trigger's statement does not name its database.
                 _execute(connection, "restoring a trigger", compose("USE {}", quote(database)))
@@ -659,9 +663,15 @@ class MysqlWorking:
         rules: list[PlannedRule],
         transformation: Transformation,
     ) -> None:
-        """Apply every rule for one table in a single UPDATE."""
+        """Apply every rule for one table, one chunk of its key at a time.
+
+        Each chunk is one UPDATE that sets every rule's column. The tables of
+        replacements are temporary, so they last for the session, across
+        chunks, and are dropped once the table is done.
+        """
         joins: list[str] = []
         assignments: list[str] = []
+        maps: list[str] = []
         for number, rule in enumerate(rules):
             column = compose("t.{}", quote(rule.column.column))
             match rule.rule:
@@ -675,6 +685,7 @@ class MysqlWorking:
                 case _:
                     alias = quote(f"dd_map_{position}_{number}")
                     MysqlWorking._replacements(connection, alias, rule, transformation)
+                    maps.append(alias)
                     text = compose("CAST({} AS CHAR) COLLATE utf8mb4_bin", column)
                     joins.append(
                         compose(
@@ -701,12 +712,34 @@ class MysqlWorking:
             if assignment.split(" = ", 1)[0] not in {compose("t.{}", quote(n)) for n in named}
         ]
         update = compose(
-            "UPDATE {} AS t {} SET {}",
+            "UPDATE {} AS t {} SET {} WHERE ",
             qualified(table),
             " ".join(joins),
             ", ".join([*assignments, *kept]),
         )
-        _execute(connection, f"anonymizing {table}", update)
+        key = transformation.keys.get(table)
+        column = compose("t.{}", quote(key or ""))
+
+        def following(_key: str, low: int | None) -> int | None:
+            found = _rows(
+                connection,
+                f"splitting {table}",
+                compose(
+                    "SELECT {} FROM {} AS t WHERE {} ORDER BY {} LIMIT 1 OFFSET {}",
+                    column,
+                    qualified(table),
+                    key_condition(column, (low, None)),
+                    column,
+                    str(transformation.chunk_rows - 1),
+                ),
+                [],
+            )
+            return integer_key(found[0][0]) if found else None
+
+        for bounds in key_ranges(key, following):
+            _execute(connection, f"anonymizing {table}", update + key_condition(column, bounds))
+        for alias in maps:
+            _execute(connection, "dropping replacements", compose("DROP TEMPORARY TABLE {}", alias))
 
     @staticmethod
     def _replacements(

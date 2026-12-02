@@ -44,6 +44,8 @@ from datadouble.spec import (
     HashOptions,
     HashRule,
     ImageFormat,
+    NullOptions,
+    NullRule,
     Spec,
     Strategy,
     parse_spec,
@@ -397,6 +399,15 @@ def test_working_failures(source: PostgresScratch, tmp_path: Path) -> None:
         working.transform(
             plan.groups[0], work / "load" / "all" / "db", tmp_path / "t2", transformation
         )
+    # A chunk key the table lacks fails while the table is split into chunks.
+    blank = missing.model_copy(update={"rule": NullRule(null=NullOptions())})
+    split = Transformation(
+        (blank,), lambda _rule, _values: {}, (), keys={blank.column.table: ColumnName("nope")}
+    )
+    with pytest.raises(
+        EngineError, match=rf"splitting {re.escape(source.database)}\.public\.child failed"
+    ):
+        working.transform(plan.groups[0], work / "load" / "all" / "db", tmp_path / "t3", split)
 
 
 def test_clusters(tmp_path: Path) -> None:

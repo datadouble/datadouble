@@ -13,11 +13,11 @@ database holds exactly its closure: the tables it pulls in are kept, with
 the rows of the group's own extract, and every object the closure lacks is
 dropped, dependents first and without ``CASCADE``, so a dependency the
 catalog missed stops the load rather than silently removing something.
-``transform`` copies the stopped cluster and anonymizes the copy in one
-transaction per database. ``package`` writes the data directory (physical) or
-a ``pg_dump`` archive per database (logical); ``restore`` brings either back
-up for verification. Spec SQL that names no table (hooks and assertions) runs
-in the default database.
+``transform`` copies the stopped cluster and anonymizes the copy, a chunk of
+each table at a time, every statement committing on its own. ``package``
+writes the data directory (physical) or a ``pg_dump`` archive per database
+(logical); ``restore`` brings either back up for verification. Spec SQL that
+names no table (hooks and assertions) runs in the default database.
 """
 
 import re
@@ -45,10 +45,13 @@ from datadouble.closure import ordered
 from datadouble.engine import (
     Account,
     EngineError,
+    KeyRange,
     RestoredImage,
     TableCount,
     Transformation,
     group_extract,
+    integer_key,
+    key_ranges,
 )
 from datadouble.files import copy_tree, link_tree, move_tree
 from datadouble.names import ColumnName, ColumnRef, TableName
@@ -188,6 +191,47 @@ def _execute(connection: Connection, action: str, statement: Statement) -> None:
         connection.execute(statement)
     except psycopg.Error as error:
         raise database_error(error, action) from None
+
+
+def _in_chunks(
+    connection: Connection,
+    table: TableName,
+    update: sql.Composed,
+    transformation: Transformation,
+    partitioned: frozenset[TableName],
+) -> None:
+    """Run ``update``, which ends in ``WHERE``, once per chunk of the table's key.
+
+    A table without a chunk key gets one statement over every row.
+    """
+    key = transformation.keys.get(table)
+
+    def within(bounds: KeyRange) -> sql.Composable:
+        low, high = bounds
+        column = sql.SQL("t.{}").format(sql.Identifier(key or ""))
+        parts = [
+            *([sql.SQL("{} > {}").format(column, sql.Literal(low))] if low is not None else []),
+            *([sql.SQL("{} <= {}").format(column, sql.Literal(high))] if high is not None else []),
+        ]
+        return _and(parts) if parts else sql.SQL("TRUE")
+
+    def following(key: str, low: int | None) -> int | None:
+        query = sql.SQL("SELECT t.{} FROM {} AS t WHERE {} ORDER BY t.{} LIMIT 1 OFFSET {}")
+        statement = query.format(
+            sql.Identifier(key),
+            _table(table, partitioned),
+            within((low, None)),
+            sql.Identifier(key),
+            sql.Literal(transformation.chunk_rows - 1),
+        )
+        try:
+            found = connection.execute(statement).fetchone()
+        except psycopg.Error as error:
+            raise database_error(error, f"splitting {table}") from None
+        return integer_key(found[0]) if found else None
+
+    for bounds in key_ranges(key, following):
+        _execute(connection, f"anonymizing {table}", update + within(bounds))
 
 
 class PostgresRestored:
@@ -713,23 +757,29 @@ class PostgresWorking:
         directory: Path,
         transformation: Transformation,
     ) -> tuple[TableCount, ...]:
-        """Copy the working database and anonymize the copy, one transaction per database.
+        """Copy the working database and anonymize the copy, one database at a time.
 
-        Hooks run in the default database's transaction, after its rules.
+        Each connection commits every statement on its own, so no transaction
+        grows with the whole transformation. If a statement fails, the run
+        discards this copy and the next attempt starts from a fresh one. Hooks
+        run in the default database, after its rules.
         """
         directory.parent.mkdir(parents=True, exist_ok=True)
         _copy_tree(source, directory)
         info = DatabaseInfo.model_validate_json((directory / _INFO).read_bytes())
         partitioned = frozenset(info.partitioned)
-        by_table: dict[TableName, list[PlannedRule]] = {}
-        for rule in transformation.rules:
-            by_table.setdefault(rule.column.table, []).append(rule)
+        by_table = transformation.tables()
         cluster = Cluster(self.tools, directory / _DATADIR, directory)
         last = [name for name in info.databases if name != info.default] + [info.default]
         with cluster.running():
             for database in last:
-                with cluster.connect(database) as connection, connection.transaction():
-                    connection.execute("SET LOCAL session_replication_role = replica")
+                with cluster.connect(database) as connection:
+                    # Triggers and foreign key checks stay off for the session.
+                    _execute(
+                        connection,
+                        "preparing the transformation",
+                        sql.SQL("SET session_replication_role = replica"),
+                    )
                     for position, (table, rules) in enumerate(by_table.items()):
                         if database_of(table) == database:
                             self._anonymize(
@@ -753,9 +803,15 @@ class PostgresWorking:
         transformation: Transformation,
         partitioned: frozenset[TableName],
     ) -> None:
-        """Apply every rule for one table in a single UPDATE."""
+        """Apply every rule for one table, one chunk of its key at a time.
+
+        Each chunk is one UPDATE that sets every rule's column. The tables of
+        replacements are temporary, so they last for the session, across
+        chunks, and are dropped once the table is done.
+        """
         position, table = numbered
         assignments: list[sql.Composable] = []
+        maps: list[sql.Identifier] = []
         for number, rule in enumerate(rules):
             column = sql.Identifier(rule.column.column)
             match rule.rule:
@@ -771,15 +827,18 @@ class PostgresWorking:
                 case _:
                     name = sql.Identifier(f"dd_map_{position}_{number}")
                     self._replacements(connection, name, rule, transformation, partitioned)
+                    maps.append(name)
                     assignments.append(
                         sql.SQL(
                             "{} = (SELECT m.new FROM {} m WHERE m.old = t.{}::text)::{}"
                         ).format(column, name, column, trusted(rule.type))
                     )
-        update = sql.SQL("UPDATE {} AS t SET {}").format(
+        update = sql.SQL("UPDATE {} AS t SET {} WHERE ").format(
             _table(table, partitioned), _commas(assignments)
         )
-        _execute(connection, f"anonymizing {table}", update)
+        _in_chunks(connection, table, update, transformation, partitioned)
+        for name in maps:
+            _execute(connection, "dropping replacements", sql.SQL("DROP TABLE {}").format(name))
 
     @staticmethod
     def _replacements(
@@ -799,9 +858,8 @@ class PostgresWorking:
         except psycopg.Error as error:
             raise database_error(error, f"reading {rule.column}") from None
         mapping = transformation.mapper(rule, values)
-        create = sql.SQL(
-            "CREATE TEMPORARY TABLE {} (old text NOT NULL, new text) ON COMMIT DROP"
-        ).format(name)
+        # Not ON COMMIT DROP: the table must outlast the commit of each chunk.
+        create = sql.SQL("CREATE TEMPORARY TABLE {} (old text NOT NULL, new text)").format(name)
         _execute(connection, "preparing replacements", create)
         statement = sql.SQL("COPY {} (old, new) FROM STDIN").format(name)
         with connection.cursor() as cursor, cursor.copy(statement) as copy:

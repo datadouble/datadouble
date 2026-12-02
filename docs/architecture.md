@@ -82,7 +82,7 @@ A few more **operations** act on images and copies that already exist:
 | plan | Subset spec (native or Jailer `.jm`), live catalog, catalog lock | Plan: each table's rule and edges, resolved excludes, strict-mode report, the image groups and their closures |
 | extract | Plan | Raw extract artifacts, each source's read from one consistent snapshot of its own |
 | load | Extract artifacts | One working database per image group (scratch space, never shared storage); `before_load` hooks run first |
-| transform | Working database | Anonymized working database; `after_transform` hooks run last |
+| transform | Working database | Anonymized copy of the working database, updated in [chunks](anonymization.md#large-tables) with no stage-wide transaction; `after_transform` hooks run after the rules |
 | package | Anonymized working databases | One golden image per group and engine, in each requested format, plus manifests |
 | verify | Golden image, restored to scratch space | Verification report; a failing report stops the pipeline |
 | store | Verified golden image | Image and its image summary written to one or more storage backends |

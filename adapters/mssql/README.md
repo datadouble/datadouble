@@ -19,6 +19,16 @@ sources:
       accept_eula: true            # you accept the SQL Server licence for working databases
 ```
 
+## Anonymizing
+
+`transform` runs each table's rules as one `UPDATE`, in
+[chunks](https://datadouble.tightlinesoftware.com/anonymization/#large-tables)
+of `transform.chunk_rows` rows when the table's primary key is a single
+integer column that no rule changes. Every statement commits on its own, so
+the transaction log can be reused between chunks. Temporary tables of
+replacements for value rules last across a table's chunks and are dropped when
+it is done.
+
 ## Objects
 
 The catalog lists views, procedures, functions, DML triggers and sequences

@@ -928,3 +928,53 @@ def test_generated_columns_name_their_sources(source: MysqlScratch) -> None:
     assert sources is not None
     assert [source.lower() for source in sources] == ["id"]
     assert columns["label"].generated_from is None
+
+
+LARGE_SPEC = """
+name: large
+sources:
+  app:
+    engine: mysql
+    connection: CONNECTION
+subset:
+  unselected: all
+anonymize:
+  notes:
+    body:
+      null: {}
+  plain:
+    body:
+      null: {}
+transform:
+  chunk_rows: 7
+package:
+  formats: [physical]
+"""
+
+
+def test_transform_chunks_large_tables(tmp_path: Path) -> None:
+    """Every row of a chunked table, and of one without a key, is anonymized once."""
+    with scratch() as made:
+        assert isinstance(made, MysqlScratch)
+        made.execute("CREATE TABLE notes (id INT PRIMARY KEY, body LONGTEXT)")
+        # No primary key: the table is anonymized in one statement.
+        made.execute("CREATE TABLE plain (code VARCHAR(10), body LONGTEXT)")
+        rows = (
+            "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)"
+            " SELECT {}, REPEAT(SHA2(i, 256), 1000) FROM n"
+        )
+        made.execute("INSERT INTO notes " + rows.format("i"))
+        made.execute("INSERT INTO plain " + rows.format("CONCAT('c', i)"))
+        stages = (Stage.PLAN, Stage.EXTRACT, Stage.LOAD, Stage.TRANSFORM)
+        result = build(made, tmp_path, spec=LARGE_SPEC, stages=stages)
+        work = tmp_path / "work" / "large" / result.generation
+        server = MysqlServer(
+            Tools(tooling().runtime, default_image("8.4.13")),
+            work / "transform" / "all" / "db" / "mysql",
+            work / "transform" / "all" / "db",
+        )
+        with server.running(), server.connect(made.database) as connection:
+            restored = mysql_working.MysqlRestored(connection)
+            assert restored.failing_rows("SELECT 1 FROM notes WHERE body IS NOT NULL") == 0
+            assert restored.failing_rows("SELECT 1 FROM plain WHERE body IS NOT NULL") == 0
+            assert restored.counts([table(made, "notes")]) == {table(made, "notes"): 200}

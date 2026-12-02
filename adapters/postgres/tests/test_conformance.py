@@ -219,6 +219,7 @@ def harness() -> EngineHarness:
         ),
         scratch=scratch,
         runtime=runtime_for_tests(),
+        chunks=True,
     )
 
 

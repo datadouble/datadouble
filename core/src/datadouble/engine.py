@@ -20,19 +20,21 @@ entry point names a zero-argument callable that returns an
 
 import datetime as dt
 import fnmatch
-from collections.abc import Callable, Iterable, Mapping, Sequence
+import math
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
+from decimal import Decimal
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from datadouble.catalog import Catalog, Requirement
-from datadouble.names import ColumnRef, EngineName, GroupName, TableName
+from datadouble.names import ColumnName, ColumnRef, EngineName, GroupName, TableName
 from datadouble.planner import Capabilities, Plan, PlannedGroup, PlannedRule
 from datadouble.runtime import ContainerRuntime, identity
-from datadouble.spec import AccountPrivileges, Hook, ImageFormat, TransformHook
+from datadouble.spec import CHUNK_ROWS, AccountPrivileges, Hook, ImageFormat, TransformHook
 from datadouble.subset import Condition, Edge, KeyReader
 
 
@@ -120,12 +122,75 @@ type Mapper = Callable[[PlannedRule, Iterable[str]], Mapping[str, str]]
 
 @dataclass(frozen=True, slots=True)
 class Transformation:
-    """The anonymization ``transform`` applies to one working database."""
+    """The anonymization ``transform`` applies to one working database.
+
+    No transaction spans the whole transformation: each statement commits on
+    its own. A failed transform leaves no stage manifest, so nothing packages
+    the half-changed copy, and the next attempt starts from a fresh copy of
+    the loaded database.
+    """
 
     rules: tuple[PlannedRule, ...]
     mapper: Mapper
     """Replacements for value rules (faker, hash, format-preserving)."""
     hooks: tuple[TransformHook, ...]
+    keys: Mapping[TableName, ColumnName] = field(default_factory=dict[TableName, ColumnName])
+    """The column each table's updates are split by: its primary key, when
+    that is one integer column that no rule changes. A table not listed is
+    updated in one statement."""
+    chunk_rows: int = CHUNK_ROWS
+    """The rows each chunk of a table listed in ``keys`` holds, at most."""
+
+    def tables(self) -> dict[TableName, list[PlannedRule]]:
+        """The rules, by table, in the order they first appear."""
+        by_table: dict[TableName, list[PlannedRule]] = {}
+        for rule in self.rules:
+            by_table.setdefault(rule.column.table, []).append(rule)
+        return by_table
+
+
+type KeyRange = tuple[int | None, int | None]
+"""Keys after the first bound, up to and including the second; None leaves that end open."""
+
+
+def key_ranges(
+    key: ColumnName | None, following: Callable[[ColumnName, int | None], int | None]
+) -> Iterator[KeyRange]:
+    """Ranges of ``key`` that together cover every row, each about one chunk long.
+
+    ``following(key, low)`` returns the key a chunk's worth of rows after
+    ``low`` (after the start when None), or None when fewer rows than that
+    remain. Each range is asked for only after the one before it has been
+    yielded, so a caller may update the rows of one range before the next is
+    found. A table without a key is one range, ``(None, None)``.
+    """
+    low: int | None = None
+    while True:
+        high = None if key is None else following(key, low)
+        yield low, high
+        if high is None:
+            return
+        low = high
+
+
+def key_condition(column: str, bounds: KeyRange) -> str:
+    """SQL selecting the rows whose ``column`` (already quoted) falls in ``bounds``."""
+    low, high = bounds
+    parts = [
+        *([f"{column} > {low:d}"] if low is not None else []),
+        *([f"{column} <= {high:d}"] if high is not None else []),
+    ]
+    return " AND ".join(parts) or "1 = 1"
+
+
+def integer_key(value: object) -> int:
+    """A key value read back from the server, which must be a whole number."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    if isinstance(value, float | Decimal) and math.isfinite(value) and value == int(value):
+        return int(value)
+    message = f"a chunk key read back as {value!r}, not an integer"
+    raise EngineError(message)
 
 
 class Snapshot(KeyReader, Protocol):
@@ -261,10 +326,12 @@ class WorkingDatabases(Protocol):
     ) -> tuple[TableCount, ...]:
         """Copy the loaded database to ``directory`` and anonymize it there.
 
-        Every rule for a table is applied in one native update; the column rules
-        and then the ``after_transform`` hooks run in one transaction, so an
-        interrupted transform leaves nothing half done. Returns the row counts
-        afterwards, since hooks may add or remove rows.
+        Every rule for a table is applied in one native update per chunk of
+        the table's key (``transformation.keys``), and then the
+        ``after_transform`` hooks run. Each statement or chunk commits on its
+        own. An interrupted transform leaves a half-done copy, which the run
+        never packages: it writes the stage's manifest only once this returns.
+        Returns the row counts afterwards, since hooks may add or remove rows.
         """
         ...
 

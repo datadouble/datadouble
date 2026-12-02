@@ -34,6 +34,7 @@ A complete spec, which describes one pipeline.
 | `strict` | [Strict](#strict) | see type | How strict mode treats differences from the catalog lock, as a mapping of levels per kind. `data` takes `off`, `tables` or `columns`. `functions`, `views`, `triggers`, `types`, `sequences` and `events` take `off`, `warn` or `fail`. Kinds left out take their defaults. |
 | `subset` | [Subset](#subset) | see type | Which rows to copy: seeds, the references to follow, and what to do with the references not followed. |
 | `anonymize` | map of map of [Rule](#rule) |  | Anonymization rules, by table and then by column. Each rule uses one strategy: `faker`, `hash`, `null`, `format_preserving` or `expression`. |
+| `transform` | [Transform](#transform) | see type | How `transform` applies the anonymization rules: the rows each statement changes at most, as `chunk_rows`. |
 | `hooks` | [Hooks](#hooks) | see type | Native scripts run before load and after transform. |
 | `files` | [Files](#files) |  | A file tree copied with the rows, as a second source. |
 | `images` | map of [ImageGroup](#imagegroup) |  | The images built from one extract, by group name. Defaults to one group, `all`, that holds every table. Group names follow the same rules as the spec's name. |
@@ -580,6 +581,14 @@ You give starting conditions, called seeds, and say which references to follow. 
 | `virtual_fks` | map of [VirtualForeignKey](#virtualforeignkey) |  | References the schema does not declare, keyed `child.column -> parent`. Subsetting follows them like declared foreign keys. |
 | `unselected` | [Unselected](#unselected) |  | What happens to a kept table that no seed or followed reference selects: `fail`, `none` or `all`. Defaults to `fail`. With `jailer`, a table that Jailer doesn't reach keeps no rows, as with `none`. |
 | `jailer` | [JailerSubset](#jailersubset) |  | A subset designed in Jailer. It replaces `seeds`, `follow`, `edges`, `virtual_fks` and `unselected`, so a spec cannot give both. |
+
+### Transform
+
+How `transform` applies the anonymization rules.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `chunk_rows` | integer | `10000` | The rows each anonymizing statement changes at most, for tables whose primary key is a single integer column that no rule changes. Each chunk commits on its own. Other tables are anonymized in one statement. |
 
 ### TransformHook
 

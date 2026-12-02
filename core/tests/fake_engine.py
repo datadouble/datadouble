@@ -265,6 +265,13 @@ class FakeWorking:
         _write(directory / "db.json", rows)
         return _counts(rows)
 
+    def _maybe_fail(self, directory: Path) -> None:
+        """Leave a partial copy and fail, if the engine is told to."""
+        if self.engine.fail_transform:
+            _write(directory / "db.json", {})
+            message = "transform told to fail"
+            raise EngineError(message)
+
     def transform(
         self,
         group: PlannedGroup,
@@ -273,7 +280,9 @@ class FakeWorking:
         transformation: Transformation,
     ) -> tuple[TableCount, ...]:
         self.engine.transforms += 1
+        self.engine.transformations.append(transformation)
         rows = _read(source / "db.json")
+        self._maybe_fail(directory)
         for rule in transformation.rules:
             table_rows = rows.get(_key(rule.column.table), [])
             column = rule.column.column
@@ -352,6 +361,9 @@ class FakeEngine:
     hooks: list[str] = field(default_factory=list[str])
     snapshots: int = 0
     transforms: int = 0
+    transformations: list[Transformation] = field(default_factory=list[Transformation])
+    fail_transform: bool = False
+    """True makes transform anonymize part of the copy and then fail."""
     closed: int = 0
     owner_: str = field(default_factory=identity)
     available: tuple[Requirement, ...] | None = ()

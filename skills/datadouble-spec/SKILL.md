@@ -313,6 +313,31 @@ subset:
 - Each size has its own lock (`shop-micro.lock`), so lock it and generate its
   jobs (`ci init`) separately.
 
+## Large tables
+
+`transform` anonymizes a table in chunks of `transform.chunk_rows` rows
+(10,000 by default), each committed on its own, on the SQL engines. Only
+tables whose primary key is a single integer column that no rule changes
+are split; every other table, including one keyed by a UUID, text or several
+columns, gets one `UPDATE`. When a person worries about a long transform on such a table, say
+so: chunking can't help it.
+
+- **Wide rows want smaller chunks.** For tables with large text, JSON or
+  binary columns, suggest a lower `chunk_rows`, such as 1,000 to 2,000:
+
+    ```yaml
+    transform:
+      chunk_rows: 2000
+    ```
+
+- **Expressions that read their own table see earlier chunks.** An
+  expression with a subquery on other rows of its table sees rows earlier
+  chunks already changed. Suggest reading from a table no rule changes, or
+  an `after_transform` hook.
+- **A failed transform starts over.** Earlier chunks are committed, but the
+  half-done copy is never packaged: a resumed build copies the loaded
+  database again and runs every rule from the start.
+
 ## Extensions, plugins and modules
 
 The lock lists the add-ons the source uses beyond its server (its

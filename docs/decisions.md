@@ -2275,6 +2275,12 @@ A link or move falls back to a copy where it fails, such as across two filesyste
 
 Amends [decision 55](#decision-55).
 
+### 156. Transform commits as it goes, in chunks of an integer key {#decision-156}
+
+**Decided:** No transaction spans the `transform` stage. The SQL engines run each table's rules as one `UPDATE` per chunk, and every chunk commits on its own. A table is split when its primary key is a single integer column that is not nullable and that no rule changes; the core works this out from the plan's catalog and passes it to the adapter (`Transformation.keys`). Chunks are ranges `(low, high]` of that column, each `transform.chunk_rows` rows long (10,000 by default), and each range's upper end is found by reading the key in order from the last one. Every other table is updated in one statement. An expression that reads other rows of its own table sees the rows earlier chunks changed. The tables of replacements that value rules join against last for the session, not the transaction: plain temporary tables on MySQL, PostgreSQL and SQL Server, and a global temporary table `ON COMMIT PRESERVE ROWS` on Oracle. `after_transform` hooks run after the rules, each committing on its own.
+
+**Why:** On a large table, one transaction meant an undo log as large as the change, locks held for hours, no progress, and a rollback of everything when the last statement failed. The atomicity bought nothing: the working copy is private, and a failed `transform` writes no stage manifest, so `package` refuses it and a resumed build discards it and copies the loaded database again. Only integer keys are used because a range bound read back from the server and sent again must compare exactly as the stored value does. A timestamp with more precision than Python's, a decimal, a float or a string with a collation could put a row in two ranges, and a value rule applied twice turns an already replaced value into `NULL`. A key of several columns can repeat its first column across many rows, which would make a range far longer than a chunk, and a nullable key (an Oracle key that isn't enforced) has rows no range holds. Keyset ranges keep each statement to `chunk_rows` rows however sparse the keys are.
+
 ## Open
 
 No questions are open at present.

@@ -753,6 +753,19 @@ class Package(_Model):
     them with the engine's own image. None by default."""
 
 
+CHUNK_ROWS = 10_000
+"""The rows one anonymizing statement changes at most, unless the spec says otherwise."""
+
+
+class Transform(_Model):
+    """How ``transform`` applies the anonymization rules."""
+
+    chunk_rows: int = Field(default=CHUNK_ROWS, ge=1)
+    """The rows each anonymizing statement changes at most, for tables whose
+    primary key is a single integer column that no rule changes. Each chunk
+    commits on its own. Other tables are anonymized in one statement."""
+
+
 class PiiScan(_Model):
     """Values the PII scan accepts on purpose."""
 
@@ -1217,6 +1230,9 @@ class Spec(_Model):
     """Anonymization rules, by table and then by column. Each rule uses one
     strategy: ``faker``, ``hash``, ``null``, ``format_preserving`` or
     ``expression``."""
+    transform: Transform = Transform()
+    """How ``transform`` applies the anonymization rules: the rows each
+    statement changes at most, as ``chunk_rows``."""
     hooks: Hooks = Hooks()
     """Native scripts run before load and after transform."""
     files: Files | None = None

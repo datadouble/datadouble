@@ -29,7 +29,14 @@ Spatial's `MDSYS.SPATIAL_INDEX_V2`, is an option, listed in the lock as
 index type to leave out, and the copies then have no indexes of that type;
 the rows are the same.
 
-## Anonymization
+## Anonymizing
+
+`transform` runs each table's rules as one `UPDATE`, in
+[chunks](https://datadouble.tightlinesoftware.com/anonymization/#large-tables)
+of `transform.chunk_rows` rows when the table's primary key is a single
+integer column that no rule changes. Each chunk commits on its own.
+Replacements for value rules wait in a global temporary table whose rows last
+across commits; it is emptied after each table and dropped at the end.
 
 The value-by-value rules (`faker`, `hash`, `format_preserving`, `scrub` and
 `paths`)

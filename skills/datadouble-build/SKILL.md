@@ -17,7 +17,9 @@ here happens inside the production boundary.
 - A work directory in production scratch space that outlives each job, so a
   retried run resumes its generation (`--retry-key`, decision 100). A
   resumed run reuses every stage whose inputs are unchanged. A change to
-  `signing` re-runs only `store`, which signs the images the new way.
+  `signing` re-runs only `store`, which signs the images the new way. A
+  `transform` that fails part-way is never packaged: the resumed run copies
+  the loaded database again and anonymizes it from the start.
   Size it from its filesystem (architecture, "How stages copy databases").
   One that clones files (btrfs, XFS, APFS, OpenZFS 2.2 or later) needs about
   one copy of each group's database plus its archive. One that doesn't

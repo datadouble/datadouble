@@ -205,6 +205,7 @@ def harness() -> EngineHarness:
         sample_column=ColumnRef(table=TableName.of("dbo", "customer"), column=ColumnName("email")),
         scratch=scratch,
         runtime=runtime_for_tests(),
+        chunks=True,
     )
 
 
