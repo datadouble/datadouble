@@ -49,7 +49,9 @@ cluster are left out: allocation, lifecycle policies, ingest pipelines and
 write blocks. Copies have no replicas.
 
 Anonymization rewrites fields wherever a document holds them, in objects and
-arrays alike. Expression rules are Painless scripts, run with
+arrays alike. An object field is not JSON text, so a `paths` rule applies
+only to a text field holding JSON; give an object's fields rules of their
+own by field path, such as `address.city`. Expression rules are Painless scripts, run with
 `_update_by_query` against each document (`ctx._source`) with
 `params.column` naming the column; `where` is a Query DSL object. `_id` and
 `_routing` are copied as they are, and no rule changes them: keep personal

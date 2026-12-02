@@ -671,12 +671,15 @@ class MysqlWorking:
                 case _:
                     alias = quote(f"dd_map_{position}_{number}")
                     MysqlWorking._replacements(connection, alias, rule, transformation)
+                    text = compose("CAST({} AS CHAR) COLLATE utf8mb4_bin", column)
                     joins.append(
                         compose(
-                            "LEFT JOIN {} ON {}.old = CAST({} AS CHAR) COLLATE utf8mb4_bin",
+                            "LEFT JOIN {} ON {}.dd_hash = UNHEX(SHA2({}, 256)) AND {}.old = {}",
                             alias,
                             alias,
-                            column,
+                            text,
+                            alias,
+                            text,
                         )
                     )
                     assignments.append(
@@ -719,8 +722,12 @@ class MysqlWorking:
             connection,
             "preparing replacements",
             compose(
+                # Keyed by a hash of the whole value: JSON documents and long
+                # text often share their first characters, so a prefix key
+                # would match many rows.
                 "CREATE TEMPORARY TABLE {} (old LONGTEXT COLLATE utf8mb4_bin, new LONGTEXT,"
-                " KEY (old(255))) CHARACTER SET utf8mb4",
+                " dd_hash BINARY(32) AS (UNHEX(SHA2(old, 256))) STORED, KEY (dd_hash))"
+                " CHARACTER SET utf8mb4",
                 alias,
             ),
         )

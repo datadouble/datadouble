@@ -593,6 +593,38 @@ anonymize:
     assert not any("public.posts.title is a" in p for p in reasons)
 
 
+def test_paths_rules_need_text_or_json_text() -> None:
+    body = """
+anonymize:
+  users:
+    note:
+      paths:
+        $.email:
+          faker: email
+    email:
+      paths:
+        $.email:
+          faker: email
+"""
+    live = _with_column("note", kind=ColumnKind.JSON, type="jsonb")
+    sql = CAPABILITIES.model_copy(update={"json_text": True})
+    assert len(planned(body, live=live, lock=live, capabilities=sql).anonymization) == 2
+    with pytest.raises(PlanError) as caught:
+        planned(body, live=live, lock=live)
+    objects = (
+        "public.users.note is a json column whose values this adapter's rules do not read as "
+        "JSON text, so paths cannot apply; on a document store, give the fields inside it "
+        "rules by field path, such as address.city"
+    )
+    assert caught.value.problems == (objects,)
+    integer = _with_column("note", kind=ColumnKind.INTEGER, type="integer")
+    with pytest.raises(PlanError) as caught:
+        planned(body, live=integer, lock=integer, capabilities=sql)
+    assert caught.value.problems == (
+        "public.users.note is a integer column; this rule needs json, text",
+    )
+
+
 def test_formats() -> None:
     assert planned("package: {formats: [logical]}").formats == (ImageFormat.LOGICAL,)
     override = PlanOptions(now=NOW, formats=(ImageFormat.PHYSICAL, ImageFormat.PHYSICAL))

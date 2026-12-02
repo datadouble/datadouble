@@ -29,6 +29,15 @@ Spatial's `MDSYS.SPATIAL_INDEX_V2`, is an option, listed in the lock as
 index type to leave out, and the copies then have no indexes of that type;
 the rows are the same.
 
+## Anonymization
+
+The value-by-value rules (`faker`, `hash`, `format_preserving` and `paths`)
+read each distinct value of a column and write its replacement through a
+table of `VARCHAR2(4000 BYTE)` columns. A value or replacement longer than
+4,000 bytes fails the run, so these rules suit `VARCHAR2` and `NVARCHAR2`
+columns, not `CLOB` or `JSON` ones. The plan refuses `paths` on a `JSON`
+column. Use an `expression` or `null` rule for long text.
+
 ## Objects
 
 The catalog lists the schemas' views and materialized views, functions,

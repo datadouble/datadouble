@@ -122,6 +122,7 @@ class MysqlEngine:
         return Capabilities(
             formats=(ImageFormat.PHYSICAL, ImageFormat.LOGICAL),
             expressions=True,
+            json_text=True,
             nested=True,
             version_line=2,
             accounts=AccountNames(max_characters=32, reserved=(USER, COPY_USER)),

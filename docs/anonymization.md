@@ -33,6 +33,7 @@ Each rule picks one strategy:
 | null | Set to `NULL` | Free-text notes |
 | format-preserving | Replace with a value of the same shape | Card numbers, national IDs |
 | expression | Replace with an engine-native expression over the row, optionally only where a condition holds | `CONCAT('user-', id, '@example.com')` |
+| paths | Apply a rule to each value a JSON path finds inside a JSON document | `$.Email`, `$.Contacts[*].Phone` |
 
 Here are rules for the shop's `customers` table:
 
@@ -62,7 +63,9 @@ The plan checks that each rule fits its column:
 - `faker` needs a text column, except `date_of_birth`, which also takes date
   and timestamp columns;
 - `hash` and `format_preserving` need a text or integer column;
-- `null` needs a column that can be null.
+- `null` needs a column that can be null;
+- `paths` needs a text column, or a JSON column on the SQL engines that
+  support it (see [values inside JSON documents](#json-paths)).
 
 Rules on primary key columns, or on columns a reference uses (declared or
 virtual), are refused, whatever the strategy (decision 52). Where a key
@@ -151,9 +154,107 @@ does not mistake them for real data:
 
 ### How value-by-value strategies run
 
-The faker, hash and format-preserving strategies work value by value. Each
-distinct value of the column is read once and mapped in the Datadouble
+The faker, hash, format-preserving and paths strategies work value by value.
+Each distinct value of the column is read once and mapped in the Datadouble
 process. The engine then applies the mapping.
+
+### Values inside JSON documents {#json-paths}
+
+Many tables keep personal data inside JSON documents. A `leads` table might
+have a `payload` column holding documents like this one:
+
+```json
+{"FirstName": "Alice", "Email": "alice@example.net", "Phone": "(217) 555-1234",
+ "Address": {"Street": "12 Main St", "City": "Springfield"},
+ "Contacts": [{"Email": "bob@example.net"}],
+ "Extra": "{\"referrer\": \"carol@example.net\"}"}
+```
+
+A rule on the whole column could only replace or null the whole document.
+The `paths` strategy gives each JSON path in the document its own rule
+instead:
+
+```yaml
+anonymize:
+  leads:
+    payload:
+      paths:
+        $.FirstName:
+          faker: first_name
+        $.Email:
+          faker: email
+        $.Phone:
+          faker: phone_number
+        $.Address.Street:
+          faker: street_address
+        $.Contacts[*].Email:
+          faker: email
+        $.Extra:
+          paths:
+            $.referrer:
+              faker: email
+```
+
+A path starts with `$`, the whole document, and continues with steps:
+
+- `.name` or `["name"]` for an object's member. Use the bracket form for
+  names with spaces, dots or other punctuation.
+- `[0]` for an array's element. A negative position counts from the end, so
+  `[-1]` is the last element.
+- `[*]` or `.*` for every element of an array or every member of an object.
+
+A bad path fails when the spec is read.
+
+The rule at a path can be `faker`, `hash`, `format_preserving` or `null`. It
+can also be `paths` again, for a string that holds JSON of its own (`$.Extra`
+above), or to group rules under an object. `expression` is not allowed,
+because it runs in the engine, and neither is `unique`, which applies to
+whole columns.
+
+The rules use the same deterministic generator as rules on whole columns.
+So `alice@example.net` inside the document gets the same fake as
+`alice@example.net` in `customers.email`, and the same
+[normalization](#normalization) applies.
+
+Only the values a path finds change:
+
+- A path that finds nothing, because a member or element is missing, changes
+  nothing. No member is ever added.
+- A JSON `null` or a boolean at a path stays as it is.
+- A number is read as its JSON text. When the replacement reads as a number,
+  it stays a number. Otherwise it becomes a string. A `hash` of an integer
+  is always a number. A `format_preserving` replacement keeps digits as
+  digits, but turns the `e` of an exponent into another letter and can start
+  a decimal with `0`, so `1.5e10` or `10.5` may become strings.
+- An object or array at a path fails the run under any rule except `null` and
+  `paths`. Replacing a whole object with a string is almost never what was
+  meant. Give a path to the values inside it.
+- A value that is not valid JSON stays as it is. Verification's
+  [personal data scan](#values-kept-on-purpose) still reads it.
+- A document whose object names the same member twice fails the run. A
+  JSON parser keeps only one of the two values, so a rule would never see
+  the other.
+
+A document that no rule changes keeps its exact text. A document that
+changes is written back with standard spacing (`", "` and `": "`), and its
+numbers keep their exact text. Engines that store JSON in their own form,
+such as PostgreSQL's `jsonb` and MySQL's `JSON`, normalize it again when
+they store it.
+
+Each distinct document is read through the Datadouble process, like any
+value-by-value strategy, so a large JSON column takes time and memory in
+proportion to its distinct documents.
+
+Which columns take `paths` depends on how the engine holds JSON:
+
+| Engine | Columns `paths` applies to |
+|---|---|
+| PostgreSQL | `json`, `jsonb` and text columns |
+| MySQL | `JSON` and text columns |
+| SQL Server | `json` and text columns |
+| Oracle | Text columns up to 4,000 bytes, the limit of every value-by-value rule on Oracle. Not `JSON` or `CLOB` columns. |
+| MongoDB, Elasticsearch, OpenSearch, Redis, Salesforce | Text fields holding JSON. A field holding an object is not JSON text: give its nested fields their own rules by field path, such as `address.city`. |
+| Files (`files:`) | None |
 
 ## Expressions
 

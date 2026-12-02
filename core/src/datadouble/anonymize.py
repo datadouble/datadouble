@@ -3,8 +3,8 @@
 
 """Replacement values for the strategies that work value by value.
 
-Faker, hash and format-preserving rules map each distinct original value to a
-replacement here, in the Datadouble process; the engine adapter then applies
+Faker, hash, format-preserving and paths rules map each distinct original value
+to a replacement here, in the Datadouble process; the engine adapter then applies
 the mapping in one native update per table. Every replacement is keyed by the
 run's anonymization key, so the same input gets the same output in every
 table and every image group of a build, and nothing about the original can be
@@ -26,13 +26,31 @@ import hmac
 import re
 import secrets
 from collections.abc import Callable, Iterable
+from functools import partial
 from typing import assert_never
 
 from faker import Faker
 
 from datadouble.catalog import ColumnKind
+from datadouble.jsonpath import (
+    DuplicateMemberError,
+    Json,
+    dumps,
+    loads,
+    number,
+    parse_path,
+    rewrite,
+)
 from datadouble.pii import detect
-from datadouble.spec import FakerKind, FakerRule, FormatPreservingRule, HashRule
+from datadouble.spec import (
+    FakerKind,
+    FakerRule,
+    FormatPreservingRule,
+    HashRule,
+    NullRule,
+    PathRule,
+    PathsRule,
+)
 
 _MAX_ATTEMPTS = 100
 _INT32_MAX = 2**31 - 1
@@ -62,7 +80,7 @@ class AnonymizeError(Exception):
     """Replacement values that cannot be generated as the rules require."""
 
 
-type ValueRule = FakerRule | HashRule | FormatPreservingRule
+type ValueRule = FakerRule | HashRule | FormatPreservingRule | PathsRule
 """Rules whose replacements are computed here, value by value."""
 
 
@@ -153,8 +171,73 @@ class Anonymizer:
             case FormatPreservingRule():
                 luhn = rule.format_preserving.luhn
                 return self.preserve_format(value, luhn=luhn, attempt=attempt)
+            case PathsRule():
+                return self.rewrite_json(rule, value)
             case _:
                 assert_never(rule)
+
+    def rewrite_json(self, rule: PathsRule, value: str) -> str:
+        """``value`` with each path's values replaced; text that is not JSON stays as it is.
+
+        A document no path changes keeps its exact text. One that changes is
+        written with standard spacing, its numbers as they were.
+        """
+        try:
+            document = loads(value)
+        except DuplicateMemberError:
+            message = (
+                "a JSON document names the same member twice, so a path could miss one of "
+                "its values; use null on the column, or clean the duplicates at the source"
+            )
+            raise AnonymizeError(message) from None
+        except ValueError:
+            return value
+        before = dumps(document)
+        after = dumps(self._rewrite_document(rule, document))
+        return value if after == before else after
+
+    def _rewrite_document(self, rule: PathsRule, document: Json) -> Json:
+        for path, inner in rule.paths.items():
+            document = rewrite(document, parse_path(path), partial(self._at, path, inner))
+        return document
+
+    def _at(self, path: str, rule: PathRule, found: Json) -> Json:
+        """What ``rule`` makes of the value ``path`` found."""
+        if isinstance(rule, NullRule):
+            return None
+        if found is None or isinstance(found, bool):
+            return found
+        if isinstance(rule, PathsRule):
+            return self._nested(rule, found)
+        if isinstance(found, dict | list):
+            held = "an object" if isinstance(found, dict) else "an array"
+            message = (
+                f"JSON path {path} holds {held}; give a path to the values inside it, or use null"
+            )
+            raise AnonymizeError(message)
+        if isinstance(found, str):
+            return self._clean(rule, ColumnKind.TEXT, found)
+        integer = isinstance(found, int)
+        text = str(found) if isinstance(found, int) else found.text
+        kind = ColumnKind.INTEGER if integer else ColumnKind.TEXT
+        return number(self._clean(rule, kind, text), integer=integer)
+
+    def _clean(self, rule: ValueRule, kind: ColumnKind, value: str) -> str:
+        """The first replacement the PII scan passes, as ``mapping`` makes for hashes."""
+        attempt = 0
+        replacement = self.replacement(rule, kind, value, attempt)
+        while isinstance(rule, HashRule) and detect(replacement):
+            attempt += 1
+            replacement = self.replacement(rule, kind, value, attempt)
+        return replacement
+
+    def _nested(self, rule: PathsRule, found: Json) -> Json:
+        """A ``paths`` rule inside another: on a string holding JSON, or on an object or array."""
+        if isinstance(found, str):
+            return self.rewrite_json(rule, found)
+        if isinstance(found, dict | list):
+            return self._rewrite_document(rule, found)
+        return found
 
     def mapping(
         self, rule: ValueRule, kind: ColumnKind, values: Iterable[str], *, unique: bool

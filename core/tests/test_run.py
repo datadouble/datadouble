@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 
-from datadouble.anonymize import Anonymizer
+from datadouble.anonymize import AnonymizeError, Anonymizer
 from datadouble.boundary import BoundaryError
 from datadouble.catalog import Catalog, CatalogLock, ColumnKind, Requirement, RequirementKind
 from datadouble.engine import Account, EngineError, RequirementError, Tooling, one_extract
@@ -41,6 +41,7 @@ from datadouble.spec import (
     ImageFormat,
     NullOptions,
     NullRule,
+    PathsRule,
     SpecLayer,
     Strategy,
     parse_spec,
@@ -465,6 +466,15 @@ def test_value_rules_only_reach_the_mapper() -> None:
     )
     with pytest.raises(RunError, match="NullRule is applied by the engine"):
         mapper(nulled, ["x"])
+
+
+def test_mapper_errors_name_the_column() -> None:
+    mapper = value_mapper(Anonymizer(b"k" * 32))
+    column = ColumnRef(table=T("public", "users"), column=ColumnName("note"))
+    rule = PathsRule.model_validate_json('{"paths": {"$.a": {"hash": {}}}}')
+    planned_rule = PlannedRule(column=column, kind=ColumnKind.TEXT, type="text", rule=rule)
+    with pytest.raises(AnonymizeError, match=r"^public.users.note: JSON path \$.a holds an array"):
+        mapper(planned_rule, ['{"a": [1]}'])
 
 
 def test_fingerprint_is_canonical() -> None:

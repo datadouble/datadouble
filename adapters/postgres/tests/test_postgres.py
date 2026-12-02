@@ -200,6 +200,55 @@ def test_fallbacks_hooks_and_partition_references(source: PostgresScratch, tmp_p
             list(restored.text_values(ColumnRef(table=children, column=ColumnName("nope"))))
 
 
+LEADS = """
+CREATE TABLE public.leads (id integer PRIMARY KEY, payload jsonb, raw text);
+INSERT INTO public.leads VALUES
+    (1, '{"Email": "Alice@Example.NET", "Phone": "(217) 555-1234", "Pad": "PAD"}',
+        '{"Contact":{"Email":"alice@example.net"}}'),
+    (2, NULL, 'not json');
+"""
+
+LEADS_RULES = """anonymize:
+  leads:
+    payload:
+      paths:
+        $.Email:
+          faker: email
+        $.Phone:
+          faker: phone_number
+    raw:
+      paths:
+        $.Contact.Email:
+          faker: email
+"""
+
+
+def test_paths_rewrite_values_inside_json(source: PostgresScratch, tmp_path: Path) -> None:
+    # The padding makes the document longer than a B-tree index entry can be.
+    source.execute(trusted(LEADS.replace("PAD", "x" * 4000)))
+    spec = SPEC.replace('    r: "id = 1"\n', '    r: "id = 1"\n    leads: "id > 0"\n').replace(
+        "anonymize:\n", LEADS_RULES
+    )
+    result = build(source, tmp_path, spec=spec)
+    assert not result.failed(), result.verification
+    (summary,) = result.images
+    archive = next(a for a in summary.archives if a.format is ImageFormat.LOGICAL)
+    image, _ = unpack(tmp_path / "store" / archive.key, tmp_path / "unpacked")
+    working = working_databases(tmp_path / "check")
+    with working.restore(image, ImageFormat.LOGICAL, tmp_path / "check" / "db") as restored:
+        leads = TableName.of(source.database, "public", "leads")
+        (payload,) = restored.text_values(ColumnRef(table=leads, column=ColumnName("payload")))
+        document = json.loads(payload)
+        assert document["Pad"] == "x" * 4000
+        assert document["Email"].endswith(("@EXAMPLE.COM", "@EXAMPLE.NET", "@EXAMPLE.ORG"))
+        assert re.fullmatch(r"\([2-9]\d\d\) 555-01\d\d", document["Phone"])
+        raws = set(restored.text_values(ColumnRef(table=leads, column=ColumnName("raw"))))
+        assert "not json" in raws
+        (raw,) = raws - {"not json"}
+        # The same person, written in another case in another column, gets the same fake.
+        assert json.loads(raw)["Contact"]["Email"] == document["Email"].lower()
+
+
 def test_images_go_to_s3(source: PostgresScratch, tmp_path: Path) -> None:
     endpoint = os.environ.get("DATADOUBLE_TEST_S3_ENDPOINT")
     if not endpoint:

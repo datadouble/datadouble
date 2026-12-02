@@ -800,13 +800,17 @@ class PostgresWorking:
             raise database_error(error, f"reading {rule.column}") from None
         mapping = transformation.mapper(rule, values)
         create = sql.SQL(
-            "CREATE TEMPORARY TABLE {} (old text PRIMARY KEY, new text) ON COMMIT DROP"
+            "CREATE TEMPORARY TABLE {} (old text NOT NULL, new text) ON COMMIT DROP"
         ).format(name)
         _execute(connection, "preparing replacements", create)
         statement = sql.SQL("COPY {} (old, new) FROM STDIN").format(name)
         with connection.cursor() as cursor, cursor.copy(statement) as copy:
             for old, new in mapping.items():
                 copy.write_row((old, new))
+        # A hash index, as a B-tree entry cannot hold a value over about 2.7 kB,
+        # and JSON documents and free text often are longer.
+        index = sql.SQL("CREATE INDEX ON {} USING hash (old)").format(name)
+        _execute(connection, "preparing replacements", index)
 
     # package and restore
 

@@ -30,7 +30,7 @@ from pathlib import Path
 from pydantic import AwareDatetime, BaseModel, ConfigDict, JsonValue, TypeAdapter
 
 from datadouble import __version__
-from datadouble.anonymize import Anonymizer, new_key
+from datadouble.anonymize import AnonymizeError, Anonymizer, new_key
 from datadouble.boundary import require_inside
 from datadouble.catalog import CatalogLock
 from datadouble.closure import pulled_rows
@@ -81,6 +81,7 @@ from datadouble.spec import (
     FormatPreservingRule,
     HashRule,
     ImageFormat,
+    PathsRule,
     Spec,
     Strict,
 )
@@ -203,7 +204,7 @@ _MANIFEST = "manifest.json"
 _PATHS = "paths.json"
 """The extract's file of the values of ``files.paths_from`` for the chosen rows."""
 _PATH_LIST: TypeAdapter[list[str]] = TypeAdapter(list[str])
-_VALUE_RULES = (FakerRule, HashRule, FormatPreservingRule)
+_VALUE_RULES = (FakerRule, HashRule, FormatPreservingRule, PathsRule)
 
 
 def fingerprint(value: object) -> str:
@@ -222,7 +223,11 @@ def value_mapper(anonymizer: Anonymizer) -> Mapper:
             message = f"{rule.column}: {type(value_rule).__name__} is applied by the engine"
             raise RunError(message)
         unique = isinstance(value_rule, FakerRule) and value_rule.unique
-        return anonymizer.mapping(value_rule, rule.kind, values, unique=unique)
+        try:
+            return anonymizer.mapping(value_rule, rule.kind, values, unique=unique)
+        except AnonymizeError as error:
+            message = f"{rule.column}: {error}"
+            raise AnonymizeError(message) from None
 
     return mapper
 

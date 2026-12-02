@@ -55,6 +55,7 @@ from datadouble.spec import (
     ObjectRoot,
     OnMissing,
     PathsFrom,
+    PathsRule,
     PulledRows,
     Rule,
     Spec,
@@ -161,6 +162,10 @@ class Capabilities(BaseModel):
     several_sources: bool = False
     """Whether one working server can hold several sources' extracts, so a
     spec may name more than one source."""
+    json_text: bool = False
+    """Whether value rules read a JSON column's values as JSON text, as SQL
+    engines do, so ``paths`` rules can apply to it. A document store's object
+    fields are not text; rules address their nested fields by field path."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -415,6 +420,7 @@ _FAKER_KINDS: dict[FakerKind, frozenset[ColumnKind]] = {
 }
 _TEXT = frozenset({ColumnKind.TEXT})
 _TEXT_OR_INTEGER = frozenset({ColumnKind.TEXT, ColumnKind.INTEGER})
+_TEXT_OR_JSON = frozenset({ColumnKind.TEXT, ColumnKind.JSON})
 
 
 class _Planner:
@@ -492,7 +498,7 @@ class _Planner:
         if found is None:
             return None
         column, rule = found
-        misfit = _misfit(column, rule)
+        misfit = _misfit(column, rule, json_text=self.capabilities.json_text)
         return None if misfit is None else f"its anonymization rule no longer fits: {misfit}"
 
     def object_breaks(self, finding: Finding, ref: ObjectRef) -> str | None:
@@ -906,7 +912,7 @@ class _Planner:
             self.problems.append(
                 f"{ref}: the {self.catalog.engine} adapter has no expression language"
             )
-        misfit = _misfit(column, rule)
+        misfit = _misfit(column, rule, json_text=self.capabilities.json_text)
         if misfit is not None:
             self.problems.append(f"{ref} {misfit}")
 
@@ -1255,10 +1261,18 @@ def _declarer(group: GroupName | None) -> str:
     return "the spec" if group is None else f"group {group!r}"
 
 
-def _misfit(column: Column, rule: Rule) -> str | None:
+def _misfit(column: Column, rule: Rule, *, json_text: bool) -> str | None:
     """Why ``rule`` cannot apply to ``column``, if it cannot."""
     allowed: frozenset[ColumnKind] | None
     match rule:
+        case PathsRule():
+            allowed = _TEXT_OR_JSON if json_text else _TEXT
+            if column.kind is ColumnKind.JSON and not json_text:
+                return (
+                    "is a json column whose values this adapter's rules do not read as JSON "
+                    "text, so paths cannot apply; on a document store, give the fields inside "
+                    "it rules by field path, such as address.city"
+                )
         case FakerRule():
             allowed = _FAKER_KINDS.get(rule.faker, _TEXT)
         case HashRule() | FormatPreservingRule():
