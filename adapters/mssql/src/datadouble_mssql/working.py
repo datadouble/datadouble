@@ -578,10 +578,15 @@ class _Anonymizer:
     def _replacements(self, temporary: str, rule: PlannedRule, system_type: str) -> None:
         """Fill a temporary table mapping each original value to its replacement."""
         name = columns([rule.column.column], OUTER)
+        # SQL Server ignores trailing spaces when it compares strings, so
+        # DISTINCT alone would fold "Smith" and "Smith " into one value. The
+        # hash keeps them apart, as the UPDATE's join does, so every value
+        # gets a replacement.
+        text = compose("{} COLLATE {}", as_text(name, system_type), _EXACT)
         distinct = compose(
-            "SELECT DISTINCT {} COLLATE {} FROM {} AS {} WHERE {} IS NOT NULL",
-            as_text(name, system_type),
-            _EXACT,
+            "SELECT DISTINCT {}, HASHBYTES('SHA2_256', {}) FROM {} AS {} WHERE {} IS NOT NULL",
+            text,
+            text,
             qualified(rule.column.table),
             OUTER,
             name,

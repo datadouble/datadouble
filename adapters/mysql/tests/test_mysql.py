@@ -997,6 +997,42 @@ def test_transform_chunks_large_tables(tmp_path: Path) -> None:
             assert restored.counts([table(made, "notes")]) == {table(made, "notes"): 200}
 
 
+PADDED_SPEC = """
+name: padded
+sources:
+  app:
+    engine: mysql
+    connection: CONNECTION
+subset:
+  unselected: all
+anonymize:
+  people:
+    name:
+      faker: name
+"""
+
+
+def test_transform_replaces_values_that_differ_only_in_trailing_spaces(tmp_path: Path) -> None:
+    """A padding collation folds "Smith" and "Smith " together; each still gets a fake."""
+    with scratch() as made:
+        assert isinstance(made, MysqlScratch)
+        made.execute("CREATE TABLE people (id INT PRIMARY KEY, name VARCHAR(50) NOT NULL)")
+        made.execute("INSERT INTO people VALUES (1, 'Smith'), (2, 'Smith '), (3, 'Jones')")
+        stages = (Stage.PLAN, Stage.EXTRACT, Stage.LOAD, Stage.TRANSFORM)
+        result = build(made, tmp_path, spec=PADDED_SPEC, stages=stages)
+        work = tmp_path / "work" / "padded" / result.generation
+        server = MysqlServer(
+            Tools(tooling().runtime, default_image("8.4.13")),
+            work / "transform" / "all" / "db" / "mysql",
+            work / "transform" / "all" / "db",
+        )
+        with server.running(), server.connect(made.database) as connection:
+            restored = mysql_working.MysqlRestored(connection)
+            kept = "SELECT 1 FROM people WHERE TRIM(name) IN ('Smith', 'Jones')"
+            assert restored.failing_rows(kept) == 0
+            assert restored.counts([table(made, "people")]) == {table(made, "people"): 3}
+
+
 CANARY_SPEC = """
 name: canary
 sources:
