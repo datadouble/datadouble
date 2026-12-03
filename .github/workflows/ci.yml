@@ -399,8 +399,6 @@ jobs:
       contents: read
       id-token: write  # Codecov upload with OpenID Connect
     env:
-      # Empty on Dependabot and fork runs, which get no secrets.
-      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
       SAME_REPO: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
       - name: Every group passed
@@ -505,14 +503,17 @@ jobs:
           use_oidc: true
           fail_ci_if_error: false
 
-      - name: Upload coverage (token, for forks)
-        if: ${{ env.SAME_REPO != 'true' && env.CODECOV_TOKEN != '' }}
+      # A pull request from a fork gets no secrets and can't use OpenID
+      # Connect, but Codecov accepts uploads without a token from forks of a
+      # public repository. No secret is involved, so the fork's code never
+      # sees one.
+      - name: Upload coverage (tokenless, for forks)
+        if: ${{ env.SAME_REPO != 'true' }}
         timeout-minutes: 5
         continue-on-error: true
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: ./.reports/coverage.xml
-          token: ${{ env.CODECOV_TOKEN }}
           fail_ci_if_error: false
 
   sonar:
