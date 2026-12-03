@@ -228,9 +228,48 @@ nothing personal is left. So `verify` scans every files image, whatever the
 cleanup did. For each file, the scan reads:
 
 - its path;
-- every run of six or more printable ASCII characters in its bytes. This
-  finds personal data in text files, and in the metadata that binary files
-  carry, such as a photo's EXIF fields.
+- every run of six or more printable ASCII characters in its bytes, stored
+  one byte each or as UTF-16. This finds personal data in text files, in the
+  metadata that binary files carry, such as a photo's EXIF fields, and in
+  formats that store text as UTF-16, such as older Word documents.
+
+Many document formats are zip archives: Office documents (`.docx`, `.xlsx`,
+`.pptx`), OpenDocument files and others. Their text is compressed, so their
+bytes hold none of it. The scan opens zip and tar archives and reads each
+member's name and its text in the same way. A zip archive that follows
+other data, as in a self-extracting archive, is opened too. The scan opens
+archives inside archives, up to three archives deep counting the file
+itself.
+
+An XML or HTML document, such as the parts inside an Office document, is
+read with its tags removed. Word processors split text across elements,
+sometimes in the middle of a word, so this reads an email address split
+that way whole. The end of a paragraph, a table cell or a line ends a run
+of text, so a run is about one paragraph. Each attribute value, such as a
+link's target, is a run of its own.
+
+Some files hold text the scan can't reach:
+
+- compressed formats it doesn't open: gzip, bzip2, xz, zstd, lz4,
+  `compress`, 7z and RAR;
+- PDFs with filtered streams, which is most PDFs, since the text of their
+  pages is compressed;
+- PNG images with compressed text chunks;
+- archive members that are encrypted, corrupt, compressed in a way Python
+  can't read, or larger than 16 MB;
+- archives more than three deep, and a file whose archives unpack to more
+  than 256 MB in all.
+
+The scan still reads such a file's bytes, which finds personal data in its
+metadata. Then it reports the file as one the scan can't read, with a
+warning such as `files.documents.content: 2 value(s) in a format the scan
+cannot read`. The count is of files. The image still passes, as it does for
+a database value too long to scan, so read the warning. Clean those files
+with a cleanup command that removes or converts them, or exclude their
+directory.
+
+The scan recognizes these formats by their first bytes. A format it doesn't
+recognize is read as bytes, with no warning, as [limits](#limits) lists.
 
 It looks for the same kinds of personal data as the database's scan
 (see [values kept on purpose](anonymization.md#values-kept-on-purpose)), and
@@ -347,8 +386,13 @@ other settings are relative to the tree, or run in the cleanup image.
 ## Limits {#limits}
 
 - The spec has one `paths_from`, which reads one table.
-- The scan reads bytes as they are stored. It does not see text inside
-  compressed formats, such as ZIP archives, Office documents and the
-  compressed pages of most PDFs, or text stored as UTF-16. Clean or exclude
-  such files.
+- The scan reports the files it can't read, such as most PDFs, but does
+  not fail the image for them.
+- Some formats hide text from the scan without a warning, because it
+  doesn't recognize them: compressed data with no header of its own, such
+  as a zlib stream, formats built on compression the scan doesn't know,
+  such as Apple iWork documents, and other programs' containers, such as
+  the OLE objects an Office document can embed.
+- Letters outside ASCII end a run of text, so the scan never sees a value
+  that holds one whole.
 - There is no consistent copy, as [consistency](#consistency) explains.

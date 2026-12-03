@@ -25,6 +25,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from decimal import Decimal
+from enum import StrEnum
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
@@ -239,11 +240,23 @@ SCAN_LIMIT = 16 * 1024 * 1024
 """The longest value, in characters, an adapter reads for the PII scan."""
 
 
+class UnscannedReason(StrEnum):
+    """Why the PII scan did not read a value, as its report says."""
+
+    TOO_LONG = "too long to scan"
+    """The value is longer than ``SCAN_LIMIT``."""
+    UNREADABLE = "in a format the scan cannot read"
+    """The value is stored in a form the adapter cannot turn into text, such
+    as a compressed file."""
+
+
 @dataclass(frozen=True, slots=True)
 class Unscanned:
-    """A value longer than ``SCAN_LIMIT``, which the PII scan does not read."""
+    """A value the PII scan does not read, or does not read all of."""
 
     length: int
+    """The value's length, in the adapter's unit: characters or bytes."""
+    reason: UnscannedReason = UnscannedReason.TOO_LONG
 
 
 class RestoredImage(Protocol):
@@ -262,7 +275,8 @@ class RestoredImage(Protocol):
 
         An adapter that would have to cut long values short yields
         ``Unscanned`` for a value over ``SCAN_LIMIT`` instead, so that the scan
-        reports it.
+        reports it. So does one that cannot read part of a value, after
+        yielding the text it could read.
         """
         ...
 

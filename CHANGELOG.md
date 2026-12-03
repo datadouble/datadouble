@@ -191,6 +191,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   images, and an assertion with the new `files: true` setting runs its GNU
   `find` tests on each files image and fails if they choose any file. Other
   allow keys and assertions apply to the database's images, as before.
+- **The files PII scan reads UTF-16 text and the text inside zip and tar
+  archives, Office documents and OpenDocument files, and reports the files
+  it recognizes but can't read**
+  ([#157](https://github.com/datadouble/datadouble/issues/157)). It read
+  only runs of single-byte ASCII in each file's raw bytes, so personal data
+  in a `.docx`, `.xlsx` or `.odt` file, or in UTF-16 text, passed it. Files
+  it still can't read, such as gzip files, most PDFs and archives with
+  encrypted members, now get a warning, `value(s) in a format the scan
+  cannot read`, instead of passing silently. Formats it doesn't recognize
+  still pass without one; the files page lists the common ones. A files image that passed
+  before can now fail if such a file holds personal data. Decision 166
+  records this.
 
 ### Changed
 

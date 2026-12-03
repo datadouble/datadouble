@@ -423,7 +423,8 @@ fails with `requirement_unmet` when the working image lacks one.
   `possible-phone`, bare ten digits in any other field; `personal-name`,
   `street-address`, `postcode` and `date-of-birth`, from JSON keys only, since
   the faker's own names look the same (until issue #186 lands); and values
-  too long to scan (Oracle LOBs over 16 MB). A bare `name` key counts only
+  too long to scan (Oracle LOBs over 16 MB), and files in a format the scan
+  can't read (see `datadouble-files`). A bare `name` key counts only
   with a person in context: the table, column or parent key names one, or a
   sibling key is personal (`email`, `phone`, `dob`, `address`). Tell the
   person what each warning location is and let them decide.

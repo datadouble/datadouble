@@ -45,7 +45,17 @@ a warning, since they usually mean the pattern is wrong.
 
 Cleanup is not proof: the PII scan reads every copied file's path and the
 runs of printable text in its bytes, which includes a photo's EXIF fields
-and similar metadata, and fails the image if it finds personal data.
+and similar metadata, and fails the image if it finds personal data. It
+reads text stored as UTF-16 too, and opens zip and tar archives, which
+Office and OpenDocument files are, up to three archives deep. XML and HTML
+are read with their tags removed, a paragraph per run, and each attribute
+value as a run of its own. A file in a format it recognizes but can't
+read, such as a gzip file, most PDFs, or an archive with an encrypted
+member, is still read as bytes, and is then reported in a warning
+(`value(s) in a format the scan cannot read`) without failing the image.
+A zip archive after other data, as in a self-extracting archive, is opened
+too. Formats it doesn't recognize, such as a raw zlib stream, are read as
+bytes with no warning.
 
 `verify` applies to the files too: allow keys under `files.`, such as
 `files.documents.content`, and assertions with `files: true`, whose `sql`
