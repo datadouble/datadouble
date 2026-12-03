@@ -45,6 +45,9 @@ WORK_VARIABLE = "DATADOUBLE_TEST_CI_WORK"
 POSTGRES = "postgres:18.4-trixie"
 OWNER = "999:999"
 """The PostgreSQL image's user, which Datadouble runs as (decision 86)."""
+RELEASE = "1.2.3"
+"""The release the generated jobs pin (``ci init --release``). Each suite serves its own
+copy of the pinned pieces at this release: the job template, shared library or chart."""
 RUNNERS = {Side.PRODUCTION: "prod-db", Side.NON_PRODUCTION: "staging"}
 
 _SHOP = """
@@ -477,6 +480,7 @@ def ci_init(built: World, system: str, spec: Path, *jobs: JobKind, **fields: str
         "spec": str(spec),
         "output": str(built.repository),
         "image": built.image,
+        "release": RELEASE,
         **fields,
     }
     return api.handle_json(json.dumps(request))

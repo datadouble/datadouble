@@ -41,7 +41,7 @@ marketplace repository, and no build step that copies skills into a plugin:
 ```
 .claude-plugin/
   marketplace.json   # one plugin, "datadouble", with source "./"
-  plugin.json        # plugin manifest; version is the release version
+  plugin.json        # plugin manifest; version is the latest release
 skills/              # read by Claude Code as the plugin's skills
 ```
 
@@ -61,8 +61,12 @@ copying files.
 CI checks the plugin, rather than building it:
 
 - `claude plugin validate --strict` checks the manifests and the skills;
-- a unit test checks that `plugin.json`'s version equals the core package
-  version, and that the marketplace lists this one plugin.
+- a unit test checks that `plugin.json`'s version is the latest release in
+  `CHANGELOG.md`, and that the marketplace lists this one plugin.
+
+The plugin's version is the one version the repository stores. Claude Code
+reads the plugin from the repository, not from a release's package, so the
+release pull request sets it as it dates the changelog (decision 158).
 
 The skill tests [below](#testing) are separate: a maintainer runs them, not
 CI.

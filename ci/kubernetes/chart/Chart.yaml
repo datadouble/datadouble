@@ -5,9 +5,11 @@ apiVersion: v2
 name: datadouble
 description: Datadouble's jobs on Kubernetes, for Argo CD or Helm
 type: application
-# The chart is versioned with Datadouble (decision 38); scripts/make_tag.py
-# sets both at release time.
-version: 0.0.4
-appVersion: 0.0.4
+# The chart is versioned with Datadouble (decision 38), and only the release
+# tag holds the version (decision 158). The release workflow packages the
+# chart with it (`helm package --version --app-version`), so these
+# placeholders are never released.
+version: 0.0.0
+appVersion: 0.0.0
 home: https://datadouble.tightlinesoftware.com/
 sources: [https://github.com/datadouble/datadouble]

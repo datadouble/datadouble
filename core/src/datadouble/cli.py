@@ -74,6 +74,7 @@ class _Arguments(argparse.Namespace):
     runner: str | None
     side: str | None
     image: str | None
+    release: str | None
     environment: list[str] | None
     docker: str | None
     docker_socket: str | None
@@ -300,7 +301,13 @@ def _ci_parsers(add: _Add) -> None:
         help="the side of the boundary prune runs on, when prune is the only job",
     )
     init.add_argument("--output", help="the repository root to write into (default: .)")
-    init.add_argument("--image", help="the Datadouble image the jobs run (default: this version's)")
+    init.add_argument("--image", help="the Datadouble image the jobs run (default: the release's)")
+    init.add_argument(
+        "--release",
+        help="the Datadouble release whose action, templates, library or chart the jobs use,"
+        " such as 1.2.3 (default: this version; required on a development version, and"
+        " then it must be a release whose published pieces match this checkout's)",
+    )
     init.add_argument(
         "--agent",
         choices=[agent.value for agent in Agent],
@@ -615,6 +622,7 @@ def _ci_init_fields(arguments: _Arguments) -> dict[str, JsonValue]:
         "side",
         "output",
         "image",
+        "release",
         "environment",
         "agent",
         "cloud",

@@ -51,7 +51,9 @@ Some workflows also run at other times:
   hosted run of the generated CI/CD workflows every night (see
   [CI/CD integration](ci-cd.md#testing)).
 - **On a `v*` tag:** the Release workflow publishes the image, the Python
-  packages and the GitHub release.
+  packages and the GitHub release, with the Helm chart packaged. Each takes
+  its version from the tag, which nothing in the repository repeats
+  (decision 158).
 
 ## Two kinds of database container
 

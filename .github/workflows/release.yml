@@ -4,7 +4,11 @@
 # Runs for a v* tag pushed by `scripts/make_tag.py tag`. Publishes the signed,
 # attested container image, the Python packages through PyPI trusted
 # publishing (after a maintainer approves the pypi environment), and a GitHub
-# release whose notes are the version's changelog section.
+# release whose notes are the version's changelog section, with the packaged
+# Helm chart attached.
+#
+# The tag is the version (decision 158): the packages read it from Git as they
+# are built, the image build is given it, and the chart is packaged with it.
 
 name: Release
 
@@ -17,7 +21,7 @@ permissions:
 
 jobs:
   verify:
-    name: Check the tag matches the release
+    name: Check the changelog and plugin match the tag
     runs-on: ubuntu-latest
     timeout-minutes: 60
     outputs:
@@ -45,7 +49,7 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Versions and changelog match the tag
+      - name: The changelog and plugin match the tag
         id: version
         run: |
           version="${GITHUB_REF_NAME#v}"
@@ -54,13 +58,10 @@ jobs:
           from pathlib import Path
           sys.path.insert(0, "scripts")
           import make_tag
-          version = make_tag.validate_version(sys.argv[1])
-          for path in make_tag.package_files(Path(".")):
-              found = make_tag.project_version(path.read_text(encoding="utf-8"))
-              if found != version:
-                  sys.exit(f"{path} is at {found}, not {version}")
-          if not make_tag.has_release_section(Path("CHANGELOG.md").read_text(encoding="utf-8"), version):
-              sys.exit(f"CHANGELOG.md has no dated [{version}] section")
+          try:
+              make_tag.check_release(Path("."), make_tag.validate_version(sys.argv[1]))
+          except make_tag.ReleaseError as error:
+              sys.exit(str(error))
           PY
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
@@ -154,9 +155,26 @@ jobs:
           tags: |
             ${{ steps.meta.outputs.image }}:${{ github.ref_name }}
             ${{ steps.meta.outputs.image }}:latest
+          # The build context has no Git history to read the version from.
+          build-args: |
+            DATADOUBLE_VERSION=${{ needs.verify.outputs.version }}
           platforms: linux/amd64
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # The image's packages get the version from the build arg, not from
+      # Git; an image at any other version must not be signed.
+      - name: The image is at the tag's version
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          found=$(docker run --rm "${IMAGE}@${DIGEST}" --json version | jq -r .version)
+          if [ "$found" != "$VERSION" ]; then
+            echo "::error::the image is at $found, not $VERSION"
+            exit 1
+          fi
 
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -191,7 +209,7 @@ jobs:
           push-to-registry: true
 
   packages:
-    name: Build the Python packages
+    name: Build the Python packages and the Helm chart
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -209,9 +227,12 @@ jobs:
             pypi.org:443
             files.pythonhosted.org:443
 
+      # Every package reads its version from the tag, so the build needs the
+      # history and tags, not only the tagged commit.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Set up uv and Python
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -221,10 +242,39 @@ jobs:
       - name: Build every package
         run: uv build --all-packages --out-dir dist
 
+      # A package built at any other version (a development version, from a
+      # checkout that lost the tag) must not reach PyPI.
+      - name: Every package is at the tag's version
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          shopt -s nullglob
+          files=(dist/*.whl dist/*.tar.gz)
+          test "${#files[@]}" -gt 0
+          for file in "${files[@]}"; do
+            name=$(basename "$file")
+            case "$name" in
+              *"-${VERSION}-"*.whl|*"-${VERSION}.tar.gz") ;;
+              *) echo "::error::$name is not at version $VERSION"; exit 1 ;;
+            esac
+          done
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-packages
           path: dist/
+
+      # The chart in the repository holds placeholder versions; its package
+      # carries the release's, and its image defaults to the release's.
+      - name: Package the Helm chart
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: helm package ci/kubernetes/chart --version "$VERSION" --app-version "$VERSION" --destination charts
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: helm-chart
+          path: charts/
 
   pypi:
     name: Publish to PyPI
@@ -269,7 +319,7 @@ jobs:
 
   github-release:
     name: Create the GitHub release
-    needs: [verify, image, pypi]
+    needs: [verify, image, packages, pypi]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -288,13 +338,19 @@ jobs:
         with:
           name: release-notes
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: helm-chart
+          path: charts/
+
       - name: Create the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "release $GITHUB_REF_NAME already exists"
+            gh release upload "$GITHUB_REF_NAME" charts/*.tgz --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            gh release create "$GITHUB_REF_NAME" charts/*.tgz --repo "$GITHUB_REPOSITORY" \
               --title "$GITHUB_REF_NAME" --notes-file release-notes.md --verify-tag
           fi

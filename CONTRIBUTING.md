@@ -94,6 +94,37 @@ affected and how to adapt:
   level** ([#42](https://github.com/datadouble/datadouble/issues/42)). ...
 ```
 
+## Releasing
+
+Maintainers cut releases. The tag is the version (decision 158): every
+package reads it from Git when it is built, the release workflow gives it to
+the image and packages the Helm chart with it, and no package file stores it.
+A build from any other commit gets a development version, such as
+`0.0.5.dev3+gabc1234`, which PyPI refuses and `ci init` won't pin jobs to.
+
+A release takes two steps, because `main` only accepts pull requests:
+
+1. From an up-to-date `main`, run `uv run scripts/make_tag.py prepare 1.2.3`.
+   It refuses an empty `[Unreleased]` section, runs `make check`, moves the
+   unreleased changelog entries into a dated `[1.2.3]` section, sets the
+   Claude Code plugin's version in `.claude-plugin/plugin.json`, and opens
+   the release pull request. The plugin is the one place the version is
+   written down, because Claude Code reads the plugin from the repository
+   rather than from a release.
+2. When that pull request merges, run `uv run scripts/make_tag.py tag 1.2.3`
+   on `main`. It checks the dated section and the plugin's version, then
+   pushes the `v1.2.3` tag.
+
+The tag starts the release workflow. It checks the changelog and plugin
+against the tag, builds every package from the tag and fails if any came out
+at another version, then publishes the signed image, the packages on PyPI
+(after a maintainer approves the `pypi` environment) and the GitHub release,
+with the packaged chart attached.
+
+To see what a release would build, tag a scratch clone locally (never push
+the tag) and run `uv build --all-packages`: every wheel and sdist carries the
+tag's version.
+
 ## A note on AI-assisted contributions
 
 We use AI tools in our own development and welcome others who do the same. Pull

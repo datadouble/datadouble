@@ -25,12 +25,16 @@ WORKDIR /src
 
 FROM base AS builder
 ENV UV_PROJECT_ENVIRONMENT=/opt/datadouble
+# The packages take their version from Git (decision 158), which the build
+# context leaves out, so the release workflow passes the tag's version in.
+# Without it the packages are a development version, 0.0.0.dev0.
+ARG DATADOUBLE_VERSION=0.0.0.dev0
 COPY pyproject.toml uv.lock ./
 COPY core/ core/
 COPY adapters/ adapters/
 COPY ci/ ci/
 COPY conformance/ conformance/
-RUN uv sync --no-dev --no-editable --package datadouble \
+RUN SETUPTOOLS_SCM_PRETEND_VERSION="$DATADOUBLE_VERSION" uv sync --no-dev --no-editable --package datadouble \
         --package datadouble-btrfs --package datadouble-docker --package datadouble-kubernetes \
         --package datadouble-mongodb --package datadouble-mssql --package datadouble-mysql --package datadouble-oracle --package datadouble-postgres --package datadouble-redis --package datadouble-elasticsearch --package datadouble-opensearch --package datadouble-files --package datadouble-salesforce --package datadouble-s3 --package datadouble-http \
         --package datadouble-vault --package datadouble-github-actions --package datadouble-gitlab --package datadouble-jenkins --package datadouble-argocd

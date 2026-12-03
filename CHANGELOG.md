@@ -121,6 +121,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **BREAKING: every package takes its version from the release tag**
+  ([#134](https://github.com/datadouble/datadouble/issues/134)). A build of
+  any commit other than a release's is a development version, such as
+  `0.0.5.dev3+gabc1234`, instead of claiming the last release's. `ci init`
+  pins jobs to the running version only when it is a release; on a
+  development version, `--release` names the release whose action,
+  templates, library, chart and image the jobs use. Each GitHub release now
+  has the Helm chart packaged at its version, `datadouble-<version>.tgz`,
+  whose image defaults to that release's. This breaks installing the chart
+  straight from the repository with Helm without an `image` value, since the
+  repository's chart no longer names one: set `image`, or install the
+  release's package. Argo CD Applications from `ci init` already set it.
+
 - **Faker values ignore differences in case and formatting, and take the
   input's shape** ([#173](https://github.com/datadouble/datadouble/issues/173)).
   `Alice@Example.com` and `alice@example.com` now get the same fake email,

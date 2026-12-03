@@ -47,19 +47,22 @@ class FakeRunner:
         return ""
 
 
+PYPROJECT = '[project]\nname = "datadouble"\ndynamic = ["version"]\n'
+
+
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
-    (tmp_path / "pyproject.toml").write_text(
-        '[project]\nname = "ws"\nversion = "0.0.0"\n\n[tool.uv.workspace]\nmembers = ["core"]\n',
-        encoding="utf-8",
-    )
     (tmp_path / "core").mkdir()
-    (tmp_path / "core" / "pyproject.toml").write_text(
-        '[project]\nname = "datadouble"\nversion = "0.1.0"\n\n[tool.x]\nversion = "keep"\n',
-        encoding="utf-8",
-    )
+    (tmp_path / "core" / "pyproject.toml").write_text(PYPROJECT, encoding="utf-8")
     (tmp_path / "CHANGELOG.md").write_text(CHANGELOG, encoding="utf-8")
     return tmp_path
+
+
+def plugin(repo: Path, version: str) -> Path:
+    (repo / ".claude-plugin").mkdir(exist_ok=True)
+    manifest = repo / ".claude-plugin" / "plugin.json"
+    manifest.write_text(f'{{"name": "datadouble", "version": "{version}"}}\n', "utf-8")
+    return manifest
 
 
 @pytest.mark.parametrize("version", ["1.2", "v1.2.3", "1.2.3-rc1", ""])
@@ -100,27 +103,6 @@ def test_empty_unreleased_blocks_a_release() -> None:
         make_tag.release_changelog(EMPTY_CHANGELOG, "0.1.0", DAY)
 
 
-def test_set_project_version_only_touches_project_table() -> None:
-    text = '[project]\nversion = "0.1.0"\n\n[tool.x]\nversion = "keep"\n'
-
-    updated = make_tag.set_project_version(text, "0.2.0")
-
-    assert make_tag.project_version(updated) == "0.2.0"
-    assert 'version = "keep"' in updated
-
-
-def test_project_without_version() -> None:
-    with pytest.raises(make_tag.ReleaseError, match="no \\[project\\] version"):
-        make_tag.project_version('[project]\nname = "x"\n')
-
-
-def test_workspace_without_members(tmp_path: Path) -> None:
-    (tmp_path / "pyproject.toml").write_text('[project]\nversion = "0"\n', encoding="utf-8")
-
-    with pytest.raises(make_tag.ReleaseError, match="no workspace members"):
-        make_tag.package_files(tmp_path)
-
-
 def test_prepare_opens_release_pull_request(repo: Path) -> None:
     runner = FakeRunner()
 
@@ -129,13 +111,12 @@ def test_prepare_opens_release_pull_request(repo: Path) -> None:
     assert code == 0
     assert ("make", "check") in runner.calls
     assert ("git", "switch", "--create", "release/v0.2.0") in runner.calls
-    assert runner.calls.index(("uv", "lock")) < runner.calls.index(("git", "add", "uv.lock"))
-    assert runner.calls.index(("git", "add", "uv.lock")) < runner.calls.index(
-        next(call for call in runner.calls if call[:2] == ("git", "commit"))
-    )
     assert runner.calls[-1][:3] == ("gh", "pr", "create")
-    pyproject = (repo / "core" / "pyproject.toml").read_text(encoding="utf-8")
-    assert make_tag.project_version(pyproject) == "0.2.0"
+    # No package stores the version: the tag is the version (decision 158).
+    assert (repo / "core" / "pyproject.toml").read_text(encoding="utf-8") == PYPROJECT
+    assert not any(call[0] == "uv" for call in runner.calls)
+    added = [call[2] for call in runner.calls if call[:2] == ("git", "add")]
+    assert added == [str(repo / "CHANGELOG.md")]
     assert make_tag.has_release_section(
         (repo / "CHANGELOG.md").read_text(encoding="utf-8"), "0.2.0"
     )
@@ -176,20 +157,10 @@ def test_tag_pushes_after_merge(repo: Path) -> None:
 
 
 def test_tag_refuses_unmerged_release(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert make_tag.main(["tag", "0.2.0"], root=repo, runner=FakeRunner()) == 1
-    assert "has the release PR merged?" in capsys.readouterr().err
-
-
-def test_tag_refuses_missing_changelog_section(
-    repo: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    core = repo / "core" / "pyproject.toml"
-    core.write_text(
-        make_tag.set_project_version(core.read_text(encoding="utf-8"), "0.2.0"), encoding="utf-8"
-    )
-
-    assert make_tag.main(["tag", "0.2.0"], root=repo, runner=FakeRunner()) == 1
-    assert "no dated [0.2.0] section" in capsys.readouterr().err
+    runner = FakeRunner()
+    assert make_tag.main(["tag", "0.2.0"], root=repo, runner=runner) == 1
+    assert "no dated [0.2.0] section; has the release PR merged?" in capsys.readouterr().err
+    assert not any(call[:2] == ("git", "push") for call in runner.calls)
 
 
 def test_usage(capsys: pytest.CaptureFixture[str]) -> None:
@@ -213,39 +184,19 @@ def test_default_runner_and_root(monkeypatch: pytest.MonkeyPatch, repo: Path) ->
     assert make_tag.main(["tag", "9.9.9"], runner=FakeRunner()) == 1
 
 
-def test_prepare_sets_the_plugin_and_chart_versions(repo: Path) -> None:
-    (repo / ".claude-plugin").mkdir()
-    (repo / ".claude-plugin" / "plugin.json").write_text(
-        '{"name": "datadouble", "version": "0.1.0"}\n', encoding="utf-8"
-    )
-    chart = repo / "ci" / "kubernetes" / "chart"
-    chart.mkdir(parents=True)
-    (chart / "Chart.yaml").write_text(
-        "name: datadouble\nversion: 0.1.0\nappVersion: 0.1.0\n", encoding="utf-8"
-    )
-    (chart / "values.yaml").write_text(
-        "image: ghcr.io/datadouble/datadouble:v0.1.0\nname: x\n", encoding="utf-8"
-    )
+def test_prepare_sets_the_plugin_version(repo: Path) -> None:
+    manifest = plugin(repo, "0.1.0")
     runner = FakeRunner()
 
     assert make_tag.main(["prepare", "0.2.0"], root=repo, runner=runner, day=DAY) == 0
     assert make_tag.plugin_version(repo) == "0.2.0"
-    assert (chart / "Chart.yaml").read_text(encoding="utf-8") == (
-        "name: datadouble\nversion: 0.2.0\nappVersion: 0.2.0\n"
-    )
-    assert (
-        (chart / "values.yaml")
-        .read_text(encoding="utf-8")
-        .startswith("image: ghcr.io/datadouble/datadouble:v0.2.0\n")
-    )
-    assert ("uv", "run", "python", "scripts/nightly.py", "write") in runner.calls
+    assert ("git", "add", str(manifest)) in runner.calls
     assert make_tag.main(["tag", "0.2.0"], root=repo, runner=FakeRunner()) == 0
 
 
 def test_tag_refuses_an_unreleased_plugin(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     make_tag.main(["prepare", "0.2.0"], root=repo, runner=FakeRunner(), day=DAY)
-    (repo / ".claude-plugin").mkdir()
-    (repo / ".claude-plugin" / "plugin.json").write_text('{"version": "0.1.0"}', "utf-8")
+    plugin(repo, "0.1.0")
 
     assert make_tag.main(["tag", "0.2.0"], root=repo, runner=FakeRunner()) == 1
     assert "plugin.json is at 0.1.0, not 0.2.0" in capsys.readouterr().err

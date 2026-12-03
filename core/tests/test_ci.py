@@ -15,7 +15,7 @@ from pydantic import JsonValue, TypeAdapter, ValidationError
 from test_operations import make_spec
 from test_run import SPEC, dataset
 
-from datadouble import __version__, api, cli
+from datadouble import api, cli
 from datadouble.announce import dotenv_announcer
 from datadouble.api import ErrorCode
 from datadouble.boundary import BoundaryError, require_inside
@@ -43,6 +43,7 @@ from datadouble.ci import (
     credential_name,
     host_paths,
     job_claims,
+    jobs_release,
     manual_note,
     mask,
     masking,
@@ -67,6 +68,17 @@ from fake_engine import FakeEngine, FakeRuntime, check_protocols
 from fakes import shop
 
 KEYLESS = "signing: {cosign: {keyless: true}}\n"
+
+
+RELEASED = "1.2.3"
+"""The version ``ci init`` runs as here: a release, since a development version needs
+``--release``."""
+
+
+@pytest.fixture(autouse=True)
+def released(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run ``ci init`` as a release, whatever commit the tests are installed from."""
+    monkeypatch.setattr(api, "__version__", RELEASED)
 
 
 @dataclass
@@ -654,8 +666,8 @@ def test_ci_init(tmp_path: Path, ci: FakeCi) -> None:
     (planned,) = ci.pipelines
     assert planned.spec == "datadouble/shop.yml"
     assert planned.user == identity()
-    assert planned.image == f"ghcr.io/datadouble/datadouble:v{__version__}"
-    assert planned.version == __version__
+    assert planned.image == f"ghcr.io/datadouble/datadouble:v{RELEASED}"
+    assert planned.version == RELEASED
     assert planned.agent is Agent.DOCKER
     assert planned.cloud is None
     assert "runtime" in sections(JobKind.BUILD, Side.PRODUCTION)
@@ -1316,3 +1328,32 @@ def test_spec_source_problems_name_their_options(tmp_path: Path) -> None:
     source: JsonValue = {"mounted": {"path": "etc/spec"}}
     _, out = run("api", stdin=json.dumps(init_request(tmp_path, spec, source)))
     assert "(--" not in out
+
+
+def test_jobs_pin_a_release() -> None:
+    assert jobs_release(None, "1.2.3") == "1.2.3"
+    assert jobs_release("1.2.0", "1.2.3") == "1.2.0"
+    assert jobs_release("1.2.0", "1.2.4.dev3+gabc1234") == "1.2.0"
+    with pytest.raises(CiError, match=r"Datadouble 1\.2\.4\.dev3\+gabc1234 is a development"):
+        jobs_release(None, "1.2.4.dev3+gabc1234")
+    with pytest.raises(CiError, match=r"not 'v1\.2\.0'"):
+        jobs_release("v1.2.0", "1.2.3")
+
+
+@pytest.mark.usefixtures("registry")
+def test_ci_init_on_a_development_version(
+    tmp_path: Path, ci: FakeCi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A development version refuses to pin itself, and pins the release it is given."""
+    monkeypatch.setattr(api, "__version__", "1.2.4.dev3+gabc1234")
+    spec = write_spec(tmp_path, production_spec(tmp_path))
+    arguments = ("ci", "init", "--system", "fake-ci", "--job", "promote", "--spec", str(spec))
+    places = ("--runner", "prod-db", "--output", str(tmp_path / "repo"))
+    code, out = run("--json", *arguments, *places)
+    assert code != ExitCode.SUCCESS
+    assert "is a development version" in json.loads(out)["message"]
+    assert ci.pipelines == []
+    code, out = run(*arguments, *places, "--release", "1.2.3")
+    assert code == ExitCode.SUCCESS, out
+    assert ci.pipelines[-1].version == "1.2.3"
+    assert ci.pipelines[-1].image == "ghcr.io/datadouble/datadouble:v1.2.3"

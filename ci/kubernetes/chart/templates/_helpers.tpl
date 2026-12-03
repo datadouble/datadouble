@@ -6,11 +6,22 @@
 {{- .Values.name | default (printf "datadouble-%s" .Release.Name) | trunc 52 | trimSuffix "-" -}}
 {{- end -}}
 
+{{/* The image: the values' image, else the packaged release's. */}}
+{{- define "datadouble.image" -}}
+{{- if .Values.image -}}
+{{- .Values.image -}}
+{{- else if eq .Chart.AppVersion "0.0.0" -}}
+{{- fail "set the image value: this chart is not a release's package, so it names no image" -}}
+{{- else -}}
+{{- printf "ghcr.io/datadouble/datadouble:v%s" .Chart.AppVersion -}}
+{{- end -}}
+{{- end -}}
+
 {{/* One step's container: datadouble with its arguments, as the engine's user. */}}
 {{- define "datadouble.container" -}}
 {{- $root := .root -}}
 - name: {{ .name }}
-  image: {{ $root.Values.image }}
+  image: {{ include "datadouble.image" $root }}
   workingDir: /workspace
   args:
     - --ci

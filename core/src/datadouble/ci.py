@@ -215,6 +215,34 @@ type SpecSource = Annotated[
 """``checkout``, ``{"mounted": {...}}`` or ``{"git": {...}}``."""
 
 
+_RELEASE = re.compile(r"\d+\.\d+\.\d+")
+"""A release's version. Anything else, such as ``0.0.5.dev3+gabc1234``, is a development
+version, built from a commit that no release tag names."""
+
+
+def jobs_release(requested: str | None, version: str) -> str:
+    """The release whose published pieces the generated jobs use (decision 158).
+
+    Jobs pin a release's action, job template, shared library or chart, and its
+    image, by tag. ``requested`` names one; otherwise it is the running
+    ``version``, which must then be a release: a development version has no
+    tag, so jobs pinned to it would fail when they first ran.
+    """
+    if requested is not None:
+        if not _RELEASE.fullmatch(requested):
+            message = f"release must be a release's version, such as 1.2.3, not {requested!r}"
+            raise CiError(message)
+        return requested
+    if not _RELEASE.fullmatch(version):
+        message = (
+            f"Datadouble {version} is a development version, which no release publishes;"
+            " name the release whose action, templates, library, chart and image the jobs"
+            " use with --release"
+        )
+        raise CiError(message)
+    return version
+
+
 def spec_path(source: SpecSource, spec: Path, root: Path) -> str:
     """The path jobs pass as ``--spec``: ``<their spec directory>/<the spec's file name>``.
 
