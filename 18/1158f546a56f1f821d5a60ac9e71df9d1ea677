@@ -1,0 +1,269 @@
+adapters/mongodb/src/datadouble_mongodb/working.py
+  s_ad63f2bf16b775::t_c8b269265fb25d 17,118-122,299
+  s_ad63f2bf16b775::t_588876a95575e6 10-12,28,260-266,268-269,271-282
+adapters/oracle/src/datadouble_oracle/working.py
+  s_ad63f2bf16b775::t_d5486f94ec3a3f 31,271-275,734
+  s_ad63f2bf16b775::t_b2a424bebde7e3 171-172,218
+  s_ad63f2bf16b775::t_4c472866b084b2 28,39-45,49-50,56,203-209,213-217,219-231,233,237-247
+  s_ad63f2bf16b775::t_dc347b247f966c 14-15,46-48,597-602,622,769,771-772,788,798-804,824,826-828,859,863-864,866-889,890,891
+  s_ad63f2bf16b775::t_1ab970a0961ef4 16-18,51,660-667,669-671,673-692
+  s_ad63f2bf16b775::t_51a277f16e1d35 860
+  s_41bda92defa539::t_c0df8dd149bbb1 861,865
+adapters/mysql/src/datadouble_mysql/working.py
+  s_ad63f2bf16b775::t_036e9e594f3f5a 25,355-359,897
+  s_ad63f2bf16b775::t_1dd28fc98c099a 42-44,616-621,628,674-679,682,696,723,733-752,759-760
+  s_ad63f2bf16b775::t_21ffa76d23843d 52,59,801-808,811-812,814-843,846-852,868-869
+  s_41bda92defa539::t_cc4d8731fe0c25 13-19,46
+  s_ad63f2bf16b775::t_04f4a5ab00a194 238-243,245,250,728-732
+  s_41bda92defa539::t_71f2157e0b7dab 753-758
+core/tests/fake_engine.py
+  s_ad63f2bf16b775::t_a97001afb70b69 311,313-318,337-342
+  s_ad63f2bf16b775::t_8f0ca0924daa28 24,36,168,185-186,193,330,356
+  s_ad63f2bf16b775::t_e1d049998ae918 268-274,283,285,364-366
+docs/architecture.md
+  s_ad63f2bf16b775::t_ece2302bf3f060 863-889,891-892,901-912,918-922
+  s_ad63f2bf16b775::t_b6c1ffc4b54729 897-900
+  s_ad63f2bf16b775::t_28eba8bc2d0212 85
+  s_ad63f2bf16b775::t_5d7c9a14d6627b 367-426
+  s_41bda92defa539::t_0b668b1224e98a 890,893-896,913-917
+  s_ad63f2bf16b775::t_ce71982d6878a0 1071-1103
+core/src/datadouble/run.py
+  s_ad63f2bf16b775::t_77748edb8c0be4 55,797-802
+  s_ad63f2bf16b775::t_653d3b21f04bda 35,219-247,699-705,712
+core/src/datadouble/engine.py
+  s_ad63f2bf16b775::t_88547f9f1a877a 339-345,351-356
+  s_ad63f2bf16b775::t_ab7502b47d2b93 238-248,260-266
+  s_ad63f2bf16b775::t_54d05972c7bbd2 23-24,27,34,37,125-131,137-193,329-334
+core/tests/test_files.py
+  s_ad63f2bf16b775::t_29ee1512bd7d55 95-102
+  s_ad63f2bf16b775::t_5ff23b4d2658c0 110-162,168
+  s_ad63f2bf16b775::t_30c4a9b6c627a2 4-5,7-10,15-16,28-35,42,59-62,69-87
+  s_ad63f2bf16b775::t_d07e04b7ff8936 88-94,163-167,169-281
+core/tests/test_run.py
+  s_ad63f2bf16b775::t_cbe62a980dab63 11-12,17,822-855
+  s_ad63f2bf16b775::t_1484fe943a15d4 382-384,388-389,392-395,397,401
+  s_ad63f2bf16b775::t_3033f77510c909 363-381,385-387,390-391,396,398-400,402-404
+  s_ad63f2bf16b775::t_68d2178720e2bc 40,1110-1141
+skills/datadouble-build/SKILL.md
+  s_ad63f2bf16b775::t_a15734e2312c6c 23-25
+  s_ad63f2bf16b775::t_047f0b7ad7e6d1 20-22
+  s_ad63f2bf16b775::t_15b04da92387ce 31-34
+  s_41bda92defa539::t_f7630e8c209564 26-30
+  s_2957a1bbd4f064::t_468686a9840d37 102-109
+adapters/files/src/datadouble_files/working.py
+  s_ad63f2bf16b775::t_5717e4a2444753 21,27,44-47,168,174,179
+CHANGELOG.md
+  s_ad63f2bf16b775::t_35673c88799f1a 125-126,131-137,151
+  s_ad63f2bf16b775::t_e71776a6f7ac95 84-85,97-101
+  s_ad63f2bf16b775::t_f907b10d407956 73-83,104-106
+  s_ad63f2bf16b775::t_5f946734585fa3 68-72,86,107-110
+  s_41bda92defa539::t_b4d42fb809d665 102-103
+  s_ad63f2bf16b775::t_23dbaf70c8ccc4 48-56
+  s_41bda92defa539::t_5639be86f19bf1 57-58
+  s_ad63f2bf16b775::t_5c6eaff0c2b2d5 10-25,89-93
+  s_41bda92defa539::t_1e4d1041c7ede8 127-130
+  s_ad63f2bf16b775::t_48c19bcc8d6aa1 138-150
+adapters/mssql/src/datadouble_mssql/working.py
+  s_ad63f2bf16b775::t_f2616f4bd2f9f4 25,244-248,899
+  s_ad63f2bf16b775::t_eafb52eed94a55 17,42-44,491,493-496,501,517,540,547-549,551-574,575,775-780,796
+  s_ad63f2bf16b775::t_cf25d7e1dd572b 827-834,837-838,840-856
+  s_41bda92defa539::t_5310242b3bfb1e 18-20,47
+  s_ad63f2bf16b775::t_1cbec418c9f514 545
+  s_41bda92defa539::t_f185bc11cf3cfc 546,550
+docs/decisions.md
+  s_ad63f2bf16b775::t_963eb531a49ad0 2253-2255,2257-2263
+  s_ad63f2bf16b775::t_35fd7e52d89dce 2252
+  s_ad63f2bf16b775::t_2adf86b121cb93 2273-2276
+  s_ad63f2bf16b775::t_97012dc2bc5a4f 2265-2268,2277-2279
+  s_ad63f2bf16b775::t_9b86921a6ea397 2269-2272
+  s_41bda92defa539::t_30ca46c0be8b40 2264
+  s_41bda92defa539::t_82db8352eba3f7 2280
+  s_ad63f2bf16b775::t_92ca7360a91bb6 2281-2285
+  s_ad63f2bf16b775::t_b7db59e40a8ab0 2287-2301
+  s_41bda92defa539::t_92c971ea2e99e7 2256,2286,2302-2303
+  s_ad63f2bf16b775::t_e92a10a1f53c49 2002,2304-2316
+  s_41bda92defa539::t_b4ff238629bf32 583,2001
+adapters/postgres/src/datadouble_postgres/working.py
+  s_ad63f2bf16b775::t_03ffb1597e4636 1036,1064-1068
+  s_41bda92defa539::t_baa0de618813ea 867-868
+  s_ad63f2bf16b775::t_e9a694f4e9626d 16-17,20-21,49,54-55,199-204,205-206,207-236,238-239,763,765-768,774,779-785,809-814,817,833,839,846-847
+  s_ad63f2bf16b775::t_e842bfb10c6990 64,78,882-890,893-894,896-949,951,954-961,972,1042,1048-1063
+  s_41bda92defa539::t_33b81fcb59acc4 18-19,57
+  s_ad63f2bf16b775::t_79d09b71db9ba7 842
+  s_41bda92defa539::t_7256da7ddb491d 237,843-845
+core/src/datadouble/files.py
+  s_ad63f2bf16b775::t_61b5124ac01e27 148-150,156,159-163,179-180,188
+  s_ad63f2bf16b775::t_d0c6a21ab3db67 48
+  s_ad63f2bf16b775::t_175507cb8f1a8a 4,8-23,26-27,29,31-32,46-47,49-63,68-105,107-132,136-147
+  s_ad63f2bf16b775::t_877841d506ad14 181-182,186,189-213,217,221
+  s_ad63f2bf16b775::t_8b808922cbee99 214-216,218-220,222-242,244-246
+conformance/src/datadouble_conformance/engine.py
+  s_ad63f2bf16b775::t_4490b8142eab03 247
+  s_ad63f2bf16b775::t_d53b4e3535b663 49,51,112-113,527-570
+  s_ad63f2bf16b775::t_661b36e6ae0709 130-148
+core/src/datadouble/verify.py
+  s_ad63f2bf16b775::t_982b5ebdfd5913 153-154,156
+  s_ad63f2bf16b775::t_0327135ba3fb1c 8-9,14,25-27,50-52,149-151,155,157,164,186-195,197-202,204-211
+  s_ad63f2bf16b775::t_6a3b73ce1bbe96 12,19,21,167-168,170-176,178-184,196,203
+core/src/datadouble/pii.py
+  s_ad63f2bf16b775::t_b2ad3b2a6dbcd9 38,41-48,50-53,188-227,281-310,321,323-325,328-329,336-342,353-360,373-377,380-387,391-392,394-398,400-404,413-417,427-429,431-442,453-477,479,482-484,488-498,500-509,512-515,518-526,535-538
+  s_ad63f2bf16b775::t_a7793c68a89774 352
+  s_ad63f2bf16b775::t_8020399ee81e17 40,388
+  s_ad63f2bf16b775::t_f8fad4d098c24f 8-11,14-15,17-18,21-24,33-37,39,49,56,68-71,135-165,175,177-178,182-187,228-280,311-320,322,326-327,330-335,343-346,361-372,378-379,389-390,393,399,532-534,539-542
+  s_ad63f2bf16b775::t_d5f604b13e28b9 60-61,97-120,123,347-351,405-412,418-426,430,443-452,478,480-481,485-487,499,510-511,516-517,527-531
+core/tests/test_anonymize_pii.py
+  s_ad63f2bf16b775::t_1469efcbbc5071 8,132-133,135-138,208-214,268-269,274-275,406,420,426,429-443
+  s_ad63f2bf16b775::t_1f718e6d969874 222-224,226-238,245-253,258-264,282,288-305,307-308,310-319,322-324,366-369,371-382,384-386,394-395,399-401,413,445-446,449-450
+  s_ad63f2bf16b775::t_18caa1db11e4db 391-392
+  s_ad63f2bf16b775::t_771ae15ea9123b 7,15-26,254-257,265-267,270-273,276-281,283-287,306,309,320-321,325-365,370,383,387-390,444,447-448
+  s_ad63f2bf16b775::t_1c0fcdbfc557af 393,396-398,402-405,407-412,414-419,421-425,427-428
+core/tests/test_planner.py
+  s_ad63f2bf16b775::t_73413e5105bcf3 740
+  s_ad63f2bf16b775::t_c954fe00712b58 21,741-744,747-752,754-768
+  s_ad63f2bf16b775::t_b1118e14a1314f 732-739,745-746,753,769-779
+docs/using/spec-reference.md
+  s_ad63f2bf16b775::t_593bd62f2ab7f2 420
+  s_ad63f2bf16b775::t_89e92a0abf253f 37,585-592
+adapters/postgres/tests/test_postgres.py
+  s_ad63f2bf16b775::t_c72455dcce35bb 249,257
+  s_ad63f2bf16b775::t_1b4dfb7f6c5bf8 48-49,404-412
+  s_ad63f2bf16b775::t_a2c01093d48332 10,57,968-1055
+  s_ad63f2bf16b775::t_5cfbcecfff6f07 199,294-296,299,344
+adapters/salesforce/tests/test_salesforce_units.py
+  s_ad63f2bf16b775::t_b085206ba22b4a 767-770
+core/src/datadouble/spec.py
+  s_ad63f2bf16b775::t_8da3e29ed560d6 772-774,778-781
+  s_ad63f2bf16b775::t_4c9ecbfcfb95e5 776-777
+  s_ad63f2bf16b775::t_f48e92f989d735 756-768,1233-1235
+adapters/oracle/tests/test_oracle.py
+  s_ad63f2bf16b775::t_7b34a9335fc4fe 15,29,55,81,276-281
+  s_ad63f2bf16b775::t_bd7cf03190ab3b 8,24,506-574
+adapters/mysql/tests/test_mysql.py
+  s_ad63f2bf16b775::t_b8ffeaa834bd83 226,234
+  s_ad63f2bf16b775::t_a1a0dbb3651f3d 950-997
+  s_41bda92defa539::t_78527ade2cbaa4 948-949
+  s_ad63f2bf16b775::t_49b8a2e80cea1d 48,471-473,998-1093
+  s_ad63f2bf16b775::t_bebf237a63a312 272,278,285-301,306,309,351,425
+docs/ci-cd.md
+  s_ad63f2bf16b775::t_83fc2b0ed8cd11 1398-1399
+core/src/datadouble/cli.py
+  s_ad63f2bf16b775::t_358478cbad6d3a 718,720
+core/tests/test_jsonpath.py
+  s_ad63f2bf16b775::t_f5da6921b64310 198-201
+skills/datadouble-spec/SKILL.md
+  s_ad63f2bf16b775::t_59847f3df04af9 369-374,379-383,411-413
+  s_ad63f2bf16b775::t_07ca89dfafb47d 375-378,384-387,392-395,399-410
+  s_ad63f2bf16b775::t_7bc63820e68d28 388-391,396-397
+  s_41bda92defa539::t_de98eed0a2034a 398
+  s_ad63f2bf16b775::t_4db22f93774637 321-345
+  s_ad63f2bf16b775::t_cb8232387de5f2 414-435
+  s_ad63f2bf16b775::t_9f82840e6b727c 177-178
+  s_ad63f2bf16b775::t_70972549793434 179-181
+core/tests/test_commands.py
+  s_ad63f2bf16b775::t_1629484c4aa02c 165-174,176-178
+  s_ad63f2bf16b775::t_949156f95fc79d 175
+core/src/datadouble/planner.py
+  s_ad63f2bf16b775::t_7cd8a8aaee492d 262-264,271,468-483,1194-1195
+  s_ad63f2bf16b775::t_2e7ab8048e5475 34
+  s_ad63f2bf16b775::t_65ed183eaa6dd9 44,265-266,484-501,1192-1193,1196
+docs/anonymization.md
+  s_ad63f2bf16b775::t_4457a613523d51 494-495,521-543,636-664
+  s_ad63f2bf16b775::t_e470324f1ef7c0 498-519,554,558-602
+  s_ad63f2bf16b775::t_bf1a395fe7e25c 520
+  s_ad63f2bf16b775::t_2ad83438f9fdb6 489-491,497,544-553,555-557,603-606,623-635
+  s_ad63f2bf16b775::t_6c9498745c8ef6 340,342-343,365-406
+  s_2957a1bbd4f064::t_f47874e3f151c5 363-364
+  s_ad63f2bf16b775::t_75f1f129f96a90 359-362
+adapters/mysql/tests/test_mysql_conformance.py
+  s_ad63f2bf16b775::t_9ab64fea07e0e3 221
+adapters/mysql/README.md
+  s_ad63f2bf16b775::t_06119a8d11d7e5 165-174
+  s_ad63f2bf16b775::t_8fa1a3ea4ffe25 12-18,159-161
+adapters/mssql/README.md
+  s_ad63f2bf16b775::t_ba9db821f30146 27-36
+  s_ad63f2bf16b775::t_075dbe3c7907a1 12-16
+adapters/mssql/tests/test_mssql_conformance.py
+  s_ad63f2bf16b775::t_766fcd255d4456 208
+adapters/postgres/README.md
+  s_ad63f2bf16b775::t_3afb264fbbddea 198-207
+  s_ad63f2bf16b775::t_ad6a40cd8c1ee5 13-20
+adapters/oracle/README.md
+  s_ad63f2bf16b775::t_d75edd4f480f08 37-44
+  s_ad63f2bf16b775::t_1c16550aba1037 11-15
+adapters/oracle/tests/test_oracle_conformance.py
+  s_ad63f2bf16b775::t_9aba823a2c70e1 209
+adapters/postgres/tests/test_conformance.py
+  s_ad63f2bf16b775::t_d19f840842ddfd 222
+core/tests/test_transform.py
+  s_ad63f2bf16b775::t_f5caa84e4473de 1-97
+pyproject.toml
+  s_ad63f2bf16b775::t_a62360564c93ed 183
+adapters/elasticsearch/README.md
+  s_ad63f2bf16b775::t_5e0234e8f61418 14-19
+adapters/mongodb/tests/test_mongodb.py
+  s_ad63f2bf16b775::t_4f8292f58fcc87 9,19,36,338-377
+conformance/tests/test_harness.py
+  s_ad63f2bf16b775::t_e0d3824d152354 11,103-111
+adapters/mssql/tests/test_mssql.py
+  s_ad63f2bf16b775::t_0829e43cfa0d3c 28,503-584
+adapters/mongodb/README.md
+  s_ad63f2bf16b775::t_0d1f45abf44982 12-17
+adapters/elasticsearch/tests/test_elasticsearch.py
+  s_ad63f2bf16b775::t_ea0b08b7269276 10,20,38,43,512-582
+adapters/opensearch/tests/test_opensearch.py
+  s_ad63f2bf16b775::t_a62a99df9b18a2 28,92-96
+adapters/elasticsearch/src/datadouble_elasticsearch/working.py
+  s_ad63f2bf16b775::t_c8df76dce35bdd 383-389,392-400,402,404,420-425
+core/src/datadouble/redaction.py
+  s_ad63f2bf16b775::t_170c776a9b8d75 15-20,24-25,27,33-65
+adapters/mssql/src/datadouble_mssql/errors.py
+  s_ad63f2bf16b775::t_a44ed3d588e2e8 10-11,14-15,19,50-87,100-106,124-126
+adapters/postgres/src/datadouble_postgres/errors.py
+  s_ad63f2bf16b775::t_de2902146e09e6 9-11,17,71-132,153-157
+adapters/oracle/tests/test_oracle_units.py
+  s_ad63f2bf16b775::t_63f136c801c24c 12,35,115-133
+adapters/mssql/tests/test_mssql_units.py
+  s_ad63f2bf16b775::t_44cb859a3c987a 141,154-174,204
+adapters/mysql/src/datadouble_mysql/errors.py
+  s_ad63f2bf16b775::t_e7f68bea3a90d6 8-10,18,43,49-51,63-65,93-146,148-275,324-342,344-350,367-369
+adapters/mysql/tests/test_mysql_units.py
+  s_ad63f2bf16b775::t_ee82c1cf189cf1 30-37,107-108,165-166,170-171,173-174,178-179,183-184,189,194,207,235,251-397
+adapters/postgres/tests/test_cluster.py
+  s_ad63f2bf16b775::t_0c8babd230c885 138-169
+adapters/oracle/src/datadouble_oracle/errors.py
+  s_ad63f2bf16b775::t_8c1e9f400cc36a 12-13,19,42-78,103-110
+core/tests/test_redaction.py
+  s_ad63f2bf16b775::t_ad93ceec6be5c3 4,40-57
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "181158f546a56f1f821d5a60ac9e71df9d1ea677",
+  "prompts": {},
+  "sessions": {
+    "s_2957a1bbd4f064": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "cf64ecb0-56c4-4d9a-aaf0-d0ccfb0012d4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    },
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    },
+    "s_ad63f2bf16b775": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b7695759-5257-4c98-b0c0-2e7c8cbc14ca",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
