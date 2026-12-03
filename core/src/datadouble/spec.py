@@ -771,6 +771,11 @@ class Transform(_Model):
     commits on its own. Other tables are anonymized in one statement."""
 
 
+FILES_NAMESPACE = "files"
+"""The namespace of a ``files`` section's tables: ``files.avatars`` is the
+top-level directory ``avatars``."""
+
+
 class PiiScan(_Model):
     """Values the PII scan accepts on purpose."""
 
@@ -783,7 +788,10 @@ class PiiScan(_Model):
     ``events.payload$.user.email`` as the report names it. A list of
     patterns excuses every kind of finding; a mapping from kinds to patterns,
     such as ``payment-card: ["%"]``, excuses only those kinds. A value that a
-    detector flags and no pattern covers still fails verification."""
+    detector flags and no pattern covers still fails verification. Keys under
+    ``files.``, such as ``files.documents.content``, apply to the spec's
+    ``files`` when it has them, so a table in a namespace named ``files``
+    can't be named that way."""
 
 
 class Assertion(_Model):
@@ -795,6 +803,11 @@ class Assertion(_Model):
     sql: str = Field(min_length=1)
     """The query, in the engine's own language. Any row it returns fails
     verification. Must not be empty."""
+    files: bool = False
+    """Whether the assertion checks the spec's ``files`` instead of its
+    sources. Its ``sql`` is then GNU ``find`` tests, such as ``-name
+    '*.log'``, and every file they choose anywhere in the tree fails
+    verification."""
 
 
 class Verify(_Model):
@@ -804,6 +817,33 @@ class Verify(_Model):
     """Values the PII scan accepts on purpose, listed under ``allow``."""
     assertions: tuple[Assertion, ...] = ()
     """Native queries that must return no rows."""
+
+    def split(self) -> "tuple[Verify, Verify]":
+        """The settings for the sources' images, and those for the files'.
+
+        In the files', no assertion is marked ``files``: in the files build,
+        the tree is the source.
+        """
+        files = {
+            key: patterns
+            for key, patterns in self.pii_scan.allow.items()
+            if key.split(".", 1)[0].casefold() == FILES_NAMESPACE
+        }
+        sources = {
+            key: patterns for key, patterns in self.pii_scan.allow.items() if key not in files
+        }
+        return (
+            Verify(
+                pii_scan=PiiScan(allow=sources),
+                assertions=tuple(a for a in self.assertions if not a.files),
+            ),
+            Verify(
+                pii_scan=PiiScan(allow=files),
+                assertions=tuple(
+                    a.model_copy(update={"files": False}) for a in self.assertions if a.files
+                ),
+            ),
+        )
 
 
 type AdapterSettings = Annotated[
@@ -1257,7 +1297,9 @@ class Spec(_Model):
     """Checks every image must pass. Each image must restore, its row counts
     and references must match, the PII scan must find nothing it doesn't
     allow, and every assertion must return no rows. This section sets the PII
-    scan's allowed values and the assertions."""
+    scan's allowed values and the assertions. Allowed values under ``files.``
+    and assertions with ``files: true`` apply to the spec's ``files``, and
+    the rest to its sources."""
     runtime: AdapterSettings | None = None
     """Where engine software runs, from extract on: ``{docker: {...}}`` or
     ``{kubernetes: {...}}``. Extract and the stages after it need it. The
@@ -1305,6 +1347,11 @@ class Spec(_Model):
     def engine(self) -> EngineName:
         """The engine every source uses."""
         return next(iter(self.sources.values())).engine
+
+    @property
+    def source_verify(self) -> Verify:
+        """The ``verify`` settings for the sources' images; the files build gets the rest."""
+        return self.verify if self.files is None else self.verify.split()[0]
 
     @property
     def working(self) -> Source:
@@ -1357,11 +1404,23 @@ class Spec(_Model):
             # The files engine makes the formats it can; accounts belong to the source's
             # physical images.
             package=Package(),
+            verify=self.verify.split()[1],
             runtime=self.runtime,
             store=self.store,
             signing=self.signing,
             secrets=self.secrets,
         )
+
+    @model_validator(mode="after")
+    def _files_assertions(self) -> "Spec":
+        if self.files is None:
+            for assertion in self.verify.assertions:
+                if assertion.files:
+                    message = (
+                        f"assertion {assertion.name!r} checks files, but the spec has no `files`"
+                    )
+                    raise ValueError(message)
+        return self
 
     @field_validator("runtime")
     @classmethod

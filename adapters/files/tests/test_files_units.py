@@ -144,6 +144,8 @@ def test_restored_trees_read_as_text(tmp_path: Path) -> None:
     assert sorted(restored.text_values(paths)) == ["documents/1/a.txt", "documents/2.txt"]
     assert list(restored.text_values(ColumnRef(table=DOCS, column=ColumnName("size")))) == []
     assert restored.failing_rows("-name '*.log'") == 1
+    with pytest.raises(EngineError, match=":as_of has no value in an assertion"):
+        restored.failing_rows("-newermt :as_of")
     assert list(text_runs(root / "documents" / "2.txt")) == ["call me at 617-222-3344\n"[:-1]]
     edge = Edge(name="x", child=DOCS, columns=(PATH,), parent=DOCS, parent_columns=(PATH,))
     with pytest.raises(EngineError, match="no references"):

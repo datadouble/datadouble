@@ -126,6 +126,7 @@ def build(
     paths_from: str = TEMPLATE,
     cleanup: tuple[str, ...] = ("find . -name '*.log' -delete",),
     stages: tuple[Stage, ...] = tuple(Stage),
+    extra: str = "",
 ) -> RunResult:
     root = tmp_path / "uploads"
     if not root.exists():
@@ -138,7 +139,7 @@ def build(
         .replace("CLEANUP", json.dumps(list(cleanup)))
         .replace("STORE", str(tmp_path / "store"))
     )
-    spec = parse_spec(text + f"runtime: {json.dumps(runtime_for_tests())}\n")
+    spec = parse_spec(text + extra + f"runtime: {json.dumps(runtime_for_tests())}\n")
     with PostgresEngine().connect(source.connection) as session:
         lock = CatalogLock.of(session.catalog())
     registry = Registry(
@@ -200,3 +201,21 @@ def test_every_top_level_directory_is_accounted_for(
     with pytest.raises(PlanError) as caught:
         build(source, tmp_path, excluded="tmp", stages=(Stage.PLAN,))
     assert caught.value.problems == ("files.cache is neither selected nor excluded",)
+
+
+def test_verify_settings_apply_to_files(source: PostgresScratch, tmp_path: Path) -> None:
+    """The planted email is allowed; the find assertion catches the log no cleanup removed."""
+    verify = """
+verify:
+  pii_scan:
+    allow:
+      files.documents.content:
+        email: ["%jane.roe@realmail.net%"]
+  assertions:
+    - name: no logs
+      files: true
+      sql: -name '*.log'
+"""
+    result = build(source, tmp_path, cleanup=(), extra=verify)
+    failing = {c.name: c.detail for r in result.verification for c in r.checks() if not c.passed}
+    assert failing == {"no logs": "1 row(s) returned"}

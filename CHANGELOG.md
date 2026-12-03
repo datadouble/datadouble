@@ -183,6 +183,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   naming the files adapter. The files are now built in the formats the files
   engine supports, and `package.formats` and `--format` apply to the
   database's images only.
+- **The spec's `verify` settings apply to its files**
+  ([#156](https://github.com/datadouble/datadouble/issues/156)). The files
+  build got no `verify` settings, so a file that kept a value on purpose
+  could not be allowed, and no assertion could check the files. Allow keys
+  under `files.`, such as `files.documents.content`, now apply to the files
+  images, and an assertion with the new `files: true` setting runs its GNU
+  `find` tests on each files image and fails if they choose any file. Other
+  allow keys and assertions apply to the database's images, as before.
 
 ### Changed
 

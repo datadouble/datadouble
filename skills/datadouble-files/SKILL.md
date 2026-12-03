@@ -19,6 +19,14 @@ A spec's `files` section treats each top-level directory under
   selected, or the plan fails.
 - `cleanup` commands run on the copy only, in `image` (for example exiftool
   to strip photo metadata). The PII scan still reads every file afterwards.
+- `verify` applies to the files too. Allow keys under `files.` name the
+  report's checks (`files.documents.content`). For `content` a pattern
+  matches a whole run of text, so it needs `%` at both ends and excuses its
+  kinds anywhere in that run; use per-kind entries. An assertion with
+  `files: true` holds find tests in `sql` (`-name '*.log'`) and fails on any
+  file they choose; it runs after the build, refuses `:as_of`, and fails
+  only then on tests find rejects, so try them on a sample first. Other
+  assertions and allow keys apply to the database.
 - A copy of a live tree is inconsistent unless it is snapshotted; the spec
   must say `accept_inconsistent: true`.
 - A files image is always physical. `package.formats` and `--format` choose
