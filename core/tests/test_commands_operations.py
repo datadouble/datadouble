@@ -3,17 +3,29 @@
 
 """The non-production commands through the CLI and the JSON API."""
 
+import dataclasses
 import io
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
-from test_operations import build, make_spec
+from pydantic import JsonValue
+from test_operations import Observed, build, ledgers, make_spec, staged
 
 from datadouble import api, cli
 from datadouble.api import ErrorCode
 from datadouble.outcome import ExitCode
 from datadouble.registry import Registry
+from datadouble.replicate import (
+    ClaimState,
+    Copy,
+    FilesystemReplicateSettings,
+    FilesystemReplicator,
+    Made,
+    ReplicateError,
+    copies_of,
+)
 from datadouble.spec import SpecError, parse_spec
 
 
@@ -149,3 +161,246 @@ def test_spec_validation() -> None:
         with pytest.raises(SpecError) as caught:
             parse_spec(base + extra)
         assert any(problem in message for _, message in caught.value.details), caught.value.details
+
+
+# Every command that removes a copy withdraws its announcements.
+
+
+def ledger_spec(tmp_path: Path, announce: str) -> Path:
+    """The usual spec with ``announce`` as its entries, written to a file."""
+    spec = make_spec(tmp_path, f"announce: {announce}")
+    path = tmp_path / "ledger.yml"
+    path.write_text(spec.model_dump_json(by_alias=True, exclude_none=True), encoding="utf-8")
+    return path
+
+
+def handled(request: Mapping[str, object], registry: Registry) -> api.Response:
+    parsed = api.parse_request(json.dumps(request))
+    assert not isinstance(parsed, api.ErrorResponse)
+    return api.handle(parsed, registry)
+
+
+def copies(request: Mapping[str, object], registry: Registry) -> api.CopiesResponse:
+    response = handled(request, registry)
+    assert isinstance(response, api.CopiesResponse), response
+    return response
+
+
+def returned_first(tmp_path: Path, registry: Registry, count: int = 1) -> Registry:
+    """``registry`` with a replicate adapter that sees the first ``count`` copies returned."""
+    observed = Observed(
+        FilesystemReplicateSettings(path=tmp_path / "copies"), [ClaimState.RETURNED] * count
+    )
+
+    def replicator(_settings: Mapping[str, JsonValue]) -> Observed:
+        return observed
+
+    return dataclasses.replace(registry, replicators={"filesystem": replicator})
+
+
+def test_a_replaced_pool_copy_is_withdrawn(tmp_path: Path, registry: Registry) -> None:
+    staged(tmp_path, registry, "0000000000010001")
+    path = ledger_spec(tmp_path, "[{ledger: {place: a}}]")
+    wired = ledgers(registry, [])
+    request = {"command": "replicate", "spec": str(path)}
+    first = copies(request, wired)
+    assert first.announced == tuple(f"ledger:a/{c.id}" for c in first.result.created)
+    assert first.withdrawn == ()
+    build(tmp_path, "0000000000020001")
+    handled({"command": "promote", "spec": str(path)}, wired)
+    handled({"command": "fetch", "spec": str(path)}, wired)
+    second = copies(request, wired)
+    stale = sorted(c.id for c in first.result.created)
+    assert sorted(c.id for c in second.result.removed) == stale
+    assert sorted(second.withdrawn) == [f"ledger:a/{copy_id}" for copy_id in stale]
+    assert second.announced == tuple(f"ledger:a/{c.id}" for c in second.result.created)
+
+
+def test_a_tidied_returned_copy_is_withdrawn(tmp_path: Path, registry: Registry) -> None:
+    staged(tmp_path, registry, "0000000000010001")
+    path = ledger_spec(tmp_path, "[{ledger: {place: a}}]")
+    wired = ledgers(registry, [])
+    made = copies({"command": "replicate", "spec": str(path)}, wired).result.created
+    # The adapter sees the first copy returned: claim tidies it away, withdrawing it.
+    returning = returned_first(tmp_path, wired)
+    taken = copies({"command": "claim", "spec": str(path), "owner": "dev"}, returning)
+    assert [c.id for c in taken.result.removed] == [made[0].id]
+    assert taken.withdrawn == (f"ledger:a/{made[0].id}",)
+    assert [c.id for c in taken.result.created] == [made[1].id]
+    assert taken.announced == (f"ledger:a/{made[1].id}",)
+
+
+def test_release_and_prune_withdraw(
+    tmp_path: Path, registry: Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = staged(tmp_path, registry, "0000000000010001", "0000000000020001")
+    path = ledger_spec(tmp_path, "[{ledger: {place: a}}]\nprune: {keep_versions: 1}")
+    wired = ledgers(registry, [])
+    made = copies({"command": "replicate", "spec": str(path)}, wired).result.created
+    released = copies({"command": "release", "spec": str(path), "copy_ids": [made[0].id]}, wired)
+    assert released.withdrawn == (f"ledger:a/{made[0].id}",)
+    # A newer engine version retires the old line's unclaimed pool copies.
+    build(tmp_path, "0000000000030001", version="19")
+    handled({"command": "promote", "spec": str(path), "generation": "0000000000030001"}, wired)
+    assert spec.fetch is not None
+    newer = make_spec(tmp_path, "announce: [{ledger: {place: a}}]\nprune: {keep_versions: 1}")
+    newer = newer.model_copy(
+        update={"fetch": spec.fetch.model_copy(update={"engine_version": "19"})}
+    )
+    path.write_text(newer.model_dump_json(by_alias=True, exclude_none=True), encoding="utf-8")
+    handled({"command": "fetch", "spec": str(path)}, wired)
+    dry = handled(
+        {"command": "prune", "spec": str(path), "target": "staging", "dry_run": True}, wired
+    )
+    assert isinstance(dry, api.PruneResponse)
+    assert dry.result.copies_removed == (made[1].id,)
+    assert dry.result.withdrawn == ()
+    monkeypatch.setattr(api, "installed", lambda: wired)
+    _code, out = run("prune", "--spec", str(path), "--target", "staging")
+    assert out.endswith(f"  removed copy {made[1].id}\n  withdrew ledger:a/{made[1].id}\n")
+    assert copies_of(newer) == ()
+
+
+def test_what_cannot_be_withdrawn_is_reported_after_announcing(
+    tmp_path: Path, registry: Registry
+) -> None:
+    staged(tmp_path, registry, "0000000000010001")
+    wired = ledgers(registry, [])
+    path = ledger_spec(tmp_path, "[{ledger: {place: a}}]")
+    request = {"command": "replicate", "spec": str(path)}
+    stale = copies(request, wired).result.created
+    build(tmp_path, "0000000000020001")
+    handled({"command": "promote", "spec": str(path)}, wired)
+    handled({"command": "fetch", "spec": str(path)}, wired)
+    ledger_spec(tmp_path, "[{ledger: {place: a, fail_at: withdraw}}]")
+    failed = handled(request, wired)
+    assert isinstance(failed, api.ErrorResponse)
+    assert failed.error is ErrorCode.ANNOUNCE_FAILED
+    assert failed.message.startswith("announcements left behind; remove them by hand: ledger:")
+    assert all(c.id in failed.message for c in stale)
+    # The fresh copies were still announced, and recorded so release finds them.
+    fresh = copies_of(make_spec(tmp_path))
+    assert {c.generation for c in fresh} == {"0000000000020001"}
+    assert all(f"ledger:a/{c.id}" in c.announced["ledger"] for c in fresh)
+    # When announcing fails too, one error names both.
+    ledger_spec(
+        tmp_path,
+        "[{ledger: {place: a, fail_at: withdraw}}, {ledger: {place: b, fail_at: announce}}]",
+    )
+    returning = returned_first(tmp_path, wired)
+    both = handled({"command": "claim", "spec": str(path), "owner": "dev"}, returning)
+    assert isinstance(both, api.ErrorResponse)
+    assert both.message.startswith("b is full; announcements left behind; remove them by hand: ")
+    assert fresh[0].id in both.message
+
+
+def test_copies_destroyed_before_a_failure_are_withdrawn(
+    tmp_path: Path, registry: Registry
+) -> None:
+    staged(tmp_path, registry, "0000000000010001")
+    log: list[tuple[str, ...]] = []
+    wired = ledgers(registry, log)
+    path = ledger_spec(tmp_path, "[{ledger: {place: a}}]")
+    claiming = {"command": "claim", "spec": str(path), "owner": "dev"}
+    made = copies({"command": "replicate", "spec": str(path)}, wired).result.created
+    # Both pool copies come back returned: tidying destroys them, then claim finds
+    # nothing to take, and still withdraws them.
+    failed = handled(claiming, returned_first(tmp_path, wired, 2))
+    assert isinstance(failed, api.ErrorResponse)
+    assert failed.message.endswith("has no unclaimed copy; run replicate")
+    assert log == [tuple(f"ledger:a/{c.id}" for c in made)]
+    # What cannot be withdrawn joins the error.
+    again = copies({"command": "replicate", "spec": str(path)}, wired).result.created
+    ledger_spec(tmp_path, "[{ledger: {place: a, fail_at: withdraw}}]")
+    failed = handled(claiming, returned_first(tmp_path, wired, 2))
+    assert isinstance(failed, api.ErrorResponse)
+    assert failed.message.startswith("the pool for ")
+    assert "; announcements left behind; remove them by hand: ledger: left behind: " in (
+        failed.message
+    )
+    assert all(c.id in failed.message for c in again)
+
+
+class Brittle(FilesystemReplicator):
+    """A replicate adapter that fails to destroy any copy after the first."""
+
+    def __init__(self, settings: FilesystemReplicateSettings) -> None:
+        super().__init__(settings)
+        self.destroyed = 0
+
+    def destroy(self, copy: Copy) -> None:
+        self.destroyed += 1
+        if self.destroyed > 1:
+            message = "the volume is busy"
+            raise ReplicateError(message)
+        super().destroy(copy)
+
+
+def test_prune_withdraws_what_it_retired_before_failing(tmp_path: Path, registry: Registry) -> None:
+    spec = staged(tmp_path, registry, "0000000000010001")
+    log: list[tuple[str, ...]] = []
+    wired = ledgers(registry, log)
+    path = ledger_spec(tmp_path, "[{ledger: {place: a, fail_at: withdraw}}]")
+    made = copies({"command": "replicate", "spec": str(path)}, wired).result.created
+    build(tmp_path, "0000000000030001", version="19")
+    handled({"command": "promote", "spec": str(path), "generation": "0000000000030001"}, wired)
+    assert spec.fetch is not None
+    newer = make_spec(
+        tmp_path, "announce: [{ledger: {place: a, fail_at: withdraw}}]\nprune: {keep_versions: 1}"
+    )
+    newer = newer.model_copy(
+        update={"fetch": spec.fetch.model_copy(update={"engine_version": "19"})}
+    )
+    path.write_text(newer.model_dump_json(by_alias=True, exclude_none=True), encoding="utf-8")
+    handled({"command": "fetch", "spec": str(path)}, wired)
+    brittle = Brittle(FilesystemReplicateSettings(path=tmp_path / "copies"))
+
+    def replicator(_settings: Mapping[str, JsonValue]) -> Brittle:
+        return brittle
+
+    breaking = dataclasses.replace(wired, replicators={"filesystem": replicator})
+    failed = handled({"command": "prune", "spec": str(path), "target": "staging"}, breaking)
+    assert isinstance(failed, api.ErrorResponse)
+    # What the withdrawal left behind joins the error.
+    assert failed.message.startswith("the volume is busy; announcements left behind; ")
+    # The first copy was destroyed and withdrawn; the second, which failed, is still recorded.
+    assert log == [tuple(f"ledger:a/{c.id}" for c in made)]
+    (left,) = copies_of(newer)
+    # When only the withdrawal fails, the error still says what prune removed.
+    failed = handled({"command": "prune", "spec": str(path), "target": "staging"}, wired)
+    assert isinstance(failed, api.ErrorResponse)
+    assert failed.message.startswith("announcements left behind; ")
+    assert failed.message.endswith(f"; prune removed copy {left.id}")
+
+
+class Full(FilesystemReplicator):
+    """A replicate adapter that can make no copies: its disk is full."""
+
+    def create(self, *_args: object, **_options: object) -> Made:
+        message = "no space left for a copy"
+        raise ReplicateError(message)
+
+
+def test_replicate_withdraws_what_it_removed_before_failing(
+    tmp_path: Path, registry: Registry
+) -> None:
+    staged(tmp_path, registry, "0000000000010001")
+    log: list[tuple[str, ...]] = []
+    wired = ledgers(registry, log)
+    path = ledger_spec(tmp_path, "[{ledger: {place: a}}]")
+    made = copies({"command": "replicate", "spec": str(path)}, wired).result.created
+    build(tmp_path, "0000000000020001")
+    handled({"command": "promote", "spec": str(path)}, wired)
+    handled({"command": "fetch", "spec": str(path)}, wired)
+    full = Full(FilesystemReplicateSettings(path=tmp_path / "copies"))
+
+    def replicator(_settings: Mapping[str, JsonValue]) -> Full:
+        return full
+
+    # --all-at-once removes the stale copies first, then cannot make fresh ones.
+    failing = dataclasses.replace(wired, replicators={"filesystem": replicator})
+    request = {"command": "replicate", "spec": str(path), "all_at_once": True}
+    failed = handled(request, failing)
+    assert isinstance(failed, api.ErrorResponse)
+    assert failed.message == "no space left for a copy"
+    assert log == [tuple(f"ledger:a/{c.id}" for c in made)]

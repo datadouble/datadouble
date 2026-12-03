@@ -225,6 +225,9 @@ class Options:
     all_at_once: bool = False
     """For ``replicate`` in pool mode: remove stale copies before making new ones."""
     clock: Callable[[], dt.datetime] = _now
+    retired: Callable[[Copy], None] = lambda _copy: None
+    """Told of each copy as it is destroyed and forgotten, so its announcements can be
+    withdrawn even when the operation fails afterwards."""
 
 
 class Replication:
@@ -324,6 +327,7 @@ class Replication:
         copies.remove(copy)
         line.save(copies)
         self.removed.append(copy)
+        self.options.retired(copy)
 
     def tidy(self, line: Line) -> list[Copy]:
         """Remove copies that never completed or were returned; record observed claims."""

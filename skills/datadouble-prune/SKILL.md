@@ -19,6 +19,13 @@ the `http` store finds stay current. `--target export`
 prunes the stores in `promote.to`, the ones `promote` writes; the read-only
 `http` store in `fetch.from` is never pruned.
 
+In staging, an engine line older than `keep_versions` also loses its
+unclaimed pool copies, and their announcements are withdrawn as `release`
+would. So the staging prune job needs the same rights to the announce
+targets (Secrets, vault paths) as `release`. If it fails naming
+announcements left behind, the copies and images are already gone: tell the
+person to remove those announcements by hand.
+
 ## See before it removes
 
 ```

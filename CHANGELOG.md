@@ -173,6 +173,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#162](https://github.com/datadouble/datadouble/issues/162)), and the
   page says that leaving it out moves the window forward with each build,
   while pinning it copies the same rows every time.
+- **Copies that `replicate`, `claim` and `prune` retire are withdrawn**
+  ([#104](https://github.com/datadouble/datadouble/issues/104)). Only
+  `release` used to withdraw a removed copy's announcements, so a stale pool
+  copy that a fresh one replaced, a returned or incomplete copy that tidying
+  removed, and an old engine version's pool copies that `prune --target
+  staging` retired all left their Secrets, vault entries and dotenv files
+  behind. Every command that removes a copy now withdraws it from where it
+  was announced, best effort, and fails naming whatever it left behind,
+  even when the command itself fails after removing a copy.
+  `replicate` and `claim` announce their own copies even when withdrawing
+  fails. The identity that runs them and `prune` needs the same rights to the
+  announce targets as `release`.
 - PostgreSQL value rules no longer fail on values longer than about 2.7 kB:
   the replacements table indexes them with a hash index rather than a
   B-tree, whose entries cannot hold them.

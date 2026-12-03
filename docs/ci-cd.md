@@ -764,14 +764,17 @@ made:
 
 #### Withdrawing announcements {#withdrawing-announcements}
 
-The `release` command also withdraws a released copy's announcements, so its
-credentials don't linger in a Secret or a vault. The place an announcement
+Every command that removes a copy also withdraws its announcements, so its
+credentials don't linger in a Secret or a vault. That is `release`, and also
+`replicate`, `claim` and `prune` when they retire copies: a stale pool copy
+that a fresh one replaces, a returned or incomplete copy that tidying
+removes, and an old engine version's unclaimed pool copies. The place an announcement
 went can depend on where it was made. A `k8s-secret` Secret announced from a
 laptop goes into the laptop's kubeconfig context's namespace, while a release
 sweep may run in a pod in another namespace.
 
 So Datadouble's registry of copies records, for each copy, the targets each
-`announce` entry reported. `release` gives each entry back only its own
+`announce` entry reported. Withdrawing gives each entry back only its own
 targets, and the entry withdraws them from where they were actually written
 (decision 135). In the example, the sweep looks for the Secret in the
 laptop's namespace.
@@ -786,18 +789,23 @@ This works only if both of these hold:
 A copy with nothing recorded is looked for where the entry's settings resolve
 now.
 
-Withdrawing tries every target of every entry. Then, if any failed, it fails
-once, naming each announcement left behind for a person to remove by hand. The
-copies themselves are already gone at that point.
+Withdrawing tries every target of every entry. Then, if any failed, the
+command fails once, naming each announcement left behind for a person to
+remove by hand. The copies themselves are already gone at that point.
+`replicate` and `claim` withdraw before they announce their own copies, and
+they still announce when withdrawing failed. So a stuck target never keeps
+fresh copies unannounced, and the command reports the leftovers only after
+announcing. `prune` withdraws after it has pruned everything else, and
+`--dry-run` withdraws nothing.
+
+A command that fails part way, such as a `claim` that tidies away a returned
+copy and then finds no free one, still withdraws the copies it had already
+removed. Its error then also names any announcement it left behind.
 
 Entries are told apart by adapter and position: `k8s-secret`, then
 `k8s-secret#2` for the second entry of the same adapter. So reordering or
 removing entries of the same adapter while copies are live also leaves their
 announcements to remove by hand.
-
-Only `release` withdraws announcements. A copy that `replicate`, `claim` or
-`prune` removes, such as a recycled pool copy, keeps its announcements.
-[#104](https://github.com/datadouble/datadouble/issues/104) tracks this gap.
 
 ### prune {#prune}
 

@@ -8,8 +8,9 @@ For each image line, ``prune`` keeps the newest ``prune.keep`` generations
 whatever any channel points at. Of a group's engine versions, only the newest
 ``prune.keep_versions`` of each engine keep their generations (a spec with
 ``files`` has a files line beside the database's); older versions keep only
-their channels' targets, and their unclaimed pool copies are removed. A
-channel's target is never removed. ``--dry-run`` reports what would go. In
+their channels' targets, and their unclaimed pool copies are removed and
+their announcements withdrawn. A channel's target is never removed.
+``--dry-run`` reports what would go. In
 the export stores, each group's index is rewritten to match what is left, or
 removed when nothing is.
 """
@@ -23,6 +24,7 @@ from typing import TYPE_CHECKING, assert_never
 
 from pydantic import BaseModel, ConfigDict
 
+from datadouble.announce import AnnounceError, withdraw
 from datadouble.channels import Channel
 from datadouble.images import (
     current_lines,
@@ -33,7 +35,7 @@ from datadouble.images import (
     write_index,
 )
 from datadouble.names import Generation
-from datadouble.replicate import CopyState, Line, Options, Replication
+from datadouble.replicate import Copy, CopyState, Line, Options, Replication
 from datadouble.spec import Retention, Spec
 from datadouble.staging import Staging, remove_directory
 from datadouble.storage import Store
@@ -76,6 +78,8 @@ class PruneResult(BaseModel):
     dry_run: bool
     removed: tuple[Pruned, ...]
     copies_removed: tuple[str, ...] = ()
+    withdrawn: tuple[str, ...] = ()
+    """Announcements of the removed copies that were withdrawn."""
 
     @property
     def bytes(self) -> int:
@@ -165,14 +169,19 @@ def _size(root: Path) -> int:
 
 
 def _prune_staging(
-    spec: Spec, registry: "Registry", retention: Retention, *, dry_run: bool
-) -> tuple[list[Pruned], list[str]]:
+    spec: Spec,
+    registry: "Registry",
+    retention: Retention,
+    retired: Callable[[Copy], None],
+    *,
+    dry_run: bool,
+) -> tuple[list[Pruned], list[Copy]]:
     if spec.fetch is None:
         message = "the spec needs a `fetch` section to prune staging"
         raise PruneError(message)
     staging = Staging(spec.fetch)
     removed: list[Pruned] = []
-    copies_removed: list[str] = []
+    copies_removed: list[Copy] = []
     for group in spec.images:
         lines = staging.lines(spec.name, group)
         current = current_lines(lines, retention.keep_versions)
@@ -204,22 +213,24 @@ def _prune_staging(
                         remove_directory(path)
                 if prefix not in current and spec.replicate is not None:
                     copies_removed.extend(
-                        _retire_pool(spec, registry, staging, prefix, dry_run=dry_run)
+                        _retire_pool(
+                            Replication(spec, registry, Options(retired=retired)),
+                            staging,
+                            prefix,
+                            dry_run=dry_run,
+                        )
                     )
     return removed, copies_removed
 
 
-def _retire_pool(
-    spec: Spec, registry: "Registry", staging: Staging, prefix: str, *, dry_run: bool
-) -> list[str]:
-    work = Replication(spec, registry, Options())
+def _retire_pool(work: Replication, staging: Staging, prefix: str, *, dry_run: bool) -> list[Copy]:
     line = Line(staging, prefix)
     copies = line.load()
     unclaimed = [c for c in copies if not c.claimed or c.state is CopyState.CREATING]
     if not dry_run:
         for copy in unclaimed:
             work.remove(line, copies, copy)
-    return [copy.id for copy in unclaimed]
+    return unclaimed
 
 
 def prune(
@@ -252,7 +263,33 @@ def prune(
                         _reindex(spec, store)
             return PruneResult(dry_run=dry_run, removed=tuple(removed))
         case PruneTarget.STAGING:
-            staged, copies = _prune_staging(spec, registry, retention, dry_run=dry_run)
-            return PruneResult(dry_run=dry_run, removed=tuple(staged), copies_removed=tuple(copies))
+            retired: list[Copy] = []
+            try:
+                staged, copies = _prune_staging(
+                    spec, registry, retention, retired.append, dry_run=dry_run
+                )
+            except BaseException as error:
+                # The copies destroyed before the failure are withdrawn all the same.
+                try:
+                    withdraw(spec, registry, tuple(retired))
+                except AnnounceError as left:
+                    error.add_note(str(left))
+                raise
+            # Like release, the copies are gone before their announcements are withdrawn, and
+            # what cannot be withdrawn fails prune once, naming it, after everything else.
+            try:
+                withdrawn = withdraw(spec, registry, tuple(retired))
+            except AnnounceError as error:
+                # The pruning itself is done, so say what it was.
+                gone = [f"{p.prefix}/{p.generation}" for p in staged]
+                gone.extend(f"copy {copy.id}" for copy in copies)
+                error.add_note(f"prune removed {', '.join(gone) or 'nothing else'}")
+                raise
+            return PruneResult(
+                dry_run=dry_run,
+                removed=tuple(staged),
+                copies_removed=tuple(copy.id for copy in copies),
+                withdrawn=withdrawn,
+            )
         case _:
             assert_never(target)
