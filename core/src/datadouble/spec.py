@@ -756,10 +756,16 @@ class Package(_Model):
 class PiiScan(_Model):
     """Values the PII scan accepts on purpose."""
 
-    allow: dict[str, tuple[str, ...]] = Field(default_factory=dict[str, tuple[str, ...]])
+    allow: dict[str, tuple[str, ...] | dict[str, tuple[str, ...]]] = Field(
+        default_factory=dict[str, tuple[str, ...] | dict[str, tuple[str, ...]]]
+    )
     """``LIKE`` patterns of values the scan accepts, by column, such as
-    ``users.email: ["%@company.com"]``. A value that a detector flags and no
-    pattern covers still fails verification."""
+    ``users.email: ["%@company.com"]``. For values inside JSON documents, the
+    key adds the JSON path, in the syntax of ``paths`` rules, such as
+    ``events.payload$.user.email`` as the report names it. A list of
+    patterns excuses every kind of finding; a mapping from kinds to patterns,
+    such as ``payment-card: ["%"]``, excuses only those kinds. A value that a
+    detector flags and no pattern covers still fails verification."""
 
 
 class Assertion(_Model):

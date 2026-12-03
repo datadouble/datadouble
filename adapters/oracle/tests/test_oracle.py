@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from datadouble.catalog import CatalogLock, ColumnKind
-from datadouble.engine import EngineError, Tooling, Transformation, WorkingDatabases
+from datadouble.engine import EngineError, Tooling, Transformation, Unscanned, WorkingDatabases
 from datadouble.images import unpack
 from datadouble.names import ColumnName, ColumnRef, Generation, TableName
 from datadouble.planner import Plan, PlannedRule, PlanOptions
@@ -25,6 +25,7 @@ from datadouble_oracle import OracleEngine
 from datadouble_oracle.driver import Error
 from datadouble_oracle.server import OracleServer, Tools, default_image
 from datadouble_oracle.source import OracleSession
+from datadouble_oracle.working import OracleRestored
 from test_oracle_conformance import OracleScratch, scratch
 
 pytestmark = pytest.mark.integration
@@ -50,7 +51,7 @@ SCHEMA = [
         CONSTRAINT fk_child_parent FOREIGN KEY (parent_id) REFERENCES parent (id)
     )""",
     "CREATE INDEX ix_child_label ON child (label DESC)",
-    "CREATE TABLE files (id NUMBER PRIMARY KEY, data BLOB, owner NUMBER)",
+    "CREATE TABLE files (id NUMBER PRIMARY KEY, data BLOB, owner NUMBER, memo CLOB)",
     (
         "ALTER TABLE files ADD CONSTRAINT fk_files_child FOREIGN KEY (owner) REFERENCES child (id)"
         " DISABLE"
@@ -76,7 +77,7 @@ SCHEMA = [
     ),
     "INSERT INTO child (id, parent_id, other_id, kind, label) VALUES (2, 2, 3, 'y', 'b')",
     "INSERT INTO child (id, parent_id, other_id, kind, label) VALUES (3, 3, 2, 'x', 'c')",
-    "INSERT INTO files (id, data) VALUES (1, HEXTORAW('00FF0A'))",
+    "INSERT INTO files (id, data, memo) VALUES (1, HEXTORAW('00FF0A'), TO_CLOB('a memo'))",
 ]
 
 SPEC = """
@@ -271,6 +272,12 @@ def test_fallbacks_schema_and_odd_values(source: OracleScratch, tmp_path: Path) 
             }
             for check in checks:
                 assert restored.failing_rows(check) == 0, check
+            # LOBs are read whole, and one over the scan limit is reported unscanned.
+            memo = ColumnRef(table=TableName.of(source.schema, "FILES"), column=ColumnName("MEMO"))
+            assert list(restored.text_values(memo)) == ["a memo"]
+            assert isinstance(restored, OracleRestored)
+            restored.scan_limit = 3
+            assert list(restored.text_values(memo)) == [Unscanned(6)]
             # The view over the excluded table is left out.
             with pytest.raises(EngineError, match="ORA-00942"):
                 restored.failing_rows("SELECT 1 FROM item_ids")

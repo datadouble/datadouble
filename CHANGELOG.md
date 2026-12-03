@@ -38,11 +38,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   generated column's sources as `generated_from`, so the generated columns
   in an existing lock show as changed once: re-lock after upgrading.
 
+- **BREAKING: the PII scan finds IP addresses, unformatted phone numbers and
+  personal data inside JSON documents**
+  ([#178](https://github.com/datadouble/datadouble/issues/178)). It now reads
+  JSON columns too, parses JSON documents (and JSON strings inside them that
+  hold documents), and reports findings by column and JSON path, such as
+  `events.payload$.user.email`. A path names only keys that repeat across
+  the column's documents; others are `.*`. Public IPv4 and IPv6 addresses
+  fail verification, as do E.164 numbers and bare ten-digit numbers in a
+  column or key named for a phone. A build that passed before can fail if its
+  data held any of these. Cover the column with a rule, or allow the values
+  with the new `table.column$.path` keys under `verify.pii_scan.allow`. These
+  are reported as warnings that don't fail the build: bare ten-digit numbers
+  in other fields (`possible-phone`), values under name, address, postcode
+  and date-of-birth keys inside JSON, and Oracle LOB values over 16 MB, which
+  are not scanned. Verification checks have a new `warning` field, and `run`
+  prints warnings. The scan's summary check now counts locations (columns or
+  paths) rather than columns. An allow entry can also map kinds to patterns
+  (`payment-card: ["%"]`), so that it excuses only those kinds.
+
 ### Fixed
 
 - PostgreSQL value rules no longer fail on values longer than about 2.7 kB:
   the replacements table indexes them with a hash index rather than a
   B-tree, whose entries cannot hold them.
+- **The PII scan no longer reports long numeric IDs as card numbers**
+  ([#178](https://github.com/datadouble/datadouble/issues/178)). One random
+  digit string in ten passes the Luhn check, so site, ad and certificate IDs
+  failed verification. A card number now has 15 or 16 digits and also needs a
+  brand's prefix and a length that brand issues, and digits inside a longer
+  token, such as a hash, no longer count. Other card lengths are left to
+  locale packs ([#188](https://github.com/datadouble/datadouble/issues/188)).
+- **Oracle's PII scan reads `CLOB`, `NCLOB` and `JSON` values whole**
+  ([#178](https://github.com/datadouble/datadouble/issues/178)), up to 16 MB,
+  instead of their first 4000 characters.
+- **The PII scan's email detector no longer slows to seconds on long runs of
+  letters, digits and dots without an `@`**
+  ([#178](https://github.com/datadouble/datadouble/issues/178)). It took time
+  quadratic in the run's length.
 
 ### Changed
 

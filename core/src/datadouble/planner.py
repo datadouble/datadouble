@@ -31,6 +31,7 @@ from datadouble.catalog import (
 )
 from datadouble.closure import Closure, GroupInput, Packaging, Pulled, RowsRule, close
 from datadouble.images import version_line
+from datadouble.jsonpath import PathError, parse_path
 from datadouble.names import (
     ColumnName,
     ColumnRef,
@@ -40,6 +41,7 @@ from datadouble.names import (
     SpecName,
     TableName,
 )
+from datadouble.pii import Detector
 from datadouble.resolve import Reference, ResolveError, Resolver
 from datadouble.spec import (
     AccountPrivileges,
@@ -257,10 +259,16 @@ class PiiAllow(_Model):
     """Values the PII scan accepts in one column, as ``LIKE`` patterns."""
 
     column: ColumnRef
+    path: str = ""
+    """The JSON path inside the column's documents that the patterns cover,
+    such as ``$.contact.email``, or empty for the column's whole values."""
+    kind: Detector | None = None
+    """The one kind of finding the patterns excuse, or None for every kind."""
     patterns: tuple[str, ...]
 
 
 _PLACEHOLDER = re.compile(r"\{([^{}]+)\}")
+_ALLOW_PATH = re.compile(r"\$[.\[]")
 
 
 class PlannedPaths(_Model):
@@ -456,6 +464,40 @@ class _Planner:
         except ResolveError as error:
             self.problems.append(str(error))
             return None
+
+    def allow_key(self, text: str) -> tuple[str, str]:
+        """Split a PII allow key, ``table.column`` or ``table.column$.path``.
+
+        The path takes the syntax of ``paths`` rules.
+        """
+        for match in _ALLOW_PATH.finditer(text):
+            column, path = text[: match.start()], text[match.start() :]
+            if "." not in column:
+                continue
+            try:
+                parse_path(path)
+            except PathError as error:
+                self.problems.append(f"verify.pii_scan.allow: {error}")
+            return column, path
+        return text, ""
+
+    def allow_kinds(
+        self, text: str, given: tuple[str, ...] | dict[str, tuple[str, ...]]
+    ) -> list[tuple[Detector | None, tuple[str, ...]]]:
+        """A PII allow entry's patterns, by the kind they excuse (None for every kind)."""
+        if isinstance(given, tuple):
+            return [(None, given)]
+        kinds: list[tuple[Detector | None, tuple[str, ...]]] = []
+        for name, patterns in given.items():
+            if name in Detector:
+                kinds.append((Detector(name), patterns))
+            else:
+                known = ", ".join(Detector)
+                self.problems.append(
+                    f"verify.pii_scan.allow.{text}: {name!r} is not a kind the scan reports;"
+                    f" use one of {known}"
+                )
+        return kinds
 
     # Excludes and strict mode
 
@@ -1147,9 +1189,11 @@ class _Planner:
             if (ref := self.attempt(self.resolver.column, text)) is not None
         )
         pii_allow = tuple(
-            PiiAllow(column=ref, patterns=patterns)
-            for text, patterns in self.spec.verify.pii_scan.allow.items()
-            if (ref := self.attempt(self.resolver.column, text)) is not None
+            PiiAllow(column=ref, path=path, kind=kind, patterns=patterns)
+            for text, given in self.spec.verify.pii_scan.allow.items()
+            for column, path in [self.allow_key(text)]
+            if (ref := self.attempt(self.resolver.column, column)) is not None
+            for kind, patterns in self.allow_kinds(text, given)
         )
         if not self.capabilities.hooks and (
             self.spec.hooks.before_load or self.spec.hooks.after_transform

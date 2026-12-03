@@ -162,6 +162,20 @@ def test_verification_failure_summary(spec_file: Path, tmp_path: Path) -> None:
     assert "    pii-scan public.users.email: 3 value(s) look like email" in out
 
 
+def test_verification_warnings_are_listed(
+    spec_file: Path, tmp_path: Path, engine: FakeEngine
+) -> None:
+    users = engine.source.rows[TableName.of("public", "users")]
+    users[:] = [{**user, "note": json.dumps({"name": "Ann"})} for user in users]
+    write_lock(CatalogLock.of(shop()), tmp_path / "shop.lock")
+    code, out = cli_run(
+        "run", ",".join(Stage), "--spec", str(spec_file), "--work", str(tmp_path / "w")
+    )
+    assert "  verify [all]: passed" in out
+    assert "    pii-scan public.users.note$.*: warning: 1 value(s) look like personal-name" in out
+    assert code != ExitCode.FAILURE
+
+
 def test_strict_failures_explain_how_to_resolve(
     spec_file: Path, tmp_path: Path, engine: FakeEngine
 ) -> None:

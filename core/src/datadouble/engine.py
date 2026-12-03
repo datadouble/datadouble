@@ -170,6 +170,17 @@ class SourceSession(Protocol):
         ...
 
 
+SCAN_LIMIT = 16 * 1024 * 1024
+"""The longest value, in characters, an adapter reads for the PII scan."""
+
+
+@dataclass(frozen=True, slots=True)
+class Unscanned:
+    """A value longer than ``SCAN_LIMIT``, which the PII scan does not read."""
+
+    length: int
+
+
 class RestoredImage(Protocol):
     """A golden image restored into scratch space for verification."""
 
@@ -181,8 +192,13 @@ class RestoredImage(Protocol):
         """Child rows whose non-null reference has no parent row."""
         ...
 
-    def text_values(self, column: ColumnRef) -> Iterable[str]:
-        """The distinct non-null values of a column, as text."""
+    def text_values(self, column: ColumnRef) -> Iterable[str | Unscanned]:
+        """The distinct non-null values of a column, as text.
+
+        An adapter that would have to cut long values short yields
+        ``Unscanned`` for a value over ``SCAN_LIMIT`` instead, so that the scan
+        reports it.
+        """
         ...
 
     def failing_rows(self, query: str) -> int:

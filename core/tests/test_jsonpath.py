@@ -195,10 +195,10 @@ def test_paths_rules_are_checked_when_read() -> None:
 
 def test_hashes_at_paths_never_look_like_personal_data() -> None:
     a = Anonymizer(KEY)
-    rule = paths({"$.token": {"hash": {"length": 24}}})
-    # Under KEY, this value's first hash holds a Luhn-valid 16-digit run.
-    out = json.loads(a.rewrite_json(rule, '{"token": "tok-2046"}'))
-    assert out["token"] == a.hash("tok-2046", 24, ColumnKind.TEXT, attempt=1)
+    rule = paths({"$.token": {"hash": {"length": 16}}})
+    # Under KEY, this value's first 16-character hash is all digits: a Visa number.
+    out = json.loads(a.rewrite_json(rule, '{"token": "tok-20863"}'))
+    assert out["token"] == a.hash("tok-20863", 16, ColumnKind.TEXT, attempt=1)
 
 
 def test_duplicate_members_fail() -> None:

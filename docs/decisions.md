@@ -2259,6 +2259,22 @@ A link or move falls back to a copy where it fails, such as across two filesyste
 
 **Why:** On filesystems without block sharing, such as ext4, every stage copy was a full copy, so a run of a large database needed several times its size in scratch space and spent minutes per copy. Hard links take no space, but a write through either name changes both, and database servers write their files in place. Linking only where nothing writes, and detaching before the one step that does, keeps the transformed database unchanged. A contract on `restore`, rather than a new parameter, keeps the adapter interface as it was; an adapter that still copies stays correct.
 
+### 155. The PII scan reads JSON documents {#decision-155}
+
+**Decided:**
+
+- The scan reads JSON columns as well as text columns. A value that is a JSON object or array is parsed, and so is a JSON string inside it that holds an object or array. Each value inside is checked on its own and reported under its column and JSON path, such as `events.payload$.user.email`.
+- A path names a key only when it repeats: it appears in at least 10 of the column's documents and in at least 1% of them. Any other key is `.*`, as is a key that is not a plain identifier or that a detector flags. `[*]` is any array element.
+- New kinds that fail: public IPv4 and IPv6 addresses (`ip-address`), and phone numbers written as a whole E.164 value (a `+1` number must be valid NANP). Addresses that are not public (private, loopback, link-local, shared, multicast, unspecified, documentation) pass, and a dotted quad right after `word/` is a version. A whole-value unformatted NANP number fails in a column or key named for a phone, and warns (`possible-phone`) anywhere else.
+- Key-based kinds inside JSON documents: `personal-name`, `street-address`, `postcode` and `date-of-birth`, for non-placeholder values. Name keys such as `first_name` or `customer_name` always count; a bare `name` counts only when the table, the column, the parent key or a sibling key points to a person. They are warnings until fakes have their own vocabulary ([#186](https://github.com/datadouble/datadouble/issues/186)).
+- An adapter that cannot read a whole value yields it as unscanned, and the report warns, naming the column. Oracle reads LOBs whole up to 16 MB.
+- `verify.pii_scan.allow` takes `table.column$.path` keys. Paths use the `paths` rule syntax ([decision 151](#decision-151)), and the paths reports name are in that syntax, so they can be copied into an allow entry. Path patterns match the value at the path. An entry's patterns are a list, for every kind, or a mapping from kinds to patterns, so an allowance for one kind can't hide another.
+- A card number is 15 or 16 digits with a brand's prefix and a length that brand issues, as well as a Luhn check digit, and must not be part of a longer alphanumeric token. Other lengths a brand issues (13, 14, 17 to 19 digits) are left to locale packs.
+
+**Why:** Personal data in JSON was invisible: JSON columns were not read, and a document in a text column was one string. A path says where to look without repeating the value, which keeps decision 55, and naming only repeating keys keeps data used as a key, such as a user name, out of it. Ten bare digits are as often an identifier, so outside a phone field they warn rather than break the build. Non-public addresses identify no one. One random digit string in ten passes the Luhn check, so long identifiers failed as cards until the prefix and length had to match a brand. Even then, an ID family that shares a brand's prefix fails at the Luhn rate, about one value in ten; counting only 15 and 16 digits, the lengths nearly every card has, keeps 17- to 19-digit IDs out entirely, at the cost of missing rarer and regional card lengths. A key-based finding can't yet tell a real name from one the anonymizer generated, so failing on it would fail most anonymized images. Names and street addresses in free text have no shape to check, and stay out of scope.
+
+Amends [decision 55](#decision-55).
+
 ## Open
 
 No questions are open at present.

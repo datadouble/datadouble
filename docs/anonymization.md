@@ -438,15 +438,124 @@ Datadouble cannot see into.
 
 ## Values kept on purpose
 
-Verification's `pii-scan` check reads every text column of the restored image
-and looks for:
+Rules can miss a column, and some values stay real on purpose. So
+verification's `pii-scan` check reads every text and JSON column of the
+restored image and looks for:
 
 - emails outside reserved domains such as `example.com` and `.test`;
-- card numbers that pass the Luhn check;
+- card numbers: a brand's prefix and length, and a valid Luhn check digit
+  (below);
 - US Social Security numbers in their valid ranges;
-- formatted phone numbers outside the fictional range.
+- phone numbers outside the fictional range: formatted ones such as
+  `(617) 222-3344` anywhere, and E.164 numbers such as `+16172223344` as a
+  whole value. A `+1` number must also be a valid NANP number;
+- unformatted NANP numbers such as `6172223344`, as a whole value (see
+  below);
+- public IPv4 and IPv6 addresses.
 
-Its report gives counts per column and kind, never the values found
+The anonymizer writes its fakes in ranges the scan accepts. The
+`phone_number` faker uses the fictional range, `555-0100` to `555-0199` in
+any area code. The `ipv4` faker uses `192.0.2.0/24`, a documentation range.
+
+An address that is not public identifies no one, so the scan accepts private,
+loopback, link-local, shared, multicast and unspecified addresses
+(`0.0.0.0`), the documentation ranges (`192.0.2.0/24`, `198.51.100.0/24`,
+`203.0.113.0/24`, `2001:db8::/32`) and their IPv6 equivalents. A dotted quad
+right after a word and a slash, such as `Chrome/120.0.0.0` in a user agent,
+is a version number, not an address.
+
+Ten bare digits are as often an order number or an identifier as a phone
+number. So the scan fails such a value only in a column or JSON key whose name
+says phone (`phone`, `telephone`, `tel`, `mobile`, `cellphone`, `fax`, `sms`
+or `msisdn`, in any case style). In any other column or key it reports a
+`possible-phone` warning, which does not fail verification.
+
+About one in ten random digit strings passes the Luhn check, so long
+identifiers such as site, ad or certificate IDs would often look like cards.
+The scan counts a run of 15 or 16 digits (or the usual groups of four, or
+Amex's 4-6-5) as a card only when it also starts with a brand's prefix and
+has a length that brand issues, and when it stands alone: digits that are part
+of a longer token, such as `id_4111111111111111` or a hex hash, don't count.
+
+Card brands also issue 13-, 14- and 17- to 19-digit numbers: old Visa and
+Diners Club cards, and 19-digit debit, Maestro and UnionPay cards. The scan
+doesn't count those lengths. They are rare, or common only in some regions,
+and long numeric IDs have the same lengths. Locale packs
+([#188](https://github.com/datadouble/datadouble/issues/188)) are where a
+region's other card lengths will be added.
+
+| Brand | Prefixes | Lengths |
+|---|---|---|
+| Visa | 4 | 16 |
+| Mastercard | 51 to 55, 2221 to 2720 | 16 |
+| American Express | 34, 37 | 15 |
+| Discover | 6011, 644 to 649, 65 | 16 |
+| JCB | 3528 to 3589 | 16 |
+| Diners Club | 36, 38, 300 to 305 | 16 |
+
+The scan finds personal data by its shape. Names and street addresses in free
+text have no shape it can check, so it does not look for them there. Rules
+must cover such columns.
+
+### Inside JSON documents
+
+A JSON column, or a text column holding JSON, keeps its personal data under
+keys. The scan parses any value that is a JSON object or array and checks
+each value inside it on its own. A string inside the document that holds
+JSON itself, as event payloads often do, is parsed and checked the same way.
+A document nested too deeply to walk is checked as one string.
+
+The report names each finding by column and JSON path, such as
+`events.payload$.user.email`. A path starts at `$` and adds `.key` for each
+object key, and `[*]` for any element of an array. JSON numbers are checked
+only as phone numbers and postcodes, since long numbers are usually
+identifiers.
+
+Keys can be data too, as in a map keyed by user names, and a path must not
+repeat them. So a path names a key only when the key repeats: it appears in
+at least 10 of the column's documents, and in at least 1% of them. Field
+names repeat across documents; user names, order numbers and email addresses
+used as keys do not. Any other key is written `.*`, and so is a key that is
+not a plain identifier or that a detector flags. A column with few documents
+has few named keys: with fewer than 10, every key is `.*`.
+
+Inside documents, the key also tells the scan what a value is:
+
+- a person's name under `first_name`, `lastName`, `full_name`, `surname`, or
+  a person word and `name`, such as `customer_name` or `contact_name`;
+- a person's name under a bare `name`, but only with a person in context:
+  the table, the column or the parent key names one (`customer`, `contact`,
+  `user`, `patient`, `member` and similar words), or a sibling key holds
+  personal data (`email`, `phone`, `dob`, `address` and the like);
+- a street address under `address`, `street` or `address_line1`;
+- a postcode under `zip` or `postcode`;
+- a date of birth under `dob` or `birthdate`.
+
+A value under such a key is reported unless it is a placeholder, such as an
+empty string, `n/a`, `redacted` or one character repeated. These findings
+are warnings: they don't fail verification, and the run lists them with
+`warning:`. The anonymizer's fakers write realistic names and addresses, so
+the scan cannot yet tell a real one from a generated one
+([#186](https://github.com/datadouble/datadouble/issues/186) will give
+fakes their own vocabulary, so that these can fail). Look at each warning,
+and cover the path with a [`paths` rule](#json-paths) or allow it once you
+know the values are safe. A location with any other kind of finding fails as usual.
+
+### Values the scan cannot read
+
+Most engines give the scan every value whole. Oracle reads a `CLOB`, `NCLOB`
+or `JSON` value whole up to 16 MB (16,777,216 characters). A longer value is
+not scanned, and the report gives a warning naming the column and the number
+of such values, so that it never passes unseen.
+
+Engines whose documents are made of fields, MongoDB, Elasticsearch and
+OpenSearch, scan each string field as a column of its own, named by its field
+path. They don't read an object field as one JSON document, since its fields
+are already scanned.
+
+### Allowing values
+
+Every report gives counts per column or path and kind, never the values found
 (decision 55).
 
 Sometimes rules leave values real on purpose. The `where` in the expression
@@ -463,3 +572,45 @@ verify:
 The patterns are SQL `LIKE` patterns, and each must match the whole value.
 The plan records them (`pii_allow`). A value that matches a detector, and
 that no allow pattern covers, still fails verification.
+
+For values inside JSON documents, add the path to the column. Paths take
+the syntax of [`paths` rules](#json-paths), so the path a report names can be
+copied as it is:
+
+```yaml
+verify:
+  pii_scan:
+    allow:
+      events.payload$.user.email: ["%@company.com"]
+      events.payload$.contacts[*].phone: ["617%"]
+```
+
+A path's patterns are matched against the value at that path, not the whole
+document, so allowing one key leaves every other key in the document checked.
+`.*` and `[*]` match any member or element. So `events.payload$.*.email`
+covers `user.email` and `by_user.jsmith.email` alike, even though the report
+names the second `$.by_user.*.email`. `["first name"]` names a key that is not
+a plain identifier, and `[0]` or `[-1]` one element of an array. For a path
+that ends in `.*`, the patterns match the keys there too. A column's own
+patterns match its whole values, and the scan does not look inside a value
+they match. A path outside that syntax fails the plan. The plan does not
+check that a path exists in the data.
+
+A list of patterns excuses every kind of finding. An allowance meant for one
+kind should not hide another, so the patterns can be given per kind instead,
+as a mapping from the kind's name, as the report spells it, to patterns:
+
+```yaml
+verify:
+  pii_scan:
+    allow:
+      sites.config$.SiteId:
+        payment-card: ["%"]
+      requests.client:
+        ip-address: ["8.8.8.8"]
+```
+
+Here a long `SiteId` that happens to look like a card number passes, but an
+email address or a phone number under `SiteId` still fails. The second entry
+accepts the whole value `8.8.8.8` in `requests.client` as an IP address, and
+excuses nothing else. A kind the scan does not report fails the plan.

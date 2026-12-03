@@ -223,7 +223,7 @@ def test_paths_and_scrub_rewrite_values_inside_documents(
     with working.restore(image, ImageFormat.LOGICAL, tmp_path / "check-db") as restored:
         leads = table(source, "leads")
         (payload,) = restored.text_values(ColumnRef(table=leads, column=ColumnName("payload")))
-        document = json.loads(payload)
+        document = json.loads(str(payload))
         assert document["Pad"] == "x" * 4000
         assert document["Email"].endswith(("@example.com", "@example.net", "@example.org"))
         assert re.fullmatch(r"\([2-9]\d\d\) 555-01\d\d", document["Phone"])
@@ -231,7 +231,7 @@ def test_paths_and_scrub_rewrite_values_inside_documents(
         assert "not json" in raws
         (raw,) = raws - {"not json"}
         # The same person, written in another case in another column, gets the same fake.
-        assert json.loads(raw)["Contact"]["Email"] == document["Email"]
+        assert json.loads(str(raw))["Contact"]["Email"] == document["Email"]
         # Free text keeps its words, and the same person gets the same fakes.
         (notes,) = restored.text_values(ColumnRef(table=leads, column=ColumnName("notes")))
         digits = re.sub(r"\D", "", document["Phone"])

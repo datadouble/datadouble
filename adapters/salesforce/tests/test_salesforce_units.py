@@ -764,7 +764,10 @@ def test_fixups(tmp_path: Path) -> None:
         }
         assert image.orphans(_edge()) == 0
         assert image.orphans(_edge("Kind = 'x'")) == 0
-        assert sorted(image.text_values(ColumnRef(CONTACT, ColumnName("Score")))) == ["1.5", "2"]
+        assert sorted(map(str, image.text_values(ColumnRef(CONTACT, ColumnName("Score"))))) == [
+            "1.5",
+            "2",
+        ]
         assert image.failing_rows("SELECT Id FROM Contact WHERE kind = 'X'") == 2
         with pytest.raises(EngineError, match="an assertion: no object Lead"):
             image.failing_rows("SELECT Id FROM Lead")
