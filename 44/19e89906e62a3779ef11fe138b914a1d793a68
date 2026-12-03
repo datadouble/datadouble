@@ -1,0 +1,68 @@
+adapters/postgres/README.md
+  s_41bda92defa539::t_2f65001ad672f9 177-184,186
+  s_41bda92defa539::t_3a0e39bcc878d9 187-189
+  s_41bda92defa539::t_ff7d507d320cdb 185
+CHANGELOG.md
+  s_41bda92defa539::t_98ca05e28bbb56 41-45
+  s_41bda92defa539::t_15a7a4327a9c2b 46-47
+  s_41bda92defa539::t_228ffd97a59f61 48-55
+core/src/datadouble/catalog.py
+  s_41bda92defa539::t_1bc5087dd3f69c 207-210,332,334-335,337-339,341-344
+core/src/datadouble/planner.py
+  s_41bda92defa539::t_905dc18f803073 1210-1216
+adapters/postgres/tests/test_postgres.py
+  s_41bda92defa539::t_4a5006c5151005 1162-1170,1176-1177,1183-1184,1188-1208,1210,1216-1220,1222
+  s_41bda92defa539::t_9c04ff95dfeb0a 1062-1064,1221,1223-1239
+  s_41bda92defa539::t_7f958c67990524 6,1057-1061,1065-1161,1171-1175,1178-1182,1185-1187,1209,1211-1215
+adapters/postgres/src/datadouble_postgres/introspect.py
+  s_41bda92defa539::t_cd79f6c07e3d7f 81,475
+  s_41bda92defa539::t_6b7c0f6a9d62af 378-380,473-474,476-484
+  s_41bda92defa539::t_b54ac0f81300ba 9-16,40,73,76,80,82-90,388,472,499
+adapters/postgres/src/datadouble_postgres/source.py
+  s_41bda92defa539::t_49d6f7ab27bdea 127,179,211-216,228,240
+  s_41bda92defa539::t_c335e5fa147d0d 128-129,175-178,180,227,229,235-239,241
+docs/excludes-and-strict-mode.md
+  s_41bda92defa539::t_47f9f307436489 112-118
+adapters/postgres/tests/test_render.py
+  s_41bda92defa539::t_89fedb7dca74c1 69-81
+docs/architecture.md
+  s_41bda92defa539::t_b983cd4f2cecda 165-168
+  s_41bda92defa539::t_06fedcd29ac62d 170-172
+  s_41bda92defa539::t_1e7a745a0792a6 169
+adapters/postgres/src/datadouble_postgres/working.py
+  s_41bda92defa539::t_11a9f21114f505 446-471,617-618,621,765-770
+  s_41bda92defa539::t_579aa8208209ba 619
+skills/datadouble-spec/SKILL.md
+  s_41bda92defa539::t_e19bf369fd4b83 398-400
+  s_41bda92defa539::t_e8523c74d8a4da 391-397
+  s_41bda92defa539::t_348b66dde2b854 384-390
+docs/decisions.md
+  s_41bda92defa539::t_950cb8f3fa148e 2401,2403-2405
+  s_41bda92defa539::t_92d578ec9d45f4 2402
+  s_41bda92defa539::t_fe4f695c2d38f2 2400
+docs/using/source-requirements.md
+  s_41bda92defa539::t_d58920d4c62f3b 227
+  s_41bda92defa539::t_48492eb00d97ba 174-202,207-210,217-223,226,237-239
+  s_41bda92defa539::t_3e8afa5999a5fa 211-215,224-225,228-235
+  s_41bda92defa539::t_cd74ad25aff1ae 203-206
+core/tests/test_planner.py
+  s_41bda92defa539::t_7379abc4b67843 902-928
+adapters/postgres/src/datadouble_postgres/render.py
+  s_41bda92defa539::t_ebc26eada32c1a 11-13,97-98,104-108,110-119
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "4419e89906e62a3779ef11fe138b914a1d793a68",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
