@@ -118,9 +118,14 @@ The rules for those paths are:
 - Paths are taken as written. Datadouble doesn't follow symbolic links to
   name a file: a link keeps its own name, and a path inside a linked file is
   relative to the link's directory. The same goes for `--spec` itself, so a
-  linked spec reads its parents and its lock from beside the link. A
-  ConfigMap mounted as a directory in Kubernetes is made of such links, and
-  reads like any other directory.
+  linked spec reads its parents and its lock from beside the link.
+- A link must stay inside the spec's directory too, since the directory may
+  sit at another path in a CI job. Datadouble follows each link on the way to
+  a file. A link fails, naming it, when its target is an absolute path or
+  climbs out of the directory, even to come back in. Copy the file in
+  instead. A ConfigMap mounted as a directory in Kubernetes is made of
+  relative links into a hidden directory inside it, and reads like any other
+  directory.
 
 The directory rule exists because that directory is what travels with a
 spec. A CI job gets the spec's directory, so the files a spec extends have to

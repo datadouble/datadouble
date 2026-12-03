@@ -320,7 +320,10 @@ subset:
 - Write only what differs. Mappings merge key by key; a list, such as
   `exclude`, replaces the parent's whole list, so repeat what it keeps. A
   parent's seed key can be overridden but not removed.
-- Parents are paths relative to the file, inside the spec's directory.
+- Parents are paths relative to the file, inside the spec's directory. A
+  symbolic link on the way must be relative and stay inside the directory
+  at every step; an absolute link, or one that leaves and comes back, fails.
+  Copy the file in rather than link it.
 - `datadouble spec --spec shop-micro.yml` prints the merged spec; check it
   with the person before planning.
 - Each size has its own lock (`shop-micro.lock`), so lock it and generate its
