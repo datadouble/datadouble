@@ -114,6 +114,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   paths) rather than columns. An allow entry can also map kinds to patterns
   (`payment-card: ["%"]`), so that it excuses only those kinds.
 
+- **Keyless signing on GitLab.com**
+  ([#153](https://github.com/datadouble/datadouble/issues/153)). A keyless
+  `build` job that `ci init --system gitlab` writes requests an ID token for
+  Sigstore (`id_tokens:` with `aud: sigstore`) and passes it to cosign, so
+  `ci init` no longer refuses `signing.cosign.keyless: true` on GitLab. The
+  public Sigstore instance accepts GitLab.com's tokens only; a self-managed
+  GitLab still signs with a key pair. `trust.cosign` names the project's CI
+  configuration and branch as its `identity`, with `https://gitlab.com` as
+  its `issuer`.
+
 ### Fixed
 
 - **Pull requests from forks upload their coverage to Codecov**

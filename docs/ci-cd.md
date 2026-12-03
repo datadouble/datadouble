@@ -301,8 +301,13 @@ OpenID Connect (OIDC) identity token, trades it with Sigstore's certificate
 authority for a short-lived certificate that names the job, and signs with
 that. On GitHub Actions, the generated `build` workflow gets the
 `id-token: write` permission, and the action passes the token into
-Datadouble's container. The other systems' jobs get no token, so `ci init`
-refuses a keyless `build` job for them. Use a key pair there.
+Datadouble's container. On GitLab, the generated `build` job requests an ID
+token for Sigstore (`id_tokens:` with `aud: sigstore`) as
+`SIGSTORE_ID_TOKEN`, and passes it into Datadouble's container, where cosign
+reads it. The public Sigstore instance accepts tokens from GitLab.com but not
+from a self-managed GitLab, so keyless signing on GitLab means GitLab.com.
+Jenkins and Argo CD jobs get no token, so `ci init` refuses a keyless `build`
+job for them. Use a key pair there.
 
 The two ways also differ in what they need from the network. By default,
 cosign records every signature in Sigstore's public **transparency log**, and
@@ -312,9 +317,9 @@ the repository and workflow that signed. Keyless signing always needs
 Sigstore's public services. A key pair works without them if you set
 `transparency_log: false` in both `signing.cosign` and `trust.cosign`.
 
-So choose keyless when the build runs on GitHub Actions and can reach
-Sigstore. Choose a key pair on every other system, and for a production
-network that can't reach the internet.
+So choose keyless when the build runs on GitHub Actions or GitLab.com and
+can reach Sigstore. Choose a key pair on every other system, and for a
+production network that can't reach the internet.
 
 #### Trusting signatures {#trusting-signatures}
 
@@ -359,6 +364,18 @@ trust:
   cosign:
     identity: https://github.com/example-org/data-pipelines/.github/workflows/datadouble-shop-build.yml@refs/heads/main
     issuer: https://token.actions.githubusercontent.com
+```
+
+On GitLab.com, `identity` names the project's CI configuration file and the
+branch the build ran from, since the generated jobs are included from
+`.gitlab-ci.yml`, and `issuer` is GitLab.com. For a project
+`example-org/data-pipelines` whose pipeline schedule runs on `main`:
+
+```yaml
+trust:
+  cosign:
+    identity: https://gitlab.com/example-org/data-pipelines//.gitlab-ci.yml@refs/heads/main
+    issuer: https://gitlab.com
 ```
 
 cosign matches `identity` and `issuer` exactly. An image built by the same
@@ -1131,15 +1148,16 @@ one has its own native form:
 | System | Native form | Outputs | Secrets | Teardown hook |
 |---|---|---|---|---|
 | GitHub Actions | A workflow per job, using one action in this repository (`datadouble/datadouble/ci/github-actions`) at the release's tag, which runs the Datadouble image | `$GITHUB_OUTPUT`, `$GITHUB_STEP_SUMMARY` | Repository secrets of the same name; the workflow's identity token for keyless signing | A `pull_request: closed` workflow |
-| GitLab CI | An included file of jobs per side, extending a job template that this repository publishes at each release's tag, pinned by its SHA-256 (`include: remote` with `integrity`) | dotenv report artifacts | Masked, protected CI/CD variables | Environments with `on_stop` |
+| GitLab CI | An included file of jobs per side, extending a job template that this repository publishes at each release's tag, pinned by its SHA-256 (`include: remote` with `integrity`) | dotenv report artifacts | Masked, protected CI/CD variables; an ID token for Sigstore (`id_tokens:`) for keyless signing | Environments with `on_stop` |
 | Jenkins | A declarative Jenkinsfile per job, loading this repository's shared library at the release's tag and calling its one `datadouble` step, on an agent with Docker or, with `--agent kubernetes`, in a pod of the Kubernetes plugin; `activate` takes the generation as a parameter | Step return values, the build's description | Secret text credentials, bound with `withCredentials` | A request's own pipeline starts `release` with its `OWNER`, for example in `post { cleanup }` |
 | Argo CD | An Application per side, installing this repository's Helm chart at the release's tag: a CronJob per job, with a following job also running as a later step of its leader's pod; a PreSync hook Job for on-demand provision; a PostDelete hook Job for release. The adapter's README has an ApplicationSet example with the pull-request generator | Kubernetes PersistentVolume or Secret via `k8s-pv` or `k8s-secret`; containers' termination messages | A Kubernetes Secret, `datadouble-<spec>`, with a key per variable | PostDelete hook |
 
 Keyless signing (`signing.cosign.keyless: true`) needs an identity token from
-the CI system, which cosign trades for a short-lived signing certificate. Only
-GitHub Actions jobs get one: the `build` workflow asks for it with `id-token:
-write`. GitLab, Jenkins and Argo CD jobs get none, so `ci init` refuses to
-generate a keyless `build` job for them and asks for a key pair
+the CI system, which cosign trades for a short-lived signing certificate.
+GitHub Actions and GitLab jobs get one: the `build` workflow asks for it with
+`id-token: write`, and the GitLab `build` job with an `id_tokens:` entry whose
+audience is `sigstore`. Jenkins and Argo CD jobs get none, so `ci init`
+refuses to generate a keyless `build` job for them and asks for a key pair
 (`signing.cosign.key`) instead (decision 148).
 
 The Kubernetes pieces (container image, Job templates, RBAC) form a shared
