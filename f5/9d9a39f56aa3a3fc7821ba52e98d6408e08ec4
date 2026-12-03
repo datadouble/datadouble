@@ -1,0 +1,59 @@
+CHANGELOG.md
+  s_41bda92defa539::t_86b436e6eeeefb 10-11,21-29
+ci/jenkins/README.md
+  s_41bda92defa539::t_fde4bf11818aeb 151-153,250-251
+ci/jenkins/src/datadouble_jenkins/__init__.py
+  s_41bda92defa539::t_626dd79c2cb96a 36-39,268-269,561-565
+ci/jenkins/tests/test_jenkins.py
+  s_41bda92defa539::t_73e1ea9f7bb25d 549-567
+ci/kubernetes/README.md
+  s_41bda92defa539::t_1802c7bb471028 43-51
+ci/kubernetes/chart/templates/_helpers.tpl
+  s_41bda92defa539::t_fc252618ef5da1 9-13,121
+ci/kubernetes/chart/templates/access.yaml
+  s_41bda92defa539::t_164effe5c3ba33 5-7
+ci/kubernetes/chart/values.yaml
+  s_41bda92defa539::t_a29ee53c9911cc 55-59
+ci/kubernetes/src/datadouble_argocd/__init__.py
+  s_41bda92defa539::t_871aaba032058f 30-33,233-237,265-293,372
+ci/kubernetes/tests/golden/service-account/datadouble-shop-non-production.yaml.golden
+  s_41bda92defa539::t_f09582a9b21c0b 1-162
+ci/kubernetes/tests/test_argocd.py
+  s_41bda92defa539::t_833939b6eca160 108,113,148,311-332
+core/src/datadouble/api.py
+  s_41bda92defa539::t_643d389933e94b 448-453,1039
+core/src/datadouble/ci.py
+  s_41bda92defa539::t_b0fb36a4465447 369-371,905-907,1043-1059,1245
+core/src/datadouble/cli.py
+  s_41bda92defa539::t_e7976e3f3bb50a 85,418-425,751
+core/tests/test_ci.py
+  s_41bda92defa539::t_15f80ac8a8aa40 258-274,749,872,883,893-896
+docs/ci-cd.md
+  s_41bda92defa539::t_91da44b89dd158 1629-1644
+docs/decisions.md
+  s_41bda92defa539::t_f8b629b31bc1fd 1662,2442-2455
+docs/using/ci-cd-libraries.md
+  s_41bda92defa539::t_a37398de758472 148-153,265-266,311-312
+docs/using/cli-reference.md
+  s_41bda92defa539::t_73c2c91fd30604 228
+skills/datadouble-build/SKILL.md
+  s_41bda92defa539::t_2ab4aa6f94a041 77-79
+skills/datadouble-pipeline/SKILL.md
+  s_41bda92defa539::t_1d98cb93345874 25-28,104-109
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "f59d9a39f56aa3a3fc7821ba52e98d6408e08ec4",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
