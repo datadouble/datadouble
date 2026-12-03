@@ -238,6 +238,48 @@ reports counts per directory and kind, never the values. A document that
 still holds a real email address fails the image with a check named
 `files.documents.content`.
 
+A file can keep a value on purpose, such as the company's own support
+address in a template. The spec's `verify.pii_scan.allow` excuses it, as it
+does for a column (see [values kept on purpose](anonymization.md#values-kept-on-purpose)).
+A key under `files.` applies to the files, and is named as the report names
+the check:
+
+```yaml
+verify:
+  pii_scan:
+    allow:
+      files.documents.content:
+        email: ["%support@example.com%"]
+```
+
+For `content`, a pattern matches a whole run of text, not a single value. A
+run can be a whole line or more, so the pattern needs `%` at both ends. It
+excuses its kinds anywhere in a run it matches, so the entry above also
+excuses any other email in the same run. Keep allowed runs short, and prefer
+an entry for one kind, as above.
+
+The spec's `verify.assertions` can check the files too. An assertion with
+`files: true` holds GNU `find` tests instead of a query, and fails if they
+choose any file anywhere in the tree:
+
+```yaml
+verify:
+  assertions:
+    - name: no logs left
+      files: true
+      sql: -name '*.log'
+```
+
+Assertions run on the stored image, after the build, so `:as_of` has no
+value in them and is refused. Write the time itself, as in `-newermt
+2026-01-01`. Find tests that GNU find rejects also fail only then, so try
+them on a sample directory first.
+
+The other assertions, and allow keys outside `files.`, apply to the
+database's images only. In a spec with `files`, every key that starts with
+`files.`, in any case, goes to the files build. So a database table in a
+namespace named `files` can't be given an allow entry.
+
 The files image and the database's image are verified and stored separately.
 If the files image fails, the database's image of the same group can still
 pass and be stored, and the run reports the failure.
@@ -305,9 +347,6 @@ other settings are relative to the tree, or run in the cleanup image.
 ## Limits {#limits}
 
 - The spec has one `paths_from`, which reads one table.
-- The PII scan has no allow list for files, and the spec's `verify`
-  assertions don't apply to them. A file that keeps a value the scan flags
-  must be cleaned or left out.
 - The scan reads bytes as they are stored. It does not see text inside
   compressed formats, such as ZIP archives, Office documents and the
   compressed pages of most PDFs, or text stored as UTF-16. Clean or exclude

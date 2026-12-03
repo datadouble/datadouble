@@ -313,6 +313,38 @@ def test_files_builds_carry_no_accounts_or_formats() -> None:
     assert files.package.formats is None
 
 
+def test_files_builds_take_the_verify_settings_for_files() -> None:
+    verify = """
+verify:
+  pii_scan:
+    allow:
+      users.email: ["%@example.com"]
+      files.documents.content:
+        phone: ["555-%"]
+      Files.avatars.path: ["%"]
+  assertions:
+    - name: no early users
+      sql: "select 1 from users where id <= 1"
+    - name: no logs
+      files: true
+      sql: "-name '*.log'"
+"""
+    spec = parse_spec(MINIMAL + verify + "files: {connection: {root: /srv}, select: {a: '*'}}\n")
+    files = spec.files_spec()
+    assert files is not None
+    assert list(spec.source_verify.pii_scan.allow) == ["users.email"]
+    assert [a.name for a in spec.source_verify.assertions] == ["no early users"]
+    assert list(files.verify.pii_scan.allow) == ["files.documents.content", "Files.avatars.path"]
+    assert [a.name for a in files.verify.assertions] == ["no logs"]
+    # The files build's spec has no files of its own: all its settings are its sources'.
+    assert files.source_verify == files.verify
+    with pytest.raises(SpecError) as caught:
+        parse_spec(MINIMAL + verify)
+    ((location, problem),) = caught.value.details
+    assert location == "(spec)"
+    assert problem.endswith("assertion 'no logs' checks files, but the spec has no `files`")
+
+
 def test_the_sources_share_an_engine_and_a_working_server() -> None:
     spec = parse_spec(
         "name: shop\nsources:\n  app: {engine: postgres, image: pg:18}\n"

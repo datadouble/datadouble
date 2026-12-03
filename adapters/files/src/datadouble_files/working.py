@@ -14,7 +14,6 @@ printable characters in each file, which finds personal data in text files
 and in the metadata binary files carry, such as a photo's EXIF fields.
 """
 
-import datetime as dt
 import re
 import shlex
 from collections import Counter
@@ -38,7 +37,6 @@ DEFAULT_IMAGE = (
 )
 """The image cleanup commands run in when the spec names none."""
 _PRINTABLE = re.compile(rb"[\x20-\x7e]{6,}")
-_EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
 
 
 def _copy(
@@ -88,7 +86,7 @@ class FilesRestored:
 
     def failing_rows(self, query: str) -> int:
         """Files the find tests in ``query`` choose anywhere in the tree."""
-        return len(find(self.tree, find_tests(query, _EPOCH)))
+        return len(find(self.tree, find_tests(query, None)))
 
 
 class FilesWorking:

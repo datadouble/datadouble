@@ -672,6 +672,52 @@ def test_files_build_in_their_own_formats(tmp_path: Path, engine: FakeEngine) ->
     assert formats == {"fake": [ImageFormat.LOGICAL], "files": [ImageFormat.PHYSICAL]}
 
 
+def test_files_build_verify_settings(tmp_path: Path, engine: FakeEngine) -> None:
+    tree = FakeEngine(
+        catalog=catalog(
+            table("avatars", ["path"], key=("path",), kinds=TEXT_PATH, namespace="files")
+        ),
+        source=FakeSource(
+            rows={T("files", "avatars"): [{"path": "a1"}, {"path": "call 617-222-3344"}]}
+        ),
+        name_=EngineName("files"),
+    )
+    registry = Registry(
+        engines={"fake": lambda: engine, "files": lambda: tree},
+        stores={"filesystem": filesystem_store},
+        runtimes={"fake": lambda _settings: FakeRuntime()},
+    )
+    spec = SPEC + (
+        """
+files:
+  select:
+    avatars: "path <= 'z'"
+verify:
+  pii_scan:
+    allow:
+      users.name: ["Name %"]
+      files.avatars.path: ["call 617-%"]
+  assertions:
+    - name: no early users
+      sql: "rows public.users where id <= 0"
+    - name: no a1
+      files: true
+      sql: "rows files.avatars where path = 'a1'"
+"""
+    )
+    result = run(tmp_path, registry, spec=spec, plan=PlanOptions(strategy=Strategy.KEYS))
+    reports = {
+        s.identity.engine: report
+        for s, report in zip(result.images, result.verification, strict=True)
+    }
+    failed = {c.name: c.detail for c in reports[EngineName("files")].checks() if not c.passed}
+    # The phone number in a path is allowed; the files' assertion runs on the files only.
+    assert failed == {"no a1": "1 row(s) returned"}
+    assert {
+        c.name for c in reports[EngineName("fake")].checks() if c.kind is CheckKind.ASSERTION
+    } == {"no early users"}
+
+
 def test_files_paths_from_a_pattern(tmp_path: Path, engine: FakeEngine) -> None:
     tree = FakeEngine(
         catalog=catalog(

@@ -23,6 +23,7 @@ from datadouble.catalog import Catalog, Column, ColumnKind, Table
 from datadouble.engine import EngineError
 from datadouble.names import ColumnName, EngineName, TableName
 from datadouble.programs import locate, run_program
+from datadouble.spec import FILES_NAMESPACE
 from datadouble.subset import (
     AllOf,
     AllRows,
@@ -37,7 +38,7 @@ from datadouble.subset import (
 
 ENGINE = EngineName("files")
 AS_OF = ":as_of"
-NAMESPACE = "files"
+NAMESPACE = FILES_NAMESPACE
 PATH = ColumnName("path")
 CONTENT = ColumnName("content")
 _REFUSED = frozenset(
@@ -93,16 +94,21 @@ def catalog(root: Path) -> Catalog:
     return Catalog(engine=ENGINE, tables=tables)
 
 
-def find_tests(text: str, as_of: dt.datetime) -> list[str]:
+def find_tests(text: str, as_of: dt.datetime | None) -> list[str]:
     """``find`` tests from a seed or assertion; refuses actions and symbolic-link following.
 
     The word ``:as_of`` stands for the plan's anchor time, as in ``-newermt :as_of``.
+    Assertions have none (``as_of`` is None), so they refuse it.
     """
     try:
-        words = [as_of.isoformat() if word == AS_OF else word for word in shlex.split(text)]
+        words = shlex.split(text)
     except ValueError as error:
         message = f"cannot read the find tests {text!r}: {error}"
         raise EngineError(message) from None
+    if as_of is None and AS_OF in words:
+        message = f"{AS_OF} has no value in an assertion; give the time itself"
+        raise EngineError(message)
+    words = [as_of.isoformat() if word == AS_OF and as_of else word for word in words]
     refused = sorted({word for word in words if word in _REFUSED})
     if refused:
         message = f"find tests may only test files; {', '.join(refused)} is not allowed"

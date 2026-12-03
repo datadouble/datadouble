@@ -40,7 +40,7 @@ A complete spec, which describes one pipeline.
 | `images` | map of [ImageGroup](#imagegroup) |  | The images built from one extract, by group name. Defaults to one group, `all`, that holds every table. Group names follow the same rules as the spec's name. |
 | `objects` | list of [ObjectRoot](#objectroot) |  | Objects that code outside Datadouble expects in every image, such as `{view: reporting.daily}`. They join each image's closure. |
 | `package` | [Package](#package) | see type | The image formats to produce, and the database accounts built into physical images. |
-| `verify` | [Verify](#verify) | see type | Checks every image must pass. Each image must restore, its row counts and references must match, the PII scan must find nothing it doesn't allow, and every assertion must return no rows. This section sets the PII scan's allowed values and the assertions. |
+| `verify` | [Verify](#verify) | see type | Checks every image must pass. Each image must restore, its row counts and references must match, the PII scan must find nothing it doesn't allow, and every assertion must return no rows. This section sets the PII scan's allowed values and the assertions. Allowed values under `files.` and assertions with `files: true` apply to the spec's `files`, and the rest to its sources. |
 | `runtime` | [AdapterSettings](#adaptersettings) |  | Where engine software runs, from extract on: `{docker: {...}}` or `{kubernetes: {...}}`. Extract and the stages after it need it. The `kubernetes` runtime reaches another cluster through `kubeconfig`, a secret reference. It starts pods in the namespace given by `namespace`. Without it, pods start where `kubectl` would put them: inside a cluster, the namespace of Datadouble's own pod, and otherwise the kubeconfig context's namespace. |
 | `store` | list of map of map of JSON |  | Where the build stores images, one adapter each: `{filesystem: ...}` or `{s3: ...}`. The filesystem store takes `path`, a directory, and `mode`, an octal string that defaults to `"0640"`. Every file it writes gets `mode`, whatever the umask. Directories it creates get `mode` plus the search bit wherever it has the read bit (`0750` for `0640`). Modes that let anyone but the owner write, or that don't let the owner read and write, are refused. |
 | `signing` | [Signing](#signing) |  | How the build signs its images. |
@@ -74,6 +74,7 @@ A native query that must return no rows for the image to pass verification.
 |---|---|---|---|
 | `name` (required) | string |  | The assertion's name, as the verification report shows it. Must not be empty. |
 | `sql` (required) | string |  | The query, in the engine's own language. Any row it returns fails verification. Must not be empty. |
+| `files` | boolean | `false` | Whether the assertion checks the spec's `files` instead of its sources. Its `sql` is then GNU `find` tests, such as `-name '*.log'`, and every file they choose anywhere in the tree fails verification. |
 
 ### CopyAccount
 
@@ -417,7 +418,7 @@ Values the PII scan accepts on purpose.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `allow` | map of list of string or map of list of string |  | `LIKE` patterns of values the scan accepts, by column, such as `users.email: ["%@company.com"]`. For values inside JSON documents, the key adds the JSON path, in the syntax of `paths` rules, such as `events.payload$.user.email` as the report names it. A list of patterns excuses every kind of finding; a mapping from kinds to patterns, such as `payment-card: ["%"]`, excuses only those kinds. A value that a detector flags and no pattern covers still fails verification. |
+| `allow` | map of list of string or map of list of string |  | `LIKE` patterns of values the scan accepts, by column, such as `users.email: ["%@company.com"]`. For values inside JSON documents, the key adds the JSON path, in the syntax of `paths` rules, such as `events.payload$.user.email` as the report names it. A list of patterns excuses every kind of finding; a mapping from kinds to patterns, such as `payment-card: ["%"]`, excuses only those kinds. A value that a detector flags and no pattern covers still fails verification. Keys under `files.`, such as `files.documents.content`, apply to the spec's `files` when it has them, so a table in a namespace named `files` can't be named that way. |
 
 ### Promote
 

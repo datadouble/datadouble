@@ -406,8 +406,11 @@ fails with `requirement_unmet` when the working image lacks one.
   ["%"]`) so the allowance can't hide an email or phone under the same key;
   never allow a whole JSON column to silence one key.
   Patterns are SQL `LIKE` and match the whole value; a path ending `.*` also
-  matches the keys there. A malformed path fails the plan, but a path that
-  matches nothing does not: check it against the report's wording.
+  matches the keys there. Keys under `files.` apply to the spec's `files`
+  (see `datadouble-files`), as do assertions with `files: true`; with a
+  `files` section, a database namespace named `files` can't take an allow
+  entry. A malformed path fails the plan, but a path that matches nothing
+  does not: check it against the report's wording.
 - **What fails.** Emails, cards, SSNs, phone numbers and public IP addresses.
   A card is 15 or 16 digits with a brand prefix, a length that brand issues
   and a Luhn digit, standing alone (not inside a hash or `id_...` token);

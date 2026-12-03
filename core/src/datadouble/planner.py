@@ -1197,7 +1197,7 @@ class _Planner:
         )
         pii_allow = tuple(
             PiiAllow(column=ref, path=path, kind=kind, patterns=patterns)
-            for text, given in self.spec.verify.pii_scan.allow.items()
+            for text, given in self.spec.source_verify.pii_scan.allow.items()
             for column, path in [self.allow_key(text)]
             if (ref := self.attempt(self.resolver.column, column)) is not None
             for kind, patterns in self.allow_kinds(text, given)
@@ -1230,7 +1230,7 @@ class _Planner:
             anonymization=anonymization,
             rewrites=rewrites,
             pii_allow=pii_allow,
-            assertions=self.spec.verify.assertions,
+            assertions=self.spec.source_verify.assertions,
             catalog=self.catalog.without(excluded).model_copy(
                 update={
                     "requirements": tuple(r for r in self.catalog.requirements if r not in omitted)

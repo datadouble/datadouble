@@ -47,6 +47,11 @@ Cleanup is not proof: the PII scan reads every copied file's path and the
 runs of printable text in its bytes, which includes a photo's EXIF fields
 and similar metadata, and fails the image if it finds personal data.
 
+`verify` applies to the files too: allow keys under `files.`, such as
+`files.documents.content`, and assertions with `files: true`, whose `sql`
+is find tests (`-name '*.log'`) that fail on any file they choose anywhere
+in the tree.
+
 A consistent copy needs a filesystem snapshot (btrfs, ZFS or LVM), which this
 version does not take, so the extract runs only with `accept_inconsistent:
 true`, and images record that their files were copied as they were when read.
