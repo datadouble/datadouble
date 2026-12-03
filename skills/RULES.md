@@ -36,10 +36,12 @@ stops and tells the person why.
    may be plain text in a spec, because it exists only in anonymized copies,
    if the person chooses that. Every other secret, including any source,
    store or signing credential, stays a reference.
-   Production data has one carve-out too: `samples.json`, which
-   `datadouble discover --level sample` writes only when the person asked
-   for it and named where its values go (`--acknowledge-destination`). Read
-   it as `datadouble-discover` says, and never repeat its values.
+   Production data has one carve-out too: real values, such as the
+   `samples.json` that `datadouble discover --level sample` writes or the
+   values a PII scan flagged in an image, may be read only as
+   `datadouble-sensitive-data` allows. It asks the person whether the model
+   endpoint this conversation runs on is approved for that data; without a
+   yes, work from value-free output instead. Never repeat a value you read.
 7. **Write YAML in block style.** Every mapping you write into a spec, or
    show in an example, takes one key per line, never a flow mapping such as
    `{path: /srv, local: {node: a}}` (decision 137). A mapping in a sequence
@@ -54,3 +56,9 @@ stops and tells the person why.
    Empty `{}` and `[]`, and short lists of plain values such as
    `include: [billing.*]`, stay as they are. Keep the person's comments and
    key order when you edit their spec.
+8. **Leave no cruft.** Try a changed spec under a temporary name (a thin
+   spec that `extends` the real one with its own `name`), never under the
+   real one. When a trial is finished, have what it left deleted: its
+   copies, images, staging, work directory, spec, lock and jobs. Only a
+   spec's current images, what its prune settings keep, their copies and
+   trials still in progress may exist. `datadouble-pipeline` says how.

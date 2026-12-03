@@ -138,11 +138,15 @@ datadouble discover --spec <spec> --output <dir> --level sample \
     --acknowledge-destination "<where the values will go>"
 ```
 
+- Follow `datadouble-sensitive-data` first. It finds which model endpoint
+  this conversation runs on and asks the person whether that endpoint is
+  approved for the source's data. Without a yes, don't use the sample level
+  here: the person runs it and reads `samples.json` themselves, or moves the
+  question to an approved endpoint.
 - The person names the destination, in their own words: where `samples.json`
   will be read, such as this conversation's model endpoint and account.
   Never fill it in, suggest wording that sounds approved, or run the sample
-  level on your own initiative. If they are unsure they may send production
-  data there, stop and say so.
+  level on your own initiative.
 - Datadouble refuses the sample level without the acknowledgment, records it
   with the user and time in the bundle, and keeps values out of every file
   but `samples.json`.

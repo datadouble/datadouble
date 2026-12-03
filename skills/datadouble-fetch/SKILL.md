@@ -16,6 +16,8 @@ boundary, with read-only credentials for the export store alone.
 - When production publishes the export store through a web server that
   non-production reaches only over HTTPS, `fetch.from` is the `http` store
   (`datadouble-http`): `{http: {url: ..., auth: ..., ca_bundle: ...}}`.
+  Setting up that web server, its credentials and its address rule is
+  `datadouble-export-gateway`.
     - It is read-only. Never put it in `store` or `promote.to`; `promote`
       still writes with `filesystem` or `s3` into the directory the server
       serves.

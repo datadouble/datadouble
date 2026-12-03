@@ -27,6 +27,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   account or RBAC of its own. A spec tried under a temporary name can run as
   the side's usual account. Decision 172.
 
+- **Agent skills for verification, real values and the export gateway**
+  ([#211](https://github.com/datadouble/datadouble/issues/211)).
+  `datadouble-verify` gets a build through verification: what each check and
+  PII-scan finding means, and a fix by rule, hook or narrow allow entry,
+  built again at every size. `datadouble-sensitive-data` is the gate before
+  a skill reads any real value: it finds which model endpoint the
+  conversation runs on, asks whether the organization approved it for the
+  data, and works from value-free output when it didn't. The skills' rule 6
+  and `datadouble-discover`'s sample level now go through it.
+  `datadouble-export-gateway` sets up a web server that serves the export
+  store to `fetch` over HTTPS. `datadouble-pipeline` now walks through a
+  pipeline from scratch, tries a changed spec under a temporary name, and
+  removes what a finished trial leaves. Decision 173.
+
 ## [0.0.6] - 2026-12-03
 
 ### Changed
