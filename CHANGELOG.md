@@ -220,6 +220,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **BREAKING: fake names, user names and street addresses come from a
+  fictional vocabulary, and real ones under JSON keys fail verification**
+  ([#186](https://github.com/datadouble/datadouble/issues/186)). The fakers
+  drew names and streets from Faker's lists of real names, so the PII scan
+  couldn't tell a name the rules missed from a fake one, and only warned.
+  `first_name`, `last_name`, `name`, `user_name`, the part of `email` before
+  the domain, and `street_address` now come from generated words that are on
+  no US Census name list, no Faker name list and no list of common English
+  words, such as `Prousen Flostley` and `412 Jilfield Ave`.
+  A `personal-name` or `street-address` finding now fails verification
+  unless every word is from that vocabulary, a title, suffix, street or
+  unit word, or holds a digit. Rebuilding an image changes every faked name,
+  user name, email and street, so anyone comparing copies across versions
+  sees new values. If a run now fails on a name or address key, cover the
+  path with a `paths` rule using a name or address faker, or allow values
+  kept real on purpose. `postcode` and `date-of-birth` findings still warn.
+  A `hash` whose hex text would hold no digit gets another attempt, so a
+  few hashes change too.
+
 - **BREAKING: every package takes its version from the release tag**
   ([#134](https://github.com/datadouble/datadouble/issues/134)). A build of
   any commit other than a release's is a development version, such as

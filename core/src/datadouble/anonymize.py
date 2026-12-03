@@ -18,9 +18,10 @@ case, and a ten-digit phone number keeps its layout.
 
 Generated emails, URLs, phone numbers, national identifiers and IP
 addresses use reserved example domains, fictional ranges and documentation
-ranges, so the PII scan does not mistake them for real data. Phone numbers,
-national identifiers and IBANs come from a locale pack: the first one the spec
-names, unless a rule names another.
+ranges, so the PII scan does not mistake them for real data. Names and
+street addresses come from a fictional vocabulary, for the same reason.
+Phone numbers, national identifiers, IBANs and street suffixes come from a
+locale pack: the first one the spec names, unless a rule names another.
 """
 
 import hashlib
@@ -29,7 +30,7 @@ import re
 import secrets
 from collections.abc import Callable, Iterable
 from functools import partial
-from typing import assert_never
+from typing import TYPE_CHECKING, assert_never
 
 from faker import Faker
 
@@ -44,6 +45,7 @@ from datadouble.jsonpath import (
     rewrite,
 )
 from datadouble.locales import PACKS, Pack, Phones, packs
+from datadouble.locales.vocabulary import Words
 from datadouble.pii import Detectors
 from datadouble.spec import (
     FakerKind,
@@ -57,6 +59,9 @@ from datadouble.spec import (
     ScrubKind,
     ScrubRule,
 )
+
+if TYPE_CHECKING:
+    import random
 
 _MAX_ATTEMPTS = 100
 _INT32_MAX = 2**31 - 1
@@ -141,14 +146,25 @@ class Anonymizer:
     def _generate(self, kind: FakerKind, key: str, attempt: int, pack: Pack) -> str:
         fake = self._faker(pack)
         fake.seed_instance(self._seed("faker", kind, str(attempt), key))
+        rng: random.Random = fake.random
+
+        def pick(name: Words) -> str:
+            return rng.choice(pack.vocabulary.words(name))
+
+        def user_name() -> str:
+            return f"{pick(Words.FIRST_NAMES)}.{pick(Words.SURNAMES)}".lower()
+
         generators: dict[FakerKind, Callable[[], str]] = {
-            FakerKind.FIRST_NAME: fake.first_name,
-            FakerKind.LAST_NAME: fake.last_name,
-            FakerKind.NAME: fake.name,
-            FakerKind.EMAIL: lambda: f"{fake.user_name()}@{fake.safe_domain_name()}",
-            FakerKind.USER_NAME: fake.user_name,
-            FakerKind.PHONE_NUMBER: lambda: pack.phones.fake(fake.random),
-            FakerKind.STREET_ADDRESS: fake.street_address,
+            FakerKind.FIRST_NAME: lambda: pick(Words.FIRST_NAMES),
+            FakerKind.LAST_NAME: lambda: pick(Words.SURNAMES),
+            FakerKind.NAME: lambda: f"{pick(Words.FIRST_NAMES)} {pick(Words.SURNAMES)}",
+            FakerKind.EMAIL: lambda: f"{user_name()}@{fake.safe_domain_name()}",
+            FakerKind.USER_NAME: user_name,
+            FakerKind.PHONE_NUMBER: lambda: pack.phones.fake(rng),
+            FakerKind.STREET_ADDRESS: lambda: (
+                f"{rng.choice(pack.house_numbers)} {pick(Words.STREETS)}"
+                f" {rng.choice(pack.street_suffixes)}"
+            ),
             FakerKind.CITY: fake.city,
             FakerKind.POSTCODE: fake.postcode,
             FakerKind.COMPANY: fake.company,
@@ -158,10 +174,10 @@ class Anonymizer:
             FakerKind.DATE_OF_BIRTH: lambda: fake.date_of_birth(
                 minimum_age=18, maximum_age=90
             ).isoformat(),
-            FakerKind.NATIONAL_ID: lambda: pack.national_id(fake.random),
+            FakerKind.NATIONAL_ID: lambda: pack.national_id(rng),
         }
         if pack.iban is not None:
-            generators[FakerKind.IBAN] = partial(pack.iban, fake.random)
+            generators[FakerKind.IBAN] = partial(pack.iban, rng)
         generator = generators.get(kind)
         if generator is None:
             message = f"the {pack.name} locale pack has no {kind} fakes; name a pack that does"
@@ -293,7 +309,7 @@ class Anonymizer:
         """The first replacement the PII scan passes, as ``mapping`` makes for hashes."""
         attempt = 0
         replacement = self.replacement(rule, kind, value, attempt)
-        while isinstance(rule, HashRule) and self._detectors.detect(replacement):
+        while isinstance(rule, HashRule) and self._unsafe_hash(replacement):
             attempt += 1
             replacement = self.replacement(rule, kind, value, attempt)
         return replacement
@@ -306,6 +322,18 @@ class Anonymizer:
             return self._rewrite_document(rule, found)
         return found
 
+    def _unsafe_hash(self, replacement: str) -> bool:
+        """Whether a hash needs another attempt.
+
+        A hash is meant to look like nothing, but hex text can hold a digit
+        run the PII scan reads as a card number, or letters that read as an
+        IBAN. Hex text without a digit could also be read as a name, which
+        the scan only accepts from the fakes' vocabulary.
+        """
+        return bool(self._detectors.detect(replacement)) or not any(
+            char.isdigit() for char in replacement
+        )
+
     def mapping(
         self, rule: ValueRule, kind: ColumnKind, values: Iterable[str], *, unique: bool
     ) -> dict[str, str]:
@@ -315,9 +343,7 @@ class Anonymizer:
         for value in sorted(set(values)):
             for attempt in range(_MAX_ATTEMPTS):
                 replacement = self.replacement(rule, kind, value, attempt)
-                # A hash is meant to look like nothing; hex text can still hold a
-                # digit run the PII scan reads as a card number, so try again.
-                if isinstance(rule, HashRule) and self._detectors.detect(replacement):
+                if isinstance(rule, HashRule) and self._unsafe_hash(replacement):
                     continue
                 if not unique or replacement not in taken:
                     break

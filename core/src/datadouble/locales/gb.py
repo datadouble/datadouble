@@ -16,7 +16,16 @@ import random
 import re
 import string
 
-from datadouble.locales.base import CARDS, ENGLISH, Detector, Pack, Phones
+from datadouble.locales.base import (
+    CARDS,
+    ENGLISH,
+    ENGLISH_NAME_WORDS,
+    ENGLISH_UNIT_WORDS,
+    Detector,
+    Pack,
+    Phones,
+)
+from datadouble.locales.vocabulary import ENGLISH_VOCABULARY
 
 _NATIONAL = re.compile(r"[1-35789]\d{8,9}")
 """A national number: ten digits, or nine for a few areas and freephone numbers."""
@@ -171,6 +180,26 @@ def _fake_iban(rng: random.Random) -> str:
     return " ".join(compact[i : i + 4] for i in range(0, len(compact), 4))
 
 
+_SUFFIXES = (
+    "Road",
+    "Street",
+    "Lane",
+    "Close",
+    "Avenue",
+    "Drive",
+    "Gardens",
+    "Way",
+    "Crescent",
+    "Grove",
+    "Place",
+    "Court",
+    "Mews",
+    "Terrace",
+    "Row",
+)
+"""The words fake UK street addresses end with."""
+_ABBREVIATED = frozenset({"rd", "st", "ln", "cl", "ave", "dr", "gdns", "cres", "gr", "pl", "ct"})
+
 GB = Pack(
     name="gb",
     country="United Kingdom",
@@ -180,5 +209,10 @@ GB = Pack(
     finders=((Detector.GB_NINO, _nino), (Detector.IBAN, _iban)),
     hints=ENGLISH,
     national_id=_fake_nino,
+    name_words=ENGLISH_NAME_WORDS,
+    street_suffixes=_SUFFIXES,
+    street_words=frozenset(s.lower() for s in _SUFFIXES) | _ABBREVIATED | ENGLISH_UNIT_WORDS,
+    house_numbers=range(1, 300),
+    vocabulary=ENGLISH_VOCABULARY,
     iban=_fake_iban,
 )

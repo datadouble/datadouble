@@ -12,7 +12,16 @@ issued with area number ``000``.
 import random
 import re
 
-from datadouble.locales.base import CARDS, ENGLISH, Detector, Pack, Phones
+from datadouble.locales.base import (
+    CARDS,
+    ENGLISH,
+    ENGLISH_NAME_WORDS,
+    ENGLISH_UNIT_WORDS,
+    Detector,
+    Pack,
+    Phones,
+)
+from datadouble.locales.vocabulary import ENGLISH_VOCABULARY
 
 _NATIONAL = re.compile(r"[2-9]\d{2}[2-9]\d{6}")
 _FORMATTED = re.compile(
@@ -59,6 +68,22 @@ def _fake_ssn(rng: random.Random) -> str:
     return f"000-{rng.randrange(1, 100):02d}-{rng.randrange(1, 10000):04d}"
 
 
+_SUFFIXES = {
+    "St": "street",
+    "Ave": "avenue",
+    "Rd": "road",
+    "Blvd": "boulevard",
+    "Ln": "lane",
+    "Dr": "drive",
+    "Ct": "court",
+    "Pl": "place",
+    "Ter": "terrace",
+    "Cir": "circle",
+    "Pkwy": "parkway",
+    "Way": "way",
+}
+"""Street suffixes as fakes abbreviate them, and their full words."""
+
 US = Pack(
     name="us",
     country="United States",
@@ -77,4 +102,10 @@ US = Pack(
     finders=((Detector.US_SSN, _ssn),),
     hints=ENGLISH,
     national_id=_fake_ssn,
+    name_words=ENGLISH_NAME_WORDS,
+    street_suffixes=tuple(_SUFFIXES),
+    street_words=frozenset(w.lower() for pair in _SUFFIXES.items() for w in pair)
+    | ENGLISH_UNIT_WORDS,
+    house_numbers=range(1, 10000),
+    vocabulary=ENGLISH_VOCABULARY,
 )

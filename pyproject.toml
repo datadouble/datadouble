@@ -16,7 +16,7 @@ package = false
 # The number of checker suppressions allowed in the repository; see
 # scripts/check_source.py. Raising it needs a reason in the pull request.
 [tool.datadouble]
-suppressions = 34
+suppressions = 35
 
 [tool.uv.workspace]
 members = [
@@ -172,6 +172,7 @@ known-first-party = [
     "nightly",
     "reference",
     "sakila_bulk",
+    "vocabulary",
     "fakes",
     "fake_engine",
     "test_conformance",
