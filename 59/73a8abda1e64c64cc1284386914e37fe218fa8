@@ -1,0 +1,94 @@
+CHANGELOG.md
+  s_41bda92defa539::t_7431de2526462b 109-115,118-120
+  s_41bda92defa539::t_98ca05e28bbb56 28-32
+  s_41bda92defa539::t_f0ff0327fecdc6 116-117
+  s_41bda92defa539::t_15a7a4327a9c2b 33-34
+  s_41bda92defa539::t_228ffd97a59f61 35-42
+core/src/datadouble/api.py
+  s_41bda92defa539::t_a8c0e471aafecc 309-312,321-324,824-829,834-836,838-840,849,884-888,894-906
+  s_41bda92defa539::t_a6c33c6bedcaf8 11,13,687-689,822,831-832,848,866-883,889-893
+core/src/datadouble/cli.py
+  s_41bda92defa539::t_770c8508ab4e9b 770
+core/src/datadouble/prune.py
+  s_41bda92defa539::t_38229cf80da353 11-13,38,81-82,178,184,233,278-279,288-293
+  s_41bda92defa539::t_9e0a43a9ca6176 27,172-177,216-221,226,266-277
+  s_41bda92defa539::t_2d5bbbd624593a 280-287
+core/tests/test_commands_operations.py
+  s_41bda92defa539::t_0f2bd70057c32f 6,9,13-14,20-21,23,27-28,164-188,191,193-294
+  s_41bda92defa539::t_d78263566e0361 22,24,26,189-190,192,295-342,344-347,351-363,366-367
+  s_41bda92defa539::t_7add8985a54559 343,348-350,364-365
+  s_41bda92defa539::t_1b5221504e05c5 25,368-406
+core/tests/test_operations.py
+  s_41bda92defa539::t_ed4b8805708cc9 796
+docs/ci-cd.md
+  s_41bda92defa539::t_7dc86939a0dce2 744-748,754,769-776
+  s_41bda92defa539::t_c1900cdb31cad8 778-781
+skills/datadouble-provision/SKILL.md
+  s_41bda92defa539::t_12ed99bba78529 55-60
+skills/datadouble-prune/SKILL.md
+  s_41bda92defa539::t_b7ce59733eb9b5 22-28
+adapters/postgres/README.md
+  s_41bda92defa539::t_2f65001ad672f9 177-184,186
+  s_41bda92defa539::t_3a0e39bcc878d9 187-189
+  s_41bda92defa539::t_ff7d507d320cdb 185
+adapters/postgres/src/datadouble_postgres/introspect.py
+  s_41bda92defa539::t_b54ac0f81300ba 9-16,40,73,76,80,82-90,388,472,499
+  s_41bda92defa539::t_cd79f6c07e3d7f 81,475
+  s_41bda92defa539::t_6b7c0f6a9d62af 378-380,473-474,476-484
+adapters/postgres/src/datadouble_postgres/render.py
+  s_41bda92defa539::t_ebc26eada32c1a 11-13,97-98,104-108,110-119
+adapters/postgres/src/datadouble_postgres/source.py
+  s_41bda92defa539::t_c335e5fa147d0d 119-120,166-169,171,218,220,226-230,232
+  s_41bda92defa539::t_49d6f7ab27bdea 118,170,202-207,219,231
+adapters/postgres/src/datadouble_postgres/working.py
+  s_41bda92defa539::t_11a9f21114f505 445-470,609-610,613,754-759
+  s_41bda92defa539::t_579aa8208209ba 611
+adapters/postgres/tests/test_postgres.py
+  s_41bda92defa539::t_7f958c67990524 6,968-969,1058-1060,1064-1160,1170-1174,1177-1181,1184-1185,1186,1208,1210-1214
+  s_41bda92defa539::t_4a5006c5151005 1161-1169,1175-1176,1182-1183,1187-1207,1209,1215-1219,1221
+  s_41bda92defa539::t_9c04ff95dfeb0a 1061-1063,1220,1222-1238
+adapters/postgres/tests/test_render.py
+  s_41bda92defa539::t_89fedb7dca74c1 69-81
+docs/architecture.md
+  s_41bda92defa539::t_b983cd4f2cecda 165-168
+  s_41bda92defa539::t_9e913860d5ce4c 169
+  s_41bda92defa539::t_06fedcd29ac62d 170-172
+docs/decisions.md
+  s_41bda92defa539::t_950cb8f3fa148e 2303,2305-2307
+  s_41bda92defa539::t_571ec4eef0c3b3 2302
+  s_41bda92defa539::t_92d578ec9d45f4 2304
+docs/excludes-and-strict-mode.md
+  s_41bda92defa539::t_47f9f307436489 112-118
+docs/using/source-requirements.md
+  s_41bda92defa539::t_48492eb00d97ba 174-202,207-210,217-223,226,237-239
+  s_41bda92defa539::t_3e8afa5999a5fa 211-215,224-225,228-236
+  s_41bda92defa539::t_cd74ad25aff1ae 203-206
+skills/datadouble-spec/SKILL.md
+  s_41bda92defa539::t_348b66dde2b854 363-369
+  s_41bda92defa539::t_e8523c74d8a4da 370-375
+  s_41bda92defa539::t_e19bf369fd4b83 376-379
+core/src/datadouble/replicate.py
+  s_41bda92defa539::t_4e2c27c4279714 228-230,330
+core/src/datadouble/catalog.py
+  s_41bda92defa539::t_1bc5087dd3f69c 207-210,332,334-335,337-339,341-344
+core/src/datadouble/planner.py
+  s_41bda92defa539::t_905dc18f803073 1203-1209
+core/tests/test_planner.py
+  s_41bda92defa539::t_7379abc4b67843 884-910
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "5973a8abda1e64c64cc1284386914e37fe218fa8",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
