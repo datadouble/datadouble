@@ -125,6 +125,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its reference** ([#114](https://github.com/datadouble/datadouble/issues/114)).
   The plan used to say such a reference matched nothing in the catalog,
   which reads as a misspelling.
+- **`import-jailer` refuses a subject's limit order**
+  ([#115](https://github.com/datadouble/datadouble/issues/115)), naming the
+  subject, as it refuses a limit. It used to ignore the order.
 - PostgreSQL value rules no longer fail on values longer than about 2.7 kB:
   the replacements table indexes them with a hash index rather than a
   B-tree, whose entries cannot hold them.

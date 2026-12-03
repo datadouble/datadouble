@@ -125,7 +125,7 @@ fails the plan, naming the feature, instead of running a different subset:
 - joins other than column equality;
 - associations with no direction (no `first-insert` side, and a cardinality
   other than `n:1` or `1:n`);
-- subject limits;
+- subject limits, and a subject's limit order, even without a limit;
 - `${param}` placeholders;
 - column filters.
 

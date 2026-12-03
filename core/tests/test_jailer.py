@@ -127,7 +127,13 @@ def test_translation(tmp_path: Path) -> None:
             TABLES.replace("USERS; N; ID", "USERS; N; EMAIL"),
             "primary key of USERS",
         ),
-        (MODEL.replace("T.id = 9; ;", "T.id = 9; 10;"), ASSOCIATIONS, TABLES, "has a limit"),
+        (MODEL.replace("T.id = 9; ;", "T.id = 9; 10;"), ASSOCIATIONS, TABLES, "has a limit,"),
+        (
+            MODEL.replace("T.id = 9; ;", "T.id = 9; ; T.id DESC"),
+            ASSOCIATIONS,
+            TABLES,
+            "subject USERS has a limit order,",
+        ),
         (MODEL.replace("T.id = 9", "T.id = ${who}"), ASSOCIATIONS, TABLES, "placeholder"),
         (
             MODEL.replace("POSTS_CATEGORY; ; ignore", "POSTS_CATEGORY; ; B.id > 1"),
