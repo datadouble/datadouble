@@ -135,6 +135,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that leaves the directory and comes back, fails too. The error names the
   link and its target. Paths are still recorded as written, and ConfigMap
   mounts keep working. Decision 164 records this.
+- **Request errors name a spec source's fields by their path in the JSON
+  request** ([#138](https://github.com/datadouble/datadouble/issues/138)),
+  such as `spec_source.mounted.path`, rather than with the source's kind
+  twice. A `spec_source` that is none of the kinds is reported at
+  `spec_source` rather than at `command`.
 - PostgreSQL value rules no longer fail on values longer than about 2.7 kB:
   the replacements table indexes them with a hash index rather than a
   B-tree, whose entries cannot hold them.

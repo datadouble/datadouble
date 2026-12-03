@@ -1307,12 +1307,16 @@ def test_spec_source_problems_name_their_options(tmp_path: Path) -> None:
     code, out = run(*base, "--spec-source", "mounted", "--spec-dir", "etc/spec",
                     "--spec-config-map", "Shop")  # fmt: skip
     assert code == ExitCode.FAILURE
-    assert "  spec_source.mounted.mounted.path (--spec-dir): " in out
-    assert "  spec_source.mounted.mounted.config_map (--spec-config-map): " in out
+    assert "  spec_source.mounted.path (--spec-dir): " in out
+    assert "  spec_source.mounted.config_map (--spec-config-map): " in out
     code, out = run(*base, "--spec-source", "git", "--spec-repository", "https://h/a/b",
                     "--spec-ref=-x")  # fmt: skip
-    assert "  spec_source.git.git.ref (--spec-ref): " in out
-    assert "  spec_source.git.git.credential (--spec-credential): " in out
+    assert "  spec_source.git.ref (--spec-ref): " in out
+    assert "  spec_source.git.credential (--spec-credential): " in out
     source: JsonValue = {"mounted": {"path": "etc/spec"}}
     _, out = run("api", stdin=json.dumps(init_request(tmp_path, spec, source)))
     assert "(--" not in out
+    assert json.loads(out)["details"][0]["location"] == "spec_source.mounted.path"
+    # A source that is none of the kinds is a problem with spec_source, not the command.
+    _, out = run("api", stdin=json.dumps(init_request(tmp_path, spec, "elsewhere")))
+    assert json.loads(out)["details"][0]["location"] == "spec_source"
