@@ -15,6 +15,8 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 
+from datadouble.locales.vocabulary import Vocabulary
+
 
 class Detector(StrEnum):
     """Kinds of personal data the scan looks for."""
@@ -256,6 +258,16 @@ ENGLISH = Hints(
 )
 """Field names in English, which every pack for an English-speaking country uses."""
 
+ENGLISH_NAME_WORDS = frozenset(
+    {"mr", "mrs", "ms", "mx", "miss", "dr", "prof", "sir", "dame", "jr", "sr", "ii", "iii", "iv"}
+    | {"and"}
+)
+"""Titles, suffixes and the connector a name may hold in English."""
+ENGLISH_UNIT_WORDS = frozenset(
+    {"apt", "apartment", "unit", "suite", "ste", "flat", "floor", "fl", "no"}
+)
+"""Words for a unit or flat within a building, in English."""
+
 
 type Finder = Callable[[str], bool]
 """Whether text holds one value of a kind, outside the fictional ranges."""
@@ -282,5 +294,17 @@ class Pack:
     hints: Hints
     national_id: Generator
     """A fictional national identifier, for the ``national_id`` faker."""
+    name_words: frozenset[str]
+    """Titles, suffixes and connectors a fake name may sit beside, such as
+    ``Dr`` or ``Jr``, lower case."""
+    street_suffixes: tuple[str, ...]
+    """The words fake street addresses end with, such as ``St`` or ``Road``."""
+    street_words: frozenset[str]
+    """Every word a street address may hold beside a street name, such as
+    ``avenue`` or ``apt``, lower case."""
+    house_numbers: range
+    """The house numbers fake street addresses start with."""
+    vocabulary: Vocabulary
+    """The fictional words fake names and street names come from."""
     iban: Generator | None = None
     """A fictional IBAN, for the ``iban`` faker, where the country has them."""

@@ -2411,6 +2411,14 @@ Refines [decision 38](#decision-38).
 
 Amends [decision 152](#decision-152) and [decision 155](#decision-155).
 
+### 168. Fake names and streets come from a fictional vocabulary {#decision-168}
+
+**Decided:** The `first_name`, `last_name`, `name`, `user_name` and `street_address` fakers, and the part of an `email` fake before the domain, draw from a vocabulary each locale pack names. The `us` and `gb` packs share one, shipped with Datadouble: 4,000 first names, 6,000 surnames and 2,000 street names, generated from syllables by `scripts/vocabulary.py` with a fixed seed. No word is on the 2000 US Census surname list, the 1990 US Census surname and first-name lists, the first-name and surname lists of any Faker locale, or Faker's list of common English words. The script and its output are committed, with the SHA-256 digest of each download and Faker's version in `sources.txt`; the downloaded lists are not. A street address is a house number, a street name and a suffix from the fake's locale pack. Under JSON keys that name a person's name or a street address, the scan passes a value only when every word is a vocabulary word, a title, suffix or connector, a street or unit word of a pack in use, or a word with a digit, or when the whole value is an email or URL in a reserved domain. Any other value fails: `personal-name` and `street-address` are no longer warnings. `postcode` and `date-of-birth` stay warnings. A `hash` rule's hex text that holds no digit gets another attempt, as a hash that looks like a card number does.
+
+**Why:** Emails and phone numbers have reserved ranges, so the scan fails a real one. Names and streets drawn from real-name lists had none, so a real name the rules missed, or one a hook wrote back, could only warn, and warnings are easy to ignore. A generated vocabulary is a reserved range for names. Words with digits pass because house numbers and hashes hold them, and no real name does; retrying digitless hashes makes `hash` a safe rule for name keys. Mail libraries store a recipient's email under `address`, so a fake email there must pass. The Social Security Administration's first-name lists refuse automated downloads, so they can't be part of a reproducible build; Faker's lists from many countries cover much of what the Census first-name lists miss, and a generated word can still match a rare name on none of them. Postcodes and dates of birth have no range that is safe to fake into, so they stay warnings. Names in free text, and in columns without JSON keys, remain out of scope: they have no shape to check.
+
+Amends [decision 155](#decision-155).
+
 ## Open
 
 No questions are open at present.

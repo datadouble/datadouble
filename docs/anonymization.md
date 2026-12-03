@@ -177,10 +177,13 @@ does not mistake them for real data:
 - national identifiers use a prefix the country never issues, such as area
   number `000` for a US Social Security number;
 - IBANs have wrong check digits, so no bank account has them;
-- IP addresses use the `192.0.2.0/24` documentation range.
+- IP addresses use the `192.0.2.0/24` documentation range;
+- names, user names and street names come from a
+  [fictional vocabulary](#fictional-vocabulary).
 
-Phone numbers, national identifiers, IBANs, names, addresses and postcodes
-depend on the country. They come from a [locale pack](#locale-packs): the
+Phone numbers, national identifiers, IBANs, street suffixes, cities,
+postcodes and companies depend on the country, and so do the words of
+`text` fakes and the dates `date_of_birth` writes. They come from a [locale pack](#locale-packs): the
 first pack in `verify.pii_scan.locales`, which is `us` unless the spec says
 otherwise. A rule can name another pack with `locale`, as long as the spec
 lists it there too:
@@ -206,6 +209,67 @@ from a pack whose country has no IBANs, such as `us`.
 Use `faker: iban` for IBAN columns rather than `format_preserving`. A
 format-preserving replacement has random check digits, so about one in 97
 is a valid IBAN, and verification fails on it.
+
+### A fictional vocabulary for names and streets {#fictional-vocabulary}
+
+Fake emails and phone numbers sit in reserved ranges, so verification can
+tell them from real ones. Names and street addresses have no such range. If
+the fakers drew names from lists of real names, a real name the rules
+missed would look exactly like a fake one, and the scan could only warn.
+
+So Datadouble makes a range of its own: a vocabulary of generated,
+pronounceable words that are not real names. It ships with Datadouble and
+holds 4,000 first names, 6,000 surnames and 2,000 street names. A script in
+the repository (`scripts/vocabulary.py`) builds it from syllables, drawn
+from a fixed seed. It keeps only words that are on none of these lists:
+
+- the 2000 US Census surnames: every surname held by 100 or more people;
+- the 1990 US Census surnames, female first names and male first names;
+- the first names and surnames of every country Faker has data for;
+- Faker's list of common English words, so that a name such as `This`
+  never reads as one.
+
+The same lists always give the same words. The script records the SHA-256
+digest of each download and Faker's version in `sources.txt` beside the
+words, so anyone can rebuild the files and compare. The Social Security
+Administration's first-name lists refuse automated downloads, so they are
+not among the filters. A generated word can still match a rare name that is
+on none of the lists.
+
+The fakers draw from it:
+
+| Kind | Fake |
+|---|---|
+| `first_name` | A first name, such as `Prousen` |
+| `last_name` | A surname, such as `Flostley` |
+| `name` | A first name and a surname, such as `Prousen Flostley` |
+| `user_name` | The two in lower case, joined by a dot: `prousen.flostley`. The `email` faker uses the same form before its domain. |
+| `street_address` | A house number, a street name and the pack's suffix, such as `412 Jilfield Ave` with `us` or `27 Jilfield Close` with `gb` |
+
+Fakes stay deterministic as before: the same input and key give the same
+fake. Cities, postcodes and companies still come from Faker's data for the
+pack's country, since they don't identify a person on their own.
+
+The scan then uses the vocabulary for values under JSON keys that name a
+person's name or a street address (see
+[inside JSON documents](#inside-json-documents)). Such a value passes when
+every word in it is one of these:
+
+- a vocabulary word, in any case;
+- for names, a title, suffix or connector: `Mr`, `Mrs`, `Ms`, `Mx`, `Miss`,
+  `Dr`, `Prof`, `Sir`, `Dame`, `Jr`, `Sr`, `II`, `III`, `IV` and `and`;
+- for addresses, a street suffix of a pack in use (`St`, `Ave`, `Road`,
+  `Close` and the like, short or in full) or a unit word (`Apt`,
+  `Apartment`, `Unit`, `Suite`, `Ste`, `Flat`, `Floor`, `Fl`, `No`);
+- a word with a digit in it, such as a house number, `4B` or a hash.
+
+A whole value that is an email or URL in a reserved domain, as the fakers
+write them, passes too. Mail libraries keep a recipient as a `name` and an
+`address`, and the address there is an email.
+
+Punctuation between words doesn't count. So `Dr. Prousen Flostley Jr.` and
+`412 Jilfield Ave, Apt 4` pass, and `Mary`, `12 Main St` and `Prousen
+O'Brien` fail.
 
 ### How value-by-value strategies run
 
@@ -608,7 +672,7 @@ The scan finds personal data by its shape. Names and street addresses in free
 text have no shape it can check, so it does not look for them there. Rules
 must cover such columns.
 
-### Inside JSON documents
+### Inside JSON documents {#inside-json-documents}
 
 A JSON column, or a text column holding JSON, keeps its personal data under
 keys. The scan parses any value that is a JSON object or array and checks
@@ -643,14 +707,21 @@ Inside documents, the key also tells the scan what a value is:
 - a date of birth under `dob` or `birthdate`.
 
 A value under such a key is reported unless it is a placeholder, such as an
-empty string, `n/a`, `redacted` or one character repeated. These findings
-are warnings: they don't fail verification, and the run lists them with
-`warning:`. The anonymizer's fakers write realistic names and addresses, so
-the scan cannot yet tell a real one from a generated one
-([#186](https://github.com/datadouble/datadouble/issues/186) will give
-fakes their own vocabulary, so that these can fail). Look at each warning,
-and cover the path with a [`paths` rule](#json-paths) or allow it once you
-know the values are safe. A location with any other kind of finding fails as usual.
+empty string, `n/a`, `redacted` or one character repeated.
+
+A name or street address fails verification unless it is made of the
+[fictional vocabulary](#fictional-vocabulary) the fakers use. So a real name
+left in a document, or written back by a hook, fails as a real email does.
+Cover the path with a [`paths` rule](#json-paths) using a name or address
+faker, or allow it if the value is kept real on purpose. A `hash` rule
+passes too: a hash in hex text always holds a digit, because one without
+gets another attempt, as one that looks like a card number does. A
+`format_preserving` rule does not, since it keeps letters as letters.
+
+Postcodes and dates of birth have no fictional range, so those findings are
+warnings: they don't fail verification, and the run lists them with
+`warning:`. Look at each warning, and cover the path with a rule or allow it
+once you know the values are safe.
 
 ### Values the scan cannot read
 
@@ -773,7 +844,9 @@ A pass means the image passed those countries' checks, and no others.
 | Account numbers | None | IBANs of every country that issues them (`iban`), checked by length and the mod-97 check digits |
 | Cards | The international brands at 15 and 16 digits | The same |
 | Field names | English | English |
-| Other fakes | Faker's `en_US` data | Faker's `en_GB` data |
+| Names and street names | The [fictional vocabulary](#fictional-vocabulary) | The same |
+| Street suffixes | `St`, `Ave`, `Rd`, `Blvd`, `Ln`, `Dr`, `Ct`, `Pl`, `Ter`, `Cir`, `Pkwy`, `Way` | `Road`, `Street`, `Lane`, `Close`, `Avenue`, `Drive`, `Gardens`, `Way`, `Crescent`, `Grove`, `Place`, `Court`, `Mews`, `Terrace`, `Row` |
+| Cities, postcodes, companies | Faker's `en_US` data | Faker's `en_GB` data |
 | `national_id` fakes | Area number `000`, which is never issued | Prefix `QQ`, which is never issued |
 | `iban` fakes | None: the plan refuses them | UK IBANs with wrong check digits |
 | `phone_number` fakes | `+1-NXX-555-01NN` | `+44 7700 900NNN` |
@@ -831,7 +904,9 @@ and some countries have no pack yet:
 - phone numbers of countries without a pack, except as whole E.164 values;
 - postcodes and dates of birth anywhere but under the JSON keys that name
   them, and then only as warnings;
-- names and street addresses in free text.
+- names and street addresses in free text, and in columns of their own.
+  The scan checks them against the vocabulary only under JSON keys that
+  name them.
 
 Rules must cover such columns, and the spec's assertions can check them.
 
@@ -855,7 +930,13 @@ else from the pack:
 - its field-name words (`Hints`), in the country's language as well as
   English;
 - its Faker locale and its `national_id` and `iban` fakes, drawn from
-  ranges its own detectors accept.
+  ranges its own detectors accept;
+- its titles and connectors for names, and its street suffixes and unit
+  words for addresses, and the vocabulary its fakes come from. The `us` and
+  `gb` packs share one, which is English-sounding. A pack for a country
+  with other naming patterns can have a vocabulary of its own, a directory
+  of word lists built and filtered the same way against that country's
+  public name lists.
 
 Every pack needs tests that its detectors catch values in real formats and
 that every one of its fakes passes its own scan.

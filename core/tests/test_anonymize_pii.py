@@ -189,15 +189,26 @@ def test_mapping_unique_and_shared() -> None:
 def test_mapping_fails_when_values_run_out() -> None:
     class Constant(Anonymizer):
         def replacement(self, rule: ValueRule, kind: ColumnKind, value: str, attempt: int) -> str:
-            return "same"
+            return "same-1"
 
     rule = HashRule(hash=HashOptions())
     with pytest.raises(AnonymizeError, match="unique replacement"):
         Constant(KEY).mapping(rule, ColumnKind.TEXT, ["a", "b"], unique=True)
     assert Constant(KEY).mapping(rule, ColumnKind.TEXT, ["a", "b"], unique=False) == {
-        "a": "same",
-        "b": "same",
+        "a": "same-1",
+        "b": "same-1",
     }
+
+
+def test_hashes_always_hold_a_digit() -> None:
+    class Lettered(Anonymizer):
+        def hash(self, value: str, length: int, kind: ColumnKind, attempt: int = 0) -> str:
+            return "deadbeef" if attempt == 0 else f"dead{attempt}eef"
+
+    rule = HashRule(hash=HashOptions(length=8))
+    assert Lettered(KEY).mapping(rule, ColumnKind.TEXT, ["a"], unique=False) == {"a": "dead1eef"}
+    inside = PathsRule.model_validate_json('{"paths": {"$.n": {"hash": {"length": 8}}}}')
+    assert Lettered(KEY).rewrite_json(inside, '{"n": "Ann"}') == '{"n": "dead1eef"}'
 
 
 def test_new_key() -> None:

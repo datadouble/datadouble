@@ -26,18 +26,11 @@ from pydantic import JsonValue
 
 from datadouble.jsonpath import Element, Member, Path, Step, parse_path
 from datadouble.locales import CardBrand, Detector, Finder, Hints, Pack, Phones, luhn
+from datadouble.locales.vocabulary import Words
 
-WARNINGS = frozenset(
-    {
-        Detector.PERSONAL_NAME,
-        Detector.STREET_ADDRESS,
-        Detector.POSTCODE,
-        Detector.DATE_OF_BIRTH,
-        Detector.POSSIBLE_PHONE,
-    }
-)
-"""Kinds that warn rather than fail. Names, addresses, postcodes and dates of
-birth are found by a JSON key's name, and the anonymizer's own fake values
+WARNINGS = frozenset({Detector.POSTCODE, Detector.DATE_OF_BIRTH, Detector.POSSIBLE_PHONE})
+"""Kinds that warn rather than fail. Postcodes and dates of birth are found by
+a JSON key's name, and have no fictional range, so the anonymizer's own fakes
 look the same. A possible phone is bare digits in a field not named for a
 phone, which is as often an identifier."""
 
@@ -48,6 +41,7 @@ _RESERVED_SUFFIXES = (".example", ".test", ".invalid", ".localhost")
 _E164 = re.compile(r"\+[1-9]\d{9,14}")
 _IPV4 = re.compile(r"(?<![\w.])(?<!\w/)\d{1,3}(?:\.\d{1,3}){3}(?!\w|\.\d)")
 _IPV6 = re.compile(r"(?<![\w:.])[0-9A-Fa-f.]*:[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*(?![\w:])")
+_TOKEN = re.compile(r"[^\W_]+")
 
 
 def _reserved_domain(domain: str) -> bool:
@@ -57,6 +51,15 @@ def _reserved_domain(domain: str) -> bool:
         or any(domain.endswith("." + reserved) for reserved in _RESERVED_DOMAINS)
         or domain.endswith(_RESERVED_SUFFIXES)
     )
+
+
+_URL = re.compile(r"https?://([^/\s:?#]+)\S*")
+
+
+def _reserved(value: str) -> bool:
+    """Whether the whole of ``value`` is an email or URL in a reserved domain."""
+    found = _EMAIL.fullmatch(value) or _URL.fullmatch(value)
+    return found is not None and _reserved_domain(found[1])
 
 
 def _public_ip(text: str) -> bool:
@@ -135,6 +138,22 @@ class Detectors:
             for kind, finder in pack.finders:
                 finders.setdefault(kind, []).append(finder)
         self._finders = finders
+        self._name_words = frozenset(
+            word
+            for pack in chosen
+            for words in (
+                pack.vocabulary.folded(Words.FIRST_NAMES),
+                pack.vocabulary.folded(Words.SURNAMES),
+                pack.name_words,
+            )
+            for word in words
+        )
+        self._street_words = frozenset(
+            word
+            for pack in chosen
+            for words in (pack.vocabulary.folded(Words.STREETS), pack.street_words)
+            for word in words
+        )
 
     def detect(self, value: str) -> tuple[Detector, ...]:
         """Every kind of personal data ``value`` appears to contain."""
@@ -241,6 +260,25 @@ class Detectors:
         if joined == "name":
             return Detector.PERSONAL_NAME if person else None
         return next((kind for kind, names in self.hints.keys.items() if joined in names), None)
+
+    def fictional(self, kind: Detector, value: str) -> bool:
+        """Whether a name or street address is made only of the fakes' vocabulary.
+
+        Every word must be in the vocabulary, or be one of the packs'
+        titles, suffixes, street and unit words, or hold a digit, as house
+        numbers and hashes do. A whole fake email or URL, in a reserved
+        domain, passes too, as a mail library's ``{"name", "address"}``
+        holds one. Other kinds have no fictional vocabulary.
+        """
+        if kind not in {Detector.PERSONAL_NAME, Detector.STREET_ADDRESS}:
+            return False
+        if _reserved(value.strip()):
+            return True
+        known = self._name_words if kind is Detector.PERSONAL_NAME else self._street_words
+        return all(
+            token.casefold() in known or any(c.isdigit() for c in token)
+            for token in _TOKEN.findall(value)
+        )
 
     def number(self, key: str, text: str) -> tuple[Detector, ...]:
         """A JSON integer: a phone number as a whole value, or a postcode by its key."""
@@ -447,9 +485,10 @@ class _Walk:
         if document is not None:
             self.node(document, path, where, key, person=person)
             return
-        found = self.scan.detectors.field(key, value)
-        kind = self.scan.detectors.key_based(key, person=person)
-        if kind is not None and _real(value):
+        detectors = self.scan.detectors
+        found = detectors.field(key, value)
+        kind = detectors.key_based(key, person=person)
+        if kind is not None and _real(value) and not detectors.fictional(kind, value):
             found = (*found, kind)
         self.record(path, found, excused)
 

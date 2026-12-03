@@ -137,6 +137,12 @@ strategy. Points people miss:
   addresses and companies ignore case and spacing. So `Alice@Example.com` and `alice@example.com` share a fake, and
   so do `(217) 555-1234` and `2175551234`. `hash` and `format_preserving`
   compare exact values.
+- **Fake names and streets are invented words.** `first_name`,
+  `last_name`, `name`, `user_name` (and the part of `email` before the
+  domain) and `street_address` come from a generated vocabulary that is no
+  real name, such as `Prousen Flostley` or `412 Jilfield Ave`. Tell people
+  who expect realistic names; it is what lets verification fail on real
+  ones.
 - **Fakes take the input's shape.** All-upper-case input gives an
   upper-case fake, all-lower-case a lower-case one. A phone number of the
   pack's plan keeps its layout (`(217) 555-1234` becomes `(NXX) 555-01NN`
@@ -446,17 +452,27 @@ fails with `requirement_unmet` when the working image lacks one.
   `07911123456`) fail only under a column or key named for a phone
   (`phone`, `telephone`, `tel`, `mobile`, `cellphone`, `fax`, `sms`,
   `msisdn`).
-- **What warns** (`warning:` in the run output, the build still passes):
-  `possible-phone`, bare phone digits in any other field; `personal-name`,
-  `street-address`, `postcode` and `date-of-birth`, from JSON keys only, since
-  the faker's own names look the same (until issue #186 lands); and values
-  too long to scan (Oracle LOBs over 16 MB), and files in a format the scan
-  can't read (see `datadouble-files`). A bare `name` key counts only
+- **Names and addresses under JSON keys fail unless they are fakes.**
+  `personal-name` (keys like `first_name`, `customer_name`, a bare `name`
   with a person in context: the table, column or parent key names one, or a
-  sibling key is personal (`email`, `phone`, `dob`, `address`). Tell the
-  person what each warning location is and let them decide.
-- **Out of scope:** names and street addresses in free text. Say so if the
-  person assumes the scan covers them; rules must.
+  sibling key is personal) and `street-address` (`address`, `street`,
+  `address_line1`) fail when any word isn't from Datadouble's fictional
+  vocabulary (a whole fake email or URL passes too), a title or suffix
+  (`Dr`, `Jr`, `III`), a street or unit word (`St`, `Road`, `Apt`) or a
+  word with a digit. Answer them with a `paths` rule using `faker:
+  first_name`, `last_name`, `name` or `street_address` (or `hash`: its hex
+  text always holds a digit, which passes), not `format_preserving`, and
+  allow only values kept real on purpose. If a hook writes names, it must
+  take them from the fakes too.
+- **What warns** (`warning:` in the run output, the build still passes):
+  `possible-phone`, bare phone digits in any other field; `postcode` and
+  `date-of-birth`, from JSON keys only, since they have no fictional range;
+  values too long to scan (Oracle LOBs over 16 MB); and files in a format
+  the scan can't read (see `datadouble-files`). Tell the person what each
+  warning location is and let them decide.
+- **Out of scope:** names and street addresses in free text, and in columns
+  of their own (only JSON keys are checked). Say so if the person assumes
+  the scan covers them; rules must.
 
 ## What a physical image holds
 

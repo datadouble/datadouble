@@ -3,6 +3,7 @@
 
 """Locale packs: each pack's detectors, its fakes, and how packs combine."""
 
+import json
 import re
 from dataclasses import replace
 
@@ -13,7 +14,8 @@ from datadouble.anonymize import AnonymizeError, Anonymizer
 from datadouble.catalog import ColumnKind
 from datadouble.locales import CARDS, PACKS, CardBrand, Detector, Locale, packs
 from datadouble.locales.gb import iban_check
-from datadouble.pii import Detectors
+from datadouble.locales.vocabulary import ENGLISH_VOCABULARY, Words
+from datadouble.pii import REPEATS, WARNINGS, ColumnScan, Detectors
 from datadouble.spec import (
     FakerKind,
     FakerRule,
@@ -311,6 +313,86 @@ anonymize:
             "add it there, so the scan knows its fakes"
         ),
     )
+
+
+def name_scan(locales: tuple[Locale, ...], *documents: object) -> set[tuple[str, Detector]]:
+    """What a column of JSON documents is flagged for, in a table of customers."""
+    scanner = ColumnScan(Detectors(packs(locales)), "customers", "profile", {})
+    for document in documents:
+        for _ in range(REPEATS):
+            scanner.add(json.dumps(document))
+    return set(scanner.findings())
+
+
+@pytest.mark.parametrize("locale", list(PACKS))
+def test_name_and_address_fakes_pass_the_scan_under_their_keys(locale: Locale) -> None:
+    a = Anonymizer(KEY, (locale,))
+    documents = [
+        {
+            "first_name": a.fake(FakerKind.FIRST_NAME, f"First{i}"),
+            "lastName": a.fake(FakerKind.LAST_NAME, f"LAST{i}"),
+            "full_name": a.fake(FakerKind.NAME, f"name {i}"),
+            "name": a.fake(FakerKind.NAME, f"Name {i}"),
+            "user_name": a.fake(FakerKind.USER_NAME, f"user{i}"),
+            "address": a.fake(FakerKind.STREET_ADDRESS, f"{i} Main St"),
+            "street": a.fake(FakerKind.STREET_ADDRESS, f"{i} HIGH STREET"),
+        }
+        for i in range(300)
+    ]
+    assert name_scan((locale,), *documents) == set()
+
+
+def test_names_and_addresses_outside_the_vocabulary_fail() -> None:
+    first, surname, street = (ENGLISH_VOCABULARY.words(name)[0] for name in Words)
+    passing = {
+        "first_name": first.upper(),
+        "full_name": f"Dr. {first} {surname} Jr.",
+        "contact_name": f"Mr and Mrs {surname.lower()}",
+        "last_name": "a1b2c3d4e5f6",
+        "address": f"12B {street} Ave, Apt 4",
+        "street": f"{street} Avenue",
+        "address_line2": "Unit 7",
+        "address2": f"{first}.{surname}@example.org".lower(),
+        "billing_address": "https://example.com/billing",
+        "zip": "60601",
+    }
+    assert name_scan((Locale.US,), passing) == {("$.zip", Detector.POSTCODE)}
+    failing = {
+        "first_name": "Mary",
+        "full_name": f"{first} O'Brien",
+        "last_name": "deadbeef",
+        "address": f"12 {street} Gardens",
+        "street": "12 Main St",
+    }
+    assert name_scan((Locale.US,), failing) == {
+        ("$.first_name", Detector.PERSONAL_NAME),
+        ("$.full_name", Detector.PERSONAL_NAME),
+        ("$.last_name", Detector.PERSONAL_NAME),
+        ("$.address", Detector.STREET_ADDRESS),
+        ("$.street", Detector.STREET_ADDRESS),
+    }
+    # Each pack's street words: Gardens is a UK street suffix.
+    assert ("$.address", Detector.STREET_ADDRESS) not in name_scan(
+        (Locale.US, Locale.GB), {"address": f"12 {street} Gardens"}
+    )
+    assert Detector.PERSONAL_NAME not in WARNINGS
+    assert Detector.STREET_ADDRESS not in WARNINGS
+
+
+def test_the_vocabulary() -> None:
+    lists = {name: ENGLISH_VOCABULARY.words(name) for name in Words}
+    assert {name: len(found) for name, found in lists.items()} == {
+        Words.FIRST_NAMES: 4000,
+        Words.SURNAMES: 6000,
+        Words.STREETS: 2000,
+    }
+    every = [word.casefold() for found in lists.values() for word in found]
+    assert len(set(every)) == len(every)
+    assert all(
+        re.fullmatch(r"[A-Z][a-z]{3,10}", word) for found in lists.values() for word in found
+    )
+    assert all(list(found) == sorted(found) for found in lists.values())
+    assert not {"mary", "john", "smith", "garcia", "oak", "main"} & set(every)
 
 
 def test_allowances_name_kinds_of_listed_packs() -> None:
