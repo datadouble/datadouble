@@ -1395,8 +1395,8 @@ uses a persistent work directory in production scratch space. It is named when t
 jobs are generated, with `--work`.
 
 Manifests and reports may be uploaded as CI artifacts, so they must never
-contain data values. In particular, `pii-scan` reports name columns and
-detector types, never the matched values. The `lock` job's catalog lock and
+contain data values. In particular, `pii-scan` reports name columns, JSON
+paths and detector types, never the matched values. The `lock` job's catalog lock and
 its changes are published this way too. They hold names, types, keys and
 requirement versions, never values (decision 123).
 

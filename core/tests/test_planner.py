@@ -18,6 +18,7 @@ from datadouble.catalog import (
     definition_fingerprint,
 )
 from datadouble.names import ColumnName, GroupName, SourceName, TableName
+from datadouble.pii import Detector
 from datadouble.planner import AccountNames, Capabilities, Plan, PlanError, PlanOptions, merge, plan
 from datadouble.spec import (
     ImageFormat,
@@ -725,6 +726,54 @@ exclude: ["dba_*"]
     assert TableName.of("public", "dba_maint_runs") not in result.catalog.names()
     assert problems("verify: {pii_scan: {allow: {users.nope: []}}}") == (
         "column 'nope' is not in table public.users",
+    )
+
+
+def test_pii_allow_json_paths() -> None:
+    result = planned(
+        """
+verify:
+  pii_scan:
+    allow:
+      users.email$.contact.email: ["%@company.com"]
+      users.email$.phones[*]: ["617%"]
+      users.email$["first name"][0]: ["%"]
+      users.email$.site_id:
+        payment-card: ["%"]
+      users.email:
+        ip-address: ["8.8.%"]
+"""
+    )
+    assert [(str(a.column), a.path, a.kind, a.patterns) for a in result.pii_allow] == [
+        ("public.users.email", "$.contact.email", None, ("%@company.com",)),
+        ("public.users.email", "$.phones[*]", None, ("617%",)),
+        ("public.users.email", '$["first name"][0]', None, ("%",)),
+        ("public.users.email", "$.site_id", Detector.PAYMENT_CARD, ("%",)),
+        ("public.users.email", "", Detector.IP_ADDRESS, ("8.8.%",)),
+    ]
+    assert problems(
+        """
+verify:
+  pii_scan:
+    allow:
+      users.email$.site_id:
+        card: ["%"]
+"""
+    ) == (
+        (
+            "verify.pii_scan.allow.users.email$.site_id: 'card' is not a kind the scan reports;"
+            " use one of email, payment-card, us-ssn, phone, ip-address, personal-name,"
+            " street-address, postcode, date-of-birth, possible-phone"
+        ),
+    )
+    assert problems('verify: {pii_scan: {allow: {"users$.email": []}}}') == (
+        "table 'users$' is not in the catalog",
+    )
+    assert problems('verify: {pii_scan: {allow: {"users.email$.phones[?(@.x)]": []}}}') == (
+        (
+            "verify.pii_scan.allow: JSON path '$.phones[?(@.x)]' is not understood at"
+            " '[?(@.x)]'; use .name, [\"name\"], [0], [*] or .*"
+        ),
     )
 
 

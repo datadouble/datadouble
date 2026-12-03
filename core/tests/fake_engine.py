@@ -21,6 +21,7 @@ from pydantic import JsonValue
 
 from datadouble.catalog import Catalog, Requirement
 from datadouble.engine import (
+    SCAN_LIMIT,
     Account,
     EngineAdapter,
     EngineError,
@@ -32,6 +33,7 @@ from datadouble.engine import (
     TableCount,
     Tooling,
     Transformation,
+    Unscanned,
     WorkingDatabases,
     group_extract,
     outermost,
@@ -163,6 +165,7 @@ class FakeSession:
 @dataclass
 class FakeRestored:
     rows: Rows
+    scan_limit: int = SCAN_LIMIT
 
     def counts(self, tables: Iterable[TableName]) -> dict[TableName, int]:
         return {t: len(self.rows.get(_key(t), [])) for t in tables}
@@ -179,14 +182,15 @@ class FakeRestored:
             and tuple(r[c] for c in edge.columns) not in parents
         )
 
-    def text_values(self, column: ColumnRef) -> Iterable[str]:
-        return sorted(
+    def text_values(self, column: ColumnRef) -> Iterable[str | Unscanned]:
+        values = sorted(
             {
                 str(r[column.column])
                 for r in self.rows.get(_key(column.table), [])
                 if r[column.column] is not None
             }
         )
+        return [Unscanned(len(v)) if len(v) > self.scan_limit else v for v in values]
 
     def failing_rows(self, query: str) -> int:
         _, table, predicate = _statement(query)
@@ -314,7 +318,7 @@ class FakeWorking:
         except json.JSONDecodeError as error:
             message = f"cannot restore: {error.msg}"
             raise EngineError(message) from None
-        yield FakeRestored(rows)
+        yield FakeRestored(rows, self.engine.scan_limit)
 
 
 @dataclass
@@ -340,6 +344,7 @@ class FakeEngine:
         )
     )
     fail_load: bool = False
+    scan_limit: int = SCAN_LIMIT
     corrupt: set[ImageFormat] = field(default_factory=set[ImageFormat])
     connections: list[Mapping[str, JsonValue]] = field(
         default_factory=list[Mapping[str, JsonValue]]

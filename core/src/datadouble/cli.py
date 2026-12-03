@@ -715,9 +715,9 @@ def _run_lines(response: api.RunResponse) -> list[str]:
         verdict = "passed" if report.passed() else "FAILED"
         lines.append(f"  verify [{report.group}]: {verdict}")
         lines.extend(
-            f"    {check.kind} {check.name}: {check.detail}"
+            f"    {check.kind} {check.name}: {'warning: ' if check.warning else ''}{check.detail}"
             for check in report.checks()
-            if not check.passed
+            if not check.passed or check.warning
         )
     lines.extend(f"  stored {key}" for key in result.stored)
     lines.extend(f"warning: {w}" for w in result.warnings)

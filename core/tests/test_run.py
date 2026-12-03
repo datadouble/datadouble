@@ -359,6 +359,48 @@ verify:
     assert not (tmp_path / "store").exists()
 
 
+def test_pii_scan_reads_json_documents(
+    tmp_path: Path, registry: Registry, engine: FakeEngine
+) -> None:
+    body = json.dumps(
+        {
+            "author": {"first_name": "Ann", "phone": "6172223344", "email": "x@company.com"},
+            "client": {"ip": "8.8.8.8"},
+        }
+    )
+    comments = engine.source.rows[T("public", "comments")]
+    comments[:] = [{**c, "body": body} if c["id"] == 101 else c for c in comments]
+    spec = SPEC.replace("  comments:\n    body:\n      expression: \"'redacted'\"\n", "") + (
+        """
+verify:
+  pii_scan:
+    allow:
+      comments.body$.author.email: ["%@company.com"]
+"""
+    )
+    engine.scan_limit = 300
+    users = engine.source.rows[T("public", "users")]
+    users[:] = [{**u, "note": "x" * 400} if u["id"] == 1 else u for u in users]
+    result = run(tmp_path, registry, spec=spec)
+    (report,) = result.verification
+    found = {c.name: (c.passed, c.warning, c.detail) for c in report.checks() if c.detail}
+    # One document: no key repeats, so no key is named.
+    assert found["public.comments.body$.*.*"] == (
+        False,
+        False,
+        (
+            "1 value(s) look like ip-address, 1 value(s) look like personal-name,"
+            " 1 value(s) look like phone"
+        ),
+    )
+    assert found["public.users.note"] == (True, True, "1 value(s) too long to scan")
+    assert found["pii scan"] == (
+        False,
+        False,
+        "1 location(s) with possible personal data, 1 to review",
+    )
+
+
 def test_hooks_and_row_counts(tmp_path: Path, registry: Registry, engine: FakeEngine) -> None:
     spec = (
         SPEC

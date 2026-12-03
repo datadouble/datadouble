@@ -4,13 +4,26 @@
 import json
 import re
 import time
+from collections import Counter
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 
 from datadouble.anonymize import AnonymizeError, Anonymizer, ValueRule, new_key, normalized
 from datadouble.catalog import ColumnKind
-from datadouble.pii import Detector, allowed, detect, like_pattern
+from datadouble.pii import (
+    REPEATS,
+    WARNINGS,
+    Allowed,
+    ColumnScan,
+    Detector,
+    Findings,
+    allowed,
+    detect,
+    detect_field,
+    like_pattern,
+)
 from datadouble.secrets import SecretError, resolve_secret
 from datadouble.spec import (
     EnvSecret,
@@ -116,13 +129,13 @@ def test_hash() -> None:
 
 def test_hashes_never_look_like_personal_data() -> None:
     a = Anonymizer(KEY)
-    # Under KEY, this value's first hash holds a Luhn-valid 16-digit run.
-    first = a.hash("tok-2046", 24, ColumnKind.TEXT)
+    # Under KEY, this value's first 16-character hash is all digits: a Visa number.
+    first = a.hash("tok-20863", 16, ColumnKind.TEXT)
     assert detect(first) == (Detector.PAYMENT_CARD,)
-    rule = HashRule(hash=HashOptions(length=24))
-    mapping = a.mapping(rule, ColumnKind.TEXT, ["tok-2046"], unique=False)
-    assert mapping["tok-2046"] == a.hash("tok-2046", 24, ColumnKind.TEXT, attempt=1)
-    assert not detect(mapping["tok-2046"])
+    rule = HashRule(hash=HashOptions(length=16))
+    mapping = a.mapping(rule, ColumnKind.TEXT, ["tok-20863"], unique=False)
+    assert mapping["tok-20863"] == a.hash("tok-20863", 16, ColumnKind.TEXT, attempt=1)
+    assert not detect(mapping["tok-20863"])
 
 
 def test_format_preserving() -> None:
@@ -192,6 +205,13 @@ def test_new_key() -> None:
         ("3782 822463 10005", (Detector.PAYMENT_CARD,)),
         ("4111 1111-1111 1111", ()),
         ("0000000000000000", ()),
+        ("5555555555554444 371449635398431 6011111111111117", (Detector.PAYMENT_CARD,)),
+        ("3530111333300000 30569309025904", (Detector.PAYMENT_CARD,)),
+        ("2223003122003222", (Detector.PAYMENT_CARD,)),
+        ("site 1234567890123452 ad 7992739871300", ()),
+        ("4111111111111111110 4222222222222 30569309025904", ()),
+        ("41111111111111111", ()),
+        ("abc4111111111111111 4111111111111111x id_4111111111111111", ()),
         ("ssn 123-45-6789", (Detector.US_SSN,)),
         ("123-45-6789", (Detector.US_SSN,)),
         ("000-12-3456 666-12-3456 900-12-3456 123-00-4567 123-45-0000", ()),
@@ -199,11 +219,233 @@ def test_new_key() -> None:
         ("+44 617.222.3344", (Detector.PHONE,)),
         ("+1-617-555-0142", ()),
         ("6172223344", ()),
+        ("+16172223344", (Detector.PHONE,)),
+        ("+16175550142", ()),
+        ("+442079460958", (Detector.PHONE,)),
         ("film 2006-02-15", ()),
+        ("from 8.8.8.8 at 10:20:30", (Detector.IP_ADDRESS,)),
+        ("http://8.8.8.8:8080/", (Detector.IP_ADDRESS,)),
+        ("0.0.0.0 127.0.0.1 10.0.0.1 172.16.0.1 192.168.1.1 192.0.2.7", ()),
+        ("198.51.100.7 203.0.113.7 100.64.0.1 169.254.0.1 224.0.0.1", ()),
+        ("version 1.2.3.4.5, v1.2.3.4 and 300.1.1.1", ()),
+        ("2606:4700::1111", (Detector.IP_ADDRESS,)),
+        ("::ffff:8.8.8.8", (Detector.IP_ADDRESS,)),
+        ("::ffff:10.0.0.1", ()),
+        ("Mozilla/5.0 Chrome/120.0.0.0 Safari/537.36", ()),
+        ("cafe:: and abc::def", ()),
+        ("+1000000000", ()),
+        ("2001:db8::1 ::1 fe80::1 fd00::1 ::", ()),
+        ("at 12:30:45, MAC 00:1a:2b:3c:4d:5e, std::vector", ()),
     ],
 )
 def test_detect(value: str, expected: tuple[Detector, ...]) -> None:
     assert detect(value) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "expected"),
+    [
+        ("phone", "6172223344", (Detector.PHONE,)),
+        ("mobileNumber", "16172223344", (Detector.PHONE,)),
+        ("cell_phone", " 6172223344 ", (Detector.PHONE,)),
+        ("phone", "6175550142", ()),
+        ("phone", "1172223344", ()),
+        ("phone", "call 6172223344", ()),
+        ("order_id", "6172223344", (Detector.POSSIBLE_PHONE,)),
+        ("cellar", "6172223344", (Detector.POSSIBLE_PHONE,)),
+        ("cell_id", "6172223344", (Detector.POSSIBLE_PHONE,)),
+        ("order_id", "1172223344", ()),
+        ("phone", "x@realmail.net", (Detector.EMAIL,)),
+    ],
+)
+def test_detect_field(name: str, value: str, expected: tuple[Detector, ...]) -> None:
+    assert detect_field(name, value) == expected
+
+
+def scan(
+    column: str,
+    *values: str,
+    allow: Mapping[str, list[re.Pattern[str]]] | None = None,
+    kinds: Allowed | None = None,
+    table: str = "events",
+    copies: int = REPEATS,
+) -> Findings:
+    """Findings for a column holding ``copies`` of each value, counted once each."""
+    every: Allowed = {(path, None): patterns for path, patterns in (allow or {}).items()}
+    scanner = ColumnScan(table, column, {**every, **(kinds or {})})
+    for value in values:
+        for _ in range(copies):
+            scanner.add(value)
+    return Counter({key: count // copies for key, count in scanner.findings().items()})
+
+
+def test_scan_whole_values() -> None:
+    assert scan("phone", "6172223344") == {("", Detector.PHONE): 1}
+    assert scan("order_id", "6172223344") == {("", Detector.POSSIBLE_PHONE): 1}
+    assert scan("body", "{not json") == {}
+    assert scan("body", '"x@realmail.net"') == {("", Detector.EMAIL): 1}
+    assert scan("body", "x@realmail.net", allow={"": [like_pattern("%@realmail.net")]}) == {}
+
+
+def test_scan_json_documents() -> None:
+    document = {
+        "user": {
+            "firstName": "Ann",
+            "last_name": "N/A",
+            "Email": "ann@realmail.net",
+            "phones": ["6172223344", 6172223345, "6175550142"],
+            "zip": "60601",
+            "postcode": 60601,
+            "ip": "8.8.8.8",
+            "address": {"street": "12 Elm St", "city": "Springfield"},
+            "dob": "xxxx",
+        },
+        "payload": json.dumps({"contact": {"email": "bo@realmail.net"}}),
+        "by_email": {"cy@realmail.net": {"seen": 1}},
+        "Odd Key": [{"birthDate": "1990-01-01"}],
+        "order": {"ref": "6172223344", "id": 6172223346},
+        "flag": True,
+    }
+    assert scan("data", json.dumps(document)) == {
+        ("$.user.firstName", Detector.PERSONAL_NAME): 1,
+        ("$.user.Email", Detector.EMAIL): 1,
+        ("$.user.phones[*]", Detector.PHONE): 2,
+        ("$.user.zip", Detector.POSTCODE): 1,
+        ("$.user.postcode", Detector.POSTCODE): 1,
+        ("$.user.ip", Detector.IP_ADDRESS): 1,
+        ("$.user.address.street", Detector.STREET_ADDRESS): 1,
+        ("$.payload.contact.email", Detector.EMAIL): 1,
+        ("$.by_email.*", Detector.EMAIL): 1,
+        ("$.*[*].birthDate", Detector.DATE_OF_BIRTH): 1,
+        ("$.order.ref", Detector.POSSIBLE_PHONE): 1,
+        ("$.order.id", Detector.POSSIBLE_PHONE): 1,
+    }
+
+
+@pytest.mark.parametrize(
+    ("table", "document", "personal"),
+    [
+        ("products", {"name": "Widget", "sku": "w-1"}, False),
+        ("customers", {"name": "Ann Lee"}, True),
+        ("events", {"customer": {"name": "Ann Lee"}}, True),
+        ("events", {"contacts": [{"name": "Ann Lee"}]}, True),
+        ("events", {"item": {"name": "Ann Lee", "email": "ann@example.com"}}, True),
+        ("events", {"item": {"name": "Ann Lee", "phone": "+1-617-555-0100"}}, True),
+        ("events", {"item": {"name": "Widget", "sku": "w-1"}}, False),
+        ("events", {"customer_name": "Ann Lee"}, True),
+        ("events", {"product_name": "Ann Lee"}, False),
+    ],
+)
+def test_a_bare_name_needs_a_person(table: str, document: object, personal: bool) -> None:
+    found = scan("data", json.dumps(document), table=table)
+    assert any(kind is Detector.PERSONAL_NAME for _, kind in found) is personal
+
+
+def test_paths_name_only_keys_that_repeat() -> None:
+    def document(user: str) -> str:
+        return json.dumps({"by_user": {user: {"ip": "8.8.8.8"}}})
+
+    keyed = [document(f"user{i}") for i in range(20)]
+    assert scan("data", *keyed, copies=1) == {("$.by_user.*.ip", Detector.IP_ADDRESS): 20}
+    scanner = ColumnScan("events", "data", {})
+    for _ in range(REPEATS):
+        scanner.add(document("jsmith"))
+    for i in range(REPEATS * 100):
+        scanner.add(json.dumps({"by_user": {}, "ip": i}))
+    # jsmith appears in ten documents, but under 1% of them.
+    assert scanner.findings() == {("$.by_user.*.ip", Detector.IP_ADDRESS): REPEATS}
+
+
+def test_paths_forget_keys_seen_once_when_there_are_too_many() -> None:
+    scanner = ColumnScan("events", "data", {})
+    for i in range(200_001):
+        scanner.keys[f"k{i}"] = 1
+    scanner.keys["ip"] = 5
+    scanner.add(json.dumps({"x": 1}))
+    assert scanner.keys == {"ip": 5}
+
+
+def test_scan_checks_too_deep_documents_whole() -> None:
+    deep = "[" * 5000 + '"x@realmail.net"' + "]" * 5000
+    assert scan("body", deep) == {("", Detector.EMAIL): 1}
+
+
+def test_scan_allows_by_json_path() -> None:
+    document = json.dumps(
+        {
+            "user": {"email": "ann@company.com", "phone": "6172223344", "fax": 6172223345},
+            "by_email": {"cy@realmail.net": 1},
+            "payload": json.dumps({"email": "bo@company.com"}),
+        }
+    )
+    allow = {
+        "$.user.email": [like_pattern("%@company.com")],
+        "$.*.phone": [like_pattern("617%")],
+        "$.user.fax": [like_pattern("617%")],
+        "$.by_email.*": [like_pattern("%@realmail.net")],
+        "$.payload.email": [like_pattern("%@company.com")],
+        "$.user[*]": [like_pattern("%")],
+    }
+    assert scan("data", document, allow=allow) == {}
+    assert scan("data", document, allow={"": [like_pattern("%")]}) == {}
+
+
+def test_allow_paths_take_the_paths_rule_syntax() -> None:
+    document = json.dumps(
+        {
+            "phones": ["6172223344", "6172223345", "6172223346"],
+            "first name": "x@realmail.net",
+            "ips": {"a": "8.8.8.8", "b": "8.8.4.4"},
+        }
+    )
+    allow = {
+        "$.phones[0]": [like_pattern("%")],
+        "$.phones[-1]": [like_pattern("%")],
+        '$["first name"]': [like_pattern("%")],
+        "$.ips.*": [like_pattern("8.8.%")],
+    }
+    assert scan("data", document, allow=allow) == {("$.phones[*]", Detector.PHONE): 1}
+    assert (
+        scan("data", document, allow={"$.ips[0]": [like_pattern("%")]})[
+            ("$.ips.a", Detector.IP_ADDRESS)
+        ]
+        == 1
+    )
+    assert scan("data", document, allow={"$.phones[5]": [like_pattern("%")]}) == {
+        ("$.phones[*]", Detector.PHONE): 3,
+        ("$.*", Detector.EMAIL): 1,
+        ("$.*", Detector.PERSONAL_NAME): 1,
+        ("$.ips.a", Detector.IP_ADDRESS): 1,
+        ("$.ips.b", Detector.IP_ADDRESS): 1,
+    }
+    assert scan("data", document, allow={"$.*[*]": [like_pattern("617%")]}) == {
+        ("$.*", Detector.EMAIL): 1,
+        ("$.*", Detector.PERSONAL_NAME): 1,
+        ("$.ips.a", Detector.IP_ADDRESS): 1,
+        ("$.ips.b", Detector.IP_ADDRESS): 1,
+    }
+
+
+def test_scan_allows_by_kind() -> None:
+    document = json.dumps({"SiteId": "4111111111111111", "contact": "x@realmail.net"})
+    site: Allowed = {("$.SiteId", Detector.PAYMENT_CARD): [like_pattern("%")]}
+    assert scan("data", document, kinds=site) == {("$.contact", Detector.EMAIL): 1}
+    wrong_kind: Allowed = {("$.SiteId", Detector.EMAIL): [like_pattern("%")]}
+    assert ("$.SiteId", Detector.PAYMENT_CARD) in scan("data", document, kinds=wrong_kind)
+    column: Allowed = {("", Detector.PAYMENT_CARD): [like_pattern("%")]}
+    assert scan("data", document, kinds=column) == {("$.contact", Detector.EMAIL): 1}
+    assert scan("card", "4111111111111111", kinds=column) == {}
+    keys: Allowed = {("$.*", Detector.EMAIL): [like_pattern("%")]}
+    assert scan("data", json.dumps({"a@realmail.net": 6172223344}), kinds=keys) == {
+        ("$.*", Detector.POSSIBLE_PHONE): 1
+    }
+
+
+def test_fake_values_pass_the_scan_except_as_warnings() -> None:
+    a = Anonymizer(KEY)
+    values = {kind: a.fake(kind, "alice") for kind in FakerKind}
+    found = scan("data", json.dumps(values))
+    assert {kind for _, kind in found} <= WARNINGS
 
 
 def test_like_patterns() -> None:

@@ -23,6 +23,7 @@ gets a container of its own.
 """
 
 import datetime as dt
+import hashlib
 import shutil
 import struct
 from collections.abc import Callable, Generator, Iterable, Iterator
@@ -33,13 +34,21 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict
 
 from datadouble.catalog import Column, ColumnKind, Requirement, RequirementKind
-from datadouble.engine import EngineError, RestoredImage, TableCount, Transformation, one_extract
+from datadouble.engine import (
+    SCAN_LIMIT,
+    EngineError,
+    RestoredImage,
+    TableCount,
+    Transformation,
+    Unscanned,
+    one_extract,
+)
 from datadouble.files import copy_tree, link_tree, move_tree
 from datadouble.names import ColumnRef, TableName
 from datadouble.planner import Fixup, Plan, PlannedGroup, PlannedRule
 from datadouble.spec import ExpressionRule, Hook, ImageFormat, NullRule
 from datadouble.subset import AllRows, Edge, EdgeMode
-from datadouble_oracle.driver import Connection, Error, Value
+from datadouble_oracle.driver import Connection, Error, Value, read
 from datadouble_oracle.errors import database_error
 from datadouble_oracle.introspect import Physical, binds, introspect
 from datadouble_oracle.render import (
@@ -154,6 +163,8 @@ class OracleRestored:
         """Wrap a connection to the database and its catalog."""
         self.connection = connection
         self.physical = physical
+        self.scan_limit = SCAN_LIMIT
+        """The longest LOB ``text_values`` reads, in characters."""
 
     def _scalar(self, action: str, statement: str) -> int:
         rows = _rows(self.connection, action, statement)
@@ -184,26 +195,51 @@ class OracleRestored:
             ),
         )
 
-    def text_values(self, column: ColumnRef) -> Iterator[str]:
-        """Distinct non-null values of a column, as text, streamed."""
+    def text_values(self, column: ColumnRef) -> Iterator[str | Unscanned]:
+        """Distinct non-null values of a column, as text, streamed.
+
+        LOBs cannot be compared in ``DISTINCT``, so they are read whole, up to
+        ``SCAN_LIMIT`` characters, and made distinct by their hashes. A longer
+        one is ``Unscanned``.
+        """
         family = self.physical.types.get(column.table, {}).get(column.column, "VARCHAR2")
         name = columns([column.column], OUTER)
         text = as_text(name, family)
-        if family in {"CLOB", "NCLOB", "JSON"}:
-            # LOBs cannot be compared in DISTINCT; their first 4000 characters can.
-            text = compose("DBMS_LOB.SUBSTR({}, 4000, 1)", text)
-        statement = compose(
-            "SELECT DISTINCT {} FROM {} {} WHERE {} IS NOT NULL",
-            text,
-            qualified(column.table),
-            OUTER,
-            name,
+        lob = family in {"CLOB", "NCLOB", "JSON"}
+        statement = (
+            compose(
+                "SELECT CASE WHEN DBMS_LOB.GETLENGTH(v) <= {} THEN v END, DBMS_LOB.GETLENGTH(v)"
+                " FROM (SELECT {} AS v FROM {} {} WHERE {} IS NOT NULL)",
+                str(self.scan_limit),
+                text,
+                qualified(column.table),
+                OUTER,
+                name,
+            )
+            if lob
+            else compose(
+                "SELECT DISTINCT {}, 0 FROM {} {} WHERE {} IS NOT NULL",
+                text,
+                qualified(column.table),
+                OUTER,
+                name,
+            )
         )
+        seen: set[bytes] = set()
         try:
             with self.connection.cursor() as cursor:
                 cursor.execute(statement)
-                for (value,) in cursor:
-                    yield str(value)
+                for value, length in cursor:
+                    if value is None:
+                        yield Unscanned(int(str(length)))
+                        continue
+                    found = str(read(value))
+                    if lob:
+                        digest = hashlib.sha256(found.encode("utf-8", "surrogatepass")).digest()
+                        if digest in seen:
+                            continue
+                        seen.add(digest)
+                    yield found
         except Error as error:
             raise database_error(error, f"scanning {column}") from None
 

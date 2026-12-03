@@ -336,6 +336,51 @@ fails with `requirement_unmet` when the working image lacks one.
   kind `other`: `faker` does not apply, so suggest `null`, `expression` or
   keeping the column if it holds no personal data.
 
+## When the PII scan flags values
+
+- **Reports name a place, never a value.** A finding is a column
+  (`public.users.phone`) or a column and JSON path
+  (`public.events.payload$.user.email`), with counts per kind. Never ask the
+  person for the values, and never query them yourself to "check".
+- **`.*` in a path is a key the report won't name.** A key is named only if
+  it appears in at least 10 of the column's documents and 1% of them, so data
+  used as a key (user names, IDs, emails) never shows. A small column can be
+  all `.*`; that is expected, not a bug.
+- **Fix by rule first.** A column the rules missed gets a rule under
+  `anonymize`. For a key inside a JSON column, give that path its own rule
+  with a `paths` rule; for emails and phone numbers in free text, `scrub`.
+- **Allow only what is kept on purpose**, such as the company's own
+  addresses: `verify.pii_scan.allow`, keyed by the column, or by the column
+  and the path as the report names it (`events.payload$.user.email`,
+  `events.payload$.items[*].phone`). Allow paths use the `paths` rule syntax:
+  `.*` and `[*]` match any member or element, `["first name"]` and `[0]`
+  work too.
+  A path's patterns match the value at that path, not the whole document.
+  Prefer a per-kind entry (`events.payload$.SiteId:` then `payment-card:
+  ["%"]`) so the allowance can't hide an email or phone under the same key;
+  never allow a whole JSON column to silence one key.
+  Patterns are SQL `LIKE` and match the whole value; a path ending `.*` also
+  matches the keys there. A malformed path fails the plan, but a path that
+  matches nothing does not: check it against the report's wording.
+- **What fails.** Emails, cards, SSNs, phone numbers and public IP addresses.
+  A card is 15 or 16 digits with a brand prefix, a length that brand issues
+  and a Luhn digit, standing alone (not inside a hash or `id_...` token);
+  13-, 14- and 17- to 19-digit cards aren't detected (locale packs, #188).
+  Private, loopback, documentation and other non-public addresses pass, and
+  so does `Chrome/120.0.0.0`. Bare ten-digit numbers fail only under a column
+  or key named for a phone (`phone`, `telephone`, `tel`, `mobile`,
+  `cellphone`, `fax`, `sms`, `msisdn`).
+- **What warns** (`warning:` in the run output, the build still passes):
+  `possible-phone`, bare ten digits in any other field; `personal-name`,
+  `street-address`, `postcode` and `date-of-birth`, from JSON keys only, since
+  the faker's own names look the same (until issue #186 lands); and values
+  too long to scan (Oracle LOBs over 16 MB). A bare `name` key counts only
+  with a person in context: the table, column or parent key names one, or a
+  sibling key is personal (`email`, `phone`, `dob`, `address`). Tell the
+  person what each warning location is and let them decide.
+- **Out of scope:** names and street addresses in free text. Say so if the
+  person assumes the scan covers them; rules must.
+
 ## Accounts for copies
 
 `package.accounts` gives physical images accounts that log in over TCP, for

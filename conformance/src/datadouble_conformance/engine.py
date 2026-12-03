@@ -221,7 +221,7 @@ class _Builds:
             for table, rows in restored.counts(tables).items():
                 found[f"{table} rows"] = {str(rows)}
             for column in columns:
-                found[str(column)] = set(restored.text_values(column))
+                found[str(column)] = {str(value) for value in restored.text_values(column)}
         return found
 
 

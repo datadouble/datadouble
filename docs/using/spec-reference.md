@@ -416,7 +416,7 @@ Values the PII scan accepts on purpose.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `allow` | map of list of string |  | `LIKE` patterns of values the scan accepts, by column, such as `users.email: ["%@company.com"]`. A value that a detector flags and no pattern covers still fails verification. |
+| `allow` | map of list of string or map of list of string |  | `LIKE` patterns of values the scan accepts, by column, such as `users.email: ["%@company.com"]`. For values inside JSON documents, the key adds the JSON path, in the syntax of `paths` rules, such as `events.payload$.user.email` as the report names it. A list of patterns excuses every kind of finding; a mapping from kinds to patterns, such as `payment-card: ["%"]`, excuses only those kinds. A value that a detector flags and no pattern covers still fails verification. |
 
 ### Promote
 
