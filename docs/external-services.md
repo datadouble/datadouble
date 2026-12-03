@@ -28,7 +28,6 @@ variables → Actions**:
 | `RUNNER_ADMIN_TOKEN` | Registering the nightly tests' ephemeral self-hosted GitHub runner, and starting the workflows it runs | [GitHub](#runner-registration-token) |
 | `DATADOUBLE_NIGHTLY_DSN` | The nightly run's throwaway source database. The nightly job starts the database with this DSN's password, so any random password will do | `gh secret set` |
 | `SF_CLIENT_ID`, `SF_JWT_KEY`, `SF_USERNAME` | Re-recording the Salesforce cassette on a schedule (not wired up yet) | [Salesforce](#salesforce) |
-| `CODECOV_TOKEN` (optional) | Uploading coverage from pull requests from forks, which can't use OpenID Connect | [Codecov](#codecov) |
 
 Codecov and PyPI use OpenID Connect, and workflows push to GitHub Container
 Registry with their own token, so none of them needs a secret.
@@ -274,9 +273,10 @@ decides whether a pull request passes.
    `datadouble/datadouble`.
 
 CI uploads with OpenID Connect (`use_oidc: true`), so no token is needed for
-runs from this repository. A pull request from a fork can't use OpenID
-Connect, so CI uploads its coverage with a `CODECOV_TOKEN` secret, when one
-is set: copy the repository upload token from Codecov's repository settings.
+runs from this repository. A pull request from a fork gets no secrets and
+can't use OpenID Connect, so CI uploads its coverage without a token, which
+Codecov accepts from forks of a public repository. No upload token is needed
+anywhere, so don't set a `CODECOV_TOKEN` secret.
 A failed upload never fails the job, since CI's own gate has already passed.
 
 ## GitLab.com

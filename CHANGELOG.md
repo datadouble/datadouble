@@ -116,6 +116,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Pull requests from forks upload their coverage to Codecov**
+  ([#116](https://github.com/datadouble/datadouble/issues/116)). The upload
+  needed a `CODECOV_TOKEN` secret, which GitHub never gives a fork's pull
+  request, so it never ran. Forks now upload without a token, as Codecov
+  allows for public repositories, and the secret is no longer used.
 - **Physical images shrink when anonymization frees space**
   ([#172](https://github.com/datadouble/datadouble/issues/172)). Since a
   physical image is now built on a clean server, a rule that blanks a large
