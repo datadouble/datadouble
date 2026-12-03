@@ -1493,6 +1493,20 @@ def merge_documents(base: dict[str, JsonValue], over: dict[str, JsonValue]) -> d
     return merged
 
 
+_MAX_LINKS = 40
+"""How many symbolic links a path to a spec may pass through, as in Linux."""
+
+
+def _climbs_out(start: PurePosixPath, target: Path) -> bool:
+    """Whether ``target``, followed from ``start`` inside a directory, ever leaves it."""
+    depth = len(start.parts)
+    for part in target.parts:
+        depth += {"..": -1, ".": 0}.get(part, 1)
+        if depth < 0:
+            return True
+    return False
+
+
 def _lexical(path: Path) -> Path:
     """``path`` made absolute and normalized as written, without following symbolic links."""
     return Path(os.path.normpath(path.absolute()))
@@ -1519,7 +1533,9 @@ class _Layers:
     Files are named by their lexical paths, so a symbolic link keeps its own
     name and a relative path in it is relative to the link's directory. A
     file is identified by its real path, so it is placed once, however many
-    files extend it and by whatever names.
+    files extend it and by whatever names. A file must be inside the spec's
+    directory as written, and so must every symbolic link on the way to it:
+    each link's target is relative and stays inside the directory.
     """
 
     def __init__(self, directory: Path) -> None:
@@ -1528,6 +1544,32 @@ class _Layers:
 
     def relative(self, path: Path) -> PurePosixPath:
         return PurePosixPath(path.relative_to(self.directory).as_posix())
+
+    def link_out(self, path: Path) -> str | None:
+        """The first symbolic link on the way to ``path`` that leaves the spec's directory.
+
+        ``path`` is lexical and inside the directory. Each link inside the
+        directory is followed one step at a time, as written. A link whose
+        target is absolute, or leads out of the directory even to come back,
+        would break once the directory is somewhere else, as in a CI job.
+        """
+        rest = list(path.relative_to(self.directory).parts)
+        current = self.directory
+        links = 0
+        while rest:
+            current = current / rest.pop(0)
+            if not current.is_symlink():
+                continue
+            links += 1
+            if links > _MAX_LINKS:
+                return None  # A loop of links: reading the file fails and says so.
+            target = current.readlink()
+            if target.is_absolute() or _climbs_out(self.relative(current).parent, target):
+                return f"{self.relative(current)} -> {target}"
+            landing = _lexical(current.parent / target)
+            rest = [*landing.relative_to(self.directory).parts, *rest]
+            current = self.directory
+        return None
 
     def parents(self, layer: _Layer, extends: JsonValue) -> tuple[_Layer, ...]:
         """The files ``extends`` names, checked to be inside the spec's directory."""
@@ -1549,6 +1591,13 @@ class _Layers:
                 message = (
                     f"{origin} extends {name}, which is outside {self.directory}, the directory"
                     " of the spec being read; the specs a spec extends live in its directory"
+                )
+                raise SpecError(message)
+            if (link := self.link_out(parent)) is not None:
+                message = (
+                    f"{origin} extends {name}, which leads through the symbolic link {link},"
+                    f" out of {self.directory}, the directory of the spec being read; the specs a"
+                    " spec extends live in its directory, so copy the file in instead of linking it"
                 )
                 raise SpecError(message)
             found.append(_Layer(path=parent, real=parent.resolve()))
@@ -1600,8 +1649,8 @@ def read_spec(path: Path) -> LoadedSpec:
     """Read a spec file, merged with the specs it extends, and validate the result once.
 
     Each file's ``extends`` names other spec files, by paths relative to that
-    file. Every one must be inside the directory of ``path``, as written:
-    paths are checked and recorded without following symbolic links. The
+    file. Every one must be inside the directory of ``path`` as written, and
+    so must each symbolic link on the way to it. Paths are recorded as written. The
     files merge in one order, each file once and after all the files it
     extends, which come left to right: mappings merge key by key, and any
     other value replaces the one before it.

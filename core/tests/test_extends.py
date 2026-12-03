@@ -253,26 +253,60 @@ def test_parents_stay_inside_the_spec_directory(tmp_path: Path) -> None:
 
 
 def test_symbolic_links_keep_their_names(tmp_path: Path) -> None:
-    write(tmp_path, "shared/shop.yml", BASE)
     spec_dir = tmp_path / "datadouble"
-    spec_dir.mkdir()
-    # Checked as written, so a link may point out of the directory: its content travels by
-    # its own name.
-    (spec_dir / "linked.yml").symlink_to(tmp_path / "shared" / "shop.yml")
+    shared = spec_dir / "shared"
+    write(shared, "shop.yml", BASE)
+    (spec_dir / "linked.yml").symlink_to("shared/shop.yml")
     micro = write(spec_dir, "micro.yml", "extends: linked.yml\nname: micro\n")
     loaded = read_spec(micro)
     assert paths(loaded) == ["linked.yml", "micro.yml"]
-    assert loaded.layers[0].digest == digest(tmp_path / "shared" / "shop.yml")
+    assert loaded.layers[0].digest == digest(shared / "shop.yml")
     # A link that names its parent by a relative path finds it from the link's directory,
     # not the target's.
-    write(tmp_path, "shared/seeds.yml", "subset:\n  seeds:\n    customer: id <= 99\n")
+    write(shared, "seeds.yml", "subset:\n  seeds:\n    customer: id <= 99\n")
     write(spec_dir, "seeds.yml", "subset:\n  seeds:\n    customer: id <= 3\n")
-    write(tmp_path, "shared/overlay.yml", "extends: seeds.yml\n")
-    (spec_dir / "overlay.yml").symlink_to(tmp_path / "shared" / "overlay.yml")
+    write(shared, "overlay.yml", "extends: seeds.yml\n")
+    (spec_dir / "overlay.yml").symlink_to("shared/overlay.yml")
     tiny = write(spec_dir, "tiny.yml", "extends: [linked.yml, overlay.yml]\nname: tiny\n")
     loaded = read_spec(tiny)
     assert loaded.spec.subset.seeds["customer"] == "id <= 3"
     assert paths(loaded) == ["linked.yml", "seeds.yml", "overlay.yml", "tiny.yml"]
+
+
+def test_a_link_out_of_the_directory_fails(tmp_path: Path) -> None:
+    write(tmp_path, "outside/base.yml", BASE)
+    spec_dir = tmp_path / "specs"
+    (spec_dir / "base.yml").parent.mkdir()
+    (spec_dir / "base.yml").symlink_to("../outside/base.yml")
+    child = write(spec_dir, "child.yml", "extends: base.yml\nname: child\n")
+    with pytest.raises(SpecError) as caught:
+        read_spec(child)
+    assert str(caught.value).startswith(
+        "child.yml extends base.yml, which leads through the symbolic link"
+        f" base.yml -> ../outside/base.yml, out of {spec_dir}"
+    )
+    # A linked directory on the way counts too.
+    (spec_dir / "shared").symlink_to(tmp_path / "outside")
+    nested = write(spec_dir, "nested.yml", "extends: shared/base.yml\nname: nested\n")
+    with pytest.raises(SpecError, match=r"symbolic link shared -> /"):
+        read_spec(nested)
+    # So does a link that leaves and comes back, or names a file inside by an absolute path:
+    # neither works once the directory is somewhere else.
+    write(spec_dir, "own.yml", BASE)
+    (spec_dir / "hop.yml").symlink_to("../specs/own.yml")
+    (spec_dir / "abs.yml").symlink_to(spec_dir / "own.yml")
+    for link in ("hop.yml", "abs.yml"):
+        linked = write(spec_dir, f"via-{link}", f"extends: {link}\nname: via\n")
+        with pytest.raises(SpecError, match=f"symbolic link {link} -> "):
+            read_spec(linked)
+
+
+def test_a_loop_of_links_fails_to_read(tmp_path: Path) -> None:
+    (tmp_path / "a.yml").symlink_to("b.yml")
+    (tmp_path / "b.yml").symlink_to("a.yml")
+    looped = write(tmp_path, "s.yml", "extends: a.yml\nname: s\n")
+    with pytest.raises(SpecError, match="cannot read"):
+        read_spec(looped)
 
 
 def test_a_config_map_directory_reads_by_its_link_names(tmp_path: Path) -> None:

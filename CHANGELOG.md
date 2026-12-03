@@ -128,6 +128,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`import-jailer` refuses a subject's limit order**
   ([#115](https://github.com/datadouble/datadouble/issues/115)), naming the
   subject, as it refuses a limit. It used to ignore the order.
+- **`extends` refuses a symbolic link that leads out of the spec's
+  directory** ([#137](https://github.com/datadouble/datadouble/issues/137)).
+  Such a link read fine locally, but the CI job got the directory with a
+  link to a file it doesn't have. A link with an absolute target, or one
+  that leaves the directory and comes back, fails too. The error names the
+  link and its target. Paths are still recorded as written, and ConfigMap
+  mounts keep working. Decision 164 records this.
 - PostgreSQL value rules no longer fail on values longer than about 2.7 kB:
   the replacements table indexes them with a hash index rather than a
   B-tree, whose entries cannot hold them.

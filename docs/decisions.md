@@ -2125,6 +2125,8 @@ Amends [decisions 125](#decision-125) and [141](#decision-141).
 
 ### 143. Specs extend other specs, and each spec has its own lock {#decision-143}
 
+*Amended by [decision 164](#decision-164).*
+
 **Decided:** A spec file can extend other spec files, so that one copy comes in several sizes, and each spec's catalog lock is named after the spec.
 
 **`extends`.** A top-level `extends` names a file or a list of files.
@@ -2365,6 +2367,14 @@ Every query is meant for a production replica:
 - A reference check reads at most ten times `sample_rows` child rows, keeps up to `sample_rows` non-null values, and looks each up by the parent's primary key. PostgreSQL can't join across databases, so it doesn't check pairs that span two.
 
 **Why:** Profiling queries are engine-specific, and the core holds no engine logic. An optional protocol, checked at run time as `Accounts` is, lets other engines add support without changing the core, and lets discover fail clearly where they haven't. The source is often a production replica of hundreds of gigabytes, so every query is bounded in rows and time rather than trusted to be cheap.
+
+### 164. The directory rule for `extends` follows symbolic links {#decision-164}
+
+**Decided:** The path to each file a spec extends must stay inside the spec's directory as written, and so must every symbolic link on the way to it. Datadouble follows each link inside the directory one step at a time. A link fails when its target is absolute, or when its relative target climbs out of the directory at any step, even to come back in. The error names the file as written and the link, with its target. Paths are still recorded as written, in the layers and the lock name, and a relative path in a linked file still starts from the link's directory.
+
+**Why:** The directory rule exists because the spec's directory is what a CI job gets, often under another path. Checking only the path as written let a link inside the directory point at a file outside it, so the spec read fine locally and the job got a link to a file it doesn't have. An absolute link, or one that leaves and comes back through the directory's own name, breaks the same way once the directory moves. Checking each link's target as written, rather than where it finally resolves, catches all three. A ConfigMap mounted as a directory keeps working: its keys are relative links into `..data`, and `..data` is a relative link to a directory beside it. The spec given to `--spec` is not checked: its directory is the one that travels, whatever it is named through.
+
+Amends [decision 143](#decision-143).
 
 ## Open
 
