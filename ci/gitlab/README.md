@@ -121,6 +121,36 @@ shared at the same paths (decision 73) line up. The job template reads the
 socket's group with GNU `stat`, so the runner needs GNU coreutils, as Linux
 distributions have.
 
+## Keyless signing
+
+A spec that signs keyless (`signing.cosign.keyless: true`) gets a `build` job
+that requests an ID token for Sigstore:
+
+```yaml
+id_tokens:
+  SIGSTORE_ID_TOKEN:
+    aud: sigstore
+```
+
+The job passes `SIGSTORE_ID_TOKEN` into Datadouble's container, where cosign
+reads it and trades it for a short-lived certificate. No other job gets the
+token. The public Sigstore instance accepts tokens from GitLab.com only, so
+on a self-managed GitLab sign with a key pair instead.
+
+The certificate names the project's CI configuration file and the branch the
+build ran from, and `trust.cosign` on the other side must name the same:
+
+```yaml
+trust:
+  cosign:
+    identity: https://gitlab.com/example-org/data-pipelines//.gitlab-ci.yml@refs/heads/main
+    issuer: https://gitlab.com
+```
+
+The double slash is part of the identity: it separates the project from the
+path of its CI configuration file. A project that keeps its configuration
+somewhere other than `.gitlab-ci.yml` names that path instead.
+
 ## Outcomes
 
 | Outcome | The job | Outputs |

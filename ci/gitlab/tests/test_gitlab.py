@@ -91,6 +91,26 @@ replicate:
   size: 1
 """
 
+KEYED = """
+signing:
+  cosign:
+    key:
+      env: SHOP_COSIGN_KEY
+trust:
+  cosign:
+    public_key:
+      env: SHOP_COSIGN_PUB
+"""
+KEYLESS = """
+signing:
+  cosign:
+    keyless: true
+trust:
+  cosign:
+    identity: https://gitlab.example.com/data/pipelines//.gitlab-ci.yml@refs/heads/main
+    issuer: https://gitlab.example.com
+"""
+
 
 def planned(
     *kinds: JobKind,
@@ -99,6 +119,7 @@ def planned(
     side: Side | None = None,
     source: SpecSource = SpecSourceKind.CHECKOUT,
     manual: bool = False,
+    keyless: bool = False,
 ) -> Pipeline:
     options = PipelineOptions(
         manual=manual,
@@ -112,7 +133,10 @@ def planned(
         work=Path("/srv/datadouble/work"),
         side=side,
     )
-    return pipeline(parse_spec(SPEC.replace("MODE", mode)), options)
+    text = SPEC.replace("MODE", mode)
+    if keyless:
+        text = text.replace(KEYED, KEYLESS)
+    return pipeline(parse_spec(text), options)
 
 
 MOUNTED = MountedSource(mounted=MountedSettings(path=PurePosixPath("/etc/datadouble-spec")))
@@ -141,6 +165,7 @@ SCENARIOS = {
     ),
     "mounted": planned(JobKind.FETCH, mode="pool", runner="staging", source=MOUNTED),
     "git": planned(JobKind.PROVISION, JobKind.RELEASE, runner="staging", source=git()),
+    "keyless": planned(JobKind.BUILD, JobKind.PROMOTE, keyless=True),
 }
 
 
@@ -336,7 +361,26 @@ def test_reports(tmp_path: Path) -> None:
 def test_the_entry_point() -> None:
     assert adapter().name == NAME == "gitlab"
     assert adapter().agents == (Agent.DOCKER,)
-    assert not adapter().identity_token
+    assert adapter().identity_token
+
+
+def test_keyless_signing() -> None:
+    """Only the build job asks for an ID token, and passes it into the image for cosign."""
+    config = jobs("keyless")
+    build = at(config, "datadouble-shop-build")
+    assert at(build, "id_tokens") == {"SIGSTORE_ID_TOKEN": {"aud": "sigstore"}}
+    passed = at(build, "variables", "DATADOUBLE_ENVIRONMENT")
+    assert isinstance(passed, str)
+    assert passed.splitlines()[-1] == "SIGSTORE_ID_TOKEN"
+    assert "COSIGN_PASSWORD" not in passed
+    promote = at(config, "datadouble-shop-promote")
+    assert isinstance(promote, dict)
+    assert "id_tokens" not in promote
+    assert "SIGSTORE_ID_TOKEN" not in str(promote)
+    assert "id_tokens" not in str(jobs("production"))
+    steps = GitLab().instructions(SCENARIOS["keyless"])
+    assert any("https://gitlab.com/<group>/<project>//.gitlab-ci.yml" in s for s in steps)
+    assert not any("Sigstore" in s for s in GitLab().instructions(SCENARIOS["production"]))
 
 
 def test_jobs_without_host_paths() -> None:

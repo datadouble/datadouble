@@ -2204,7 +2204,7 @@ Amends [decisions 100](#decision-100) and [103](#decision-103).
 
 ### 148. Keyless signing only where jobs get an identity token {#decision-148}
 
-**Decided:** Each CI/CD adapter declares whether its `build` jobs get the system's identity token (`identity_token`). `ci init` refuses a keyless `build` job (`signing.cosign.keyless: true`) for a system whose jobs don't, and asks for a key pair. Of the shipped systems, only GitHub Actions declares it, and its `build` workflow requests the token with `id-token: write`. GitLab, Jenkins and Argo CD don't. Other jobs are unaffected, since only `build` signs.
+**Decided:** Each CI/CD adapter declares whether its `build` jobs get the system's identity token (`identity_token`). `ci init` refuses a keyless `build` job (`signing.cosign.keyless: true`) for a system whose jobs don't, and asks for a key pair. Of the shipped systems, GitHub Actions and GitLab declare it: the GitHub `build` workflow requests the token with `id-token: write`, and the GitLab `build` job with `id_tokens:` and `aud: sigstore`. Jenkins and Argo CD don't. Other jobs are unaffected, since only `build` signs.
 
 **Why:** cosign signs keyless by trading an OpenID Connect token from the CI system for a short-lived certificate. Without the token, the generated job ran a whole build and failed at the last step, when `store` tried to sign. Refusing at `ci init` reports the problem before anything runs. A capability on the adapter, like its `agents`, keeps the core free of system names, and a system that learns to request the token only changes its own adapter.
 
