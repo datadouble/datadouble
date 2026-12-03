@@ -1,6 +1,6 @@
 ---
 name: datadouble-pipeline
-description: Set up a whole Datadouble pipeline in a team's repositories, from the spec to the jobs on both sides of the production boundary (build, promote and lock inside it; fetch, provision, release, prune and activate outside). Use when someone wants Datadouble set up end to end, or asks where to start.
+description: Set up a whole Datadouble pipeline in a team's repositories, from discovery and the spec to the jobs on both sides of the production boundary (build, promote and lock inside it; fetch, provision, release, prune and activate outside), try a changed spec under a temporary name, and clean up what a trial leaves. Use when someone wants Datadouble set up end to end, asks where to start, or wants to test a spec change before it merges.
 ---
 
 # A whole Datadouble pipeline
@@ -55,7 +55,8 @@ Inspect first (rule 3), then ask in one round for what is missing:
   (see `datadouble-fetch`).
 - Stores: where builds are kept, and the export store non-production reads,
   and how non-production reaches it: the same directory or bucket, or a web
-  server serving it (the read-only `http` store; see `datadouble-fetch`).
+  server serving it (the read-only `http` store; see `datadouble-fetch` and
+  `datadouble-export-gateway`).
 - Copies: a pool kept ready, or copies made on demand per pull request, and
   where they live.
 - Notifications: who hears when a job fails, warns or recovers, through a webhook
@@ -63,18 +64,52 @@ Inspect first (rule 3), then ask in one round for what is missing:
   spec's `notify` section (see `datadouble-spec`), so later `ci init` runs
   keep them.
 
-## Then, in order
+## From scratch, in order
 
-1. **The spec** with `datadouble-spec` (and `datadouble-files` if file trees
-   come along). It must plan cleanly before anything else.
-2. **Production:** `datadouble-build`, then `datadouble-promote`, generated
-   together: `datadouble ci init --system <s> --job build,promote,prune,lock
-   ...`. Without a shell inside the boundary, the first lock comes from the
-   manual `lock` job, reviewed and committed by the person before `build`
-   runs (`datadouble-spec`).
-3. **Non-production:** `datadouble-fetch`, `datadouble-provision`,
+Each step's skill says how; don't start a step until the one before it is
+done.
+
+1. **Discover** with `datadouble-discover`, for a large or unfamiliar
+   database: the sizes, the tables to exclude or keep structure-only, and
+   the personal data the spec misses.
+2. **The spec** with `datadouble-spec` (and `datadouble-files` if file
+   trees come along). It must plan cleanly before anything else.
+3. **The lock.** Without a shell inside the boundary, the first lock comes
+   from the manual `lock` job, reviewed and committed by the person before
+   `build` runs (`datadouble-spec`). Each size has its own lock.
+4. **Build until verify passes**, with `datadouble-build` for the jobs,
+   generated together: `datadouble ci init --system <s> --job
+   build,promote,prune,lock ...`. When a build fails or warns at verify,
+   work through it with `datadouble-verify`, and build again at every size.
+   Looking at flagged values goes through `datadouble-sensitive-data`.
+5. **Promote** with `datadouble-promote`, once an image passes. It follows
+   each successful build.
+6. **The gateway**, if non-production reads the export store over HTTPS:
+   `datadouble-export-gateway`.
+7. **Non-production:** `datadouble-fetch`, `datadouble-provision`,
    `datadouble-release`, `datadouble-prune` and `datadouble-activate`,
-   generated together in a second `ci init`.
+   generated together in a second `ci init`. Run `fetch` once by hand and
+   check that copies appear.
+
+## Repository layout
+
+Keep every spec, its sizes and their locks in one directory, and let
+`ci init` write the CI/CD files where its system expects them:
+
+```
+datadouble/
+  shop.yml           # the base spec, with sources, rules and checks
+  shop.lock
+  shop-micro.yml     # a size: extends shop.yml, with its own name and seeds
+  shop-micro.lock
+  shop-qa.yml
+  shop-qa.lock
+```
+
+Each size is a spec that `extends` the base with its own `name` (see
+`datadouble-spec` and `docs/using/spec-sizes.md`), so it gets its own jobs,
+images, staging and copies. A size that changes only seeds still needs its
+own lock.
 
 `ci init` pins the jobs to the installed release: its action, template,
 library or chart at the release's tag, and its image. A `datadouble` built
@@ -86,27 +121,56 @@ installed copy's hash, so regenerate them with that release before use. The
 version check in the shared rules stops before that happens; never pass
 `--release` yourself to get past it.
 
-## Trying a branch first
+## Trying a changed spec
 
-To run a branch's jobs beside the real ones before it merges (a separate
-Jenkins folder, GitLab project or namespace), generate them with
-`--manual`: no schedules and no follow-on triggers, so they never run
-unasked beside the real jobs. Everything else matches the real jobs,
-names included, so on Jenkins keep each branch's jobs in a folder of their
-own and remove it when the branch merges. Generate without `--manual` for
-the real jobs.
+Try a change to a spec that already runs (new tables, rules or sizes)
+under a temporary name, so its images never mix with the real ones:
 
-Tell the person plainly that the branch's jobs use the spec's real store,
-work directory and export: its `promote` publishes to the real export, its
-`prune` removes real images, and its `build` can run beside the real build on
-the same work directory. Unless that is what they want, give the branch a
-spec that extends the real one with its own `name` and paths, and its own
-`--work`. On Kubernetes that `name` also names the pods' service account,
-`datadouble-<name>-<side>`, which Jenkins would need created with RBAC and
-removed afterwards; pass `--service-account` with the side's existing
-account so the trial's jobs run as it instead. On Jenkins, build each
-manual job once to register its parameters; a manual `prune` is a dry run
-by default.
+1. Write a thin spec beside the real one, named after the change, such as
+   `datadouble/shop-proj-123.yml`. A spec name is lowercase letters, digits,
+   `-` and `_`, at most 63 characters, so lowercase a ticket key:
+
+    ```yaml
+    extends: shop.yml
+    name: shop-proj-123
+    ```
+
+   Put the change in the real spec on the branch; the thin spec only renames
+   it. The name keys everything a run writes: the work directory
+   (`<work>/<name>/`), the stores, the export, staging and copies. Copy the
+   real spec's lock to `shop-proj-123.lock`, or lock it through the trial's
+   own `lock` job if the change touches the catalog. Then the real
+   `shop.lock` on the branch needs the same reviewed update before the
+   branch merges.
+2. Generate the trial's own jobs for that spec with `--manual` on each side:
+   no schedules and no follow-on triggers, so they run only when started.
+   On Jenkins keep them in a folder of their own; build each manual job once
+   to register its parameters. A manual `prune` is a dry run by default.
+3. On Kubernetes agents, the pods run as `datadouble-<name>-<side>` unless
+   told otherwise, an account someone would have to create with RBAC for
+   each trial and remove afterwards. Pass `ci init --service-account
+   <account>` with the side's existing account so the trial's jobs run as
+   it instead.
+4. Run the trial through build, verify (`datadouble-verify`), promote,
+   fetch and a copy, then merge the change and remove the trial (below).
+
+## No cruft
+
+This is rule 8 in practice. Only these may exist for a spec: its current
+images and the older ones its prune settings keep, their staged copies and
+database copies, and trials still in progress. Remove everything else:
+
+- **A finished trial**, merged or abandoned: its copies first (`datadouble
+  copies` lists them, `datadouble release` destroys them), then its
+  `<name>/` directory or prefix in every store, the export and staging, its
+  work directory, its thin spec and lock, and its jobs.
+- **Finished generations' work directories**, the real spec's included.
+  `prune` does not remove work directories yet (issue #206), and each holds
+  a build's whole working set, raw source data included. Leave a failed
+  generation's directory until the person is done with it.
+
+Ask before removing anything. Inside the boundary the person, or a job they
+run, does the removing (rule 6). List what was removed in the summary.
 
 ## Finish with one summary
 

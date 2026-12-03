@@ -23,6 +23,7 @@ Then ask in plain words. For example:
 - "copy the avatars from our uploads too"
 - "what personal data does our spec miss?"
 - "roll staging back to yesterday's image"
+- "the build failed its PII scan; what is it finding?"
 
 The agent picks the skill that fits:
 
@@ -33,6 +34,9 @@ The agent picks the skill that fits:
 | `datadouble-discover` | A first spec for a large database, from [`datadouble discover`](discover.md)'s evidence: sizes, excludes and the personal data the spec misses |
 | `datadouble-files` | File trees, with each `find` expression explained and tried first |
 | `datadouble-build`, `datadouble-promote` | The production jobs, `lock` among them |
+| `datadouble-verify` | A build that fails or warns at verify: what each finding means, and a rule, hook or narrow allow entry to fix it |
+| `datadouble-sensitive-data` | Whether this conversation may see real values at all, and how to work when it may not |
+| `datadouble-export-gateway` | A web server that serves the export store to non-production over HTTPS, for `fetch` |
 | `datadouble-fetch`, `datadouble-provision`, `datadouble-release`, `datadouble-activate` | The non-production jobs |
 | `datadouble-prune` | Retention, with a `prune` job on each side of the boundary |
 
@@ -43,12 +47,23 @@ Every skill follows the same rules, in `skills/RULES.md`:
 - CI/CD configuration comes only from `datadouble ci init`;
 - safety settings are never weakened to make a run pass;
 - production jobs never go on a vendor-hosted runner;
-- the skills never handle secrets or connect to production, and read
-  production values only from the samples a person asked `discover` for,
-  naming where they go.
+- the skills never handle secrets or connect to production;
+- they read real values, such as `discover`'s samples or what a PII scan
+  flagged, only after you confirm that the model the conversation runs on is
+  approved for that data, and never repeat them;
+- a trial of a changed spec runs under a temporary name, and the skills
+  remove what it leaves once it is finished.
 
 Asked to break one of these, the agent explains why it won't, and what to do
 instead.
+
+The rule about real values exists because everything the agent reads goes to its model,
+through the provider and endpoint that serve it. Whether that endpoint may
+see personal or health data depends on your organization's agreement with
+the provider, which the agent cannot see. When the answer is no, or you
+don't know, the agent works from Datadouble's value-free output (the plan,
+the lock, `discover`'s bundle, the verification report) and writes scripts
+for you to run where the data is.
 
 ## Versions and other agents
 

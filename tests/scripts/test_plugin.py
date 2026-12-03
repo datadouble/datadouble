@@ -23,7 +23,7 @@ def test_the_plugin_is_at_the_latest_release() -> None:
 
 def test_every_skill_follows_the_shared_rules() -> None:
     skills = sorted((ROOT / "skills").glob("*/SKILL.md"))
-    assert len(skills) == 11
+    assert len(skills) == 14
     for skill in skills:
         text = skill.read_text("utf-8")
         assert text.startswith(f"---\nname: {skill.parent.name}\ndescription: "), skill

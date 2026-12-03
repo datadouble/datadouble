@@ -2453,6 +2453,18 @@ Amends [decision 100](#decision-100).
 
 Amends [decision 127](#decision-127).
 
+### 173. Skills read real values only on an approved model endpoint, and trials leave nothing behind {#decision-173}
+
+**Decided:** Before a skill reads any real value, whether from discover's `samples.json`, an image's values that a PII scan flagged, or a column's contents, it follows `datadouble-sensitive-data`. That skill names what the values may hold (personal data, health data, data under GDPR, CCPA or similar laws), finds which provider, endpoint and region the conversation runs on without printing a credential, and asks the person whether their organization approved that endpoint for the data. It lists what such an approval usually rests on (no training, limited retention, a HIPAA business associate agreement, a data processing agreement and region, localization) but never rules on it. Without a yes, the skill reads no values: it works from the plan, the lock, discover's bundle and the verification report, and writes scripts the person runs and reads inside the boundary. With a yes, it reads the minimum, aggregates next to the data, and never copies a value into anything that leaves the conversation. `RULES.md` rule 6 points its production-data carve-out at this skill.
+
+Rule 8 of `RULES.md` says a changed spec is tried under a temporary name, a thin spec that `extends` the real one with its own `name`, with its own `--manual` jobs. Only a spec's current images, what its prune settings keep, their staged and database copies, and trials in progress may exist. When a trial ends, the skills have its copies, images, staging, work directory, spec, lock and jobs removed, along with finished generations' work directories, which `prune` does not remove yet.
+
+**Why:** Datadouble keeps values out of every file it writes for review, but an agent's commands and reads go to its model, and running a command inside the boundary does not keep its output there. Whether a given endpoint may see personal or health data depends on contracts and settings the agent cannot see, and the answer differs between a consumer plan, a business API, a cloud provider's region and a model the organization runs itself. Asking the person, after saying which endpoint it found, puts the decision with the people accountable for it, and a value-free route means the work still gets done when the answer is no. `--acknowledge-destination` (decision 162) records where samples go, but says nothing about whether that place is allowed; this rule asks that question first.
+
+Trial images, staging and copies sit beside the real ones and cost storage, and a trial's work directory holds raw production data that nothing reads again. A name per trial keeps every artifact under one prefix, so removing it is complete and cannot touch the real spec's images.
+
+Amends [decision 162](#decision-162).
+
 ## Open
 
 No questions are open at present.
