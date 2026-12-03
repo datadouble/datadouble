@@ -18,7 +18,7 @@ Datadouble unchanged, on every run (decision 81):
 
 Anything that would change which rows are chosen and has no native
 equivalent fails, naming it: non-equality joins, restriction conditions,
-subject limits, column filters and ``${param}`` placeholders. Layout, XML and
+subject limits and limit orders, column filters and ``${param}`` placeholders. Layout, XML and
 export settings do not affect the rows and are listed in the report.
 """
 
@@ -41,7 +41,9 @@ _PARAMETER = re.compile(r"\$\{\w+\}")
 _ASSOCIATION_CELLS = 6
 """A, B, first insert, cardinality, join condition, name."""
 _LIMIT = 2
-"""Where a subject's limit is: subject; condition; limit."""
+"""Where a subject's limit is: subject; condition; limit; limit-order."""
+_LIMIT_ORDER = 3
+"""Where a subject's limit order is, after its limit."""
 _RESTRICTION = 2
 """Where an association's restriction is: association; ; restriction."""
 _ROW_BLOCKS = frozenset({"", "additional subjects"})
@@ -91,11 +93,12 @@ class DataModel:
 
 @dataclass(frozen=True, slots=True)
 class Subject:
-    """A starting table, its condition and optional limit."""
+    """A starting table, its condition, and an optional limit and limit order."""
 
     table: str
     condition: str
     limit: str
+    limit_order: str
 
 
 @dataclass
@@ -181,7 +184,8 @@ def read_extraction_model(path: Path) -> ExtractionModel:
         cells = [cell.strip() for cell in line.split(";")]
         if block in _ROW_BLOCKS and (block or section == 0):
             limit = cells[_LIMIT] if len(cells) > _LIMIT else ""
-            model.subjects.append(Subject(cells[0], cells[1], limit))
+            order = cells[_LIMIT_ORDER] if len(cells) > _LIMIT_ORDER else ""
+            model.subjects.append(Subject(cells[0], cells[1], limit, order))
         elif block == "" and len(cells) > _RESTRICTION:
             model.restrictions[cells[0]] = cells[_RESTRICTION]
         elif block == "filters":
@@ -246,10 +250,12 @@ class _Translator:
         seeds: dict[str, list[str]] = {}
         for subject in self.model.subjects:
             table = self.table(subject.table)
-            if subject.limit:
-                self.problems.append(
-                    f"subject {subject.table} has a limit, which Datadouble does not support yet"
-                )
+            for setting, value in (("limit", subject.limit), ("limit order", subject.limit_order)):
+                if value:
+                    self.problems.append(
+                        f"subject {subject.table} has a {setting}, "
+                        "which Datadouble does not support yet"
+                    )
             if _PARAMETER.search(subject.condition):
                 self.problems.append(f"subject {subject.table} uses a ${{param}} placeholder")
             if table is not None:

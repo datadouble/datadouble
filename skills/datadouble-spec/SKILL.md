@@ -17,7 +17,8 @@ Follow `../RULES.md` throughout.
 - A Jailer extraction model translates with `datadouble import-jailer --spec
   <spec> --model <model.jm> --datamodel <dir> --output <file>`; it writes the
   native settings and the catalog lock, and lists what it could not carry
-  over.
+  over. A subject's limit or limit order fails the import, naming the
+  subject: ask the person for a condition that picks the rows instead.
 - Secrets are references: `{env: NAME}` or `{file: /path}`. Never write a
   value into the spec. That includes a Kubernetes adapter's `kubeconfig`
   (`k8s-pv`, `k8s-secret`, the `kubernetes` runtime), whose `{env: NAME}`
