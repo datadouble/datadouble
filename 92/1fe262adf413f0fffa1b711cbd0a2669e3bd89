@@ -1,0 +1,65 @@
+CHANGELOG.md
+  s_41bda92defa539::t_635b9472d8c774 97-104
+  s_41bda92defa539::t_cca0088f05c2ac 105-114
+adapters/files/src/datadouble_files/tree.py
+  s_41bda92defa539::t_f2ff72c77700d9 26,41
+adapters/files/tests/test_files_adapter.py
+  s_41bda92defa539::t_e4c2b4d4d39733 129,142,204-221
+core/src/datadouble/planner.py
+  s_41bda92defa539::t_42df82b2eb454a 1193,1226
+core/src/datadouble/spec.py
+  s_41bda92defa539::t_500df6b72a2606 771-775,788-790,802-806,817-843,1296-1298,1347-1351,1403,1410-1420
+core/tests/test_run.py
+  s_41bda92defa539::t_58bfac6d5f022d 665,681-718,720-721,725-726
+  s_41bda92defa539::t_2bdcf9230770ec 385,398-403,407
+  s_41bda92defa539::t_e31ee9efc6f009 719,722-724
+core/tests/test_spec.py
+  s_41bda92defa539::t_cdc490626210d2 316-346
+docs/files.md
+  s_41bda92defa539::t_abb3433952d5be 271-305
+  s_41bda92defa539::t_36d7c82877ba3b 231-263,373-375
+docs/using/spec-reference.md
+  s_41bda92defa539::t_49fd058e92521f 43,77,421
+skills/datadouble-files/SKILL.md
+  s_41bda92defa539::t_c8b69b5c80426a 29-34
+  s_41bda92defa539::t_3d4d5d17fbd247 22-28
+skills/datadouble-spec/SKILL.md
+  s_41bda92defa539::t_a94dcfb082dc21 388-389
+  s_41bda92defa539::t_c69c5bb415d3ca 403-404
+adapters/files/README.md
+  s_41bda92defa539::t_c76471179106a4 57-61
+  s_41bda92defa539::t_9fc6ec3b7ba2ab 48-55
+adapters/files/tests/test_files_scan.py
+  s_41bda92defa539::t_3d87f981c8beb6 1-158
+  s_41bda92defa539::t_1f6b1eb7e28961 159-164
+adapters/files/src/datadouble_files/scan.py
+  s_41bda92defa539::t_9df890b6676aab 1-133
+adapters/files/src/datadouble_files/working.py
+  s_41bda92defa539::t_92cf1cc1263e12 12-14,25-32,39,80-84
+adapters/files/tests/test_files_units.py
+  s_41bda92defa539::t_efc4059dac88a2 41,44,145
+core/src/datadouble/engine.py
+  s_41bda92defa539::t_1e4bc0281ada9b 28,243-252,255,258-259,278-279
+core/src/datadouble/verify.py
+  s_41bda92defa539::t_dc1d7cfd495b4a 12,19,168,171,175-181,183-184
+core/tests/fake_engine.py
+  s_41bda92defa539::t_a49ee38e7fa7b2 37,194,201-210
+docs/decisions.md
+  s_41bda92defa539::t_17f7692edf2754 2284-2294
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "921fe262adf413f0fffa1b711cbd0a2669e3bd89",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
