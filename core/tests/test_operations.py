@@ -796,7 +796,7 @@ class Ledger:
     def announce(self, copies: tuple[Announced, ...]) -> tuple[str, ...]:
         written: list[str] = []
         for copy in copies:
-            if copy.copy_id == self.fail_at:
+            if self.fail_at in {copy.copy_id, "announce"}:
                 message = f"{self.place} is full"
                 raise AnnounceError(message, written=tuple(written))
             written.append(f"ledger:{self.place}/{copy.copy_id}")

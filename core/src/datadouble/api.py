@@ -8,8 +8,10 @@ command-line interface, the CI/CD adapters and the agent skills only build
 requests for this module, so behavior cannot differ between them.
 """
 
+import dataclasses
 import platform
 import sys
+from collections.abc import Callable
 from contextlib import ExitStack
 from enum import StrEnum
 from pathlib import Path
@@ -352,7 +354,10 @@ class ActivateRequest(_Groups):
 
 
 class ReplicateRequest(_Groups):
-    """Fill the pool, or make on-demand copies for an owner; then announce them."""
+    """Fill the pool, or make on-demand copies for an owner; then announce them.
+
+    Copies it retires (stale pool copies, returned or incomplete ones) are withdrawn.
+    """
 
     command: Literal[Command.REPLICATE]
     owner: str | None = None
@@ -361,7 +366,10 @@ class ReplicateRequest(_Groups):
 
 
 class ClaimRequest(_Groups):
-    """Take an unclaimed pool copy for an owner; then announce it."""
+    """Take an unclaimed pool copy for an owner; then announce it.
+
+    Returned or incomplete copies it tidies away are withdrawn.
+    """
 
     command: Literal[Command.CLAIM]
     owner: str = Field(min_length=1)
@@ -745,7 +753,9 @@ def _error(error: Exception) -> ErrorResponse:
             )
         case _:
             code = next(code for kind, code in _ERRORS if isinstance(error, kind))
-            return ErrorResponse(error=code, message=str(error))
+            # A note says what else went wrong, such as announcements left behind.
+            notes = getattr(error, "__notes__", ())
+            return ErrorResponse(error=code, message="; ".join((str(error), *notes)))
 
 
 def _catalogs(spec: Spec, registry: Registry) -> tuple[SourceCatalog, ...]:
@@ -888,16 +898,25 @@ def _copies(request: _Groups, registry: Registry) -> CopiesResponse:
             options = Options(
                 groups=request.groups, owner=request.owner, all_at_once=request.all_at_once
             )
-            result = replicate(spec, registry, options)
+            result = _retiring(spec, registry, replicate, options)
             fresh = _with_secrets(spec, request.groups, result.created)
-            announced = announce(spec, registry, fresh) if request.announce else ()
-            return CopiesResponse(command=request.command, result=result, announced=announced)
+            withdrawn, announced = _settle(
+                spec, registry, result.removed, fresh if request.announce else ()
+            )
+            return CopiesResponse(
+                command=request.command, result=result, announced=announced, withdrawn=withdrawn
+            )
         case ClaimRequest():
-            result = claim(spec, registry, Options(groups=request.groups, owner=request.owner))
+            options = Options(groups=request.groups, owner=request.owner)
+            result = _retiring(spec, registry, claim, options)
             taken = _with_secrets(spec, request.groups, result.created)
-            announced = announce(spec, registry, taken) if request.announce else ()
+            withdrawn, announced = _settle(
+                spec, registry, result.removed, taken if request.announce else ()
+            )
             public = result.model_copy(update={"created": tuple(c.public() for c in taken)})
-            return CopiesResponse(command=request.command, result=public, announced=announced)
+            return CopiesResponse(
+                command=request.command, result=public, announced=announced, withdrawn=withdrawn
+            )
         case ReleaseRequest():
             options = Options(
                 groups=request.groups,
@@ -905,8 +924,8 @@ def _copies(request: _Groups, registry: Registry) -> CopiesResponse:
                 copy_ids=request.copy_ids,
                 expired=request.expired,
             )
-            result = release(spec, registry, options)
-            withdrawn = withdraw(spec, registry, result.removed)
+            result = _retiring(spec, registry, release, options)
+            withdrawn, _ = _settle(spec, registry, result.removed, ())
             return CopiesResponse(command=request.command, result=result, withdrawn=withdrawn)
         case AnnounceRequest():
             everything = copies_of(spec, request.groups, with_secrets=True)
@@ -921,6 +940,47 @@ def _copies(request: _Groups, registry: Registry) -> CopiesResponse:
         case _:
             result = ReplicateResult(copies=copies_of(spec, request.groups))
             return CopiesResponse(command=Command.COPIES, result=result)
+
+
+def _retiring(
+    spec: Spec,
+    registry: Registry,
+    command: Callable[[Spec, Registry, Options], ReplicateResult],
+    options: Options,
+) -> ReplicateResult:
+    """Run ``command``; if it fails, still withdraw the copies it destroyed first."""
+    retired: list[Copy] = []
+    try:
+        return command(spec, registry, dataclasses.replace(options, retired=retired.append))
+    except BaseException as error:
+        try:
+            withdraw(spec, registry, tuple(retired))
+        except AnnounceError as left:
+            error.add_note(str(left))
+        raise
+
+
+def _settle(
+    spec: Spec, registry: Registry, removed: tuple[Copy, ...], fresh: tuple[Copy, ...]
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Withdraw the removed copies' announcements, then announce the fresh copies.
+
+    ``replicate``, ``claim`` and ``release`` settle through here, and ``prune`` withdraws
+    the same way, so no command keeps a gone copy's announcements. Withdrawing comes
+    first, and what it leaves behind is raised only after announcing: a stuck target must
+    not keep the fresh copies unannounced, and a failed announcement must not hide what
+    needs removing by hand.
+    """
+    try:
+        withdrawn = withdraw(spec, registry, removed)
+    except AnnounceError as left:
+        try:
+            announce(spec, registry, fresh)
+        except AnnounceError as error:
+            message = f"{error}; {left}"
+            raise AnnounceError(message) from error
+        raise
+    return withdrawn, announce(spec, registry, fresh)
 
 
 def _with_secrets(

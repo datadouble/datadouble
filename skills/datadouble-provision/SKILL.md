@@ -52,9 +52,12 @@ the person to grant the service account Secrets there. `release` deletes
 each Secret from the namespace it was written to, whatever its own
 resolves to, so every machine using the spec must reach the same cluster,
 and the releasing identity needs `delete` on Secrets in each namespace
-copies were announced into. If `release` fails naming announcements left
-behind, the copies are already gone: tell the person to delete those
-Secrets by hand, and fix the rights. If the spec's Secrets went to `default` before this default
+copies were announced into. `replicate`, `claim` and `prune` withdraw
+the copies they retire the same way, so the identity running them needs
+the same rights. If any of them fails naming announcements left behind,
+the copies are already gone (and `replicate` or `claim` has still
+announced its own copies): tell the person to delete those Secrets by
+hand, and fix the rights. If the spec's Secrets went to `default` before this default
 changed, keep `namespace: default` until those copies are released. For a cluster the job runs outside, add
 `kubeconfig: {env: NAME}` (and `context` if needed) to each: a secret
 reference to the kubeconfig's content, never the runner's own kubeconfig

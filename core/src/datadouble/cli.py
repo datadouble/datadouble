@@ -885,6 +885,7 @@ def _operation_lines(
                 for p in response.result.removed
             ]
             lines.extend(f"  {verb} copy {c}" for c in response.result.copies_removed)
+            lines.extend(f"  withdrew {target}" for target in response.result.withdrawn)
             return [f"prune: {verb} {response.bytes} bytes", *lines]
         case _:
             assert_never(response)
