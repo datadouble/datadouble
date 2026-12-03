@@ -49,13 +49,15 @@ bridged=(--ci github-actions --ci-directory "$bridge")
 if [ -n "${DATADOUBLE_CI_JOB:-}" ]; then bridged+=(--ci-job "$DATADOUBLE_CI_JOB"); fi
 # Docker would create a missing path as root, which the engine's user cannot
 # write, so a path the runner lacks fails here, saying what to create.
-while IFS= read -r path; do
-    if [ -z "$path" ]; then continue; fi
-    if [ ! -e "$path" ]; then
-        echo "::error title=Datadouble::$path does not exist on this runner; create it, owned by $DATADOUBLE_USER"
+while IFS= read -r mount; do
+    if [ -z "$mount" ]; then continue; fi
+    # HOST:PATH binds HOST on the runner at PATH (ci init --host-path).
+    path=${mount#*:} host=${mount%%:*}
+    if [ ! -e "$host" ]; then
+        echo "::error title=Datadouble::$host does not exist on this runner; create it, owned by $DATADOUBLE_USER"
         exit 1
     fi
-    options+=(--volume "$path:$path")
+    options+=(--volume "$host:$path")
 done <<< "$DATADOUBLE_MOUNTS"
 while IFS= read -r name; do
     # Inside, the daemon is always the socket mounted at /var/run/docker.sock.

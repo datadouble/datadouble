@@ -216,6 +216,36 @@ Inside the Datadouble container, the socket is always mounted at
 `/var/run/docker.sock`. Rootless Docker is not supported. Argo CD's jobs and
 Jenkins' Kubernetes agents are pods without Docker, and refuse both settings.
 
+### Bind paths from elsewhere on the runner {#host-paths}
+
+A Docker agent binds each path a job uses at the same path on the runner. If
+the runner has the spec's directory somewhere else, such as an NFS share
+mounted at `/mnt/nfs/datadouble` rather than the spec's `/srv/datadouble`,
+pass `ci init --host-path /srv/datadouble=/mnt/nfs/datadouble`. Every path
+under `/srv/datadouble` is then bound from the same place under
+`/mnt/nfs/datadouble`, and the job still sees the spec's paths. The generated
+step lists such a mount as `HOST:PATH`:
+
+```groovy
+datadouble(
+    job: 'fetch',
+    image: 'ghcr.io/datadouble/datadouble:v1.2.3',
+    user: '999:999',
+    mounts: ['/mnt/nfs/datadouble/staging:/srv/datadouble/staging'],
+    environment: ['SHOP_COSIGN_PUB'],
+    arguments: ['fetch', '--spec', 'datadouble/shop.yml'],
+)
+```
+
+GitHub Actions and GitLab write the same form into the step's `mounts` input
+and `DATADOUBLE_MOUNTS`. The option is repeatable, each mapping must cover a
+path the jobs mount, and mapped directories may not overlap. Kubernetes agents
+and Argo CD refuse it, since their pods mount claims at the spec's paths. A
+job that starts engines on the `docker` runtime refuses a mapping over its
+paths, because the engines' containers bind those paths from the host as they
+are. [Paths that live elsewhere on the runner](../ci-cd.md#host-paths) has the
+details.
+
 ### Run jobs as Kubernetes pods (Jenkins) {#kubernetes-agents}
 
 With `--agent` set to `kubernetes`, each job runs as a pod of the pinned image,

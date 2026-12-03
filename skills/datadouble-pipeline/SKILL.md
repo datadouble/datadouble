@@ -45,6 +45,11 @@ Inspect first (rule 3), then ask in one round for what is missing:
   Docker-compatible daemon on another socket). If so, pass `--docker` and
   `--docker-socket` to that side's `ci init`, or tell the operator to set
   `DATADOUBLE_DOCKER` and `DATADOUBLE_DOCKER_SOCKET` on the runners.
+- Whether a job must run on a Docker host that mounts the spec's storage at
+  another path than the spec names (often `fetch`, on the one host the export
+  store's server accepts, while the other jobs are pods). If so, generate that
+  job alone on `--agent docker` with `--host-path <spec's dir>=<host's dir>`
+  (see `datadouble-fetch`).
 - Stores: where builds are kept, and the export store non-production reads,
   and how non-production reaches it: the same directory or bucket, or a web
   server serving it (the read-only `http` store; see `datadouble-fetch`).

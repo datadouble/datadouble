@@ -9,7 +9,7 @@
 # triggers, so only a person, or a request for on-demand copies, starts them.
 include:
 - remote: https://raw.githubusercontent.com/datadouble/datadouble/v1.2.3/ci/gitlab/src/datadouble_gitlab/datadouble.yml
-  integrity: sha256-LHJTfir5cKBlkJjpGnIdSwBH+0lDgi0zWWMPZBGEPpU=
+  integrity: sha256-3c25HaS53OV0HMMQe/pKsZhrfhI6QjPwiHwQAns5YEo=
 variables:
   DATADOUBLE_JOB:
     value: ''

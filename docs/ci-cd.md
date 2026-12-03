@@ -1529,6 +1529,32 @@ always.
 Rootless Docker is not supported. Its user namespace breaks both the socket's
 group and the shared user that decision 73 relies on.
 
+#### Paths that live elsewhere on the runner {#host-paths}
+
+Sometimes a job must run on a runner where the spec's directories have other
+paths. Say most of a spec's non-production jobs run as Kubernetes pods that
+mount an NFS share at `/srv/datadouble`, but the production file server
+accepts only one fixed-address VM, so `fetch` must run there with Docker. The
+VM mounts the same share at `/mnt/nfs/datadouble`. Other pipelines share the
+VM, so a symlink at `/srv/datadouble` is no answer.
+
+`ci init --host-path PATH=HOST` maps the spec's directory `PATH` to `HOST` on
+the runner. Every mount under `PATH` is bound from the same place under
+`HOST`, and the job still sees it at the spec's path, so the spec doesn't
+change. With `--host-path /srv/datadouble=/mnt/nfs/datadouble`, `fetch`
+binds `/mnt/nfs/datadouble/staging` at `/srv/datadouble/staging`. The step
+checks that the runner's path exists, and paths outside every mapping keep
+their own paths. Repeat the option to map several directories.
+
+Each mapping joins two absolute directories other than `/`, and no mapped
+directory may be inside another. A mapping must cover at least one path the
+generated jobs mount, so a typo fails rather than doing nothing. Only Docker
+agents take mappings: a Kubernetes pod mounts its claims at the spec's paths.
+A job that starts engines on the `docker` runtime, such as `provision` or
+`build`, refuses a mapping over its paths. Datadouble hands the engine
+containers those paths, and the daemon binds them from the host by the same
+paths, so they must really be there (decision 171).
+
 #### Kubernetes agents {#kubernetes-agents}
 
 Some systems run their agents as Kubernetes pods. There, a runner with Docker

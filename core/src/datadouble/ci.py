@@ -298,13 +298,34 @@ class Job:
     """Values the person starting the job by hand gives."""
     timeout_minutes: int = 60
     mounts: tuple[str, ...] = ()
-    """Host paths the job's container sees at the same path."""
+    """Paths the job's container sees: on a Docker agent, host paths at the same path,
+    unless a :class:`HostPath` maps them (:func:`binds`)."""
     environment: tuple[str, ...] = ()
     """Environment variables the job reads secrets from, by name."""
     artifacts: str | None = None
     """A directory, relative to the workspace, the job writes files into for the CI system
     to publish as the job's artifact. The adapter makes it writable by the job's user and
     publishes it; the job never commits anything."""
+
+
+@dataclass(frozen=True, slots=True)
+class HostPath:
+    """A directory a Docker agent binds from another place on the host (``ci init --host-path``).
+
+    Every mount under ``container`` comes from the same place under ``host``,
+    and the job still sees it at the spec's path.
+    """
+
+    container: str
+    host: str
+
+    def source(self, path: str) -> str | None:
+        """Where ``path`` is on the host, if it is under ``container``; None otherwise."""
+        if not PurePosixPath(path).is_relative_to(self.container):
+            return None
+        return (
+            PurePosixPath(self.host) / PurePosixPath(path).relative_to(self.container)
+        ).as_posix()
 
 
 @dataclass(frozen=True, slots=True)
@@ -358,6 +379,8 @@ class Pipeline:
     library_remote: str | None = None
     """A Git URL of a mirror of this repository, which jobs load Datadouble's own CI code
     from at run time (the Jenkins library, the Argo CD chart); None for the public one."""
+    host_paths: tuple[HostPath, ...] = ()
+    """Directories a Docker agent binds from elsewhere on the host (:func:`binds`)."""
 
     def environment(self) -> tuple[str, ...]:
         """Every secret the jobs read by name.
@@ -886,6 +909,9 @@ class PipelineOptions:
     """Leave out every schedule and follow-on trigger, so only a person starts the jobs."""
     library_remote: str | None = None
     """A Git URL of a mirror of this repository (:attr:`Pipeline.library_remote`)."""
+    host_paths: tuple[tuple[str, str], ...] = ()
+    """Directories a Docker agent binds from elsewhere on the host, as the path in the
+    job and the path on the host (:attr:`Pipeline.host_paths`)."""
 
 
 _STARTERS = frozenset({Trigger.SCHEDULE, Trigger.AFTER})
@@ -1023,6 +1049,97 @@ def _docker(options: PipelineOptions) -> tuple[str | None, str | None]:
     return options.docker, None if socket is None else str(socket)
 
 
+def _host_directory(path: str) -> str:
+    """``path`` as a normal absolute directory other than /, which Docker can bind."""
+    normal = posixpath.normpath(path) if path.startswith("/") else ""
+    if (
+        normal in {"", "/"}
+        or ".." in PurePosixPath(path).parts
+        or ":" in path
+        or _UNQUOTABLE.search(path)
+    ):
+        message = (
+            f"a host path mapping joins two absolute directories other than /, without `..`,"
+            f" `:`, spaces, quotes or backslashes; {path!r} is not one"
+        )
+        raise CiError(message)
+    return "/" + normal.lstrip("/")
+
+
+def _host_paths(
+    spec: Spec, options: PipelineOptions, side: Side, jobs: tuple[Job, ...]
+) -> tuple[HostPath, ...]:
+    """The ``--host-path`` mappings, checked against the agent, each other and the jobs.
+
+    Only a Docker agent binds host paths; a Kubernetes pod mounts its claims at
+    the spec's paths. A job that starts engines on the ``docker`` runtime hands
+    them its own paths, which they bind from the host by those paths, so a
+    mapping may not cover them. A mapping that covers none of the jobs' paths
+    is a mistake.
+    """
+    if not options.host_paths:
+        return ()
+    if options.agent is not Agent.DOCKER:
+        message = (
+            "host path mappings apply only to docker agents; a Kubernetes pod mounts its"
+            " claims at the spec's paths"
+        )
+        raise CiError(message)
+    mappings = tuple(
+        HostPath(_host_directory(container), _host_directory(host))
+        for container, host in options.host_paths
+    )
+    for mapping in mappings:
+        for other in mappings:
+            if other is not mapping and PurePosixPath(mapping.container).is_relative_to(
+                other.container
+            ):
+                message = (
+                    f"the host path mappings for {other.container} and {mapping.container}"
+                    " overlap; map each directory once"
+                )
+                raise CiError(message)
+        if not any(mapping.source(path) for job in jobs for path in job.mounts):
+            mounted = sorted({path for job in jobs for path in job.mounts})
+            message = (
+                f"no path these jobs mount is under {mapping.container}, so its host path"
+                f" mapping does nothing; they mount {', '.join(mounted) or 'nothing'}"
+            )
+            raise CiError(message)
+    engines = spec.runtime is not None and "docker" in spec.runtime
+    starting = [job for job in jobs if engines and "runtime" in sections(job.kind, side)]
+    mapped = {
+        job.kind: [path for path in job.mounts if any(m.source(path) for m in mappings)]
+        for job in starting
+    }
+    refused = {kind: paths for kind, paths in mapped.items() if paths}
+    if refused:
+        kind, paths = next(iter(refused.items()))
+        message = (
+            f"{kind} starts engine containers on the docker runtime, which bind its paths"
+            f" from the host at the same paths, so {', '.join(paths)} cannot come from"
+            " elsewhere on the host; generate it without the mapping"
+        )
+        raise CiError(message)
+    return mappings
+
+
+def binds(pipeline: Pipeline, job: Job) -> tuple[str, ...]:
+    """The job's mounts as a Docker agent's step takes them.
+
+    A path under a host path mapping is ``HOST:PATH``, bound from ``HOST`` on
+    the runner at ``PATH`` in the job; any other path is itself, bound at the
+    same path.
+    """
+    result: list[str] = []
+    for path in job.mounts:
+        source = next(
+            (found for m in pipeline.host_paths if (found := m.source(path)) is not None), None
+        )
+        result.append(path if source is None else f"{source}:{path}")
+    return tuple(result)
+
+
 def pipeline(spec: Spec, options: PipelineOptions) -> Pipeline:
     """The jobs to generate for one side of the boundary, decided here for every system."""
     side = side_of(options.kinds, options.side)
@@ -1082,6 +1199,7 @@ def pipeline(spec: Spec, options: PipelineOptions) -> Pipeline:
         if kind in chosen
     )
     _distinct_credential(options.spec_source, jobs)
+    mappings = _host_paths(spec, options, side, jobs)
     return Pipeline(
         spec=options.spec_path,
         name=spec.name,
@@ -1106,6 +1224,7 @@ def pipeline(spec: Spec, options: PipelineOptions) -> Pipeline:
         manual=options.manual,
         library_remote=_library_remote(options),
         generator=options.generator,
+        host_paths=mappings,
     )
 
 

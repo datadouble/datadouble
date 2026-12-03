@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Docker agents can bind the spec's directories from another path on the
+  runner** ([#207](https://github.com/datadouble/datadouble/issues/207)).
+  `ci init --host-path PATH=HOST` binds every path a job mounts
+  under `PATH` from the same place under `HOST`, while the job still sees the
+  spec's paths. A spec whose jobs run partly as Kubernetes pods and partly on
+  a Docker host that mounts the same storage elsewhere no longer needs a
+  symlink on that host. It works on GitHub Actions, GitLab and Jenkins Docker
+  agents, and a job that starts engines on the `docker` runtime refuses it.
+  Decision 171.
+
 ## [0.0.6] - 2026-12-03
 
 ### Changed

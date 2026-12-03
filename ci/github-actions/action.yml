@@ -27,7 +27,7 @@ inputs:
     description: The uid:gid Datadouble runs as, the engine's owner
     required: true
   mounts:
-    description: Host paths the spec names, one per line, mounted at the same path
+    description: Host paths the spec names, one per line, mounted at the same path; HOST:PATH binds HOST on the runner at PATH
     required: false
     default: ""
   environment:

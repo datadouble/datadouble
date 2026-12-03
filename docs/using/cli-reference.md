@@ -236,6 +236,7 @@ Write CI/CD configuration for a spec's jobs.
 | `--spec-credential` `NAME` | With --spec-source git, the CI system's secret that can read the repository: a GitHub secret, a GitLab CI/CD variable or a Jenkins credential ID. |
 | `--docker` `COMMAND` | The Docker command that steps run the image with (default: the runner's DATADOUBLE_DOCKER, or docker). |
 | `--docker-socket` `PATH` | The Docker daemon's socket on the runner, as an absolute path (default: the runner's DATADOUBLE_DOCKER_SOCKET, or /var/run/docker.sock). |
+| `--host-path` `PATH=HOST` | On docker agents, bind the spec's directory PATH, and every path under it, from HOST on the runner; jobs still see the spec's paths (repeatable). Not for paths a job hands to engine containers on the docker runtime. |
 
 ## `datadouble api`
 

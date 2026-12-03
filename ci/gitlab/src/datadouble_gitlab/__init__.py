@@ -61,6 +61,7 @@ from datadouble.ci import (
     Placeholder,
     Report,
     Trigger,
+    binds,
     credential_name,
     generated_by,
     manual_note,
@@ -287,7 +288,7 @@ def _job(pipeline: Pipeline, job: Job, index: int, stop: str | None) -> dict[str
     if pipeline.docker_socket is not None:
         variables["DATADOUBLE_DOCKER_SOCKET"] = pipeline.docker_socket
     if job.mounts:
-        variables["DATADOUBLE_MOUNTS"] = _lines(job.mounts)
+        variables["DATADOUBLE_MOUNTS"] = _lines(binds(pipeline, job))
     body |= _id_tokens(pipeline, job)
     passed = _passed(pipeline, job)
     if passed:

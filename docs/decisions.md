@@ -2431,6 +2431,14 @@ Amends [decision 155](#decision-155).
 
 **Why:** Every format is built from one dump of the anonymized working database: a logical image is the dump, and a physical image is the dump loaded into a fresh server (decision 157). Their rows are identical by construction, and the scan reads rows through the engine, never its files, so scanning a second format finds the same values again at the cost of reading every text and JSON column twice. What can differ between formats is whether they restore and arrive whole, and the per-format restore, counts, references and assertions catch that.
 
+### 171. Docker agents can bind a spec's directory from another host path {#decision-171}
+
+**Decided:** `ci init --host-path PATH=HOST`, repeatable and only for Docker agents, maps a directory the spec names to another directory on the runner. The core works out each job's mounts as before, then writes each one under a mapping as `HOST:PATH` for the native step, which binds `HOST` on the runner at `PATH` in the container and checks that `HOST` exists. Mounts outside every mapping stay plain paths, bound at the same path. Each mapping joins two absolute directories other than `/`, without `:`, spaces, quotes or backslashes; mapped directories may not overlap, and each must cover a path the generated jobs mount. A job that starts engines on the `docker` runtime refuses a mapping over its paths. Kubernetes agents refuse the option.
+
+**Why:** One spec's jobs can run on runners that see the same storage at different paths, such as Kubernetes pods that mount a share at the spec's path and a Docker VM, shared by other pipelines, that mounts it elsewhere. Changing the spec would break the pods, and a symlink on a shared VM can serve only one pipeline. Binding from the host path keeps the spec, and every path Datadouble reports, the same on both runners. The engines that the `docker` runtime starts bind paths from the daemon's host by the paths Datadouble gives them, which are the spec's, so a job that starts them must run where those paths are real. Refusing a mapping that covers nothing catches a mistyped path at generation instead of at the first failed run.
+
+Amends [decision 100](#decision-100).
+
 ## Open
 
 No questions are open at present.

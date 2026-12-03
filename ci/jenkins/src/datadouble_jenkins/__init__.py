@@ -68,6 +68,7 @@ from datadouble.ci import (
     Report,
     Side,
     Trigger,
+    binds,
     claim_mount,
     config_map_step,
     generated_by,
@@ -414,7 +415,7 @@ def _stage(pipeline: Pipeline, job: Job, index: int) -> list[str]:
                 if pipeline.docker_socket is not None
                 else []
             ),
-            f"    mounts: {_list(job.mounts)},",
+            f"    mounts: {_list(binds(pipeline, job))},",
         ]
     call = [
         "datadouble(",
