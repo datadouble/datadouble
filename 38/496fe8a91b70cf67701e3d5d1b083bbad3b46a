@@ -1,0 +1,91 @@
+adapters/postgres/README.md
+  s_ad63f2bf16b775::t_be0edc38da8771 229-241
+zensical.toml
+  s_ad63f2bf16b775::t_c0bb2fe4ea81c6 35
+adapters/postgres/src/datadouble_postgres/source.py
+  s_ad63f2bf16b775::t_807b23218e1f46 29-36,43,375-379
+tests/scripts/test_plugin.py
+  s_ad63f2bf16b775::t_ac55266cafb8d7 23
+CHANGELOG.md
+  s_ad63f2bf16b775::t_b0ccd7f3bdfae2 40-56
+core/src/datadouble/engine.py
+  s_ad63f2bf16b775::t_ab8975cb6015a9 32,266-364
+core/src/datadouble/planner.py
+  s_ad63f2bf16b775::t_15f7f90e5f9e6e 503,918-920
+  s_ad63f2bf16b775::t_aa4f8d6c8f9be4 502,1279
+skills/datadouble-discover/SKILL.md
+  s_ad63f2bf16b775::t_e9e18796233880 1-153
+  s_ad63f2bf16b775::t_8c19585801e216 154-158
+adapters/postgres/src/datadouble_postgres/profile.py
+  s_ad63f2bf16b775::t_a4266928025236 195-205
+  s_ad63f2bf16b775::t_a6b95413ecc7fa 1-194
+adapters/postgres/tests/test_profile.py
+  s_ad63f2bf16b775::t_7f3588eaaed74b 168
+  s_ad63f2bf16b775::t_5efc47f988523b 1-167
+adapters/mysql/src/datadouble_mysql/source.py
+  s_ad63f2bf16b775::t_cbf1be6ae34e85 30-37,43,389-393
+docs/using/cli-reference.md
+  s_ad63f2bf16b775::t_4e525c8bff77d0 75-89
+core/src/datadouble/cli.py
+  s_ad63f2bf16b775::t_6948b9e28ca9b3 32,91-96,154-231,552,726,795-808,916,934-935,948
+docs/architecture.md
+  s_ad63f2bf16b775::t_ab0e2dfc45a4cc 1023-1030
+core/src/datadouble/api.py
+  s_ad63f2bf16b775::t_8019106ab3f736 29,58,117,157,265-300,449,471,555-563,656,689,839-846,1012-1013,1022-1023,1052-1058
+adapters/mysql/tests/test_mysql_profile.py
+  s_ad63f2bf16b775::t_3b0ac3545c9d0d 120
+  s_ad63f2bf16b775::t_72ea7167659eb3 1-119
+  s_ad63f2bf16b775::t_89ca2f9df1fb3c 122
+  s_ad63f2bf16b775::t_5a6405dff6d75c 121
+  s_ad63f2bf16b775::t_256109a1dee11a 123
+core/tests/test_discover.py
+  s_ad63f2bf16b775::t_50878a3a808459 463-555
+  s_ad63f2bf16b775::t_a32b8ea1519f57 556-659
+  s_ad63f2bf16b775::t_648a6ea4a7076c 660-782
+  s_ad63f2bf16b775::t_c656946d029ab8 1-462
+  s_ad63f2bf16b775::t_345e77270090fd 783-1072
+docs/using/agent-skills.md
+  s_ad63f2bf16b775::t_67d7b197b2f75c 24,33,46-48
+skills/RULES.md
+  s_ad63f2bf16b775::t_acf94adcd5d904 39-42
+docs/using/discover.md
+  s_ad63f2bf16b775::t_f923dd682b300d 1-414
+  s_ad63f2bf16b775::t_90ff7eb1ddefc3 415-434
+docs/agent-skills.md
+  s_ad63f2bf16b775::t_dcb4dd2528012c 72-73,79,154-157
+  s_ad63f2bf16b775::t_87fef4e91bb1ee 158
+docs/using/index.md
+  s_ad63f2bf16b775::t_dc32d3a9bae206 19-21
+docs/decisions.md
+  s_ad63f2bf16b775::t_6405cf0e86e76d 2251-2295
+  s_ad63f2bf16b775::t_fe5502b13f98a8 2250
+adapters/mysql/README.md
+  s_ad63f2bf16b775::t_58d3acfb8dcb23 198-211
+adapters/mysql/src/datadouble_mysql/profile.py
+  s_ad63f2bf16b775::t_09397a3e67cfb0 170
+  s_ad63f2bf16b775::t_87c38320265304 1-169
+core/src/datadouble/discover.py
+  s_ad63f2bf16b775::t_8ba624321e7925 1-956
+  s_ad63f2bf16b775::t_98dba5ba5de4f5 1026-1094
+  s_ad63f2bf16b775::t_7f8bc2d18e63c3 957-1025
+  s_ad63f2bf16b775::t_5cf75b5b991771 1095-1170,1173-1174,1181-1182,1186
+  s_ad63f2bf16b775::t_76ba6d2876b156 1171-1172,1175-1180,1183-1185,1187-1396
+skills/datadouble-spec/SKILL.md
+  s_ad63f2bf16b775::t_85e5bd9fcd340a 12-14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "38496fe8a91b70cf67701e3d5d1b083bbad3b46a",
+  "prompts": {},
+  "sessions": {
+    "s_ad63f2bf16b775": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b7695759-5257-4c98-b0c0-2e7c8cbc14ca",
+        "model": "unknown"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
