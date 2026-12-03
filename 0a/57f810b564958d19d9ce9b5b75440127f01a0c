@@ -1,0 +1,75 @@
+CHANGELOG.md
+  s_41bda92defa539::t_871269fa270bc0 10-21
+ci/github-actions/action.yml
+  s_41bda92defa539::t_ec8719b664cd0b 30
+ci/github-actions/run.sh
+  s_41bda92defa539::t_fc26f0f4cbc499 52-57,60
+ci/github-actions/src/datadouble_github_actions/__init__.py
+  s_41bda92defa539::t_4e385bc585e199 47,188
+ci/github-actions/tests/test_github_actions.py
+  s_41bda92defa539::t_745f7be8baf6ad 27,402-409
+ci/gitlab/src/datadouble_gitlab/__init__.py
+  s_41bda92defa539::t_0d6ba1422ab7b1 64,291
+ci/gitlab/src/datadouble_gitlab/datadouble.yml
+  s_41bda92defa539::t_95f9f7b861a54f 67-72,75
+ci/gitlab/tests/golden/git/datadouble-shop-non-production.yml.golden
+  s_41bda92defa539::t_92803d99d49fdd 9
+ci/gitlab/tests/golden/keyless/datadouble-shop-production.yml.golden
+  s_41bda92defa539::t_fb8c351be07118 9
+ci/gitlab/tests/golden/manual/datadouble-shop-production.yml.golden
+  s_41bda92defa539::t_54665ba6b1c3f0 12
+ci/gitlab/tests/golden/mounted/datadouble-shop-non-production.yml.golden
+  s_41bda92defa539::t_dee9da7c6d1254 9
+ci/gitlab/tests/golden/on-demand/datadouble-shop-non-production.yml.golden
+  s_41bda92defa539::t_e872f7d84e003a 9
+ci/gitlab/tests/golden/pool/datadouble-shop-non-production.yml.golden
+  s_41bda92defa539::t_eac17bc0980a2b 9
+ci/gitlab/tests/golden/production/datadouble-shop-production.yml.golden
+  s_41bda92defa539::t_8a0c172b75b1ee 9
+ci/gitlab/tests/test_gitlab.py
+  s_41bda92defa539::t_7cef9ef66d495a 27,458-464
+ci/jenkins/resources/datadouble/run.sh
+  s_41bda92defa539::t_668561d2a83645 48-53,56
+ci/jenkins/src/datadouble_jenkins/__init__.py
+  s_41bda92defa539::t_24391e1c042690 71,418
+ci/jenkins/tests/test_jenkins.py
+  s_41bda92defa539::t_f67ef49e79a38a 114,119,671-679
+ci/jenkins/vars/datadouble.groovy
+  s_41bda92defa539::t_a11478e659e992 19-20
+core/src/datadouble/api.py
+  s_41bda92defa539::t_4143ffedad2d3b 462-468,1042
+core/src/datadouble/ci.py
+  s_41bda92defa539::t_8a6fb2fb394b0d 301-302,311-330,382-383,912-914,1052-1142,1202,1227
+core/src/datadouble/cli.py
+  s_41bda92defa539::t_eca56b35ac0026 93,157-164,487-496,746-757
+core/tests/test_ci.py
+  s_41bda92defa539::t_b62b2392a3ff65 31,43,370-425,1374-1390
+docs/ci-cd.md
+  s_41bda92defa539::t_d49a4455860f82 1532-1557
+docs/decisions.md
+  s_41bda92defa539::t_44c2f6cb20b6e7 2434-2441
+docs/using/ci-cd-libraries.md
+  s_41bda92defa539::t_788576e67c098e 219-248
+docs/using/cli-reference.md
+  s_41bda92defa539::t_b696a3001254ba 239
+skills/datadouble-fetch/SKILL.md
+  s_41bda92defa539::t_8420347a699f19 52-62
+skills/datadouble-pipeline/SKILL.md
+  s_41bda92defa539::t_05746eb6e329ef 48-52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "0a57f810b564958d19d9ce9b5b75440127f01a0c",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
