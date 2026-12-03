@@ -74,17 +74,22 @@ language. Our seed picks recent customers:
 
 ```yaml
 subset:
-  as_of: "2026-11-09T00:00:00Z"
   seeds:
     customers: "created_at >= :as_of - interval '10 days'"
 ```
 
-`as_of` is the run's **anchor time**. Datadouble resolves it once, and every
+`:as_of` is the run's **anchor time**. Datadouble resolves it once, and every
 query that says `:as_of` uses that same value. That fixes the `NOW()` problem:
-all tables agree on what "the last ten days" means. Without `as_of` in the
-spec, the anchor time is the moment the generation started, to the second.
-For `datadouble plan`, which starts no generation, it is the moment the plan
+all tables agree on what "the last ten days" means. The anchor time is the
+moment the generation started, to the second, so each build copies the ten
+days before it, and the window moves forward with every build. For
+`datadouble plan`, which starts no generation, it is the moment the plan
 runs.
+
+Setting `subset.as_of` pins the anchor time instead, such as
+`as_of: "2026-11-09T00:00:00Z"`. Every build then copies the same ten days.
+Pin it when you want the same rows each time, as for a test fixture or a
+demo copy. Most specs leave it out.
 
 ### Parents always, children by choice
 
@@ -187,8 +192,7 @@ Put together, the shop's subset is:
 
 ```yaml
 subset:
-  as_of: "2026-11-09T00:00:00Z"        # resolved once; every query uses the same anchor
-  seeds:
+  seeds:                               # :as_of is the generation's start time
     customers: "created_at >= :as_of - interval '10 days'"
   follow:
     down:                              # pull in children: opt-in, per edge

@@ -140,6 +140,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   such as `spec_source.mounted.path`, rather than with the source's kind
   twice. A `spec_source` that is none of the kinds is reported at
   `spec_source` rather than at `command`.
+- **The subsetting examples no longer pin `as_of`**
+  ([#162](https://github.com/datadouble/datadouble/issues/162)), and the
+  page says that leaving it out moves the window forward with each build,
+  while pinning it copies the same rows every time.
 - PostgreSQL value rules no longer fail on values longer than about 2.7 kB:
   the replacements table indexes them with a hash index rather than a
   B-tree, whose entries cannot hold them.

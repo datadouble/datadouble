@@ -429,7 +429,10 @@ class Subset(_Model):
     """The anchor time that conditions refer to as ``:as_of``, with a time
     zone. The plan resolves it once, so every query uses the same time.
     Defaults to the moment the generation started, to the second, which
-    resuming keeps. For ``datadouble plan`` alone, the moment it runs."""
+    resuming keeps. For ``datadouble plan`` alone, the moment it runs. So by
+    default a window such as the last ten days moves forward with each build.
+    Set it only to copy the same window every time, as for a test or demo
+    copy."""
     strategy: Strategy = Strategy.AUTO
     """How the planner computes the subset: ``auto``, ``nested`` or ``keys``.
     The ``--strategy`` option overrides it."""

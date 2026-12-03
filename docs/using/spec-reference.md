@@ -573,7 +573,7 @@ You give starting conditions, called seeds, and say which references to follow. 
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `as_of` | string |  | The anchor time that conditions refer to as `:as_of`, with a time zone. The plan resolves it once, so every query uses the same time. Defaults to the moment the generation started, to the second, which resuming keeps. For `datadouble plan` alone, the moment it runs. |
+| `as_of` | string |  | The anchor time that conditions refer to as `:as_of`, with a time zone. The plan resolves it once, so every query uses the same time. Defaults to the moment the generation started, to the second, which resuming keeps. For `datadouble plan` alone, the moment it runs. So by default a window such as the last ten days moves forward with each build. Set it only to copy the same window every time, as for a test or demo copy. |
 | `strategy` | [Strategy](#strategy) | `"auto"` | How the planner computes the subset: `auto`, `nested` or `keys`. The `--strategy` option overrides it. |
 | `seeds` | map of string |  | Starting conditions, in the source's own query language, by table. Keys are table names or globs, such as `"*": "TRUE"`. A table's own name wins over a glob. |
 | `follow` | [Follow](#follow) | see type | Which references to follow down from parent rows to child rows, listed under `down`. Parents of copied rows are always copied. |
