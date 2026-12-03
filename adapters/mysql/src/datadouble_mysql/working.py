@@ -772,8 +772,13 @@ class MysqlWorking:
     ) -> None:
         """Fill a temporary table mapping each original value to its replacement."""
         name = quote(rule.column.column)
+        # utf8mb4_bin pads with spaces, so DISTINCT alone would fold "Smith"
+        # and "Smith " into one value. The hash keeps them apart, as the
+        # UPDATE's join does, so every value gets a replacement.
         distinct = compose(
-            "SELECT DISTINCT CAST({} AS CHAR) COLLATE utf8mb4_bin FROM {} WHERE {} IS NOT NULL",
+            "SELECT DISTINCT CAST({} AS CHAR) COLLATE utf8mb4_bin, SHA2(CAST({} AS CHAR), 256)"
+            " FROM {} WHERE {} IS NOT NULL",
+            name,
             name,
             qualified(rule.column.table),
             name,

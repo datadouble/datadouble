@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Value rules no longer write NULL for values that differ only in trailing
+  spaces** ([#202](https://github.com/datadouble/datadouble/issues/202)). On
+  MySQL and SQL Server, a column holding both `Smith` and `Smith ` lost one of
+  them from its table of replacements, so its rows became NULL, or the
+  transform failed on a NOT NULL column. Each value now gets its own
+  replacement.
+
 ## [0.0.5] - 2026-12-03
 
 ### Security
