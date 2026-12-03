@@ -382,6 +382,7 @@ verify:
     engine.scan_limit = 300
     users = engine.source.rows[T("public", "users")]
     users[:] = [{**u, "note": "x" * 400} if u["id"] == 1 else u for u in users]
+    users[:] = [{**u, "note": "binary:x"} if u["id"] == 2 else u for u in users]
     result = run(tmp_path, registry, spec=spec)
     (report,) = result.verification
     found = {c.name: (c.passed, c.warning, c.detail) for c in report.checks() if c.detail}
@@ -394,11 +395,16 @@ verify:
             " 1 value(s) look like phone"
         ),
     )
-    assert found["public.users.note"] == (True, True, "1 value(s) too long to scan")
+    # One check per reason, in each format's report.
+    notes = {(c.passed, c.warning, c.detail) for c in report.checks() if c.name.endswith(".note")}
+    assert sorted(notes) == [
+        (True, True, "1 value(s) in a format the scan cannot read"),
+        (True, True, "1 value(s) too long to scan"),
+    ]
     assert found["pii scan"] == (
         False,
         False,
-        "1 location(s) with possible personal data, 1 to review",
+        "1 location(s) with possible personal data, 2 to review",
     )
 
 

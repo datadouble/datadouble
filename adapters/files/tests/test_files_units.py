@@ -38,9 +38,10 @@ from datadouble.subset import (
     ValuesIn,
 )
 from datadouble_files import FilesEngine, engine
+from datadouble_files.scan import text_runs
 from datadouble_files.source import FilesSnapshot, FilesSource
 from datadouble_files.tree import CONTENT, PATH, catalog, chosen, find_tests, relative, table_name
-from datadouble_files.working import FilesRestored, FilesWorking, text_runs
+from datadouble_files.working import FilesRestored, FilesWorking
 
 AS_OF = dt.datetime(2026, 1, 2, tzinfo=dt.UTC)
 DOCS = table_name("documents")
@@ -141,7 +142,7 @@ def test_restored_trees_read_as_text(tmp_path: Path) -> None:
     content = ColumnRef(table=table_name("avatars"), column=CONTENT)
     assert list(restored.text_values(content)) == ["Artist: Ann Example"]
     paths = ColumnRef(table=DOCS, column=PATH)
-    assert sorted(restored.text_values(paths)) == ["documents/1/a.txt", "documents/2.txt"]
+    assert sorted(map(str, restored.text_values(paths))) == ["documents/1/a.txt", "documents/2.txt"]
     assert list(restored.text_values(ColumnRef(table=DOCS, column=ColumnName("size")))) == []
     assert restored.failing_rows("-name '*.log'") == 1
     with pytest.raises(EngineError, match=":as_of has no value in an assertion"):

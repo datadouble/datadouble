@@ -2384,6 +2384,19 @@ Amends [decision 143](#decision-143).
 
 Refines [decision 38](#decision-38).
 
+### 166. The files scan opens zip and tar archives and reports what it can't read {#decision-166}
+
+**Decided:**
+
+- The files PII scan reads printable ASCII runs stored as UTF-16, in either byte order, as well as one byte each. A file with a UTF-16 byte order mark is decoded first.
+- It opens zip archives, and so the formats built on them (Office Open XML, OpenDocument), and tar archives. A zip archive after other data, which the end marker in the file's last 64 KB shows, is opened too; data that holds the marker but opens as no archive is read as bytes and not reported. It reads each member's name and contents, and archives inside archives up to three deep counting the file.
+- An XML or HTML document is read with its tags removed and its entities decoded. Tags that end a paragraph, a cell or a line end a run of text. Each attribute value is a run of its own.
+- Files in formats the scan recognizes by their first bytes but can't read are reported as unscanned, and their bytes are still read. These are other compressed formats, PDFs with filtered streams, PNG images with compressed text, and archives with a member that is encrypted, corrupt, compressed in an unknown way or larger than `SCAN_LIMIT`. So are archives nested too deep, and files whose archives unpack to more than 16 times `SCAN_LIMIT`.
+- An unscanned value carries a reason. The report warns once per column and reason, as it does for values too long to scan ([decision 155](#decision-155)): `N value(s) in a format the scan cannot read`. It does not fail the image.
+- A format the scan doesn't recognize is read as bytes, without a warning.
+
+**Why:** Personal data in documents was invisible. An Office or OpenDocument file's text is deflated, and UTF-16 text has a zero byte between ASCII characters, so no run of printable bytes held it. Zip is what most document formats are built on, and Python reads zip and tar without new dependencies. Word processors split text across elements, often inside a word, so the tags must go. A run per paragraph keeps an allow pattern from excusing a whole document because it matches one address in it. A PDF's page text is compressed and drawn through font encodings, so unpacking its streams still would not give text reliably. Failing every image with a PDF in it would make the files section unusable for most upload trees. So files the scan can't read warn, naming the column, and the person decides whether to clean, convert or exclude them. Recognizing every format is impossible, so formats the scan doesn't know pass as before, and the documentation lists the common ones. The size and depth limits bound what one hostile archive can make the scan unpack.
+
 ## Open
 
 No questions are open at present.

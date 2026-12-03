@@ -34,6 +34,7 @@ from datadouble.engine import (
     Tooling,
     Transformation,
     Unscanned,
+    UnscannedReason,
     WorkingDatabases,
     group_extract,
     outermost,
@@ -190,11 +191,21 @@ class FakeRestored:
                 if r[column.column] is not None
             }
         )
-        return [Unscanned(len(v)) if len(v) > self.scan_limit else v for v in values]
+        return [_scanned(v, self.scan_limit) for v in values]
 
     def failing_rows(self, query: str) -> int:
         _, table, predicate = _statement(query)
         return sum(1 for r in self.rows.get(table, []) if evaluate_predicate(predicate, r))
+
+
+UNREADABLE = "binary:"
+"""The start of a value the fake reads as one it cannot turn into text."""
+
+
+def _scanned(value: str, limit: int) -> str | Unscanned:
+    if value.startswith(UNREADABLE):
+        return Unscanned(len(value), UnscannedReason.UNREADABLE)
+    return Unscanned(len(value)) if len(value) > limit else value
 
 
 def _apply_fixups(rows: Rows, group: PlannedGroup, catalog: Catalog) -> None:

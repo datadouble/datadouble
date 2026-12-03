@@ -9,12 +9,11 @@ copy's root, in a container from the files' image, so an interrupted
 transform leaves the loaded copy untouched; column rules do not apply to
 files. The image is the tree itself (``physical``).
 
-Verification reads the copy as text: ``content`` yields every run of
-printable characters in each file, which finds personal data in text files
-and in the metadata binary files carry, such as a photo's EXIF fields.
+Verification reads the copy as text: ``content`` yields the runs of
+printable characters in each file, and inside the zip archives that many
+document formats are, as :mod:`datadouble_files.scan` explains.
 """
 
-import re
 import shlex
 from collections import Counter
 from collections.abc import Callable, Generator, Iterable, Iterator
@@ -22,13 +21,21 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from datadouble.catalog import Requirement
-from datadouble.engine import EngineError, RestoredImage, TableCount, Transformation, one_extract
+from datadouble.engine import (
+    EngineError,
+    RestoredImage,
+    TableCount,
+    Transformation,
+    Unscanned,
+    one_extract,
+)
 from datadouble.files import copy_tree, link_tree, move_tree
 from datadouble.names import ColumnRef, TableName
 from datadouble.planner import Plan, PlannedGroup
 from datadouble.runtime import Container, ContainerRuntime
 from datadouble.spec import Hook, ImageFormat, TransformHook
 from datadouble.subset import Edge
+from datadouble_files.scan import text_runs
 from datadouble_files.source import TREE, VERSION, Extracted
 from datadouble_files.tree import CONTENT, PATH, files_in, find, find_tests
 
@@ -36,7 +43,6 @@ DEFAULT_IMAGE = (
     "debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2"
 )
 """The image cleanup commands run in when the spec names none."""
-_PRINTABLE = re.compile(rb"[\x20-\x7e]{6,}")
 
 
 def _copy(
@@ -51,12 +57,6 @@ def _copy(
 def _counts(tree: Path, tables: Iterable[TableName]) -> tuple[TableCount, ...]:
     found = Counter(path.split("/", 1)[0] for path, _ in files_in(tree))
     return tuple(TableCount(table=table, rows=found[table.name]) for table in tables)
-
-
-def text_runs(file: Path) -> Iterator[str]:
-    """The runs of six or more printable ASCII characters in a file."""
-    for run in _PRINTABLE.findall(file.read_bytes()):
-        yield run.decode("ascii")
 
 
 class FilesRestored:
@@ -75,8 +75,11 @@ class FilesRestored:
         message = f"{edge.name}: file trees have no references"
         raise EngineError(message)
 
-    def text_values(self, column: ColumnRef) -> Iterator[str]:
-        """The paths, or the text in the files, of one top-level directory."""
+    def text_values(self, column: ColumnRef) -> Iterator[str | Unscanned]:
+        """The paths, or the text in the files, of one top-level directory.
+
+        A file with text the scan cannot reach adds ``Unscanned`` after its text.
+        """
         directory = self.tree / column.table.name
         for path, file in files_in(directory):
             if column.column == PATH:

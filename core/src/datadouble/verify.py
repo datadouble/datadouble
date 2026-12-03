@@ -9,7 +9,7 @@ and JSON columns, and the spec's assertions. Reports carry counts, never
 values, so a report never repeats the personal data it found.
 """
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict
 
 from datadouble import progress
 from datadouble.catalog import ColumnKind
-from datadouble.engine import RestoredImage, TableCount, Unscanned
+from datadouble.engine import RestoredImage, TableCount, Unscanned, UnscannedReason
 from datadouble.names import ColumnRef
 from datadouble.pii import WARNINGS, ColumnScan, Detector, Findings, like_pattern
 from datadouble.planner import Plan, PlannedGroup
@@ -169,24 +169,23 @@ def _pii_scan(plan: Plan, group: PlannedGroup, restored: RestoredImage) -> list[
                 continue
             ref = ColumnRef(table=table.name, column=column.name)
             scan = ColumnScan(table.name.name, column.name, allow.get(ref, {}))
-            unscanned = 0
+            unscanned: Counter[UnscannedReason] = Counter()
             for value in restored.text_values(ref):
                 if isinstance(value, Unscanned):
-                    unscanned += 1
+                    unscanned[value.reason] += 1
                 else:
                     scan.add(value)
             checks.extend(_findings(str(ref), scan.findings()))
-            if unscanned:
-                detail = f"{unscanned} value(s) too long to scan"
-                checks.append(
-                    Check(
-                        kind=CheckKind.PII_SCAN,
-                        name=str(ref),
-                        passed=True,
-                        detail=detail,
-                        warning=True,
-                    )
+            checks.extend(
+                Check(
+                    kind=CheckKind.PII_SCAN,
+                    name=str(ref),
+                    passed=True,
+                    detail=f"{count} value(s) {reason}",
+                    warning=True,
                 )
+                for reason, count in sorted(unscanned.items())
+            )
     failed = sum(not check.passed for check in checks)
     warned = len(checks) - failed
     detail = f"{failed} location(s) with possible personal data" if failed else "clean"

@@ -19,6 +19,16 @@ A spec's `files` section treats each top-level directory under
   selected, or the plan fails.
 - `cleanup` commands run on the copy only, in `image` (for example exiftool
   to strip photo metadata). The PII scan still reads every file afterwards.
+- The scan reads text as bytes and UTF-16, and opens zip and tar archives
+  (Office, OpenDocument), three deep. XML and HTML are read with tags
+  removed, one paragraph per run. Files it recognizes but can't read (gzip,
+  bzip2, xz, zstd, lz4, 7z, RAR, most PDFs, PNG compressed text, encrypted,
+  corrupt or oversized members) only warn: `value(s) in a format the scan
+  cannot read`, counting files. Tell the person which directory warns, and
+  suggest a cleanup command that removes or converts those files, or
+  excluding the directory. Formats it doesn't recognize (raw zlib, iWork,
+  OLE objects) pass with no warning; ask what file types
+  the directory holds.
 - `verify` applies to the files too. Allow keys under `files.` name the
   report's checks (`files.documents.content`). For `content` a pattern
   matches a whole run of text, so it needs `%` at both ends and excuses its
