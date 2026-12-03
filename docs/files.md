@@ -282,9 +282,12 @@ that no group includes is extracted but packaged nowhere, and the plan warns
 about it.
 
 Each group gets one files image beside its database image. A files image is
-the cleaned tree itself, so it is always a physical image. Its engine is
-`files` and its [compatibility line](ci-cd.md#compatibility-lines) is `1`, the
-version of the tree's layout. So the shop's image line is `shop/all/files-1`,
+the cleaned tree itself, so it is always a physical image. `package.formats`
+and the `--format` option choose the database's formats only, so a spec that
+asks for logical images gets logical database images and physical files
+images. A files image's engine is `files`, and its
+[compatibility line](ci-cd.md#compatibility-lines) is `1`, the version of
+the tree's layout. So the shop's image line is `shop/all/files-1`,
 and an archive is stored as `shop/all/files-1/<generation>.physical.tar.gz`.
 The database's groups are built first, then the files' groups. From `promote`
 on, a group's two images travel together: `promote` copies both, `fetch`
@@ -301,9 +304,6 @@ other settings are relative to the tree, or run in the cleanup image.
 
 ## Limits {#limits}
 
-- A files image is physical only, and the files build takes `package.formats`
-  from the spec. So a spec with `files` that asks for logical images fails to
-  plan.
 - The spec has one `paths_from`, which reads one table.
 - The PII scan has no allow list for files, and the spec's `verify`
   assertions don't apply to them. A file that keeps a value the scan flags

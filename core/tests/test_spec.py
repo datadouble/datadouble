@@ -300,15 +300,17 @@ def test_copy_accounts() -> None:
         parse_spec(MINIMAL + "package: {account: {user: app, password: x}}")
 
 
-def test_files_builds_carry_no_accounts() -> None:
+def test_files_builds_carry_no_accounts_or_formats() -> None:
     spec = parse_spec(
         MINIMAL
-        + "package: {accounts: [{user: app, password: x}]}\n"
+        + "package: {formats: [logical], accounts: [{user: app, password: x}]}\n"
         + "files: {connection: {root: /srv}, select: {a: '*'}}\n"
     )
     files = spec.files_spec()
     assert files is not None
     assert files.package.accounts == ()
+    # The files engine's own formats, whatever the source's images are.
+    assert files.package.formats is None
 
 
 def test_the_sources_share_an_engine_and_a_working_server() -> None:

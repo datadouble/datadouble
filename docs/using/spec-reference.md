@@ -382,7 +382,7 @@ Which image formats to produce, and the database accounts built into physical im
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `formats` | list of [ImageFormat](#imageformat) |  | The image formats to produce: `physical`, `logical` or both. If given, the list must not be empty. Defaults to every format the engine supports. The `--format` option overrides it. |
+| `formats` | list of [ImageFormat](#imageformat) |  | The image formats to produce: `physical`, `logical` or both. If given, the list must not be empty. Defaults to every format the engine supports. The `--format` option overrides it. Neither applies to the spec's `files`, which are built in every format the `files` engine supports. |
 | `accounts` | list of [CopyAccount](#copyaccount) |  | Database accounts built into physical images, for consumers that serve them with the engine's own image. None by default. |
 
 ### PathRule
