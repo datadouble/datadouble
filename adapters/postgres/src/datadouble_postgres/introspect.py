@@ -6,9 +6,14 @@
 Each database is read on its own connection, and its tables are named
 ``database.schema.table``. Tables are ordinary and partitioned tables outside the system schemas;
 partitions are represented by their partitioned root (a reference to a
-partition becomes a reference to its root), and tables owned by extensions are
-left out. Types are spelled with ``format_type`` under an
-empty search path, so user-defined types come out schema-qualified.
+partition becomes a reference to its root). Tables owned by extensions are
+left out, except their configuration tables: those an extension marks with
+``pg_extension_config_dump``, listed in ``pg_extension.extconfig``, such as
+``cron.job``. They hold the database's own settings, so they are tables like
+any other, read through the condition the extension gave (``extcondition``),
+which keeps out the rows the extension inserts itself. Types are spelled
+with ``format_type`` under an empty search path, so user-defined types come
+out schema-qualified.
 
 Every extension except ``plpgsql``, which every database has, is a
 requirement at the version the source runs.
@@ -32,7 +37,7 @@ own, so no edge crosses databases.
 """
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import psycopg
 from pydantic import BaseModel, ConfigDict
@@ -65,12 +70,23 @@ WHERE c.relkind IN ('r', 'p')
   AND n.nspname NOT IN ('pg_catalog', 'information_schema')
   AND n.nspname NOT LIKE 'pg\\_toast%'
   AND n.nspname NOT LIKE 'pg\\_temp%'
-  AND NOT EXISTS (
+  AND (NOT EXISTS (
     SELECT 1 FROM pg_catalog.pg_depend d
     WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e'
-  )
+  ) OR EXISTS (SELECT 1 FROM pg_catalog.pg_extension x WHERE c.oid = ANY(x.extconfig)))
 ORDER BY n.nspname, c.relname
 """
+
+_CONFIGURATION = """
+SELECT n.nspname, c.relname, x.extname, coalesce(u.condition, '')
+FROM pg_catalog.pg_extension x
+CROSS JOIN LATERAL unnest(x.extconfig, x.extcondition) AS u(relid, condition)
+JOIN pg_catalog.pg_class c ON c.oid = u.relid
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relkind IN ('r', 'p')
+ORDER BY 1, 2
+"""
+"""Extensions' configuration tables, with the condition that picks the rows to copy."""
 
 _COLUMNS = """
 SELECT a.attrelid, a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod),
@@ -359,6 +375,9 @@ class Physical:
     """Generated columns, which COPY leaves out."""
     extensions: dict[str, tuple[Extension, ...]]
     """Each database's installed extensions, in the order they were created."""
+    configuration: dict[TableName, str] = field(default_factory=dict[TableName, str])
+    """Extensions' configuration tables, each with its ``extcondition``: a ``WHERE``
+    clause that keeps out the rows the extension inserts itself, or empty."""
 
     def merged(self, other: "Physical") -> "Physical":
         """This and another database's details together."""
@@ -366,6 +385,7 @@ class Physical:
             partitioned=self.partitioned | other.partitioned,
             generated={**self.generated, **other.generated},
             extensions={**self.extensions, **other.extensions},
+            configuration={**self.configuration, **other.configuration},
         )
 
 
@@ -449,6 +469,19 @@ def introspect(
             Extension(name=str(name), version=str(version), schema_=str(schema))
             for name, version, schema in cursor.fetchall()
         )
+        cursor.execute(_CONFIGURATION)
+        configured = [
+            (TableName.of(database, str(nsp), str(rel)), str(extension), str(condition))
+            for nsp, rel, extension, condition in cursor.fetchall()
+        ]
+        configuration = {name: condition for name, _, condition in configured}
+        made_by = {name: extension for name, extension, _ in configured}
+        table_list = [
+            table.model_copy(update={"made_by": made_by[table.name]})
+            if table.name in made_by
+            else table
+            for table in table_list
+        ]
         cursor.execute(
             "SELECT pg_catalog.set_config('search_path', %s, true)",
             [str(saved[0]) if saved else ""],
@@ -463,6 +496,7 @@ def introspect(
         partitioned=frozenset(name for name, kind in tables.values() if kind == "p"),
         generated={name: frozenset(cols) for name, cols in generated.items()},
         extensions={database: extensions},
+        configuration=configuration,
     )
     return catalog, physical
 

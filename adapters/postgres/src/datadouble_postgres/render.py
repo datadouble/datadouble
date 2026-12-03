@@ -8,7 +8,9 @@ Seeds and ``when`` clauses are SQL from the spec, inserted as written, with
 typed array parameters. Strategy A's references to other tables' selections
 become materialized common table expressions, one per referenced table.
 Every query runs in the database its tables are in, so tables are named by
-schema and table alone.
+schema and table alone. An extension's configuration table is read through
+its ``extcondition``, so only the rows the extension did not insert itself
+are chosen.
 """
 
 import datetime as dt
@@ -92,16 +94,29 @@ class Renderer:
     partitioned: frozenset[TableName]
     as_of: dt.datetime
     selections: Mapping[TableName, Condition] = field(default_factory=dict[TableName, Condition])
+    configuration: Mapping[TableName, str] = field(default_factory=dict[TableName, str])
+    """Extensions' configuration tables and their ``extcondition`` clauses."""
     params: dict[str, object] = field(default_factory=dict[str, object])
     _ctes: dict[TableName, sql.Identifier] = field(default_factory=dict[TableName, sql.Identifier])
     _cte_bodies: list[sql.Composable] = field(default_factory=list[sql.Composable])
 
     def table(self, name: TableName) -> sql.Composable:
-        """A table reference; ``ONLY`` keeps inheritance children out of plain tables."""
+        """A table reference; ``ONLY`` keeps inheritance children out of plain tables.
+
+        A configuration table with an ``extcondition`` becomes a subquery under the
+        table's own name, so conditions that name the table still apply.
+        """
         qualified = unqualified(name)
-        if name in self.partitioned:
-            return qualified
-        return sql.SQL("ONLY {}").format(qualified)
+        found = qualified if name in self.partitioned else sql.SQL("ONLY {}").format(qualified)
+        condition = self.configuration.get(name)
+        if not condition:
+            return found
+        # The extension wrote the clause, as the catalog holds it; `%` would read as a
+        # placeholder.
+        clause = trusted(condition.replace("%", "%%"))
+        return sql.SQL("(SELECT * FROM {} {}) AS {}").format(
+            found, clause, sql.Identifier(name.name)
+        )
 
     def _type(self, table: TableName, column: ColumnName) -> sql.Composable:
         found = self.catalog.table(table)

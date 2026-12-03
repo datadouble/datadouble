@@ -162,6 +162,14 @@ calls each such add-on a **requirement**, and handles them like this:
   (decision 111).
 - **The working database runs the source's versions.** PostgreSQL creates
   each extension at the source's version, not the image's default.
+- **An add-on's settings tables are tables.** A PostgreSQL extension's
+  configuration tables (those in `pg_extension.extconfig`, such as
+  `cron.job`) are in the catalog like any other table, read through the
+  extension's own `extcondition` so the rows it inserts itself stay out
+  (decision 169). `load` copies the rows into the tables `CREATE EXTENSION`
+  made. The catalog records the extension that makes each one (a table's
+  `made_by`), so omitting the extension without excluding them fails the
+  plan. No other engine has an equivalent.
 - **Leaving one out is explicit.** `sources.<name>.omit` names requirements
   the copies go without. Anything that uses an omitted requirement must be
   excluded too, or the build fails. Nothing is dropped silently. Naming a

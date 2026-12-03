@@ -1246,6 +1246,13 @@ class _Planner:
         ):
             self.problems.append(f"the {self.catalog.engine} adapter does not run hooks")
         omitted = self.omits
+        names = frozenset(r.name for r in omitted)
+        self.problems.extend(
+            f"{table.name} is made by {table.made_by}, which the copies omit, so they have"
+            f" no such table; exclude it too"
+            for table in self.catalog.tables
+            if table.made_by in names and table.name not in excluded
+        )
         formats = self.formats()
         between = self.between_sources(edges)
         strategy = self.strategy(graph, between)

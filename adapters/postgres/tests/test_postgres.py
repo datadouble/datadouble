@@ -3,6 +3,7 @@
 
 """PostgreSQL behavior beyond the conformance suite: fallbacks, hooks and failures."""
 
+import base64
 import datetime as dt
 import json
 import os
@@ -1053,3 +1054,186 @@ def test_physical_images_hold_no_replaced_value_and_keep_the_schema(tmp_path: Pa
                 ("SELECT 1 FROM pg_file_settings WHERE name = 'work_mem' AND setting = '7MB'", 1),
             ):
                 assert restored.failing_rows(query) == rows, query
+
+
+# An extension with a configuration table, shaped like pg_cron's `cron.job`: its
+# script makes the schema and table, inserts a row of its own, and marks the
+# table and its sequence with pg_extension_config_dump, keeping its own row out.
+# It stands in for pg_cron, which no test image ships, and which a scratch database
+# could not use anyway: it must be preloaded and runs in one database only
+# (`cron.database_name`).
+SCHEDULER_CONTROL = """\
+comment = 'a test scheduler with a configuration table'
+default_version = '1.0'
+relocatable = false
+schema = pg_catalog
+"""
+
+SCHEDULER_SCRIPT = """\
+CREATE SCHEMA scheduler;
+CREATE SEQUENCE scheduler.jobid_seq;
+CREATE TABLE scheduler.job (
+    jobid bigint PRIMARY KEY DEFAULT pg_catalog.nextval('scheduler.jobid_seq'),
+    schedule text NOT NULL,
+    command text NOT NULL,
+    database text NOT NULL DEFAULT pg_catalog.current_database(),
+    username text NOT NULL DEFAULT CURRENT_USER,
+    builtin boolean NOT NULL DEFAULT false
+);
+INSERT INTO scheduler.job (schedule, command, builtin) VALUES ('0 3 * * *', 'VACUUM', true);
+SELECT pg_catalog.pg_extension_config_dump('scheduler.job', 'WHERE NOT builtin');
+SELECT pg_catalog.pg_extension_config_dump('scheduler.jobid_seq', '');
+"""
+
+SCHEDULER_FILES = {
+    "task_scheduler.control": SCHEDULER_CONTROL,
+    "task_scheduler--1.0.sql": SCHEDULER_SCRIPT,
+}
+
+
+def install_scheduler(source: PostgresScratch) -> None:
+    """Install the extension's files on the source server, and create it in the scratch database.
+
+    The files go to a directory of their own in the server's data directory, found
+    through ``extension_control_path`` for this session only, so nothing else on the
+    shared server sees them.
+    """
+    with psycopg.connect(os.environ[source.variable], autocommit=True) as connection:
+        found = connection.execute("SELECT pg_catalog.current_setting('data_directory')")
+        (data,) = found.fetchone() or ("",)
+        folder = f"{data}/dd-extension-{uuid.uuid4().hex[:12]}"
+        for name, text in SCHEDULER_FILES.items():
+            encoded = base64.b64encode(text.encode()).decode()
+            write = f"mkdir -p {folder}/extension && base64 -d > {folder}/extension/{name}"
+            connection.execute(
+                sql.SQL("COPY (SELECT {}) TO PROGRAM {}").format(
+                    sql.Literal(encoded), sql.Literal(write)
+                )
+            )
+        connection.execute(
+            sql.SQL("SET extension_control_path = {}").format(sql.Literal(f"$system:{folder}"))
+        )
+        connection.execute("CREATE EXTENSION task_scheduler")
+        connection.execute(
+            "INSERT INTO scheduler.job (schedule, command) VALUES"
+            " ('0 * * * *', 'SELECT keep_me'), ('5 * * * *', 'SELECT not_me')"
+        )
+
+
+@pytest.fixture
+def scheduled(source: PostgresScratch, monkeypatch: pytest.MonkeyPatch) -> PostgresScratch:
+    """The scratch source with the extension, and working clusters that can create it."""
+    install_scheduler(source)
+    initialize = Cluster.initialize
+
+    def with_the_extension(cluster: Cluster) -> None:
+        initialize(cluster)
+        root = cluster.tools.home / "test-extensions"
+        (root / "extension").mkdir(parents=True, exist_ok=True)
+        for name, text in SCHEDULER_FILES.items():
+            (root / "extension" / name).write_text(text, encoding="utf-8")
+        with (cluster.datadir / "postgresql.conf").open("a", encoding="utf-8") as conf:
+            conf.write(f"extension_control_path = '$system:{root}'\n")
+
+    monkeypatch.setattr(Cluster, "initialize", with_the_extension)
+    return source
+
+
+SCHEDULED_SPEC = """
+name: scratch
+sources:
+  app:
+    engine: postgres
+    connection: CONNECTION
+subset:
+  unselected: none
+  seeds:
+    items: "true"
+SEEDS
+anonymize:
+  scheduler.job:
+    username:
+      expression: "'scheduler'"
+store:
+  - filesystem:
+      path: STORE
+"""
+
+SEED = "    scheduler.job: \"command LIKE '%keep%'\"\n"
+
+GROUPS = """images:
+  jobs:
+    include: ["scheduler.*"]
+  rest:
+    include: ["public.*"]
+"""
+
+
+def test_extension_configuration_tables_are_copied(
+    scheduled: PostgresScratch, tmp_path: Path
+) -> None:
+    job = TableName.of(scheduled.database, "scheduler", "job")
+    command = ColumnRef(table=job, column=ColumnName("command"))
+    username = ColumnRef(table=job, column=ColumnName("username"))
+    with PostgresEngine().connect(scheduled.connection) as session:
+        catalog = session.catalog()
+    assert catalog.table(job) is not None
+    # The extension's own sequence is not an object of the source.
+    assert not any(o.ref.name == "jobid_seq" for o in catalog.objects)
+    # A seed selects a job; the jobs go to one group's image, the rest to another.
+    seeded = SCHEDULED_SPEC.replace("SEEDS\n", SEED) + GROUPS
+    result = build(scheduled, tmp_path / "seeded", spec=seeded)
+    assert not result.failed(), result.verification
+    working = working_databases(tmp_path / "check")
+    for group, expected in (("jobs", {"VACUUM", "SELECT keep_me"}), ("rest", {"VACUUM"})):
+        summary = next(s for s in result.images if s.identity.group == group)
+        archive = next(a for a in summary.archives if a.format is ImageFormat.LOGICAL)
+        image, _ = unpack(tmp_path / "seeded" / "store" / archive.key, tmp_path / group)
+        with working.restore(image, ImageFormat.LOGICAL, tmp_path / "check" / group) as restored:
+            # The extension's own row, made again by CREATE EXTENSION, and the
+            # selected job in its own group's image; the other image keeps the table.
+            assert set(restored.text_values(command)) == expected
+            if group == "jobs":
+                # The copied job's user was anonymized; the source's role is gone.
+                users = set(restored.text_values(username))
+                assert "scheduler" in users
+                assert "datadouble" not in users
+                # The sequence moved past the copied job, so a new job gets a new number.
+                assert (
+                    restored.failing_rows(
+                        "SELECT 1 WHERE pg_catalog.nextval('scheduler.jobid_seq')"
+                        " <= (SELECT max(jobid) FROM scheduler.job)"
+                    )
+                    == 0
+                )
+    # Without a seed, the table follows `unselected` and keeps only the extension's row.
+    result = build(scheduled, tmp_path / "plain", spec=SCHEDULED_SPEC.replace("SEEDS\n", ""))
+    assert not result.failed(), result.verification
+    (summary,) = result.images
+    archive = next(a for a in summary.archives if a.format is ImageFormat.PHYSICAL)
+    image, _ = unpack(tmp_path / "plain" / "store" / archive.key, tmp_path / "plain-unpacked")
+    with working.restore(image, ImageFormat.PHYSICAL, tmp_path / "check" / "plain") as restored:
+        assert set(restored.text_values(command)) == {"VACUUM"}
+    # Omitting the extension without excluding its table fails, saying so.
+    omitting = SCHEDULED_SPEC.replace("SEEDS\n", SEED).replace(
+        "    connection: CONNECTION\n", "    connection: CONNECTION\n    omit: [task_scheduler]\n"
+    )
+    with pytest.raises(PlanError) as caught:
+        build(scheduled, tmp_path / "omitting", spec=omitting)
+    assert f"{job} is made by task_scheduler, which the copies omit" in str(caught.value.problems)
+    # An excluded configuration table stays, as CREATE EXTENSION makes it, with only the
+    # extension's own row.
+    excluding = (
+        SCHEDULED_SPEC.replace("SEEDS\n", "")
+        .replace("subset:\n", 'exclude: ["scheduler.job"]\nsubset:\n')
+        .replace(
+            "anonymize:\n  scheduler.job:\n    username:\n      expression: \"'scheduler'\"\n", ""
+        )
+    )
+    result = build(scheduled, tmp_path / "excluding", spec=excluding)
+    assert not result.failed(), result.verification
+    (summary,) = result.images
+    archive = next(a for a in summary.archives if a.format is ImageFormat.LOGICAL)
+    image, _ = unpack(tmp_path / "excluding" / "store" / archive.key, tmp_path / "excl")
+    with working.restore(image, ImageFormat.LOGICAL, tmp_path / "check" / "excl") as restored:
+        assert set(restored.text_values(command)) == {"VACUUM"}

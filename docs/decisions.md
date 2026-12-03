@@ -2419,6 +2419,12 @@ Amends [decision 152](#decision-152) and [decision 155](#decision-155).
 
 Amends [decision 155](#decision-155).
 
+### 169. PostgreSQL extensions' configuration tables are catalog tables {#decision-169}
+
+**Decided:** The PostgreSQL adapter catalogs the tables an extension lists in `pg_extension.extconfig` as ordinary tables, and leaves out every other table an extension owns. It reads each one through the extension's `extcondition`, as `pg_dump` does, so the rows the extension inserts itself are never extracted, and conditions from the spec still name the table as usual. `load` creates the extensions before copying rows, copies into the tables `CREATE EXTENSION` made, and never drops one, so an excluded configuration table or another group's keeps the extension's own rows. A sequence in `extconfig` that a column default uses is moved past that column's largest value, as column-owned sequences are. Each such table records the extension that makes it (`made_by`), so a plan that omits the extension fails unless it excludes the table. No other engine has an equivalent.
+
+**Why:** These tables hold the database's own settings, such as `pg_cron`'s jobs, and a copy without them behaves differently from production. As catalog tables, they get seeds, excludes, strict mode and anonymization like any other, and their contents, which can include SQL with credentials, face the same review. The extension recreates its own rows in every working database, so copying them too would collide with them. Dropping a configuration table would need dropping the extension, which is the `omit` decision, not an exclude's.
+
 ## Open
 
 No questions are open at present.
