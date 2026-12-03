@@ -1,0 +1,41 @@
+CHANGELOG.md
+  s_41bda92defa539::t_8e94090acc7aea 87-96
+ci/gitlab/README.md
+  s_41bda92defa539::t_64fb46fd60d310 124-153
+ci/gitlab/src/datadouble_gitlab/__init__.py
+  s_41bda92defa539::t_dfb9e689656071 31-35,89-92,239-255,290-293,387-388,418-426
+ci/gitlab/tests/golden/keyless/datadouble-shop-production.yml.golden
+  s_41bda92defa539::t_de0e1af27c55ef 1-69
+ci/gitlab/tests/test_gitlab.py
+  s_41bda92defa539::t_0e2a1cbfd77010 94-113,122,136-139,168,364-383
+core/src/datadouble/spec.py
+  s_41bda92defa539::t_7885dc613aea48 835-836
+docs/ci-cd.md
+  s_41bda92defa539::t_7f1965420c2995 298-304,314-316,363-374,1145,1150-1154
+docs/decisions.md
+  s_41bda92defa539::t_0bf97eac149261 2203
+docs/using/ci-cd-libraries.md
+  s_41bda92defa539::t_72c0030059c6fb 167-171
+docs/using/spec-reference.md
+  s_41bda92defa539::t_ddd336e8dac4bf 97
+skills/datadouble-build/SKILL.md
+  s_41bda92defa539::t_457abb3e2bd44c 108-116
+skills/datadouble-spec/SKILL.md
+  s_41bda92defa539::t_ab0103091ce540 472,474-480
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "0314e80bd1c8da004f9521a397c6292cb5d8da98",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
