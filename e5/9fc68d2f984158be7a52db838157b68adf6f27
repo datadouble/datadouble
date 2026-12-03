@@ -1,0 +1,21 @@
+CHANGELOG.md
+  s_41bda92defa539::t_6330fefe237723 113
+docs/decisions.md
+  s_41bda92defa539::t_f644e67c51d63f 2284
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "e59fc68d2f984158be7a52db838157b68adf6f27",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
