@@ -33,8 +33,10 @@ namespace, whose ``datadouble`` claim the pod mounts where the runtime does,
 with any other claims the runtime lists for the pod alone (``claims``),
 and the engine pods start there too when the runtime names no namespace;
 the pinned image is one of its containers, running as the engine's user, and
-the step runs ``datadouble`` in it. The production boundary mark is then only
-the namespace's ``datadouble-boundary`` ConfigMap, mounted as a file, and
+the step runs ``datadouble`` in it. The pod runs as the service account
+``datadouble-<spec>-<side>``, or the existing one ``--service-account`` names.
+The production boundary mark is only the namespace's ``datadouble-boundary``
+ConfigMap there, mounted as a file, and
 ``--cloud`` names the plugin's cloud. The agent container mounts the
 namespace's optional ``datadouble-ssh-known-hosts`` ConfigMap as its
 ``~/.ssh``, so a checkout over SSH can verify the Git server's host key.
@@ -263,8 +265,8 @@ def _placement(pipeline: Pipeline) -> _Placement:
 
 
 def _account(pipeline: Pipeline) -> str:
-    """The service account a side's pods run as."""
-    return f"datadouble-{pipeline.name}-{pipeline.side}"
+    """The service account a side's pods run as: ``--service-account``, or the side's own."""
+    return pipeline.service_account or f"datadouble-{pipeline.name}-{pipeline.side}"
 
 
 def pod(pipeline: Pipeline, job: Job) -> dict[str, JsonValue]:
@@ -556,8 +558,11 @@ def _kubernetes(pipeline: Pipeline) -> list[str]:
         ),
         *other_claim_steps(pipeline, namespace),
         (
-            f"in {namespace}, create the service account {account}, bound to a Role allowing"
-            f" {_allowing(ACCOUNT_RULES)}"
+            f"in {namespace}, make sure the service account {account}, which you manage,"
+            f" is bound to a Role allowing {_allowing(ACCOUNT_RULES)}"
+            if pipeline.service_account
+            else f"in {namespace}, create the service account {account}, bound to a Role"
+            f" allowing {_allowing(ACCOUNT_RULES)}"
         ),
         *config_map_step(pipeline, namespace),
     ]

@@ -366,6 +366,9 @@ class Pipeline:
     """Where the jobs run Datadouble."""
     cloud: str | None = None
     """The Kubernetes cloud Kubernetes agents' pods start in; None for the system's default."""
+    service_account: str | None = None
+    """The existing service account Kubernetes agents' pods run as, which someone else
+    manages; None for the system's own, named after the spec and side."""
     runtime: Mapping[str, JsonValue] | None = None
     """The spec's ``runtime`` section, for systems whose jobs run beside its pods."""
     spec_source: SpecSource = SpecSourceKind.CHECKOUT
@@ -899,6 +902,9 @@ class PipelineOptions:
     """The Docker daemon's socket native steps use, written into the configuration."""
     agent: Agent = Agent.DOCKER
     cloud: str | None = None
+    service_account: str | None = None
+    """The existing service account Kubernetes agents' pods run as
+    (:attr:`Pipeline.service_account`)."""
     remote: RemoteSettings = field(default_factory=RemoteSettings)
     """The settings the installed adapters declare remote, which never become mounts."""
     spec_source: SpecSource = SpecSourceKind.CHECKOUT
@@ -1032,6 +1038,23 @@ def _library_remote(options: PipelineOptions) -> str | None:
         )
         raise CiError(message)
     return remote
+
+
+def _service_account(options: PipelineOptions) -> str | None:
+    """The service account the pods run as, checked: a Kubernetes object name, for pods."""
+    account = options.service_account
+    if account is None:
+        return None
+    if options.agent is not Agent.KUBERNETES:
+        message = "a service account applies only to kubernetes agents"
+        raise CiError(message)
+    if len(account) > _OBJECT_NAME_LENGTH or not _OBJECT_NAME.fullmatch(account):
+        message = (
+            "a service account has a Kubernetes object name: lower-case letters, digits,"
+            f" `-` and `.`, at most {_OBJECT_NAME_LENGTH} characters; {account!r} is not one"
+        )
+        raise CiError(message)
+    return account
 
 
 def _docker(options: PipelineOptions) -> tuple[str | None, str | None]:
@@ -1219,6 +1242,7 @@ def pipeline(spec: Spec, options: PipelineOptions) -> Pipeline:
         docker_socket=docker_socket,
         agent=options.agent,
         cloud=options.cloud,
+        service_account=_service_account(options),
         runtime=spec.runtime,
         spec_source=options.spec_source,
         manual=options.manual,

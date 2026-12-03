@@ -1659,7 +1659,7 @@ Amends [decisions 73](#decision-73) and [100](#decision-100).
 
 ### 127. Jenkins jobs on Kubernetes agents {#decision-127}
 
-*(Amended by [decisions 133](#decision-133), [144](#decision-144) and [145](#decision-145). Refined by [decision 140](#decision-140).)*
+*(Amended by [decisions 133](#decision-133), [144](#decision-144), [145](#decision-145) and [172](#decision-172). Refined by [decision 140](#decision-140).)*
 
 **Decided:** `ci init --agent kubernetes` runs a system's jobs as Kubernetes pods, instead of `docker run` on an agent with Docker. Docker stays the default.
 
@@ -2438,6 +2438,20 @@ Amends [decision 155](#decision-155).
 **Why:** One spec's jobs can run on runners that see the same storage at different paths, such as Kubernetes pods that mount a share at the spec's path and a Docker VM, shared by other pipelines, that mounts it elsewhere. Changing the spec would break the pods, and a symlink on a shared VM can serve only one pipeline. Binding from the host path keeps the spec, and every path Datadouble reports, the same on both runners. The engines that the `docker` runtime starts bind paths from the daemon's host by the paths Datadouble gives them, which are the spec's, so a job that starts them must run where those paths are real. Refusing a mapping that covers nothing catches a mistyped path at generation instead of at the first failed run.
 
 Amends [decision 100](#decision-100).
+
+### 172. Kubernetes pods can run as an existing service account {#decision-172}
+
+**Decided:** `ci init --service-account NAME` makes Kubernetes pods run as an existing service account in the side's namespace, instead of `datadouble-<spec>-<side>`. It applies to Jenkins' Kubernetes agents and to Argo CD.
+
+- The name must be a Kubernetes object name: lower-case letters, digits, `-` and `.`, at most 253 characters.
+- `ci init` refuses it for Docker agents, as it refuses `--cloud`.
+- On Jenkins, each pod's `serviceAccountName` is that account. The `instructions` ask you to make sure it has the Role engine pods need, and on the non-production side the ClusterRole for `k8s-pv`, instead of asking you to create an account.
+- On Argo CD, the values' `serviceAccount` names it. The chart's pods and request hooks run as it, and the chart renders no ServiceAccount, Role, ClusterRole or binding, so `persistentVolumes` has no effect. The `instructions` list the rights the account needs.
+- Without it, nothing changes.
+
+**Why:** Some clusters keep service accounts and RBAC under an administrator's control, and the team running Datadouble can't create them. The default name also follows the spec's `name`, so a spec tried under a temporary name, one that extends the real spec with its own `name`, needed a new account with its RBAC for every trial, created by someone with the rights and removed afterwards. Its images, staging, copies and job names are rightly separate from the real spec's, but the account is the side's identity in the namespace, not the spec's, so running the trial as the side's existing account loses no separation. Argo CD's chart would otherwise create an account and RBAC that the cluster may forbid, so it creates none when the account is named.
+
+Amends [decision 127](#decision-127).
 
 ## Open
 

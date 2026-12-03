@@ -225,6 +225,7 @@ Write CI/CD configuration for a spec's jobs.
 | `--release` `RELEASE` | The Datadouble release whose action, templates, library or chart the jobs use, such as 1.2.3 (default: this version; required on a development version, and then it must be a release whose published pieces match this checkout's; on GitLab, regenerate with that release before use). |
 | `--agent` `AGENT` | Where jobs run Datadouble: on a runner with Docker, or in a Kubernetes pod (default: the system's own) (one of docker, kubernetes). |
 | `--cloud` `CLOUD` | The Kubernetes cloud that Kubernetes agents start in (default: the system's). |
+| `--service-account` `NAME` | An existing service account that Kubernetes agents' pods run as, such as one managed for the side by an administrator; the setup steps then only check its RBAC, and Argo CD's chart creates none (default: datadouble-<spec>-<side>, created for the jobs). |
 | `--manual` | Leave out every schedule and follow-on trigger, so only a person starts the jobs (or a request, for on-demand copies): for trying a branch's jobs beside the real ones. |
 | `--library-remote` `URL` | The Git URL of a mirror of Datadouble's repository, holding the release's tag, that Jenkins loads the shared library from, or Argo CD the chart (default: the public repository). |
 | `--env` `NAME` | Another environment variable that every job passes on (repeatable). |

@@ -18,6 +18,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   symlink on that host. It works on GitHub Actions, GitLab and Jenkins Docker
   agents, and a job that starts engines on the `docker` runtime refuses it.
   Decision 171.
+- **Kubernetes pods can run as an existing service account**
+  ([#209](https://github.com/datadouble/datadouble/issues/209)).
+  `ci init --service-account NAME` makes Jenkins' Kubernetes agents and Argo
+  CD's jobs run as an account that already exists in the side's namespace,
+  instead of `datadouble-<spec>-<side>`. The setup steps then ask you to check
+  its RBAC rather than create an account, and the Argo CD chart creates no
+  account or RBAC of its own. A spec tried under a temporary name can run as
+  the side's usual account. Decision 172.
 
 ## [0.0.6] - 2026-12-03
 

@@ -74,7 +74,9 @@ Change the spec with `datadouble-spec` first if it uses Docker. Without
   plugin's cloud with the Role its credentials need (pods, `pods/exec`,
   `pods/log`, events), the `datadouble` claim (`ReadWriteMany`, or
   `ReadWriteOnce` with the runtime's `node`) and the RBAC its service
-  account needs to run engine pods.
+  account needs to run engine pods. That account is
+  `datadouble-<spec>-<side>` unless `--service-account` names an existing
+  one, for clusters where an administrator manages accounts and RBAC.
 - Where Docker is not `docker` with its socket at `/var/run/docker.sock`
   (installed outside `PATH`, or another Docker-compatible daemon on another
   socket): the operator sets `DATADOUBLE_DOCKER` and

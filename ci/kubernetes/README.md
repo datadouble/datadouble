@@ -40,6 +40,15 @@ up:
 - **The boundary mark,** in production namespaces only: a ConfigMap named
   `datadouble-boundary` with `DATADOUBLE_BOUNDARY=inside` (decision 98).
 
+The chart creates the side's service account, `datadouble-<spec>-<side>`,
+with a Role for engine pods and, on the non-production side, a ClusterRole
+for `k8s-pv`'s PersistentVolumes. Where an administrator manages service
+accounts and RBAC instead, `--service-account NAME` makes the pods run as an
+existing account in the namespace (the values' `serviceAccount`). The chart
+then creates no account, Role or binding, and the response lists the rights
+that account needs (decision 172). This also suits a spec tried under
+another name, whose jobs can run as the side's usual account.
+
 With `--manual`, for trying a branch's jobs, every CronJob is suspended and
 no job runs as a later step of another, so each runs only when someone
 starts it with `kubectl create job --from`. Request hooks still make and
