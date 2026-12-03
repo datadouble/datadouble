@@ -32,6 +32,7 @@ from datadouble.catalog import (
 from datadouble.closure import Closure, GroupInput, Packaging, Pulled, RowsRule, close
 from datadouble.images import version_line
 from datadouble.jsonpath import PathError, parse_path
+from datadouble.locales import PACKS, Detector
 from datadouble.names import (
     ColumnName,
     ColumnRef,
@@ -41,7 +42,6 @@ from datadouble.names import (
     SpecName,
     TableName,
 )
-from datadouble.pii import Detector
 from datadouble.resolve import Reference, ResolveError, Resolver
 from datadouble.spec import (
     AccountPrivileges,
@@ -53,6 +53,7 @@ from datadouble.spec import (
     FormatPreservingRule,
     HashRule,
     ImageFormat,
+    Locale,
     NullRule,
     ObjectRoot,
     OnMissing,
@@ -344,6 +345,9 @@ class Plan(_Model):
     anonymization: tuple[PlannedRule, ...]
     rewrites: tuple[ColumnRef, ...]
     pii_allow: tuple[PiiAllow, ...]
+    locales: tuple[Locale, ...] = (Locale.US,)
+    """The locale packs the PII scan runs and fakes come from, first pack
+    first. Plans written without them come from versions that had only ``us``."""
     assertions: tuple[Assertion, ...]
     catalog: Catalog
     """The live catalog minus excluded tables and omitted requirements."""
@@ -488,8 +492,22 @@ class _Planner:
         if isinstance(given, tuple):
             return [(None, given)]
         kinds: list[tuple[Detector | None, tuple[str, ...]]] = []
+        listed = self.spec.verify.pii_scan.locales
         for name, patterns in given.items():
-            if name in Detector:
+            owner = next(
+                (
+                    locale
+                    for locale, pack in PACKS.items()
+                    if any(kind == name for kind, _ in pack.finders)
+                ),
+                None,
+            )
+            if owner is not None and owner not in listed:
+                self.problems.append(
+                    f"verify.pii_scan.allow.{text}: the scan reports {name} only with the"
+                    f" {owner} locale pack, which verify.pii_scan.locales does not list"
+                )
+            elif name in Detector:
                 kinds.append((Detector(name), patterns))
             else:
                 known = ", ".join(Detector)
@@ -967,6 +985,27 @@ class _Planner:
         problem = misfit(column, rule, json_text=self.capabilities.json_text)
         if problem is not None:
             self.problems.append(f"{ref} {problem}")
+        self.problems.extend(f"{ref}: {problem}" for problem in self.fakes(rule))
+
+    def fakes(self, rule: Rule) -> list[str]:
+        """Why the locale packs cannot give the fakes a rule, or a rule inside it, asks for."""
+        if isinstance(rule, PathsRule):
+            return [problem for inner in rule.paths.values() for problem in self.fakes(inner)]
+        if not isinstance(rule, FakerRule):
+            return []
+        named = self.spec.verify.pii_scan.locales
+        locale = rule.locale or named[0]
+        if locale not in named:
+            listed = ", ".join(named)
+            message = (
+                f"the {locale} locale pack is not in verify.pii_scan.locales ({listed}); "
+                "add it there, so the scan knows its fakes"
+            )
+            return [message]
+        if rule.faker is FakerKind.IBAN and PACKS[locale].iban is None:
+            having = ", ".join(sorted(p for p, pack in PACKS.items() if pack.iban is not None))
+            return [f"the {locale} locale pack has no IBANs; name one that has, such as {having}"]
+        return []
 
     # The whole plan
 
@@ -1230,6 +1269,7 @@ class _Planner:
             anonymization=anonymization,
             rewrites=rewrites,
             pii_allow=pii_allow,
+            locales=self.spec.verify.pii_scan.locales,
             assertions=self.spec.source_verify.assertions,
             catalog=self.catalog.without(excluded).model_copy(
                 update={

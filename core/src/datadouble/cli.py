@@ -830,7 +830,8 @@ def _run_lines(response: api.RunResponse) -> list[str]:
         lines.append(f"  {record.stage}{where}: {record.status} in {record.seconds:.1f}s")
     for report in result.verification:
         verdict = "passed" if report.passed() else "FAILED"
-        lines.append(f"  verify [{report.group}]: {verdict}")
+        packs = ", ".join(report.locales)
+        lines.append(f"  verify [{report.group}]: {verdict} (locale packs: {packs})")
         lines.extend(
             f"    {check.kind} {check.name}: {'warning: ' if check.warning else ''}{check.detail}"
             for check in report.checks()

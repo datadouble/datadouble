@@ -1,0 +1,286 @@
+# Copyright (c) 2026- Tight Line LLC
+# SPDX-License-Identifier: MIT
+
+"""What a locale pack holds, and the parts several packs share.
+
+A pack gathers what the PII scan and the fakers know about one country's
+personal data: its phone numbering plan and the fictional numbers in it, the
+card lengths issued there, its national identifiers, the words its field
+names use, and the vocabulary its fakes are drawn from.
+"""
+
+import random
+import re
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+
+
+class Detector(StrEnum):
+    """Kinds of personal data the scan looks for."""
+
+    EMAIL = "email"
+    PAYMENT_CARD = "payment-card"
+    US_SSN = "us-ssn"
+    GB_NINO = "gb-nino"
+    IBAN = "iban"
+    PHONE = "phone"
+    IP_ADDRESS = "ip-address"
+    PERSONAL_NAME = "personal-name"
+    STREET_ADDRESS = "street-address"
+    POSTCODE = "postcode"
+    DATE_OF_BIRTH = "date-of-birth"
+    POSSIBLE_PHONE = "possible-phone"
+
+
+_LUHN_CARRY = 9
+
+
+def luhn(digits: str) -> bool:
+    """Whether ``digits`` pass the Luhn check, as card numbers do."""
+    total = 0
+    for index, char in enumerate(reversed(digits)):
+        digit = int(char)
+        if index % 2 == 1:
+            digit *= 2
+            if digit > _LUHN_CARRY:
+                digit -= _LUHN_CARRY
+        total += digit
+    return total % 10 == 0
+
+
+@dataclass(frozen=True)
+class CardBrand:
+    """A card brand's number prefixes, as ranges, and the lengths the scan counts."""
+
+    name: str
+    prefixes: tuple[tuple[str, str], ...]
+    lengths: frozenset[int]
+    layouts: tuple[tuple[int, ...], ...] = ()
+    """Groups of digits the number is printed in, with spaces or dashes, such
+    as 4-4-4-4. The bare digits are always counted."""
+
+    def issues(self, digits: str) -> bool:
+        """Whether ``digits`` start with one of the prefixes and have a counted length."""
+        return len(digits) in self.lengths and any(
+            low <= digits[: len(low)] <= high for low, high in self.prefixes
+        )
+
+
+_SIXTEEN = frozenset({16})
+_FOUR_BY_FOUR = ((4, 4, 4, 4),)
+
+CARDS = (
+    CardBrand("Visa", (("4", "4"),), _SIXTEEN, _FOUR_BY_FOUR),
+    CardBrand("Mastercard", (("51", "55"), ("2221", "2720")), _SIXTEEN, _FOUR_BY_FOUR),
+    CardBrand("American Express", (("34", "34"), ("37", "37")), frozenset({15}), ((4, 6, 5),)),
+    CardBrand(
+        "Discover", (("6011", "6011"), ("644", "649"), ("65", "65")), _SIXTEEN, _FOUR_BY_FOUR
+    ),
+    CardBrand("JCB", (("3528", "3589"),), _SIXTEEN, _FOUR_BY_FOUR),
+    CardBrand("Diners Club", (("36", "36"), ("38", "38"), ("300", "305")), _SIXTEEN, _FOUR_BY_FOUR),
+)
+"""The international brands at the lengths they issue everywhere: 16 digits,
+and 15 for American Express.
+
+Brands also issue 13-, 14- and 17- to 19-digit numbers, but those lengths are
+rare or regional, and long numeric IDs share them. A pack for a region where
+they are common adds them as brands of its own.
+"""
+
+
+@dataclass(frozen=True)
+class Phones:
+    """A country's phone numbering plan, as the scan and the fakers need it."""
+
+    country_code: str
+    """The E.164 country code, such as ``1`` or ``44``."""
+    trunk: str
+    """The prefix dialled before a national number within the country, such
+    as ``0``, or empty."""
+    digits: int
+    """How many digits a national number usually has, after the country code
+    or trunk prefix: the length fakes, layouts and bare numbers use."""
+    valid: Callable[[str], bool]
+    """Whether a national number, of any length, is one the plan assigns."""
+    fictional: Callable[[str], bool]
+    """Whether a valid national number is in a range set aside for fiction."""
+    in_text: Callable[[str], Iterable[str]]
+    """The formatted numbers in text that are outside the fictional ranges."""
+    scrub: re.Pattern[str]
+    """The numbers the ``scrub`` strategy finds in text and replaces."""
+    fake: Callable[[random.Random], str]
+    """A fictional number, written in full with the country code."""
+
+    def national(self, digits: str) -> str | None:
+        """The national number in ``digits``, written after the country code or trunk prefix.
+
+        Where the plan has no trunk prefix, as in North America, the national
+        number may also stand alone.
+        """
+        prefixes = dict.fromkeys((self.country_code + self.trunk, self.country_code, self.trunk))
+        for prefix in prefixes:
+            if len(digits) == len(prefix) + self.digits and digits.startswith(prefix):
+                return digits[len(prefix) :]
+        return None
+
+    def after_code(self, digits: str) -> str:
+        """The national number in the digits after the country code.
+
+        People often keep the trunk prefix after the country code, as in
+        ``+44 (0)20 ...`` or ``+4407911 ...``, so it is dropped.
+        """
+        if self.trunk and digits.startswith(self.trunk):
+            return digits[len(self.trunk) :]
+        return digits
+
+    def real(self, national: str) -> bool:
+        """Whether a national number is one the plan assigns, outside the fictional ranges."""
+        return self.valid(national) and not self.fictional(national)
+
+    def bare(self, value: str) -> bool:
+        """Whether the whole of ``value`` is an unformatted number, not fictional.
+
+        The digits may follow ``+`` and the country code, the country code
+        alone, or the trunk prefix, or stand alone where the plan has no
+        trunk prefix.
+        """
+        value = value.strip()
+        if value.startswith("+"):
+            value = value[1:]
+            if not value.startswith(self.country_code):
+                return False
+        if not value.isascii() or not value.isdigit():
+            return False
+        national = self.national(value)
+        return national is not None and self.real(national)
+
+
+@dataclass(frozen=True)
+class Hints:
+    """The words field names use for personal data, in one language.
+
+    A column or JSON key is split into lowercase words, so that
+    ``firstName``, ``first_name`` and ``First-Name`` all read as ``first name``.
+    """
+
+    phone: frozenset[str]
+    """Words that say a field holds a phone number."""
+    person: frozenset[str]
+    """Words that say a table, column or key is about people."""
+    names: frozenset[str]
+    """Keys, with their words joined, that hold a person's name."""
+    keys: Mapping[Detector, frozenset[str]]
+    """Keys, with their words joined, that hold other personal data, by kind."""
+
+    def __or__(self, other: "Hints") -> "Hints":
+        """Both sets of words."""
+        kinds = {*self.keys, *other.keys}
+        return Hints(
+            phone=self.phone | other.phone,
+            person=self.person | other.person,
+            names=self.names | other.names,
+            keys={
+                kind: self.keys.get(kind, frozenset()) | other.keys.get(kind, frozenset())
+                for kind in kinds
+            },
+        )
+
+
+ENGLISH = Hints(
+    phone=frozenset(
+        {"phone", "phones", "telephone", "tel", "mobile", "cellphone", "fax", "sms", "msisdn"}
+    ),
+    person=frozenset(
+        {
+            "person",
+            "people",
+            "contact",
+            "customer",
+            "user",
+            "lead",
+            "patient",
+            "consumer",
+            "member",
+            "client",
+            "employee",
+            "staff",
+            "owner",
+            "author",
+            "reviewer",
+            "guest",
+            "recipient",
+            "sender",
+            "applicant",
+            "student",
+            "subscriber",
+        }
+    ),
+    names=frozenset(
+        {
+            "firstname",
+            "lastname",
+            "middlename",
+            "fullname",
+            "givenname",
+            "familyname",
+            "surname",
+            "forename",
+            "maidenname",
+            "fname",
+            "lname",
+        }
+    ),
+    keys={
+        Detector.STREET_ADDRESS: frozenset(
+            {
+                "address",
+                "street",
+                "streetaddress",
+                "address1",
+                "address2",
+                "addressline1",
+                "addressline2",
+                "street1",
+                "street2",
+                "homeaddress",
+                "mailingaddress",
+                "postaladdress",
+                "billingaddress",
+                "shippingaddress",
+            }
+        ),
+        Detector.POSTCODE: frozenset({"zip", "zipcode", "postcode", "postalcode"}),
+        Detector.DATE_OF_BIRTH: frozenset({"dob", "birthdate", "dateofbirth", "birthday"}),
+    },
+)
+"""Field names in English, which every pack for an English-speaking country uses."""
+
+
+type Finder = Callable[[str], bool]
+"""Whether text holds one value of a kind, outside the fictional ranges."""
+
+type Generator = Callable[[random.Random], str]
+"""A fictional value, drawn with the random source given."""
+
+
+@dataclass(frozen=True)
+class Pack:
+    """Everything about personal data that depends on the country it comes from."""
+
+    name: str
+    """The pack's name in specs, such as ``us``."""
+    country: str
+    """The country it covers, for documentation and messages."""
+    faker_locale: str
+    """The Faker locale fakes without a vocabulary of their own come from."""
+    phones: Phones
+    cards: tuple[CardBrand, ...]
+    """The card brands and lengths the scan counts."""
+    finders: tuple[tuple[Detector, Finder], ...]
+    """National identifiers and account numbers the scan looks for in text."""
+    hints: Hints
+    national_id: Generator
+    """A fictional national identifier, for the ``national_id`` faker."""
+    iban: Generator | None = None
+    """A fictional IBAN, for the ``iban`` faker, where the country has them."""

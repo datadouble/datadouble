@@ -18,13 +18,16 @@ from pydantic import BaseModel, ConfigDict
 from datadouble import progress
 from datadouble.catalog import ColumnKind
 from datadouble.engine import RestoredImage, TableCount, Unscanned, UnscannedReason
+from datadouble.locales import packs
 from datadouble.names import ColumnRef
-from datadouble.pii import WARNINGS, ColumnScan, Detector, Findings, like_pattern
+from datadouble.pii import WARNINGS, ColumnScan, Detectors, Findings, like_pattern
 from datadouble.planner import Plan, PlannedGroup
-from datadouble.spec import ImageFormat
+from datadouble.spec import ImageFormat, Locale
 
 if TYPE_CHECKING:
     import re
+
+    from datadouble.locales import Detector
 
 
 class CheckKind(StrEnum):
@@ -68,6 +71,10 @@ class VerificationReport(_Model):
     """Verification of one image, all formats."""
 
     group: str
+    locales: tuple[Locale, ...] = (Locale.US,)
+    """The locale packs the PII scan ran, so a pass reads as a pass of those
+    countries' checks. Reports written without them come from versions whose
+    scan had only the ``us`` checks."""
     formats: tuple[FormatReport, ...]
 
     def passed(self) -> bool:
@@ -162,13 +169,14 @@ def _pii_scan(plan: Plan, group: PlannedGroup, restored: RestoredImage) -> list[
         patterns.extend(like_pattern(p) for p in rule.patterns)
     checks: list[Check] = []
     members = set(group.packaged())
+    detectors = Detectors(packs(plan.locales))
     scanned = [table for table in plan.catalog.tables if table.name in members]
     for table in progress.each("scanning for personal data, table", scanned, lambda t: t.name):
         for column in table.columns:
             if column.kind not in _SCANNED:
                 continue
             ref = ColumnRef(table=table.name, column=column.name)
-            scan = ColumnScan(table.name.name, column.name, allow.get(ref, {}))
+            scan = ColumnScan(detectors, table.name.name, column.name, allow.get(ref, {}))
             unscanned: Counter[UnscannedReason] = Counter()
             for value in restored.text_values(ref):
                 if isinstance(value, Unscanned):
@@ -191,6 +199,7 @@ def _pii_scan(plan: Plan, group: PlannedGroup, restored: RestoredImage) -> list[
     detail = f"{failed} location(s) with possible personal data" if failed else "clean"
     if warned:
         detail += f", {warned} to review"
+    detail += f" (locale packs: {', '.join(plan.locales)})"
     checks.append(Check(kind=CheckKind.PII_SCAN, name="pii scan", passed=not failed, detail=detail))
     return checks
 

@@ -291,6 +291,17 @@ class FakerKind(StrEnum):
     URL = "url"
     TEXT = "text"
     DATE_OF_BIRTH = "date_of_birth"
+    NATIONAL_ID = "national_id"
+    IBAN = "iban"
+
+
+class Locale(StrEnum):
+    """The locale packs: what the PII scan and the fakers know about one country's data."""
+
+    US = "us"
+    """The United States."""
+    GB = "gb"
+    """The United Kingdom."""
 
 
 # Secrets are referred to, never written into specs.
@@ -486,6 +497,9 @@ class FakerRule(_Model):
 
     faker: FakerKind
     """The kind of fake value to generate, such as ``name`` or ``email``."""
+    locale: Locale | None = None
+    """The locale pack the fake comes from, such as ``gb``. Defaults to the
+    first pack in ``verify.pii_scan.locales``, and must be one of those."""
     unique: bool = False
     """Whether every fake value in the column must be different. The generator
     retries until it finds an unused value, or fails the run."""
@@ -556,12 +570,14 @@ class ScrubRule(_Model):
     """Replace the emails and phone numbers found inside text, and keep the rest.
 
     Each one found gets the fake its faker kind gives the same value in a
-    column of its own.
+    column of its own, from the locale pack whose format it has.
     """
 
     scrub: tuple[ScrubKind, ...] = Field(min_length=1)
     """What to find and replace: ``email``, ``phone_number`` or both. Phone
-    numbers are North American ten-digit numbers."""
+    numbers are found in the formats of every pack in
+    ``verify.pii_scan.locales``, and each gets a fake from the pack whose
+    format it has."""
 
 
 class PathsRule(_Model):
@@ -777,7 +793,23 @@ top-level directory ``avatars``."""
 
 
 class PiiScan(_Model):
-    """Values the PII scan accepts on purpose."""
+    """Which countries' personal data the PII scan looks for, and values it accepts on purpose."""
+
+    locales: tuple[Locale, ...] = Field(default=(Locale.US,), min_length=1)
+    """The locale packs to scan with, one per country the data comes from,
+    such as ``[us, gb]``. Each pack adds its country's phone numbers,
+    national identifiers and card lengths to the scan. The first pack is
+    also the one ``faker`` rules draw their fakes from, unless a rule names
+    another. Defaults to `[us]`. Must not be empty or name a pack twice."""
+
+    @field_validator("locales")
+    @classmethod
+    def _once(cls, value: tuple[Locale, ...]) -> tuple[Locale, ...]:
+        twice = sorted({locale for locale in value if value.count(locale) > 1})
+        if twice:
+            message = f"names {', '.join(twice)} more than once"
+            raise ValueError(message)
+        return value
 
     allow: dict[str, tuple[str, ...] | dict[str, tuple[str, ...]]] = Field(
         default_factory=dict[str, tuple[str, ...] | dict[str, tuple[str, ...]]]
@@ -814,7 +846,8 @@ class Verify(_Model):
     """Verification settings, beyond the checks that always run."""
 
     pii_scan: PiiScan = PiiScan()
-    """Values the PII scan accepts on purpose, listed under ``allow``."""
+    """The locale packs the PII scan uses, under ``locales``, and values it
+    accepts on purpose, under ``allow``."""
     assertions: tuple[Assertion, ...] = ()
     """Native queries that must return no rows."""
 
@@ -834,11 +867,11 @@ class Verify(_Model):
         }
         return (
             Verify(
-                pii_scan=PiiScan(allow=sources),
+                pii_scan=PiiScan(locales=self.pii_scan.locales, allow=sources),
                 assertions=tuple(a for a in self.assertions if not a.files),
             ),
             Verify(
-                pii_scan=PiiScan(allow=files),
+                pii_scan=PiiScan(locales=self.pii_scan.locales, allow=files),
                 assertions=tuple(
                     a.model_copy(update={"files": False}) for a in self.assertions if a.files
                 ),

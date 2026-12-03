@@ -22,8 +22,9 @@ from datadouble.jsonpath import (
     parse_path,
     rewrite,
 )
-from datadouble.pii import detect
-from datadouble.spec import FakerKind, PathsRule
+from datadouble.locales import packs
+from datadouble.pii import Detectors
+from datadouble.spec import FakerKind, Locale, PathsRule
 
 KEY = b"k" * 32
 
@@ -149,7 +150,7 @@ def test_paths_use_the_column_fakes() -> None:
     assert out["Opted"] is True
     assert "Missing" not in out
     assert out["FirstName"] is None
-    assert not detect(json.dumps(out))
+    assert not Detectors(packs((Locale.US,))).detect(json.dumps(out))
 
 
 def test_paths_rules_on_objects_and_documents_they_do_not_change() -> None:

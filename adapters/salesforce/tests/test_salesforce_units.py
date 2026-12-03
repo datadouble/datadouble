@@ -16,8 +16,9 @@ import pytest
 
 from datadouble.catalog import Catalog, Column, ColumnKind, RequirementKind, Table
 from datadouble.engine import EngineError, Tooling, Transformation
+from datadouble.locales import packs
 from datadouble.names import ColumnName, ColumnRef, EngineName, GroupName, SourceName, TableName
-from datadouble.pii import detect
+from datadouble.pii import Detectors
 from datadouble.planner import (
     Fixup,
     Plan,
@@ -33,6 +34,7 @@ from datadouble.spec import (
     ExpressionRule,
     Hook,
     ImageFormat,
+    Locale,
     NullOptions,
     NullRule,
     StrictLevel,
@@ -882,7 +884,7 @@ def test_the_seed_data_looks_real_and_is_complete() -> None:
                 # like personal data, as Salesforce's own sample records do.
                 for field in ("Email", "Phone"):
                     if field in record:
-                        assert detect(record[field]), record[field]
+                        assert Detectors(packs((Locale.US,))).detect(record[field]), record[field]
                 values = dict(record)
                 if "FirstName" in record:
                     values["Name"] = f"{record['FirstName']} {record['LastName']}"

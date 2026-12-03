@@ -2397,6 +2397,20 @@ Refines [decision 38](#decision-38).
 
 **Why:** Personal data in documents was invisible. An Office or OpenDocument file's text is deflated, and UTF-16 text has a zero byte between ASCII characters, so no run of printable bytes held it. Zip is what most document formats are built on, and Python reads zip and tar without new dependencies. Word processors split text across elements, often inside a word, so the tags must go. A run per paragraph keeps an allow pattern from excusing a whole document because it matches one address in it. A PDF's page text is compressed and drawn through font encodings, so unpacking its streams still would not give text reliably. Failing every image with a PDF in it would make the files section unusable for most upload trees. So files the scan can't read warn, naming the column, and the person decides whether to clean, convert or exclude them. Recognizing every format is impossible, so formats the scan doesn't know pass as before, and the documentation lists the common ones. The size and depth limits bound what one hostile archive can make the scan unpack.
 
+### 167. Locale packs hold what depends on the country {#decision-167}
+
+**Decided:** Everything about personal data that depends on the country moves into named locale packs (`datadouble.locales`). A pack holds a phone numbering plan (country code, trunk prefix, national number length, valid and fictional ranges, the formats found in text and scrubbed, and the fake), finders for national identifiers and account numbers, the card brands and lengths counted, the words field names use, the Faker locale, and the `national_id` and `iban` fakes. `us` holds what the scan and fakers did before, unchanged. `gb` adds UK numbers with Ofcom's drama ranges, National Insurance numbers (`gb-nino`), IBANs of every country (`iban`) and fakes in ranges those detectors accept: `+44 7700 900NNN`, the never-issued prefix `QQ`, and UK IBANs with wrong check digits.
+
+- `verify.pii_scan.locales` names the packs, `[us]` by default. The scan runs all of them. Fakes come from the first, unless a `faker` rule names another with `locale`, which must also be listed. `scrub` finds every listed pack's phone formats, and each match gets a fake from its own pack; overlapping matches go to the one that starts first, then the longer.
+- Emails and IP addresses stay outside packs. A whole E.164 value, or a formatted number with a country code, is judged by the pack for its country code; with no such pack, an E.164 value always fails.
+- Packs share the international card brands at 15 and 16 digits. Other lengths a brand issues belong to the pack of a region where they are common, as brands of its own, not to a global switch.
+- The verification report and the image summary record the packs that ran (`locales`), and the run's output and the `pii scan` check name them.
+- New faker kinds `national_id` and `iban`. The plan refuses `iban` from a pack without IBANs.
+
+**Why:** The scan and the fakers assumed American data without saying so. A UK mobile number, a German IBAN or a National Insurance number passed verification untouched, and the report gave no hint that it had only checked US formats. Naming the packs in the spec and the report makes "passed" mean "passed these countries' checks". Keeping a pack to data and small functions means adding a country doesn't change the scan. A rule's pack must be listed because the scan only accepts the fictional ranges of the packs it runs. Judging a number by its country code stops one pack's broad format from failing another country's fictional number, such as `+44 207 946 0958`. Wrong IBAN check digits are the only way to make a fake IBAN the scan can tell from a real one. Postcodes stay key-based warnings: no pack has a fictional postcode range.
+
+Amends [decision 152](#decision-152) and [decision 155](#decision-155).
+
 ## Open
 
 No questions are open at present.

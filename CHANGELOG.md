@@ -38,6 +38,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   data values. Standard output, and so `--json`, is unchanged. `--quiet`
   turns them off. A JSON request to `datadouble api` writes them only with
   `"progress": true`.
+
+- **Locale packs for the PII scan and the fakers, and a `gb` pack**
+  ([#188](https://github.com/datadouble/datadouble/issues/188)). The scan
+  only knew American phone numbers and Social Security numbers, so a UK
+  mobile number or a German IBAN passed verification, and the report didn't
+  say what it had checked. `verify.pii_scan.locales` now names the packs to
+  scan with, `[us]` by default, which behaves exactly as before. The `gb`
+  pack finds UK phone numbers, National Insurance numbers (`gb-nino`) and
+  IBANs (`iban`), and its fakes use Ofcom's drama numbers. `faker` rules
+  draw from the first pack, or from the one a rule names with `locale`.
+  `scrub` finds the phone numbers of every listed pack. New faker kinds
+  `national_id` and `iban` give fakes the scan accepts. The run output, the
+  `pii scan` check and the image summary name the packs that ran. If your
+  data comes from the UK as well, add `locales: [us, gb]`.
 - **Anonymization rules for values inside JSON documents**
   ([#174](https://github.com/datadouble/datadouble/issues/174)). A `paths`
   rule gives each JSON path in a column, such as `$.Email` or

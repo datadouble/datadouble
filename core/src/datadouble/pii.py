@@ -9,6 +9,10 @@ ranges, which the anonymizer generates, are not flagged. A value that is a JSON
 object or array is parsed, and each value inside it is checked under its JSON
 path, along with JSON strings that hold JSON themselves. A spec can allow
 values on purpose with ``LIKE`` patterns per column or per JSON path.
+
+What a phone number, a card number or a national identifier looks like
+depends on the country, so those detectors come from the locale packs the
+spec names (:mod:`datadouble.locales`).
 """
 
 import ipaddress
@@ -16,27 +20,12 @@ import json
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping
-from enum import StrEnum
+from functools import reduce
 
 from pydantic import JsonValue
 
 from datadouble.jsonpath import Element, Member, Path, Step, parse_path
-
-
-class Detector(StrEnum):
-    """Kinds of personal data the scan looks for."""
-
-    EMAIL = "email"
-    PAYMENT_CARD = "payment-card"
-    US_SSN = "us-ssn"
-    PHONE = "phone"
-    IP_ADDRESS = "ip-address"
-    PERSONAL_NAME = "personal-name"
-    STREET_ADDRESS = "street-address"
-    POSTCODE = "postcode"
-    DATE_OF_BIRTH = "date-of-birth"
-    POSSIBLE_PHONE = "possible-phone"
-
+from datadouble.locales import CardBrand, Detector, Finder, Hints, Pack, Phones, luhn
 
 WARNINGS = frozenset(
     {
@@ -49,28 +38,16 @@ WARNINGS = frozenset(
 )
 """Kinds that warn rather than fail. Names, addresses, postcodes and dates of
 birth are found by a JSON key's name, and the anonymizer's own fake values
-look the same. A possible phone is ten bare digits in a field not named for a
+look the same. A possible phone is bare digits in a field not named for a
 phone, which is as often an identifier."""
 
 
 _EMAIL = re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")
 _RESERVED_DOMAINS = ("example.com", "example.net", "example.org")
 _RESERVED_SUFFIXES = (".example", ".test", ".invalid", ".localhost")
-_CARD = re.compile(
-    r"(?<![\w-])(?:\d{15,16}|\d{4}([ -])\d{4}\1\d{4}\1\d{4}|\d{4}([ -])\d{6}\2\d{5})"
-    r"(?![\w-])"
-)
-_SSN = re.compile(r"(?<!\d)(\d{3})-(\d{2})-(\d{4})(?!\d)")
-_PHONE = re.compile(
-    r"(?<![\w+])(?:\+\d{1,3}[ .-]?)?(?:\(\d{3}\)\s?|\d{3}[ .-])\d{3}[ .-]\d{4}(?!\d)"
-)
-_FICTIONAL_PHONE = re.compile(r"555[ .-]01\d\d$")
 _E164 = re.compile(r"\+[1-9]\d{9,14}")
-_BARE_NANP = re.compile(r"(?:\+?1)?[2-9]\d{2}([2-9]\d{2})(\d{4})")
 _IPV4 = re.compile(r"(?<![\w.])(?<!\w/)\d{1,3}(?:\.\d{1,3}){3}(?!\w|\.\d)")
 _IPV6 = re.compile(r"(?<![\w:.])[0-9A-Fa-f.]*:[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*(?![\w:])")
-_LUHN_CARRY = 9
-_SSN_INVALID_AREA = ("000", "666")
 
 
 def _reserved_domain(domain: str) -> bool:
@@ -79,56 +56,6 @@ def _reserved_domain(domain: str) -> bool:
         domain in _RESERVED_DOMAINS
         or any(domain.endswith("." + reserved) for reserved in _RESERVED_DOMAINS)
         or domain.endswith(_RESERVED_SUFFIXES)
-    )
-
-
-def _luhn(digits: str) -> bool:
-    total = 0
-    for index, char in enumerate(reversed(digits)):
-        digit = int(char)
-        if index % 2 == 1:
-            digit *= 2
-            if digit > _LUHN_CARRY:
-                digit -= _LUHN_CARRY
-        total += digit
-    return total % 10 == 0
-
-
-_BRANDS: tuple[tuple[tuple[tuple[str, str], ...], range], ...] = (
-    ((("4", "4"),), range(16, 17)),  # Visa
-    ((("51", "55"), ("2221", "2720")), range(16, 17)),  # Mastercard
-    ((("34", "34"), ("37", "37")), range(15, 16)),  # American Express
-    ((("6011", "6011"), ("644", "649"), ("65", "65")), range(16, 17)),  # Discover
-    ((("3528", "3589"),), range(16, 17)),  # JCB
-    ((("36", "36"), ("38", "38"), ("300", "305")), range(16, 17)),  # Diners Club
-)
-"""Card brands' number prefixes, as ranges, and the 15- or 16-digit lengths counted.
-
-Brands also issue 13-, 14- and 17- to 19-digit numbers, but those lengths are
-rare or regional, and long numeric IDs share them; the scan leaves them to
-locale packs (#188).
-"""
-
-
-def _brand(digits: str) -> bool:
-    """Whether ``digits`` start with a card brand's prefix and have a length it issues."""
-    return any(
-        len(digits) in lengths and any(low <= digits[: len(low)] <= high for low, high in prefixes)
-        for prefixes, lengths in _BRANDS
-    )
-
-
-def _card(match: str) -> bool:
-    digits = re.sub(r"[ -]", "", match)
-    return len(set(digits)) > 1 and _brand(digits) and _luhn(digits)
-
-
-def _ssn(area: str, group: str, serial: str) -> bool:
-    return (
-        area not in _SSN_INVALID_AREA
-        and not area.startswith("9")
-        and group != "00"
-        and serial != "0000"
     )
 
 
@@ -142,111 +69,19 @@ def _public_ip(text: str) -> bool:
     return address.is_global and not address.is_multicast
 
 
-def _phone(value: str) -> bool:
-    """Whether the whole of ``value`` is an E.164 number outside the fictional range."""
-    value = value.strip()
-    if not _E164.fullmatch(value):
-        return False
-    nanp = _BARE_NANP.fullmatch(value)
-    if nanp is None:
-        return not value.startswith("+1")  # +1 numbers must be valid NANP.
-    return not _fictional(*nanp.groups())
+def _card_pattern(brands: Iterable[CardBrand]) -> re.Pattern[str]:
+    """Runs of digits at the brands' lengths, bare or in their printed groups."""
+    brands = tuple(brands)
+    lengths = sorted({n for brand in brands for n in brand.lengths}, reverse=True)
+    layouts = sorted({layout for brand in brands for layout in brand.layouts}, reverse=True)
+    parts = [rf"\d{{{n}}}" for n in lengths]
+    for index, (first, *rest) in enumerate(layouts):
+        separator = f"s{index}"
+        groups = f"(?P={separator})".join(rf"\d{{{n}}}" for n in rest)
+        parts.append(rf"\d{{{first}}}(?P<{separator}>[ -]){groups}")
+    return re.compile(r"(?<![\w-])(?:" + "|".join(parts) + r")(?![\w-])")
 
 
-def _fictional(exchange: str, line: str) -> bool:
-    return exchange == "555" and line.startswith("01")
-
-
-def _bare_phone(value: str) -> bool:
-    """Whether the whole of ``value`` is an unformatted NANP number, not fictional."""
-    nanp = _BARE_NANP.fullmatch(value.strip())
-    return nanp is not None and not _fictional(*nanp.groups())
-
-
-def detect(value: str) -> tuple[Detector, ...]:
-    """Every kind of personal data ``value`` appears to contain."""
-    found: list[Detector] = []
-    if any(not _reserved_domain(m[1]) for m in _EMAIL.finditer(value)):
-        found.append(Detector.EMAIL)
-    if any(_card(m[0]) for m in _CARD.finditer(value)):
-        found.append(Detector.PAYMENT_CARD)
-    if any(_ssn(*m.groups()) for m in _SSN.finditer(value)):
-        found.append(Detector.US_SSN)
-    if _phone(value) or any(not _FICTIONAL_PHONE.search(m[0]) for m in _PHONE.finditer(value)):
-        found.append(Detector.PHONE)
-    if any(_public_ip(m[0]) for m in (*_IPV4.finditer(value), *_IPV6.finditer(value))):
-        found.append(Detector.IP_ADDRESS)
-    return tuple(found)
-
-
-# Field names. A column or JSON key is split into lowercase words, so that
-# ``firstName``, ``first_name`` and ``First-Name`` all read as ``first name``.
-
-_PHONE_WORDS = frozenset(
-    {"phone", "phones", "telephone", "tel", "mobile", "cellphone", "fax", "sms", "msisdn"}
-)
-_PERSON_WORDS = frozenset(
-    {
-        "person",
-        "people",
-        "contact",
-        "customer",
-        "user",
-        "lead",
-        "patient",
-        "consumer",
-        "member",
-        "client",
-        "employee",
-        "staff",
-        "owner",
-        "author",
-        "reviewer",
-        "guest",
-        "recipient",
-        "sender",
-        "applicant",
-        "student",
-        "subscriber",
-    }
-)
-_NAMES = frozenset(
-    {
-        "firstname",
-        "lastname",
-        "middlename",
-        "fullname",
-        "givenname",
-        "familyname",
-        "surname",
-        "forename",
-        "maidenname",
-        "fname",
-        "lname",
-    }
-)
-_KEYS: Mapping[Detector, frozenset[str]] = {
-    Detector.STREET_ADDRESS: frozenset(
-        {
-            "address",
-            "street",
-            "streetaddress",
-            "address1",
-            "address2",
-            "addressline1",
-            "addressline2",
-            "street1",
-            "street2",
-            "homeaddress",
-            "mailingaddress",
-            "postaladdress",
-            "billingaddress",
-            "shippingaddress",
-        }
-    ),
-    Detector.POSTCODE: frozenset({"zip", "zipcode", "postcode", "postalcode"}),
-    Detector.DATE_OF_BIRTH: frozenset({"dob", "birthdate", "dateofbirth", "birthday"}),
-}
 _PLACEHOLDERS = frozenset(
     {
         "n/a",
@@ -272,62 +107,148 @@ def _words(name: str) -> tuple[str, ...]:
     return tuple(word for word in re.split(r"[^a-z0-9]+", spaced.lower()) if word)
 
 
-def phone_field(name: str) -> bool:
-    """Whether a column or JSON key's name says it holds a phone number."""
-    words = _words(name)
-    return any(word in _PHONE_WORDS for word in words) or "phonenumber" in "".join(words)
-
-
-def _person_word(word: str) -> bool:
-    return word in _PERSON_WORDS or word.removesuffix("s") in _PERSON_WORDS
-
-
-def person_field(name: str) -> bool:
-    """Whether a table, column or JSON key's name says it is about people."""
-    return any(_person_word(word) for word in _words(name))
-
-
-def _personal_key(name: str) -> bool:
-    """Whether a key's own name says it holds personal data, so its siblings do too."""
-    words = _words(name)
-    return (
-        "email" in words
-        or phone_field(name)
-        or "".join(words) in _NAMES
-        or _key_based(name, person=False) is not None
-    )
-
-
-def _key_based(key: str, *, person: bool) -> Detector | None:
-    """The kind a JSON key names. A bare ``name`` is a person's only with ``person``."""
-    words = _words(key)
-    joined = "".join(words)
-    if joined in _NAMES or (
-        len(words) > 1 and words[-1] == "name" and all(_person_word(w) for w in words[:-1])
-    ):
-        return Detector.PERSONAL_NAME
-    if joined == "name":
-        return Detector.PERSONAL_NAME if person else None
-    return next((kind for kind, names in _KEYS.items() if joined in names), None)
-
-
 def _real(value: str) -> bool:
     """Whether ``value`` is more than a placeholder: two or more distinct letters or digits."""
     value = value.strip().lower()
     return value not in _PLACEHOLDERS and len({c for c in value if c.isalnum()}) > 1
 
 
-def detect_field(name: str, value: str) -> tuple[Detector, ...]:
-    """What ``value`` appears to contain, given the field whose whole value it is.
+class Detectors:
+    """The scan's detectors, with the locale packs a spec names.
 
-    Beyond :func:`detect`, a whole value that is an unformatted NANP number is
-    a phone number in a field named for a phone, and a possible phone, which
-    warns, in any other field.
+    Emails and IP addresses look the same everywhere. Phone numbers, card
+    lengths, national identifiers and the words field names use come from
+    the packs. A whole value in E.164 form, such as ``+442079460958``, is a
+    phone number unless the pack for its country code says it is not
+    assigned or is fictional; with no pack for its country, it always is.
     """
-    found = detect(value)
-    if Detector.PHONE not in found and _bare_phone(value):
-        found = (*found, Detector.PHONE if phone_field(name) else Detector.POSSIBLE_PHONE)
-    return found
+
+    def __init__(self, chosen: Iterable[Pack]) -> None:
+        """Detect with the packs ``chosen``."""
+        chosen = tuple(chosen)
+        self.hints = reduce(Hints.__or__, (pack.hints for pack in chosen))
+        self.cards = tuple(dict.fromkeys(brand for pack in chosen for brand in pack.cards))
+        self._card = _card_pattern(self.cards)
+        self.phones = tuple(pack.phones for pack in chosen)
+        finders: dict[Detector, list[Finder]] = {}
+        for pack in chosen:
+            for kind, finder in pack.finders:
+                finders.setdefault(kind, []).append(finder)
+        self._finders = finders
+
+    def detect(self, value: str) -> tuple[Detector, ...]:
+        """Every kind of personal data ``value`` appears to contain."""
+        found: list[Detector] = []
+        if any(not _reserved_domain(m[1]) for m in _EMAIL.finditer(value)):
+            found.append(Detector.EMAIL)
+        if any(self._is_card(m[0]) for m in self._card.finditer(value)):
+            found.append(Detector.PAYMENT_CARD)
+        found.extend(
+            kind for kind, finders in self._finders.items() if any(f(value) for f in finders)
+        )
+        if self._e164(value) or self._formatted_phone(value):
+            found.append(Detector.PHONE)
+        if any(_public_ip(m[0]) for m in (*_IPV4.finditer(value), *_IPV6.finditer(value))):
+            found.append(Detector.IP_ADDRESS)
+        return tuple(found)
+
+    def _is_card(self, match: str) -> bool:
+        digits = re.sub(r"[ -]", "", match)
+        return (
+            len(set(digits)) > 1
+            and any(brand.issues(digits) for brand in self.cards)
+            and luhn(digits)
+        )
+
+    def _plan(self, digits: str) -> Phones | None:
+        """The numbering plan, among the packs', of an E.164 number's digits."""
+        return next((p for p in self.phones if digits.startswith(p.country_code)), None)
+
+    def _e164(self, value: str) -> bool:
+        """Whether the whole of ``value`` is an E.164 number, outside the fictional ranges."""
+        value = value.strip()
+        if not _E164.fullmatch(value):
+            return False
+        digits = value[1:]
+        plan = self._plan(digits)
+        if plan is None:
+            return True
+        return plan.real(plan.after_code(digits[len(plan.country_code) :]))
+
+    def _formatted_phone(self, value: str) -> bool:
+        """Whether text holds a formatted phone number that some pack finds real.
+
+        A number written with a country code, such as ``+44 207 946 0958``,
+        is judged by the pack for that country when the spec names one, even
+        if another pack's format matched it.
+        """
+        for phones in self.phones:
+            for found in phones.in_text(value):
+                digits = "".join(c for c in found if c.isdigit())
+                plan = self._plan(digits) if found.startswith("+") else None
+                if plan is None or plan is phones:
+                    return True
+                if plan.real(plan.after_code(digits[len(plan.country_code) :])):
+                    return True
+        return False
+
+    def bare_phone(self, value: str) -> bool:
+        """Whether the whole of ``value`` is an unformatted phone number, not fictional."""
+        return any(phones.bare(value) for phones in self.phones)
+
+    def field(self, name: str, value: str) -> tuple[Detector, ...]:
+        """What ``value`` appears to contain, given the field whose whole value it is.
+
+        Beyond :meth:`detect`, a whole value that is an unformatted phone
+        number is a phone number in a field named for a phone, and a possible
+        phone, which warns, in any other field.
+        """
+        found = self.detect(value)
+        if Detector.PHONE not in found and self.bare_phone(value):
+            found = (*found, Detector.PHONE if self.phone_field(name) else Detector.POSSIBLE_PHONE)
+        return found
+
+    def phone_field(self, name: str) -> bool:
+        """Whether a column or JSON key's name says it holds a phone number."""
+        words = _words(name)
+        return any(word in self.hints.phone for word in words) or "phonenumber" in "".join(words)
+
+    def _person_word(self, word: str) -> bool:
+        return word in self.hints.person or word.removesuffix("s") in self.hints.person
+
+    def person_field(self, name: str) -> bool:
+        """Whether a table, column or JSON key's name says it is about people."""
+        return any(self._person_word(word) for word in _words(name))
+
+    def personal_key(self, name: str) -> bool:
+        """Whether a key's own name says it holds personal data, so its siblings do too."""
+        words = _words(name)
+        return (
+            "email" in words
+            or self.phone_field(name)
+            or "".join(words) in self.hints.names
+            or self.key_based(name, person=False) is not None
+        )
+
+    def key_based(self, key: str, *, person: bool) -> Detector | None:
+        """The kind a JSON key names. A bare ``name`` is a person's only with ``person``."""
+        words = _words(key)
+        joined = "".join(words)
+        if joined in self.hints.names or (
+            len(words) > 1 and words[-1] == "name" and all(self._person_word(w) for w in words[:-1])
+        ):
+            return Detector.PERSONAL_NAME
+        if joined == "name":
+            return Detector.PERSONAL_NAME if person else None
+        return next((kind for kind, names in self.hints.keys.items() if joined in names), None)
+
+    def number(self, key: str, text: str) -> tuple[Detector, ...]:
+        """A JSON integer: a phone number as a whole value, or a postcode by its key."""
+        if self.bare_phone(text):
+            return (Detector.PHONE if self.phone_field(key) else Detector.POSSIBLE_PHONE,)
+        if self.key_based(key, person=False) is Detector.POSTCODE and _real(text):
+            return (Detector.POSTCODE,)
+        return ()
 
 
 # JSON documents.
@@ -398,10 +319,11 @@ class ColumnScan:
     added, and paths are named at the end.
     """
 
-    def __init__(self, table: str, column: str, allow: Allowed) -> None:
-        """Scan values of ``table.column``, accepting ``allow``'s patterns."""
+    def __init__(self, detectors: Detectors, table: str, column: str, allow: Allowed) -> None:
+        """Scan values of ``table.column`` with ``detectors``, accepting ``allow``'s patterns."""
+        self.detectors = detectors
         self.column = column
-        self.people = person_field(table) or person_field(column)
+        self.people = detectors.person_field(table) or detectors.person_field(column)
         self.whole = [
             (_excuses(kind), list(patterns)) for (path, kind), patterns in allow.items() if not path
         ]
@@ -440,7 +362,7 @@ class ColumnScan:
                     # Keys seen once can't repeat enough to name; dropping them only hides more.
                     self.keys = Counter({k: n for k, n in self.keys.items() if n > 1})
                 return
-        found = detect_field(self.column, value)
+        found = self.detectors.field(self.column, value)
         self.found.update((None, kind) for kind in found if kind not in excused)
 
     def excused(self, value: str, where: _Where) -> frozenset[Detector]:
@@ -496,13 +418,18 @@ class _Walk:
             self.text(node, path, where, key, person=person)
         elif isinstance(node, int) and not isinstance(node, bool):
             text = str(node)
-            self.record(path, _number(key, text), self.scan.excused(text, where))
+            self.record(path, self.scan.detectors.number(key, text), self.scan.excused(text, where))
 
     def members(self, node: dict[str, JsonValue], path: _Path, where: _Where, key: str) -> None:
         """An object's members. A key a detector flags, or that is no identifier, is ``*``."""
-        person = self.scan.people or person_field(key) or any(_personal_key(k) for k in node)
+        detectors = self.scan.detectors
+        person = (
+            self.scan.people
+            or detectors.person_field(key)
+            or any(detectors.personal_key(k) for k in node)
+        )
         for member, child in node.items():
-            flagged = detect(member)
+            flagged = detectors.detect(member)
             plain = _IDENTIFIER.fullmatch(member) is not None and not flagged
             if plain:
                 self.keys.add(member)
@@ -520,8 +447,8 @@ class _Walk:
         if document is not None:
             self.node(document, path, where, key, person=person)
             return
-        found = detect_field(key, value)
-        kind = _key_based(key, person=person)
+        found = self.scan.detectors.field(key, value)
+        kind = self.scan.detectors.key_based(key, person=person)
         if kind is not None and _real(value):
             found = (*found, kind)
         self.record(path, found, excused)
@@ -529,15 +456,6 @@ class _Walk:
 
 def _excuses(kind: Detector | None) -> frozenset[Detector]:
     return EVERY if kind is None else frozenset({kind})
-
-
-def _number(key: str, text: str) -> tuple[Detector, ...]:
-    """A JSON integer: a phone number as a whole value, or a postcode by its key."""
-    if _bare_phone(text):
-        return (Detector.PHONE if phone_field(key) else Detector.POSSIBLE_PHONE,)
-    if _key_based(key, person=False) is Detector.POSTCODE and _real(text):
-        return (Detector.POSTCODE,)
-    return ()
 
 
 def like_pattern(pattern: str) -> re.Pattern[str]:

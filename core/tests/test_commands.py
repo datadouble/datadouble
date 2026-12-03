@@ -105,7 +105,7 @@ def test_lock_then_plan_then_run(spec_file: Path, tmp_path: Path) -> None:
         "--resume",
         generation,
     )
-    assert "  verify [all]: passed" in out
+    assert "  verify [all]: passed (locale packs: us)" in out
     assert "  stored filesystem:" in out
 
 
@@ -216,7 +216,7 @@ def test_verification_warnings_are_listed(
     code, out = cli_run(
         "run", ",".join(Stage), "--spec", str(spec_file), "--work", str(tmp_path / "w")
     )
-    assert "  verify [all]: passed" in out
+    assert "  verify [all]: passed (locale packs: us)" in out
     assert "    pii-scan public.users.note$.*: warning: 1 value(s) look like personal-name" in out
     assert code != ExitCode.FAILURE
 

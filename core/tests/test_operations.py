@@ -68,6 +68,7 @@ from datadouble.spec import (
     Fetch,
     FileSecret,
     ImageFormat,
+    Locale,
     ObjectLevel,
     Spec,
     Strict,
@@ -162,7 +163,9 @@ def build(
         built_at=built_at,
         archives=(ImageArchive(format=ImageFormat.PHYSICAL, key=key, digest=found),),
         manifest_sha256="0" * 64,
-        verification=Verification(passed=passed, checks=4, failed=0 if passed else 1),
+        verification=Verification(
+            passed=passed, locales=(Locale.US,), checks=4, failed=0 if passed else 1
+        ),
         strict=strict,
     )
     report = identity.summary_key().replace(".summary.json", ".verify.json")
@@ -1308,3 +1311,8 @@ def test_replicating_files_errors(tmp_path: Path, registry: Registry) -> None:
 def test_current_lines_are_per_engine() -> None:
     lines = ["s/g/files-1", "s/g/pg-17", "s/g/pg-18"]
     assert current_lines(lines, 1) == {"s/g/files-1", "s/g/pg-18"}
+
+
+def test_summaries_without_locale_packs_were_scanned_with_us() -> None:
+    older = Verification.model_validate({"passed": True, "checks": 3, "failed": 0})
+    assert older.locales == (Locale.US,)
