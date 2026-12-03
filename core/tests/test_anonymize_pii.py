@@ -12,16 +12,15 @@ import pytest
 
 from datadouble.anonymize import AnonymizeError, Anonymizer, ValueRule, new_key, normalized
 from datadouble.catalog import ColumnKind
+from datadouble.locales import PACKS, Detector, packs
 from datadouble.pii import (
     REPEATS,
     WARNINGS,
     Allowed,
     ColumnScan,
-    Detector,
+    Detectors,
     Findings,
     allowed,
-    detect,
-    detect_field,
     like_pattern,
 )
 from datadouble.secrets import SecretError, resolve_secret
@@ -34,22 +33,35 @@ from datadouble.spec import (
     FormatPreservingRule,
     HashOptions,
     HashRule,
+    Locale,
     PathsRule,
     ScrubKind,
     ScrubRule,
 )
 
 KEY = b"k" * 32
+US = Detectors(packs((Locale.US,)))
+detect = US.detect
+detect_field = US.field
 
 
-@pytest.mark.parametrize("kind", list(FakerKind))
-def test_fake_values_are_deterministic_and_keyed(kind: FakerKind) -> None:
-    one, two = Anonymizer(KEY), Anonymizer(KEY)
+FAKES = [
+    (locale, kind)
+    for locale, pack in PACKS.items()
+    for kind in FakerKind
+    if kind is not FakerKind.IBAN or pack.iban is not None
+]
+"""Every faker kind of every pack."""
+
+
+@pytest.mark.parametrize(("locale", "kind"), FAKES)
+def test_fake_values_are_deterministic_and_keyed(locale: Locale, kind: FakerKind) -> None:
+    one, two = Anonymizer(KEY, (locale,)), Anonymizer(KEY, (locale,))
     assert one.fake(kind, "alice") == two.fake(kind, "alice")
-    other = Anonymizer(b"x" * 32)
+    other = Anonymizer(b"x" * 32, (locale,))
     values = {other.fake(kind, f"v{i}") for i in range(20)} | {one.fake(kind, "alice")}
     assert len(values) > 1
-    assert detect(one.fake(kind, "alice")) == ()
+    assert Detectors(packs((locale,))).detect(one.fake(kind, "alice")) == ()
 
 
 def test_fake_values_look_right() -> None:
@@ -77,13 +89,14 @@ def test_fake_values_look_right() -> None:
 )
 def test_inputs_that_normalize_alike_share_a_fake(kind: FakerKind, inputs: list[str]) -> None:
     a = Anonymizer(KEY)
-    fakes = {normalized(kind, a.fake(kind, value)) for value in inputs}
+    fakes = {normalized(kind, a.fake(kind, value), PACKS[Locale.US]) for value in inputs}
     assert len(fakes) == 1
 
 
 def test_exact_kinds_are_not_normalized() -> None:
     a = Anonymizer(KEY)
-    assert normalized(FakerKind.URL, " https://A.example/ ") == " https://A.example/ "
+    us = PACKS[Locale.US]
+    assert normalized(FakerKind.URL, " https://A.example/ ", us) == " https://A.example/ "
     assert a.fake(FakerKind.TEXT, "Hello") != a.fake(FakerKind.TEXT, "hello")
 
 
@@ -269,10 +282,11 @@ def scan(
     kinds: Allowed | None = None,
     table: str = "events",
     copies: int = REPEATS,
+    detectors: Detectors = US,
 ) -> Findings:
     """Findings for a column holding ``copies`` of each value, counted once each."""
     every: Allowed = {(path, None): patterns for path, patterns in (allow or {}).items()}
-    scanner = ColumnScan(table, column, {**every, **(kinds or {})})
+    scanner = ColumnScan(detectors, table, column, {**every, **(kinds or {})})
     for value in values:
         for _ in range(copies):
             scanner.add(value)
@@ -347,7 +361,7 @@ def test_paths_name_only_keys_that_repeat() -> None:
 
     keyed = [document(f"user{i}") for i in range(20)]
     assert scan("data", *keyed, copies=1) == {("$.by_user.*.ip", Detector.IP_ADDRESS): 20}
-    scanner = ColumnScan("events", "data", {})
+    scanner = ColumnScan(US, "events", "data", {})
     for _ in range(REPEATS):
         scanner.add(document("jsmith"))
     for i in range(REPEATS * 100):
@@ -357,7 +371,7 @@ def test_paths_name_only_keys_that_repeat() -> None:
 
 
 def test_paths_forget_keys_seen_once_when_there_are_too_many() -> None:
-    scanner = ColumnScan("events", "data", {})
+    scanner = ColumnScan(US, "events", "data", {})
     for i in range(200_001):
         scanner.keys[f"k{i}"] = 1
     scanner.keys["ip"] = 5
@@ -441,10 +455,11 @@ def test_scan_allows_by_kind() -> None:
     }
 
 
-def test_fake_values_pass_the_scan_except_as_warnings() -> None:
-    a = Anonymizer(KEY)
-    values = {kind: a.fake(kind, "alice") for kind in FakerKind}
-    found = scan("data", json.dumps(values))
+@pytest.mark.parametrize("locale", list(PACKS))
+def test_fake_values_pass_the_scan_except_as_warnings(locale: Locale) -> None:
+    a = Anonymizer(KEY, (locale,))
+    values = {kind: a.fake(kind, "alice") for each, kind in FAKES if each is locale}
+    found = scan("data", json.dumps(values), detectors=Detectors(packs((locale,))))
     assert {kind for _, kind in found} <= WARNINGS
 
 

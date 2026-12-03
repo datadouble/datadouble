@@ -29,7 +29,7 @@ from datadouble.images import ImageIdentity, ImageSummary, Verification
 from datadouble.names import EngineName, Generation, GroupName, SpecName
 from datadouble.replicate import ClaimState, Copy, CopyKind, CopyState, ReplicateError, StagedImage
 from datadouble.runtime import identity
-from datadouble.spec import ReplicateMode, Strict
+from datadouble.spec import Locale, ReplicateMode, Strict
 from datadouble_conformance.engine import runtime_for_tests
 from datadouble_docker import DockerReplicator, DockerSettings, docker_binary
 from datadouble_postgres import PostgresEngine
@@ -262,7 +262,7 @@ def summary() -> ImageSummary:
         built_at=dt.datetime(2026, 11, 1, tzinfo=dt.UTC),
         archives=(),
         manifest_sha256="0" * 64,
-        verification=Verification(passed=True, checks=1, failed=0),
+        verification=Verification(passed=True, locales=(Locale.US,), checks=1, failed=0),
         strict=Strict(),
     )
 

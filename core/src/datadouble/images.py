@@ -29,7 +29,7 @@ from typing import Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
 from datadouble.names import EngineName, Generation, GroupName, SpecName
-from datadouble.spec import ImageFormat, Strict
+from datadouble.spec import ImageFormat, Locale, Strict
 from datadouble.storage import ListingUnsupportedError, Store
 
 CODEC: Literal["gz"] = "gz"
@@ -106,6 +106,9 @@ class Verification(_Model):
     """The outcome of ``verify``, as summarized for consumers."""
 
     passed: bool
+    locales: tuple[Locale, ...] = (Locale.US,)
+    """The locale packs the PII scan ran. Summaries written without them
+    come from versions whose scan had only the ``us`` checks."""
     checks: int
     failed: int
 

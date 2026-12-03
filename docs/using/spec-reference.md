@@ -161,7 +161,7 @@ A `where` condition can limit the change to some rows.
 
 The kinds of fake value the `faker` strategy generates.
 
-One of `first_name` or `last_name` or `name` or `email` or `user_name` or `phone_number` or `street_address` or `city` or `postcode` or `company` or `ipv4` or `url` or `text` or `date_of_birth`.
+One of `first_name` or `last_name` or `name` or `email` or `user_name` or `phone_number` or `street_address` or `city` or `postcode` or `company` or `ipv4` or `url` or `text` or `date_of_birth` or `national_id` or `iban`.
 
 ### FakerRule
 
@@ -172,6 +172,7 @@ The same input gets the same fake value of a kind in every table, so joins on th
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `faker` (required) | [FakerKind](#fakerkind) |  | The kind of fake value to generate, such as `name` or `email`. |
+| `locale` | [Locale](#locale) |  | The locale pack the fake comes from, such as `gb`. Defaults to the first pack in `verify.pii_scan.locales`, and must be one of those. |
 | `unique` | boolean | `false` | Whether every fake value in the column must be different. The generator retries until it finds an unused value, or fails the run. |
 
 ### Fetch
@@ -306,6 +307,12 @@ The Jailer compatibility page explains what Datadouble takes from it.
 | `model` (required) | string |  | The Jailer extraction model, a `.jm` file. |
 | `datamodel` (required) | string |  | The Jailer data model folder that the model was designed against. |
 
+### Locale
+
+The locale packs: what the PII scan and the fakers know about one country's data.
+
+One of `us` or `gb`.
+
 ### Notify
 
 Notifications for generated CI jobs that fail, warn or recover (decisions 125, 142).
@@ -414,10 +421,11 @@ Only values that exist change. A value that is not valid JSON stays as it is.
 
 ### PiiScan
 
-Values the PII scan accepts on purpose.
+Which countries' personal data the PII scan looks for, and values it accepts on purpose.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
+| `locales` | list of [Locale](#locale) | see type | The locale packs to scan with, one per country the data comes from, such as `[us, gb]`. Each pack adds its country's phone numbers, national identifiers and card lengths to the scan. The first pack is also the one `faker` rules draw their fakes from, unless a rule names another. Defaults to `[us]`. Must not be empty or name a pack twice. |
 | `allow` | map of list of string or map of list of string |  | `LIKE` patterns of values the scan accepts, by column, such as `users.email: ["%@company.com"]`. For values inside JSON documents, the key adds the JSON path, in the syntax of `paths` rules, such as `events.payload$.user.email` as the report names it. A list of patterns excuses every kind of finding; a mapping from kinds to patterns, such as `payment-card: ["%"]`, excuses only those kinds. A value that a detector flags and no pattern covers still fails verification. Keys under `files.`, such as `files.documents.content`, apply to the spec's `files` when it has them, so a table in a namespace named `files` can't be named that way. |
 
 ### Promote
@@ -486,11 +494,11 @@ One of `email` or `phone_number`.
 
 Replace the emails and phone numbers found inside text, and keep the rest.
 
-Each one found gets the fake its faker kind gives the same value in a column of its own.
+Each one found gets the fake its faker kind gives the same value in a column of its own, from the locale pack whose format it has.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `scrub` (required) | list of [ScrubKind](#scrubkind) |  | What to find and replace: `email`, `phone_number` or both. Phone numbers are North American ten-digit numbers. |
+| `scrub` (required) | list of [ScrubKind](#scrubkind) |  | What to find and replace: `email`, `phone_number` or both. Phone numbers are found in the formats of every pack in `verify.pii_scan.locales`, and each gets a fake from the pack whose format it has. |
 
 ### SecretRef
 
@@ -624,7 +632,7 @@ Verification settings, beyond the checks that always run.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `pii_scan` | [PiiScan](#piiscan) | see type | Values the PII scan accepts on purpose, listed under `allow`. |
+| `pii_scan` | [PiiScan](#piiscan) | see type | The locale packs the PII scan uses, under `locales`, and values it accepts on purpose, under `allow`. |
 | `assertions` | list of [Assertion](#assertion) |  | Native queries that must return no rows. |
 
 ### VirtualForeignKey

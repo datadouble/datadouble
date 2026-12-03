@@ -17,8 +17,8 @@ from datadouble.catalog import (
     SourceObject,
     definition_fingerprint,
 )
+from datadouble.locales import Detector
 from datadouble.names import ColumnName, GroupName, SourceName, TableName
-from datadouble.pii import Detector
 from datadouble.planner import AccountNames, Capabilities, Plan, PlanError, PlanOptions, merge, plan
 from datadouble.spec import (
     ImageFormat,
@@ -780,8 +780,8 @@ verify:
     ) == (
         (
             "verify.pii_scan.allow.users.email$.site_id: 'card' is not a kind the scan reports;"
-            " use one of email, payment-card, us-ssn, phone, ip-address, personal-name,"
-            " street-address, postcode, date-of-birth, possible-phone"
+            " use one of email, payment-card, us-ssn, gb-nino, iban, phone, ip-address,"
+            " personal-name, street-address, postcode, date-of-birth, possible-phone"
         ),
     )
     assert problems('verify: {pii_scan: {allow: {"users$.email": []}}}') == (

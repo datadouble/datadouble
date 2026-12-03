@@ -23,7 +23,7 @@ from datadouble.registry import installed
 from datadouble.replicate import ClaimState, Copy, CopyKind, CopyState, ReplicateError, StagedImage
 from datadouble.secrets import SecretError
 from datadouble.settings import SettingsError, remote_keys
-from datadouble.spec import EnvSecret, FileSecret, ReplicateMode, Strict, parse_spec
+from datadouble.spec import EnvSecret, FileSecret, Locale, ReplicateMode, Strict, parse_spec
 from datadouble_kubernetes import (
     Kubectl,
     KubectlError,
@@ -100,7 +100,7 @@ SUMMARY = ImageSummary(
     built_at=dt.datetime(2026, 11, 1, tzinfo=dt.UTC),
     archives=(),
     manifest_sha256="0" * 64,
-    verification=Verification(passed=True, checks=1, failed=0),
+    verification=Verification(passed=True, locales=(Locale.US,), checks=1, failed=0),
     strict=Strict(),
 )
 

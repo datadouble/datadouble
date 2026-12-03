@@ -116,19 +116,35 @@ and columns but never values. The first lock comes the same way, from the
 `docs/anonymization.md` in the Datadouble documentation describes every
 strategy. Points people miss:
 
+- **Ask which countries the data comes from, and set `locales`.** Phone
+  numbers, national identifiers, card lengths and fakes come from locale
+  packs: `us` (the default) and `gb`. Set `verify.pii_scan.locales` to one
+  pack per country, such as `[us, gb]`; the scan runs them all, and fakes
+  come from the first unless a rule says `locale: gb`. A rule's `locale`
+  must be in that list. A country with no pack (France, Canada, Germany's
+  national IDs, ...) isn't scanned for its phone numbers or national
+  identifiers: tell the person, and cover those columns with rules
+  regardless. `faker: iban` needs a pack with IBANs (`gb`); prefer it to
+  `format_preserving` for IBANs, which makes about one in 97 valid ones that
+  fail verification.
+
 - **Fakes are consistent across tables.** A `faker` value is seeded from the
   input and the anonymization key, so the same customer gets the same fake
   email everywhere. Inputs are normalized per kind first: emails ignore case
-  and surrounding spaces, phone numbers compare by digits (less a leading
-  North American `1`), and names, addresses and companies ignore case and
-  spacing. So `Alice@Example.com` and `alice@example.com` share a fake, and
+  and surrounding spaces, phone numbers compare by digits (less the country
+  code or trunk prefix: a leading `1` for `us`, `44` or `0` for `gb`),
+  national IDs and IBANs ignore spaces, dashes and case, and names,
+  addresses and companies ignore case and spacing. So `Alice@Example.com` and `alice@example.com` share a fake, and
   so do `(217) 555-1234` and `2175551234`. `hash` and `format_preserving`
   compare exact values.
 - **Fakes take the input's shape.** All-upper-case input gives an
-  upper-case fake, all-lower-case a lower-case one. A ten-digit phone number
-  keeps its layout (`(217) 555-1234` becomes `(NXX) 555-01NN`), so a
+  upper-case fake, all-lower-case a lower-case one. A phone number of the
+  pack's plan keeps its layout (`(217) 555-1234` becomes `(NXX) 555-01NN`
+  with `us`, `07911 123456` becomes `07700 900NNN` with `gb`), so a
   `VARCHAR(10)` of bare digits still fits. Other phone numbers become
-  `+1-NXX-555-01NN`, 15 characters: check the column is wide enough.
+  `+1-NXX-555-01NN` or `+44 7700 900NNN`, 15 characters: check the column
+  is wide enough. A national ID or IBAN written without spaces gets a fake
+  without them.
   With `unique: true`, a value that collides with another after
   normalization gets a different fake there than elsewhere, so joins on it
   break; say so if the person relies on them.
@@ -155,10 +171,12 @@ strategy. Points people miss:
   `JSON` columns.
 - **Free text takes `scrub`.** For notes, survey answers and email bodies
   worth keeping, suggest `scrub: [email, phone_number]` rather than `null`
-  or a hand-written `REGEXP_REPLACE`. It replaces each email and North
-  American ten-digit phone number it finds with the same fake the value gets
-  elsewhere, and keeps the rest of the text. It finds nothing else: other
-  countries' phone numbers, names and addresses stay, so tell the person and
+  or a hand-written `REGEXP_REPLACE`. It replaces each email, and each phone
+  number in the format of a pack in `verify.pii_scan.locales`, with the
+  fake that pack gives the value (a UK number gets a `gb` fake, so it
+  matches a `phone_number` column only if that rule uses `gb` too), and keeps
+  the rest of the text. It finds nothing else: phone numbers of countries
+  with no listed pack, names and addresses stay, so tell the person and
   suggest `null` when the text may hold those. It also works as the rule at
   a JSON path.
 
@@ -411,16 +429,25 @@ fails with `requirement_unmet` when the working image lacks one.
   `files` section, a database namespace named `files` can't take an allow
   entry. A malformed path fails the plan, but a path that matches nothing
   does not: check it against the report's wording.
-- **What fails.** Emails, cards, SSNs, phone numbers and public IP addresses.
-  A card is 15 or 16 digits with a brand prefix, a length that brand issues
-  and a Luhn digit, standing alone (not inside a hash or `id_...` token);
-  13-, 14- and 17- to 19-digit cards aren't detected (locale packs, #188).
-  Private, loopback, documentation and other non-public addresses pass, and
-  so does `Chrome/120.0.0.0`. Bare ten-digit numbers fail only under a column
-  or key named for a phone (`phone`, `telephone`, `tel`, `mobile`,
-  `cellphone`, `fax`, `sms`, `msisdn`).
+- **Read "passed" with its packs.** The run prints `verify [group]: passed
+  (locale packs: us)`, and the image summary records
+  `verification.locales`. A pass covers those countries' formats only; if
+  the data holds others, add their packs (or say none exists).
+- **What fails.** Emails, cards, national IDs (`us-ssn`, `gb-nino` in
+  capitals), IBANs (`iban`, with `gb`, grouped or not, either case), phone numbers and public IP addresses. A card is 15
+  or 16 digits with a brand prefix, a length that brand issues and a Luhn
+  digit, standing alone (not inside a hash or `id_...` token); 13-, 14- and
+  17- to 19-digit cards aren't detected by `us` or `gb`. A whole value like
+  `+447911123456` is judged by the pack for its country code, and fails
+  when no listed pack has that code. Fakes in a country's fictional ranges
+  (`555-01NN`, Ofcom's `07700 900NNN`, SSN area `000`, NINO prefix `QQ`)
+  pass. Private, loopback, documentation and other non-public addresses
+  pass, and so does `Chrome/120.0.0.0`. Bare phone digits (`6172223344`,
+  `07911123456`) fail only under a column or key named for a phone
+  (`phone`, `telephone`, `tel`, `mobile`, `cellphone`, `fax`, `sms`,
+  `msisdn`).
 - **What warns** (`warning:` in the run output, the build still passes):
-  `possible-phone`, bare ten digits in any other field; `personal-name`,
+  `possible-phone`, bare phone digits in any other field; `personal-name`,
   `street-address`, `postcode` and `date-of-birth`, from JSON keys only, since
   the faker's own names look the same (until issue #186 lands); and values
   too long to scan (Oracle LOBs over 16 MB), and files in a format the scan

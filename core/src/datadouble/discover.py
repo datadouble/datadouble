@@ -46,8 +46,9 @@ from datadouble.engine import (
     TableStats,
     utc,
 )
+from datadouble.locales import Detector, packs
 from datadouble.names import ColumnName, SourceName, TableName
-from datadouble.pii import Detector, detect
+from datadouble.pii import Detectors
 from datadouble.planner import SourceCatalog, collisions, merge, misfit
 from datadouble.registry import Registry
 from datadouble.resolve import ResolveError, Resolver
@@ -59,6 +60,7 @@ from datadouble.spec import (
     FormatPreservingRule,
     HashOptions,
     HashRule,
+    Locale,
     NullOptions,
     NullRule,
     PathRule,
@@ -461,9 +463,13 @@ def _ipv4(value: str) -> bool:
     return False
 
 
+_US = Detectors(packs((Locale.US,)))
+"""The ``us`` pack's detectors, whose kinds the signals name."""
+
+
 def signals(value: str) -> tuple[Signal, ...]:
     """The personal data a sampled value appears to hold."""
-    found = [Signal(detector.value) for detector in detect(value)]
+    found = [Signal(detector.value) for detector in _US.detect(value)]
     if _ipv4(value):
         found.append(Signal.IPV4)
     return tuple(found)

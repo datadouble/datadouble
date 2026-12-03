@@ -17,7 +17,9 @@ path or a key pattern instead. This page covers, in order:
    supports it;
 3. hooks, for changes that don't fit one column;
 4. values you keep real on purpose, and how verification's personal data scan
-   treats them.
+   treats them;
+5. locale packs, which hold what the scan and the fakers know about each
+   country's data.
 
 The examples use the online shop from
 [subsetting](subsetting.md#an-example-database).
@@ -123,7 +125,8 @@ Inputs that normalize to the same text get the same fake:
 | Kinds | Normalization |
 |---|---|
 | `email` | Trim surrounding whitespace and case-fold |
-| `phone_number` | Keep only the digits, and drop the leading `1` of an 11-digit number (the North American country code) |
+| `phone_number` | Keep only the digits, and drop the country code or trunk prefix of the pack's numbering plan, such as the leading `1` of an 11-digit North American number |
+| `national_id`, `iban` | Remove spaces and dashes, and case-fold |
 | `first_name`, `last_name`, `name`, `user_name`, `street_address`, `city`, `postcode`, `company` | Trim, collapse runs of whitespace, and case-fold |
 | `url`, `ipv4`, `text`, `date_of_birth` | None: the exact value |
 
@@ -132,15 +135,20 @@ for keys, where every character counts.
 
 The fake then takes the input's shape, so it fits where the input was:
 
-- For emails, names, addresses and companies, an input whose letters are all
-  upper case gets an upper-case fake. An input whose letters are all lower
-  case gets a lower-case fake. Mixed case keeps the generated fake's case.
-- A phone number with ten digits, or eleven starting with `1`, keeps its
-  layout when nothing but `+`, parentheses, `-`, `.` and spaces sits
-  between the digits. The fake's digits take the places of the input's, so
-  `(217) 555-1234` becomes something like `(468) 555-0142`, and `2175551234`
-  becomes `4685550142`. Any other value, such as a number with a name or
-  note beside it, becomes a generated `+1-468-555-0142` whole.
+- For emails, names, addresses, companies, national identifiers and
+  International Bank Account Numbers (IBANs), an input whose letters are all upper case gets an upper-case fake. An
+  input whose letters are all lower case gets a lower-case fake. Mixed case
+  keeps the generated fake's case.
+- A national identifier or IBAN written without spaces or dashes gets a fake
+  without them too.
+- A phone number keeps its layout when it is a number of the pack's
+  numbering plan and nothing but `+`, parentheses, `-`, `.` and spaces sits
+  between the digits. With the `us` pack, that is ten digits, or eleven
+  starting with `1`. The fake's digits take the places of the input's, and
+  a country code or trunk prefix stays as written. So `(217) 555-1234`
+  becomes something like `(468) 555-0142`, and `2175551234` becomes
+  `4685550142`. Any other value, such as a number with a name or note beside
+  it, becomes a generated `+1-468-555-0142` whole.
 
 With `unique: true`, two inputs that normalize alike start from the same
 fake. The second one is retried until it gets a fake of its own. That fake
@@ -156,15 +164,48 @@ The faker kinds are:
 - `email`, `phone_number`;
 - `street_address`, `city`, `postcode`;
 - `company`, `ipv4`, `url`;
-- `text`, `date_of_birth`.
+- `text`, `date_of_birth`;
+- `national_id`, `iban`.
 
 Generated values stay out of real ranges, so verification's personal data scan
 does not mistake them for real data:
 
 - emails and URLs use the reserved `example.com`, `example.net` and
   `example.org` domains;
-- phone numbers use the fictional `555-01xx` range;
+- phone numbers use a range the country sets aside for fiction, such as
+  `555-01xx` in North America;
+- national identifiers use a prefix the country never issues, such as area
+  number `000` for a US Social Security number;
+- IBANs have wrong check digits, so no bank account has them;
 - IP addresses use the `192.0.2.0/24` documentation range.
+
+Phone numbers, national identifiers, IBANs, names, addresses and postcodes
+depend on the country. They come from a [locale pack](#locale-packs): the
+first pack in `verify.pii_scan.locales`, which is `us` unless the spec says
+otherwise. A rule can name another pack with `locale`, as long as the spec
+lists it there too:
+
+```yaml
+verify:
+  pii_scan:
+    locales: [us, gb]
+anonymize:
+  uk_customers:
+    mobile:
+      faker: phone_number
+      locale: gb
+    nino:
+      faker: national_id
+      locale: gb
+```
+
+The plan fails when a rule names a pack the spec doesn't list, because the
+scan would not know that pack's fictional ranges. It also fails for `iban`
+from a pack whose country has no IBANs, such as `us`.
+
+Use `faker: iban` for IBAN columns rather than `format_preserving`. A
+format-preserving replacement has random check digits, so about one in 97
+is a valid IBAN, and verification fails on it.
 
 ### How value-by-value strategies run
 
@@ -291,7 +332,9 @@ anonymize:
 
 A rule lists one or both kinds, named after the faker kinds that replace
 them. Each match gets the fake that the same value would get in a column of
-its own, with the same [normalization](#normalization). So
+its own whose rule names the pack the match's format comes from, with the
+same [normalization](#normalization). With one pack, that is the column's
+fake. So
 `Alice@Example.com` in a note gets the same fake as `alice@example.com` in
 `customers.email`, and `(217) 555-1234` keeps its layout with fictional
 `555-01xx` digits. The replacements pass verification's
@@ -301,17 +344,25 @@ The patterns are deliberately plain:
 
 - An email is `[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}`, starting
   where a run of those local-part characters starts.
-- A phone number is a North American ten-digit number, with an optional
-  `1` or `+1` in front, optional parentheses around the area code and an
-  optional `-`, `.` or space between the groups:
+- A phone number is one in the format of a [locale pack](#locale-packs) in
+  `verify.pii_scan.locales`. Each match gets a fake from the pack whose
+  format it has. Where two packs' formats match overlapping text, the match
+  that starts first wins, then the longer one.
+- The `us` pack's format is a North American ten-digit number, with an
+  optional `1` or `+1` in front, optional parentheses around the area code
+  and an optional `-`, `.` or space between the groups:
   `(?<![0-9])(?:[+]?1[-. ]?)?[(]?[2-9][0-9]{2}[)]?[-. ]?[0-9]{3}[-. ]?[0-9]{4}(?![0-9])`.
   The number may not touch other digits, so longer runs such as twelve-digit
   order numbers, and dates such as `2024-05-01`, are left alone. A leading
   `1` or `+1` stays as written, in front of the fake's ten digits.
+- The `gb` pack's format is `+44`, `+44 (0)` or `0`, then ten digits, with
+  optional spaces, dashes and parentheses between them, such as
+  `07911 123456` or `+44 20 7123 4567`.
 
-Phone numbers in other countries' formats are not found. Neither are names,
-addresses or anything else a person might type. Use `null` for text that
-may hold those, or check it with verification's assertions.
+Phone numbers in the formats of countries no listed pack covers are not
+found. Neither are names, addresses or anything else a person might type.
+Use `null` for text that may hold those, or check it with verification's
+assertions.
 
 Emails are replaced first, so digits inside an address go with it. Like the
 other value-by-value strategies, `scrub` reads each distinct value through
@@ -493,17 +544,26 @@ restored image and looks for:
 - emails outside reserved domains such as `example.com` and `.test`;
 - card numbers: a brand's prefix and length, and a valid Luhn check digit
   (below);
-- US Social Security numbers in their valid ranges;
-- phone numbers outside the fictional range: formatted ones such as
-  `(617) 222-3344` anywhere, and E.164 numbers such as `+16172223344` as a
-  whole value. A `+1` number must also be a valid NANP number;
-- unformatted NANP numbers such as `6172223344`, as a whole value (see
+- national identifiers and account numbers in their valid ranges, such as
+  US Social Security numbers;
+- phone numbers outside the fictional ranges: formatted ones such as
+  `(617) 222-3344` anywhere, and E.164 numbers (`+`, the country code and
+  the number, with nothing between) such as `+16172223344` as a
+  whole value;
+- unformatted phone numbers such as `6172223344`, as a whole value (see
   below);
 - public IPv4 and IPv6 addresses.
 
+Emails and IP addresses look the same everywhere. Phone numbers, national
+identifiers and card lengths depend on the country, so those detectors come
+from the [locale packs](#locale-packs) named in `verify.pii_scan.locales`.
+The default pack, `us`, finds North American numbers and US Social Security
+numbers. The examples in this section use it.
+
 The anonymizer writes its fakes in ranges the scan accepts. The
-`phone_number` faker uses the fictional range, `555-0100` to `555-0199` in
-any area code. The `ipv4` faker uses `192.0.2.0/24`, a documentation range.
+`phone_number` faker uses its pack's fictional range, such as `555-0100` to
+`555-0199` in any North American area code. The `ipv4` faker uses
+`192.0.2.0/24`, a documentation range.
 
 An address that is not public identifies no one, so the scan accepts private,
 loopback, link-local, shared, multicast and unspecified addresses
@@ -512,11 +572,13 @@ loopback, link-local, shared, multicast and unspecified addresses
 right after a word and a slash, such as `Chrome/120.0.0.0` in a user agent,
 is a version number, not an address.
 
-Ten bare digits are as often an order number or an identifier as a phone
-number. So the scan fails such a value only in a column or JSON key whose name
-says phone (`phone`, `telephone`, `tel`, `mobile`, `cellphone`, `fax`, `sms`
-or `msisdn`, in any case style). In any other column or key it reports a
-`possible-phone` warning, which does not fail verification.
+Bare digits, such as `6172223344` or the UK's `07911123456`, are as often an
+order number or an identifier as a phone number. So the scan fails such a
+value only in a column or JSON key whose name says phone (`phone`,
+`telephone`, `tel`, `mobile`, `cellphone`, `fax`, `sms` or `msisdn`, in any
+case style). In any other column or key it reports a `possible-phone`
+warning, which does not fail verification. In free text, the scan counts only
+formatted numbers, for the same reason.
 
 About one in ten random digit strings passes the Luhn check, so long
 identifiers such as site, ad or certificate IDs would often look like cards.
@@ -526,11 +588,12 @@ has a length that brand issues, and when it stands alone: digits that are part
 of a longer token, such as `id_4111111111111111` or a hex hash, don't count.
 
 Card brands also issue 13-, 14- and 17- to 19-digit numbers: old Visa and
-Diners Club cards, and 19-digit debit, Maestro and UnionPay cards. The scan
-doesn't count those lengths. They are rare, or common only in some regions,
-and long numeric IDs have the same lengths. Locale packs
-([#188](https://github.com/datadouble/datadouble/issues/188)) are where a
-region's other card lengths will be added.
+Diners Club cards, and 19-digit debit, Maestro and UnionPay cards. The `us`
+and `gb` packs don't count those lengths. They are rare, or common only in
+some regions, and long numeric IDs have the same lengths. A pack for a
+region where they are common adds its brands and lengths to the table
+below, which every pack in use then shares (see
+[adding a pack](#adding-a-pack)).
 
 | Brand | Prefixes | Lengths |
 |---|---|---|
@@ -662,3 +725,137 @@ Here a long `SiteId` that happens to look like a card number passes, but an
 email address or a phone number under `SiteId` still fails. The second entry
 accepts the whole value `8.8.8.8` in `requests.client` as an IP address, and
 excuses nothing else. A kind the scan does not report fails the plan.
+
+## Locale packs {#locale-packs}
+
+Personal data looks different from country to country. A UK mobile number,
+a German IBAN and a US Social Security number each have their own shape, and
+each country sets aside its own ranges for fiction. A scan that only knows
+American shapes passes a UK mobile number untouched, and its report says
+"passed".
+
+So everything the scan and the fakers know about one country is grouped in
+a **locale pack**. The spec names the packs for the countries its data comes
+from:
+
+```yaml
+verify:
+  pii_scan:
+    locales: [us, gb]
+```
+
+The default is `[us]`. Each pack holds:
+
+- the country's phone numbering plan, and its ranges set aside for fiction;
+- its national identifiers and account numbers, with their checks;
+- the card brands and lengths issued there;
+- the words its field names use, such as `phone` or `surname`;
+- where its fakes come from.
+
+The scan runs every pack listed. The fakers use the first pack, unless a
+rule names another with `locale` (see [faker kinds](#faker-kinds)). The plan
+fails if `locales` is empty, names a pack twice, or names one that doesn't
+exist.
+
+The verification report records the packs that ran, and so does the image
+summary (`verification.locales`). The `pii scan` check's detail and the run's
+output name them too, as in `verify [all]: passed (locale packs: us, gb)`.
+A pass means the image passed those countries' checks, and no others.
+
+### What each pack covers
+
+| | `us` | `gb` |
+|---|---|---|
+| Country | United States | United Kingdom |
+| Phone numbers | North American (NANP): ten digits, after an optional `1` or `+1` | `+44` or a `0` trunk prefix, then ten digits |
+| Fictional phone ranges | `555-0100` to `555-0199` in any area code | Ofcom's drama ranges, such as `07700 900000` to `07700 900999` and `020 7946 0000` to `020 7946 0999` |
+| National identifier | Social Security number (`us-ssn`), `123-45-6789` | National Insurance number (`gb-nino`), `AB 12 34 56 C` |
+| Account numbers | None | IBANs of every country that issues them (`iban`), checked by length and the mod-97 check digits |
+| Cards | The international brands at 15 and 16 digits | The same |
+| Field names | English | English |
+| Other fakes | Faker's `en_US` data | Faker's `en_GB` data |
+| `national_id` fakes | Area number `000`, which is never issued | Prefix `QQ`, which is never issued |
+| `iban` fakes | None: the plan refuses them | UK IBANs with wrong check digits |
+| `phone_number` fakes | `+1-NXX-555-01NN` | `+44 7700 900NNN` |
+
+A Social Security number counts in its issued ranges: not area `000`,
+`666` or `900` to `999`, group `00` or serial `0000`. A National Insurance
+number counts when it is written in capitals, as HM Revenue & Customs
+(HMRC) writes it, and its prefix is one HMRC issues: neither letter is `D`,
+`F`, `I`, `Q`, `U` or `V`, the second is not `O`, and the prefix is not
+`BG`, `GB`, `KN`, `NK`, `NT`, `TN` or `ZZ`. An IBAN counts when its length
+is its country's and its check digits are valid. It may be in one run or in
+groups of four split by spaces or dashes, in either case, and words after
+it, such as `EUR`, don't hide it.
+
+A UK phone number is `+44`, `0044` or the `0` trunk prefix, then nine or
+ten digits. After `+44`, a `0` or `(0)` is allowed, as people often keep
+it: `+44 (0)20 7123 4567`. A number doesn't count when it starts right
+after a letter, a dot, a dash, or a digit and a space, so the groups of an
+IBAN or a run of other numbers don't read as one.
+
+The `gb` pack finds IBANs of every country because UK data often holds
+accounts at European banks. Its fictional phone ranges are the ones Ofcom
+sets aside for drama: mobiles `07700 900xxx`; London `020 7946 0xxx`;
+Leeds, Sheffield, Nottingham, Leicester, Bristol, Reading, Birmingham,
+Edinburgh, Glasgow, Liverpool and Manchester `01xx 496 0xxx`; Tyneside
+`0191 498 0xxx`; the area with no town `01632 960xxx`; Northern Ireland `028 9649 6xxx`; Cardiff
+`029 2018 0xxx`; and the non-geographic `03069 990xxx`, `08081 570xxx`
+and `09098 790xxx`.
+
+### How packs combine
+
+Most detectors simply add up: with `[us, gb]`, the scan finds Social
+Security numbers and National Insurance numbers alike. Phone numbers need
+one more rule, because one pack's format can match another country's
+number.
+
+A number written with a country code belongs to that country. A whole value
+in E.164 form, such as `+442079460958`, is judged by the pack for its
+country code: it fails if the pack says the number is assigned and not
+fictional. With no pack for its country code, an E.164 value always fails.
+A formatted number with a country code, such as `+44 207 946 0958`, is
+judged the same way, whichever pack's format matched it. So with `[us]`
+alone, `+44 207 946 0958` fails as a phone number, since its grouping
+matches the North American format, and with `[us, gb]` it
+passes, because it is in a UK drama range.
+
+### What no pack covers
+
+The packs find personal data by its shape. Some data has no shape to find,
+and some countries have no pack yet:
+
+- national identifiers of countries without a pack, such as French INSEE
+  numbers or Canadian Social Insurance numbers, and National Insurance
+  numbers in lower case;
+- phone numbers of countries without a pack, except as whole E.164 values;
+- postcodes and dates of birth anywhere but under the JSON keys that name
+  them, and then only as warnings;
+- names and street addresses in free text.
+
+Rules must cover such columns, and the spec's assertions can check them.
+
+### Adding a pack {#adding-a-pack}
+
+A pack is data and a few small detector functions, in a module under
+`core/src/datadouble/locales/`. It needs a member of the `Locale` enum in
+`spec.py` and an entry in `PACKS`. The scan and the fakers read everything
+else from the pack:
+
+- its numbering plan (`Phones`): country code, trunk prefix, the length of
+  a national number, which numbers are valid and which fictional, the
+  formats found in text, and the fake;
+- its finders: one function per national identifier or account number,
+  each with the kind the report names, which also goes in the `Detector`
+  enum;
+- its card brands (`CardBrand`): prefixes, lengths and printed layouts.
+  A region where 19-digit UnionPay or Maestro cards are common lists them
+  here, such as `CardBrand("UnionPay", (("62", "62"),), frozenset({19}),
+  ((4, 4, 4, 4, 3),))`;
+- its field-name words (`Hints`), in the country's language as well as
+  English;
+- its Faker locale and its `national_id` and `iban` fakes, drawn from
+  ranges its own detectors accept.
+
+Every pack needs tests that its detectors catch values in real formats and
+that every one of its fakes passes its own scan.

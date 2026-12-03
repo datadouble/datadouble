@@ -697,13 +697,14 @@ class Run:
         """Anonymize a copy of the group's working database."""
         members = set(group.packaged())
         rules = tuple(rule for rule in planned.anonymization if rule.column.table in members)
-        anonymizer = Anonymizer(key)
+        anonymizer = Anonymizer(key, planned.locales)
         key_id = hmac.new(key, b"datadouble key id", hashlib.sha256).hexdigest()[:16]
         inputs = {
             "load": fingerprint(self.required(Stage.LOAD, group.name)),
             "rules": rules,
             "hooks": self.spec.hooks.after_transform,
             "key": key_id,
+            "locales": planned.locales,
         }
         transformation = Transformation(
             rules,
@@ -839,6 +840,7 @@ class Run:
             "package": fingerprint(packaged),
             "edges": planned.edges,
             "pii_allow": planned.pii_allow,
+            "locales": planned.locales,
             "assertions": planned.assertions,
         }
         expected = _load(tuple[TableCount, ...], transformed.outputs["counts"])
@@ -859,7 +861,9 @@ class Run:
                 except (EngineError, ImageError, OSError) as error:
                     reports.append(restore_failed(archive.format, str(error)))
                 shutil.rmtree(scratch, ignore_errors=True)
-            report = VerificationReport(group=group.name, formats=tuple(reports))
+            report = VerificationReport(
+                group=group.name, locales=planned.locales, formats=tuple(reports)
+            )
             return {"report": _JSON.validate_python(report.model_dump(mode="json"))}
 
         manifest = self._stage(Stage.VERIFY, group.name, inputs, work)
@@ -881,6 +885,7 @@ class Run:
             accounts=tuple(account.user for account in self.spec.package.accounts),
             verification=Verification(
                 passed=report.passed(),
+                locales=report.locales,
                 checks=len(checks),
                 failed=sum(not check.passed for check in checks),
             ),

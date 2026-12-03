@@ -81,6 +81,13 @@ Ask these, in this order, and wait for answers:
    seeds), keep it structure-only, or exclude it. For each gap: anonymize
    (which kind of fake value), null it, or keep it real because it isn't
    personal (then it needs no rule; say so in your summary).
+4. **Which countries the data comes from.** Set `verify.pii_scan.locales`
+   to one locale pack per country (`us`, the default, and `gb` exist). The
+   scan only knows the phone numbers and national IDs of the packs listed,
+   and fakes come from the first. Discover's own signals use the `us`
+   pack's detectors, so a UK number or a National Insurance number in the
+   sample isn't flagged: if the person names a country with no pack, say
+   so, and give its phone and ID columns rules regardless.
 
 ## 4. Propose rules that keep the copy consistent
 

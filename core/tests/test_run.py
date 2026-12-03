@@ -404,7 +404,7 @@ verify:
     assert found["pii scan"] == (
         False,
         False,
-        "1 location(s) with possible personal data, 2 to review",
+        "1 location(s) with possible personal data, 2 to review (locale packs: us)",
     )
 
 
