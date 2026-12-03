@@ -176,6 +176,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   letters, digits and dots without an `@`**
   ([#178](https://github.com/datadouble/datadouble/issues/178)). It took time
   quadratic in the run's length.
+- **A spec with `files` can ask for logical images**
+  ([#155](https://github.com/datadouble/datadouble/issues/155)). The files
+  build took the spec's `package.formats`, and the files engine makes only
+  physical images, so asking for logical ones failed the plan with an error
+  naming the files adapter. The files are now built in the formats the files
+  engine supports, and `package.formats` and `--format` apply to the
+  database's images only.
 
 ### Changed
 

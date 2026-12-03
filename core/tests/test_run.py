@@ -650,6 +650,28 @@ def test_files_without_paths_from(tmp_path: Path, engine: FakeEngine) -> None:
     assert len(result.images) == 2
 
 
+def test_files_build_in_their_own_formats(tmp_path: Path, engine: FakeEngine) -> None:
+    tree = FakeEngine(
+        catalog=catalog(
+            table("avatars", ["path"], key=("path",), kinds=TEXT_PATH, namespace="files")
+        ),
+        source=FakeSource(rows={T("files", "avatars"): [{"path": "a1"}]}),
+        capabilities_=Capabilities(formats=(ImageFormat.PHYSICAL,), expressions=True, nested=True),
+        name_=EngineName("files"),
+    )
+    registry = Registry(
+        engines={"fake": lambda: engine, "files": lambda: tree},
+        stores={"filesystem": filesystem_store},
+        runtimes={"fake": lambda _settings: FakeRuntime()},
+    )
+    # The source's images are logical only; the tree's are physical, all it can make.
+    spec = SPEC + "package: {formats: [logical]}\nfiles: {select: {avatars: \"path = 'a1'\"}}\n"
+    result = run(tmp_path, registry, spec=spec, plan=PlanOptions(strategy=Strategy.KEYS))
+    assert not result.failed(), result.verification
+    formats = {s.identity.engine: [a.format for a in s.archives] for s in result.images}
+    assert formats == {"fake": [ImageFormat.LOGICAL], "files": [ImageFormat.PHYSICAL]}
+
+
 def test_files_paths_from_a_pattern(tmp_path: Path, engine: FakeEngine) -> None:
     tree = FakeEngine(
         catalog=catalog(

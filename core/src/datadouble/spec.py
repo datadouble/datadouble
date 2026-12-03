@@ -750,7 +750,9 @@ class Package(_Model):
     formats: tuple[ImageFormat, ...] | None = Field(default=None, min_length=1)
     """The image formats to produce: ``physical``, ``logical`` or both. If
     given, the list must not be empty. Defaults to every format the engine
-    supports. The ``--format`` option overrides it."""
+    supports. The ``--format`` option overrides it. Neither applies to the
+    spec's ``files``, which are built in every format the ``files`` engine
+    supports."""
     accounts: tuple[CopyAccount, ...] = ()
     """Database accounts built into physical images, for consumers that serve
     them with the engine's own image. None by default."""
@@ -1352,8 +1354,9 @@ class Spec(_Model):
                 name: group.model_copy(update={"objects": ()})
                 for name, group in self.images.items()
             },
-            # Accounts belong to the source's physical images, not the files'.
-            package=self.package.model_copy(update={"accounts": ()}),
+            # The files engine makes the formats it can; accounts belong to the source's
+            # physical images.
+            package=Package(),
             runtime=self.runtime,
             store=self.store,
             signing=self.signing,
