@@ -145,6 +145,12 @@ To keep a branch's jobs apart, give the branch a spec that extends the real
 one ([spec sizes](spec-sizes.md)) with its own `name`, store, export and
 staging, and generate it with its own `--work`.
 
+On Kubernetes, that new `name` also names a new service account,
+`datadouble-<name>-<side>`, which the Jenkins jobs need created with its RBAC,
+and removed when the trial ends. To run the trial's pods as the side's
+existing account instead, pass `--service-account` with its name. On Argo
+CD, the chart then creates no account or RBAC for the trial.
+
 Generate the real jobs again, without `--manual`, when the branch merges.
 
 ### What each system gets {#what-each-system-gets}
@@ -256,6 +262,8 @@ It works like Argo CD:
   `datadouble` claim.
 - `--cloud` sets the Jenkins Kubernetes plugin's cloud. Without it, the
   plugin's default cloud is used.
+- `--service-account` names an existing service account for the pods to run
+  as. Without it, they run as `datadouble-<spec>-<side>`, which you create.
 
 First, the spec. `ci init` refuses a spec that breaks either rule:
 
@@ -300,7 +308,8 @@ Then the cluster. `ci init` lists each of these steps in its `instructions`:
 4. Create the pods' service account, `datadouble-<spec>-<side>`, with RBAC
    for engine pods: pods, their logs, exec and port forwarding, Secrets, and
    reading PersistentVolumeClaims. On the non-production side, `k8s-pv` also
-   needs PersistentVolumes.
+   needs PersistentVolumes. With `--service-account`, the account you named
+   must already have these rights, and nothing is created.
 5. Mark the production namespace with the `datadouble-boundary` ConfigMap.
    On Kubernetes agents, this is the only boundary mark that counts.
 6. If Jenkins checks the repository out over SSH, create the

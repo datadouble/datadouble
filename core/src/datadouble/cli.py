@@ -82,6 +82,7 @@ class _Arguments(argparse.Namespace):
     docker_socket: str | None
     agent: str | None
     cloud: str | None
+    service_account: str | None
     spec_source: str | None
     spec_dir: str | None
     spec_config_map: str | None
@@ -415,6 +416,14 @@ def _ci_parsers(add: _Add) -> None:
         help="the Kubernetes cloud that Kubernetes agents start in (default: the system's)",
     )
     init.add_argument(
+        "--service-account",
+        metavar="NAME",
+        help="an existing service account that Kubernetes agents' pods run as, such as one"
+        " managed for the side by an administrator; the setup steps then only check its RBAC,"
+        " and Argo CD's chart creates none (default: datadouble-<spec>-<side>, created for"
+        " the jobs)",
+    )
+    init.add_argument(
         "--manual",
         action="store_true",
         help="leave out every schedule and follow-on trigger, so only a person starts the jobs"
@@ -739,6 +748,7 @@ def _ci_init_fields(arguments: _Arguments) -> dict[str, JsonValue]:
         "environment",
         "agent",
         "cloud",
+        "service_account",
         "docker",
         "docker_socket",
         "manual",

@@ -255,6 +255,23 @@ def test_library_remotes_are_checked(tmp_path: Path, remote: str) -> None:
         )
 
 
+def test_a_service_account_is_named_for_kubernetes_agents(tmp_path: Path) -> None:
+    spec = production_spec(tmp_path)
+    kubernetes = replace(options(JobKind.PROMOTE), agent=Agent.KUBERNETES)
+    assert pipeline(spec, kubernetes).service_account is None
+    named = pipeline(spec, replace(kubernetes, service_account="shop-production.ci"))
+    assert named.service_account == "shop-production.ci"
+    with pytest.raises(CiError, match="a service account applies only to kubernetes agents"):
+        pipeline(spec, replace(options(JobKind.PROMOTE), service_account="shop-production"))
+
+
+@pytest.mark.parametrize("account", ["", "Shop", "shop_ci", "-shop", "shop-", "a" * 254])
+def test_service_accounts_are_kubernetes_object_names(tmp_path: Path, account: str) -> None:
+    kubernetes = replace(options(JobKind.PROMOTE), agent=Agent.KUBERNETES, service_account=account)
+    with pytest.raises(CiError, match="a service account has a Kubernetes object name"):
+        pipeline(production_spec(tmp_path), kubernetes)
+
+
 def test_manual_jobs(tmp_path: Path) -> None:
     production = pipeline(
         production_spec(tmp_path),
@@ -729,6 +746,7 @@ def test_ci_init(tmp_path: Path, ci: FakeCi) -> None:
     assert planned.version == RELEASED
     assert planned.agent is Agent.DOCKER
     assert planned.cloud is None
+    assert planned.service_account is None
     assert "runtime" in sections(JobKind.BUILD, Side.PRODUCTION)
     assert planned.runtime is None
     assert all("AWS_ACCESS_KEY_ID" in job.environment for job in planned.jobs)
@@ -851,7 +869,7 @@ def test_ci_init_problems(tmp_path: Path) -> None:
     code, out = run(
         "--dry-run", "ci", "init", "--system", "x", "--job", "prune", "--spec", "s.yml",
         "--side", "production", "--image", "my/image:1", "--agent", "kubernetes",
-        "--cloud", "prod-k8s",
+        "--cloud", "prod-k8s", "--service-account", "shop-ci",
     )  # fmt: skip
     assert json.loads(out) == {
         "command": "ci.init",
@@ -862,6 +880,7 @@ def test_ci_init_problems(tmp_path: Path) -> None:
         "image": "my/image:1",
         "agent": "kubernetes",
         "cloud": "prod-k8s",
+        "service_account": "shop-ci",
     }
     request = {**request, "system": "fake-ci", "agent": "kubernetes"}
     code, out = run("api", stdin=json.dumps(request))
@@ -871,6 +890,10 @@ def test_ci_init_problems(tmp_path: Path) -> None:
     request = {**request, "agent": "docker", "cloud": "prod-k8s"}
     code, out = run("api", stdin=json.dumps(request))
     assert json.loads(out)["message"] == "a cloud applies only to kubernetes agents"
+    request = {**request, "service_account": "shop-ci"}
+    del request["cloud"]
+    code, out = run("api", stdin=json.dumps(request))
+    assert json.loads(out)["message"] == "a service account applies only to kubernetes agents"
 
 
 def test_claim_mount(tmp_path: Path) -> None:

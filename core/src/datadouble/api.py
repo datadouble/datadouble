@@ -445,6 +445,12 @@ class CiInitRequest(_Request):
     beside the ``kubernetes`` runtime's); the system's default when unset."""
     cloud: str | None = None
     """The Kubernetes cloud a system's Kubernetes agents start in; its default when unset."""
+    service_account: str | None = None
+    """An existing service account, a Kubernetes object name, that Kubernetes agents' pods
+    run as, such as one an administrator manages for the side. ``ci init`` then names it in
+    the pods and in its setup steps, and the Argo CD chart creates no account or RBAC of
+    its own. When unset, the pods run as ``datadouble-<spec>-<side>``, which the setup
+    steps (Jenkins) or the chart (Argo CD) create. Docker agents refuse it."""
     spec_source: SpecSource = SpecSourceKind.CHECKOUT
     """Where jobs find the spec's directory (the spec, the specs it extends, its lock):
     ``checkout``, the CI system's checkout of this repository; ``{"mounted": {"path": ...,
@@ -1030,6 +1036,7 @@ def _ci_init(request: CiInitRequest, registry: Registry) -> CiInitResponse:
         docker_socket=request.docker_socket,
         agent=agent,
         cloud=request.cloud,
+        service_account=request.service_account,
         remote=registry.remote_settings(),
         spec_files=tuple(
             (layer.path.as_posix(), (loaded.directory / layer.path).read_text(encoding="utf-8"))

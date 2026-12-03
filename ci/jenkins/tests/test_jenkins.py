@@ -546,6 +546,25 @@ def kubernetes(*kinds: JobKind, spec: str, runner: str | None = "shop-staging") 
     return pipeline(parse_spec(spec.replace("MODE", "pool")), options)
 
 
+def test_kubernetes_pods_run_as_a_named_service_account() -> None:
+    """An existing account the side already has, for a spec tried under another name."""
+    on_demand = replace(SCENARIOS["kubernetes-on-demand"], service_account="datadouble-staging")
+    rendered = render(on_demand, on_demand.jobs[0])
+    assert "              serviceAccountName: datadouble-staging\n" in rendered
+    spec = pod(on_demand, on_demand.jobs[0])["spec"]
+    assert isinstance(spec, dict)
+    assert spec["serviceAccountName"] == "datadouble-staging"
+    steps = Jenkins().instructions(on_demand)
+    assert steps[3] == (
+        "in shop-staging, make sure the service account datadouble-staging, which you manage,"
+        " is bound to a Role allowing get, list, watch, create, delete and patch on pods,"
+        " pods/log, pods/exec, pods/portforward and secrets; and get and list on"
+        " persistentvolumeclaims"
+    )
+    assert steps[4].startswith("for the k8s-pv replicate adapter, also bind datadouble-staging")
+    assert not any("datadouble-shop-non-production" in step for step in steps)
+
+
 def test_kubernetes_needs_a_namespace() -> None:
     with pytest.raises(CiError, match=r"name the Kubernetes namespace the jobs' pods run in"):
         Jenkins().generate(kubernetes(JobKind.FETCH, spec=SPEC, runner=None))

@@ -52,6 +52,11 @@ dryRun: false
 # Give the service account read access to PersistentVolumes and the right to
 # make them, for the `k8s-pv` replicate adapter.
 persistentVolumes: false
+# An existing service account the pods run as, such as one an administrator
+# manages for the side. The chart then creates no service account, Role or
+# binding, and `persistentVolumes` is not used: the account must already
+# have those rights. Empty means the side's own, named after `name`.
+serviceAccount: ""
 # Each job: its CronJob's schedule (UTC; none means suspended, started by
 # hand with `kubectl create job --from`), its time limit, the steps it runs
 # in order, and for each step the generated job it belongs to (which posts

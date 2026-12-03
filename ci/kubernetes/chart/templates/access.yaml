@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: MIT
 
 # What Datadouble's pods may do: run working servers and restores as pods
-# (the `kubernetes` runtime), and write copies' Secrets (`k8s-secret`).
-{{- if not .Values.owner }}
+# (the `kubernetes` runtime), and write copies' Secrets (`k8s-secret`). An
+# existing service account (`serviceAccount`) already has these rights.
+{{- if not (or .Values.owner .Values.serviceAccount) }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:

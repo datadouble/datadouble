@@ -22,7 +22,10 @@ Inspect first (rule 3), then ask in one round for what is missing:
   runner is its own namespace (never shared, ideally a separate cluster) and
   `--cloud` the plugin's cloud; jobs that start engines need the spec's
   `kubernetes` runtime on the claim `datadouble`, every path the jobs mount
-  under its `mount`, and RBAC for engine pods. If Jenkins checks the repo
+  under its `mount`, and RBAC for engine pods. Ask whether the team may
+  create service accounts and RBAC in each namespace; if an administrator
+  manages them, pass the side's existing account with `--service-account`
+  (Jenkins or Argo CD; the Argo CD chart then creates none). If Jenkins checks the repo
   out over SSH, each namespace also needs the `datadouble-ssh-known-hosts`
   ConfigMap (a `known_hosts` key from `ssh-keyscan`), or the pod's checkout
   fails host key verification. Paths no engine touches,
@@ -98,8 +101,12 @@ work directory and export: its `promote` publishes to the real export, its
 `prune` removes real images, and its `build` can run beside the real build on
 the same work directory. Unless that is what they want, give the branch a
 spec that extends the real one with its own `name` and paths, and its own
-`--work`. On Jenkins, build each manual job once to register its parameters;
-a manual `prune` is a dry run by default.
+`--work`. On Kubernetes that `name` also names the pods' service account,
+`datadouble-<name>-<side>`, which Jenkins would need created with RBAC and
+removed afterwards; pass `--service-account` with the side's existing
+account so the trial's jobs run as it instead. On Jenkins, build each
+manual job once to register its parameters; a manual `prune` is a dry run
+by default.
 
 ## Finish with one summary
 

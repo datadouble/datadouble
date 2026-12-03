@@ -1626,6 +1626,22 @@ their logs, exec and port forwarding, and Secrets), read
 PersistentVolumeClaims and, for `k8s-pv`, manage PersistentVolumes.
 `ci init`'s `instructions` list it, with the plugin's cloud and the work PVC.
 
+**An existing service account.** Some clusters keep service accounts and
+their RBAC under an administrator's control, so a team can't create one for
+each spec. `--service-account NAME` makes the pods run as an account that
+already exists in the side's namespace. The `instructions` then ask you to
+check its RBAC instead of creating an account. On Argo CD the chart then
+creates no service account, Role or binding of its own (decision 172). The
+name must be a Kubernetes object name, and `ci init` refuses it for Docker
+agents, as it refuses `--cloud`.
+
+The account is named after the spec, so a spec tried under another name
+(a thin spec that extends the real one with its own `name`) would otherwise
+need a new account and RBAC, created for the trial and removed after it.
+With `--service-account`, the trial's jobs run as the side's existing
+account, while their images, staging, copies and job names stay apart from
+the real spec's.
+
 Kubernetes agents refuse a Docker command or socket. GitLab's Kubernetes
 executor and GitHub's Actions Runner Controller could follow the same model.
 

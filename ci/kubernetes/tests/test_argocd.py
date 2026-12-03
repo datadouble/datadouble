@@ -105,10 +105,12 @@ def planned(
     spec: str = SPEC,
     source: SpecSource = SpecSourceKind.CHECKOUT,
     manual: bool = False,
+    service_account: str | None = None,
 ) -> Pipeline:
     text = spec.replace("MODE", mode)
     options = PipelineOptions(
         manual=manual,
+        service_account=service_account,
         kinds=kinds,
         spec_path=spec_path(source, Path("datadouble/shop.yml"), Path()),
         spec_source=source,
@@ -143,6 +145,7 @@ SCENARIOS = {
         JobKind.BUILD, JobKind.PROMOTE, JobKind.PRUNE, JobKind.LOCK, spec=EXPORT_CLAIM
     ),
     "export-claim-non-production": planned(*ON_DEMAND, spec=EXPORT_CLAIM),
+    "service-account": planned(*ON_DEMAND, service_account="datadouble-staging"),
 }
 
 
@@ -303,6 +306,28 @@ def test_instructions() -> None:
     assert requests[-2].startswith("for on-demand copies, make an ApplicationSet")
     quiet = planned(JobKind.PRUNE, side=Side.NON_PRODUCTION, spec=WITHOUT_NOTIFY)
     assert not any("Secret" in step for step in argocd.instructions(quiet))
+
+
+def test_a_named_service_account() -> None:
+    """The pods run as an existing account, and the chart makes none, so its RBAC is a step."""
+    assert at(values("service-account"), "serviceAccount") == "datadouble-staging"
+    production = values("production")
+    assert isinstance(production, dict)
+    assert "serviceAccount" not in production
+    steps = ArgoCd().instructions(SCENARIOS["service-account"])
+    assert steps[1] == (
+        "in shop, make sure the service account datadouble-staging, which you manage, is bound"
+        " to a Role allowing get, list, watch, create, delete and patch on pods, pods/log,"
+        " pods/exec, pods/portforward and secrets; and get and list on persistentvolumeclaims;"
+        " the chart creates no account or RBAC of its own"
+    )
+    assert steps[2] == (
+        "for the k8s-pv replicate adapter, also bind datadouble-staging to a ClusterRole"
+        " allowing get, list, watch, create, delete and patch on persistentvolumes"
+    )
+    named = planned(JobKind.BUILD, JobKind.PROMOTE, service_account="shop-ci")
+    assert not any("k8s-pv" in step for step in ArgoCd().instructions(named))
+    assert not any("service account" in step for step in ArgoCd().instructions(SCENARIOS["pool"]))
 
 
 def test_email_is_refused() -> None:

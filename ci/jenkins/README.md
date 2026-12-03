@@ -148,6 +148,9 @@ in a pod that shares the engine pods' work claim. With `--agent kubernetes`
 each Jenkinsfile declares its own pod instead of a label. As for Argo CD
 (decision 103), `--runner` sets the side's namespace; `--cloud` sets the
 plugin's cloud, and without it the pods start in the plugin's default cloud.
+The pods run as the service account `datadouble-<spec>-<side>`, or as an
+existing one that `--service-account` names, such as an account an
+administrator manages for the side (decision 172).
 Agents with Docker stay the default (`--agent docker`).
 
 ```
@@ -244,7 +247,8 @@ The response's `instructions` list what to set up:
   runtime's `node` set so every pod runs on that node, owned by the engine's
   user.
 - Each other claim the runtime's `claims` lists, owned by the engine's user.
-- The service account `datadouble-<spec>-<side>` the pods run as, with a Role
+- The service account the pods run as, `datadouble-<spec>-<side>`, or the
+  existing account `--service-account` names, with a Role
   allowing `get`, `list`, `watch`, `create`, `delete` and `patch` on pods,
   `pods/log`, `pods/exec`, `pods/portforward` and Secrets, and `get` and
   `list` on PersistentVolumeClaims; on the non-production side, a

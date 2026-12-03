@@ -6,6 +6,11 @@
 {{- .Values.name | default (printf "datadouble-%s" .Release.Name) | trunc 52 | trimSuffix "-" -}}
 {{- end -}}
 
+{{/* The service account the pods run as: an existing one, or the side's own. */}}
+{{- define "datadouble.serviceAccount" -}}
+{{- .Values.serviceAccount | default (include "datadouble.name" .) -}}
+{{- end -}}
+
 {{/* The image: the values' image, else the packaged release's. */}}
 {{- define "datadouble.image" -}}
 {{- if .Values.image -}}
@@ -113,7 +118,7 @@ metadata:
     app.kubernetes.io/instance: {{ $root.Release.Name }}
     datadouble.tightlinesoftware.com/job: {{ $job.name }}
 spec:
-  serviceAccountName: {{ include "datadouble.name" $root }}
+  serviceAccountName: {{ include "datadouble.serviceAccount" $root }}
   restartPolicy: Never
   securityContext:
     fsGroup: {{ $root.Values.user.gid }}

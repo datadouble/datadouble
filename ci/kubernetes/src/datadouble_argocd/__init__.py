@@ -27,6 +27,10 @@ The spec's ``notify`` webhooks Datadouble posts itself, from each step; a
 Job has no page, so their ``run_url`` is null. Kubernetes has no mail, so
 ``notify`` email fails ``ci init``, by name.
 
+The pods run as the side's service account, which the chart creates with
+its RBAC, or as the existing one ``--service-account`` names, and the chart
+then creates none.
+
 With a ``mounted`` spec source, the chart mounts the named ConfigMap, which
 someone else manages, at the spec's directory instead of rendering its own.
 A ``git`` spec source fails ``ci init``: nothing in the chart clones.
@@ -226,6 +230,11 @@ def values(pipeline: Pipeline) -> dict[str, JsonValue]:
         ),
         "secret": secret,
         "persistentVolumes": pipeline.side is Side.NON_PRODUCTION,
+        **(
+            {"serviceAccount": pipeline.service_account}
+            if pipeline.service_account is not None
+            else {}
+        ),
         "jobs": _jobs(pipeline),
     }
 
@@ -251,6 +260,35 @@ def application(pipeline: Pipeline) -> dict[str, JsonValue]:
             "syncPolicy": {"automated": {"prune": True, "selfHeal": True}},
         },
     }
+
+
+ACCOUNT_ROLE = (
+    "get, list, watch, create, delete and patch on pods, pods/log, pods/exec,"
+    " pods/portforward and secrets; and get and list on persistentvolumeclaims"
+)
+"""What the chart's Role allows the side's service account in its namespace."""
+VOLUME_ROLE = "get, list, watch, create, delete and patch on persistentvolumes"
+"""What the chart's ClusterRole also allows the non-production service account."""
+
+
+def _account_steps(pipeline: Pipeline, namespace: str) -> tuple[str, ...]:
+    """The RBAC an existing service account needs, which the chart then leaves alone."""
+    account = pipeline.service_account
+    if account is None:
+        return ()
+    steps = [
+        (
+            f"in {namespace}, make sure the service account {account}, which you manage, is"
+            f" bound to a Role allowing {ACCOUNT_ROLE}; the chart creates no account or RBAC"
+            " of its own"
+        )
+    ]
+    if pipeline.side is Side.NON_PRODUCTION:
+        steps.append(
+            f"for the k8s-pv replicate adapter, also bind {account} to a ClusterRole allowing"
+            f" {VOLUME_ROLE}"
+        )
+    return tuple(steps)
 
 
 class _Dumper(yaml.SafeDumper):
@@ -331,6 +369,7 @@ class ArgoCd:
             ),
             *other_claim_steps(pipeline, namespace),
             *config_map_step(pipeline, namespace),
+            *_account_steps(pipeline, namespace),
             f"add {_path(pipeline)} to Argo CD (kubectl apply -n argocd -f ...)",
         ]
         if pipeline.environment():
