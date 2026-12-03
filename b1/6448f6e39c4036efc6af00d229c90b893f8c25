@@ -1,0 +1,54 @@
+scripts/vocabulary.py
+  s_41bda92defa539::t_1e52e7e00220dc 1-155
+  s_41bda92defa539::t_a6051b2844f72a 156-184
+CHANGELOG.md
+  s_41bda92defa539::t_61fc2ce49be2d8 107-122
+core/src/datadouble/anonymize.py
+  s_41bda92defa539::t_130f4b101d36db 21-24,48,146-151,153-164,174,177
+core/src/datadouble/locales/base.py
+  s_41bda92defa539::t_234278cfafa3f5 247-256,283-292
+core/src/datadouble/locales/data/first_names.txt
+  s_41bda92defa539::t_1ce0f9e068742e 1-4000
+core/src/datadouble/locales/data/streets.txt
+  s_41bda92defa539::t_363f62903ad8de 1-2000
+core/src/datadouble/locales/data/surnames.txt
+  s_41bda92defa539::t_e152bdb0cd6742 1-6000
+core/src/datadouble/locales/gb.py
+  s_41bda92defa539::t_b200aa557eb0e0 19-27,161-180,190-193
+core/src/datadouble/locales/us.py
+  s_41bda92defa539::t_4cd4e45eed6b3d 15-23,70-85,104-108
+core/src/datadouble/locales/vocabulary.py
+  s_41bda92defa539::t_c40704235fa2d7 1-37
+core/src/datadouble/pii.py
+  s_41bda92defa539::t_deac9bdd17bd9d 29,31-33,44,132-139,249-266,472-475
+core/tests/test_commands.py
+  s_41bda92defa539::t_25111626b6464f 169,175
+core/tests/test_locales.py
+  s_41bda92defa539::t_a5bf558d10334c 6,17-18,282-360
+docs/anonymization.md
+  s_41bda92defa539::t_45615792e473df 180-182,184-185,212-264,657,692-705,828-830,878-880,904-909
+docs/decisions.md
+  s_41bda92defa539::t_a78ced34363cca 2298-2305
+pyproject.toml
+  s_41bda92defa539::t_469b5ee913b30e 19,175
+skills/datadouble-spec/SKILL.md
+  s_41bda92defa539::t_fff7dfad124145 131-136,430-431,433-448
+tests/scripts/test_vocabulary.py
+  s_41bda92defa539::t_187d88e562472a 1-73
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "b16448f6e39c4036efc6af00d229c90b893f8c25",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
