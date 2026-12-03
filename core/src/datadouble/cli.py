@@ -90,6 +90,7 @@ class _Arguments(argparse.Namespace):
     spec_credential: str | None
     manual: bool
     library_remote: str | None
+    host_paths: list[tuple[str, str]] | None
     level: str | None
     acknowledge_destination: str | None
     sample_rows: int | None
@@ -151,6 +152,14 @@ def _jobs(text: str) -> list[str]:
         message = f"jobs are a comma-separated list of: {', '.join(JobKind)}"
         raise argparse.ArgumentTypeError(message)
     return names
+
+
+def _host_path(text: str) -> tuple[str, str]:
+    container, equals, host = text.partition("=")
+    if not equals or not container.startswith("/") or not host.startswith("/"):
+        message = "a host path mapping is PATH=HOST, two absolute directories"
+        raise argparse.ArgumentTypeError(message)
+    return container, host
 
 
 def _windows(text: str) -> list[int]:
@@ -475,6 +484,16 @@ def _ci_parsers(add: _Add) -> None:
         help="the Docker daemon's socket on the runner, as an absolute path (default: the"
         " runner's DATADOUBLE_DOCKER_SOCKET, or /var/run/docker.sock)",
     )
+    init.add_argument(
+        "--host-path",
+        dest="host_paths",
+        type=_host_path,
+        action="append",
+        metavar="PATH=HOST",
+        help="on docker agents, bind the spec's directory PATH, and every path under it, from"
+        " HOST on the runner; jobs still see the spec's paths (repeatable). Not for paths a"
+        " job hands to engine containers on the docker runtime",
+    )
 
 
 def build_parser() -> CommandParser:
@@ -724,7 +743,18 @@ def _ci_init_fields(arguments: _Arguments) -> dict[str, JsonValue]:
         "docker_socket",
         "manual",
         "library_remote",
-    )
+    ) | _host_paths(arguments)
+
+
+def _host_paths(arguments: _Arguments) -> dict[str, JsonValue]:
+    """``--host-path`` as the request's mapping, refusing a directory mapped twice."""
+    mapping: dict[str, JsonValue] = {}
+    for container, host in arguments.host_paths or ():
+        if container in mapping:
+            message = f"--host-path maps {container} twice"
+            raise UsageError(message)
+        mapping[container] = host
+    return {"host_paths": mapping} if mapping else {}
 
 
 _FIELDS: dict[str, Callable[[_Arguments], dict[str, JsonValue]]] = {

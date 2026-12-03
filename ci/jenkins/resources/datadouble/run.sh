@@ -45,13 +45,15 @@ bridged=(--ci jenkins --ci-directory "$bridge")
 if [ -n "${DATADOUBLE_CI_JOB:-}" ]; then bridged+=(--ci-job "$DATADOUBLE_CI_JOB"); fi
 # Docker would create a missing path as root, which the engine's user cannot
 # write, so a path the agent lacks fails here, saying what to create.
-while IFS= read -r path; do
-    if [ -z "$path" ]; then continue; fi
-    if [ ! -e "$path" ]; then
-        echo "error: $path does not exist on this agent; create it, owned by $DATADOUBLE_USER" >&2
+while IFS= read -r mount; do
+    if [ -z "$mount" ]; then continue; fi
+    # HOST:PATH binds HOST on the agent at PATH (ci init --host-path).
+    path=${mount#*:} host=${mount%%:*}
+    if [ ! -e "$host" ]; then
+        echo "error: $host does not exist on this agent; create it, owned by $DATADOUBLE_USER" >&2
         exit 1
     fi
-    options+=(--volume "$path:$path")
+    options+=(--volume "$host:$path")
 done <<< "${DATADOUBLE_MOUNTS:-}"
 while IFS= read -r name; do
     # Inside, the daemon is always the socket mounted at /var/run/docker.sock.

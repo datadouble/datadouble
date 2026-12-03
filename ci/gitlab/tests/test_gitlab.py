@@ -24,6 +24,7 @@ from datadouble.ci import (
     CiError,
     GitSettings,
     GitSource,
+    HostPath,
     JobKind,
     MountedSettings,
     MountedSource,
@@ -452,6 +453,13 @@ def test_a_spec_from_another_repository() -> None:
     dashed = GitSource(git=git().git.model_copy(update={"credential": "specs-read"}))
     with pytest.raises(CiError, match="names secrets with letters"):
         GitLab().generate(planned(JobKind.FETCH, source=dashed))
+
+
+def test_mapped_paths_come_from_elsewhere_on_the_runner() -> None:
+    nfs = replace(planned(JobKind.FETCH), host_paths=(HostPath("/srv/datadouble", "/mnt/nfs"),))
+    config = yaml.safe_load(GitLab().generate(nfs)[0].content)
+    variables = config["datadouble-shop-fetch"]["variables"]
+    assert variables["DATADOUBLE_MOUNTS"] == "/mnt/nfs/staging:/srv/datadouble/staging\n"
 
 
 def test_a_mounted_spec_directory() -> None:

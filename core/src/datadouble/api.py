@@ -459,6 +459,13 @@ class CiInitRequest(_Request):
     """The Git URL of a mirror of this repository, holding the release's tag, which the
     jobs load Datadouble's own CI code from at run time: the Jenkins shared library, or
     the Argo CD chart. The public repository when unset; other systems refuse it."""
+    host_paths: dict[str, str] = Field(default_factory=dict[str, str])
+    """Directories a Docker agent binds from elsewhere on the runner: each key is a
+    directory as the spec names it, and its value the same directory on the runner. Every
+    path a job mounts under a key comes from the same place under its value, and the job
+    still sees it at the spec's path. Absolute directories other than ``/``, none inside
+    another key; only for ``docker`` agents, and never for a path a job hands to engine
+    containers on the ``docker`` runtime."""
 
 
 type Request = (
@@ -1032,6 +1039,7 @@ def _ci_init(request: CiInitRequest, registry: Registry) -> CiInitResponse:
         spec_source=request.spec_source,
         manual=request.manual,
         library_remote=request.library_remote,
+        host_paths=tuple(request.host_paths.items()),
     )
     planned = pipeline(spec, options)
     if planned.identity_token and not adapter.identity_token:

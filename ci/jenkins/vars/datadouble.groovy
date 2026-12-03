@@ -16,6 +16,8 @@
  *   datadouble(job: 'build', container: 'datadouble', environment: [...],
  *              arguments: [...])
  *
+ * Each mount is a path on the agent, bound at the same path in the container,
+ * or HOST:PATH, binding HOST on the agent at PATH (`ci init --host-path`).
  * Empty arguments, such as an unset --dry-run, are left out. `job` names the
  * generated job, so the command posts the spec's notify webhooks itself.
  * `artifacts` names a workspace directory the command writes files into for

@@ -44,6 +44,7 @@ from datadouble.ci import (
     Placeholder,
     Report,
     Trigger,
+    binds,
     credential_name,
     generated_by,
     manual_note,
@@ -184,7 +185,7 @@ def _step(pipeline: Pipeline, job: Job, invocation: Invocation) -> dict[str, Jso
         "user": pipeline.user,
     }
     if job.mounts:
-        inputs["mounts"] = _lines(job.mounts)
+        inputs["mounts"] = _lines(binds(pipeline, job))
     if job.environment:
         inputs["environment"] = _lines(job.environment)
     if job.artifacts is not None:

@@ -49,6 +49,17 @@ image summary, and downloads only when there is something newer. A pool's
 `provision` follows it. On runners whose Docker is not `docker` at
 `/var/run/docker.sock`, add `--docker` and `--docker-socket`, as for build.
 
+Sometimes `fetch` must run on a Docker host apart from the other jobs, such
+as the one machine the export store's server accepts, while the rest run as
+Kubernetes pods. Generate it alone with `--job fetch --agent docker`. If that
+host mounts the spec's storage at another path, such as `/mnt/nfs/dd` for
+the spec's `/srv/datadouble`, add `--host-path /srv/datadouble=/mnt/nfs/dd`.
+The job then binds each path from the host's place while still seeing the
+spec's paths, so the spec stays the same for every runner. Don't map paths
+for a job that starts engines on the `docker` runtime (`provision`,
+`release`): `ci init` refuses, since the engines bind the spec's paths from
+the host as they are.
+
 Tell the person which variables to define as secrets on this side only; they
 must never be the source's or the production stores' credentials (rule 5).
 

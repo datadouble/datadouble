@@ -111,10 +111,12 @@ def planned(
     export: str | None = None,
     manual: bool = False,
     library_remote: str | None = None,
+    host_paths: tuple[tuple[str, str], ...] = (),
 ) -> Pipeline:
     options = PipelineOptions(
         manual=manual,
         library_remote=library_remote,
+        host_paths=host_paths,
         kinds=kinds,
         spec_path=spec_path(source, Path("datadouble/shop.yml"), Path()),
         image="ghcr.io/datadouble/datadouble:v1.2.3",
@@ -664,6 +666,15 @@ def test_docker_agents_leave_remote_paths_unmounted() -> None:
     prune = render(planned, planned.jobs[3])
     assert "mounts: ['/srv/datadouble/clones', '/srv/datadouble/staging']," in prune
     assert "/exports" not in prune
+
+
+def test_docker_agents_bind_mapped_paths_from_elsewhere() -> None:
+    nfs = (("/srv/datadouble", "/mnt/nfs/datadouble"),)
+    planned_fetch = planned(JobKind.FETCH, runner="staging", host_paths=nfs)
+    fetch = render(planned_fetch, planned_fetch.jobs[0])
+    assert "mounts: ['/mnt/nfs/datadouble/staging:/srv/datadouble/staging']," in fetch
+    plain = planned(JobKind.FETCH, runner="staging")
+    assert "mounts: ['/srv/datadouble/staging']," in render(plain, plain.jobs[0])
 
 
 def test_another_docker_command_and_socket() -> None:

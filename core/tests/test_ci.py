@@ -28,6 +28,7 @@ from datadouble.ci import (
     GeneratedFile,
     GitSettings,
     GitSource,
+    HostPath,
     JobKind,
     MountedSettings,
     MountedSource,
@@ -39,6 +40,7 @@ from datadouble.ci import (
     SpecSource,
     SpecSourceKind,
     Trigger,
+    binds,
     claim_mount,
     credential_name,
     generated_by,
@@ -363,6 +365,62 @@ def test_the_docker_command_and_socket(tmp_path: Path) -> None:
     for changed in (replace(chosen, docker_socket=None), replace(chosen, docker=None)):
         with pytest.raises(CiError, match="every job is a pod"):
             pipeline(spec, replace(changed, agent=Agent.KUBERNETES))
+
+
+def test_host_path_mappings_bind_from_elsewhere_on_the_runner(tmp_path: Path) -> None:
+    spec = make_spec(tmp_path)
+    nfs = "/mnt/nfs/datadouble"
+    chosen = replace(options(JobKind.FETCH), host_paths=((f"{tmp_path}/", nfs),))
+    planned = pipeline(spec, chosen)
+    assert planned.host_paths == (HostPath(str(tmp_path), nfs),)
+    (fetch,) = planned.jobs
+    # The job still names the spec's paths; only the step binds them from elsewhere.
+    assert fetch.mounts == (str(tmp_path / "export"), str(tmp_path / "staging"))
+    assert binds(planned, fetch) == (
+        f"{nfs}/export:{tmp_path / 'export'}",
+        f"{nfs}/staging:{tmp_path / 'staging'}",
+    )
+    # A mapping covers only what is under it; other paths keep their own.
+    one = pipeline(spec, replace(chosen, host_paths=((str(tmp_path / "staging"), nfs),)))
+    assert binds(one, one.jobs[0]) == (str(tmp_path / "export"), f"{nfs}:{tmp_path / 'staging'}")
+    assert binds(pipeline(spec, options(JobKind.FETCH)), fetch) == fetch.mounts
+
+
+def test_host_path_mappings_are_checked(tmp_path: Path) -> None:
+    spec = make_spec(tmp_path)
+    chosen = options(JobKind.FETCH)
+    for container, host in (
+        ("relative", "/mnt/nfs"),
+        (str(tmp_path), "mnt/nfs"),
+        ("/", "/mnt/nfs"),
+        (str(tmp_path), "/"),
+        (str(tmp_path), "/mnt/../nfs"),
+        (str(tmp_path), "/mnt/a:b"),
+        (str(tmp_path), "/mnt/a b"),
+        (str(tmp_path), "/mnt/it's"),
+    ):
+        with pytest.raises(CiError, match="two absolute directories other than /"):
+            pipeline(spec, replace(chosen, host_paths=((container, host),)))
+    overlapping = ((str(tmp_path), "/mnt/a"), (str(tmp_path / "staging"), "/mnt/b"))
+    with pytest.raises(CiError, match="overlap; map each directory once"):
+        pipeline(spec, replace(chosen, host_paths=overlapping))
+    with pytest.raises(CiError, match="no path these jobs mount is under /elsewhere"):
+        pipeline(spec, replace(chosen, host_paths=(("/elsewhere", "/mnt/a"),)))
+    kubernetes = replace(chosen, agent=Agent.KUBERNETES, host_paths=((str(tmp_path), "/mnt/a"),))
+    with pytest.raises(CiError, match="apply only to docker agents"):
+        pipeline(spec, kubernetes)
+
+
+def test_engines_on_the_docker_runtime_keep_their_paths(tmp_path: Path) -> None:
+    mapped = ((str(tmp_path), "/mnt/nfs"),)
+    docker = make_spec(tmp_path, "runtime: {docker: {}}\n")
+    with pytest.raises(CiError, match="provision starts engine containers on the docker runtime"):
+        pipeline(docker, replace(options(JobKind.PROVISION), host_paths=mapped))
+    # Fetch starts none, so the same spec's fetch may come from elsewhere.
+    assert pipeline(docker, replace(options(JobKind.FETCH), host_paths=mapped)).host_paths
+    # Engine pods on the kubernetes runtime mount their claim, not the runner's paths.
+    pods = make_spec(tmp_path, "runtime: {kubernetes: {}}\n")
+    assert pipeline(pods, replace(options(JobKind.PROVISION), host_paths=mapped)).host_paths
 
 
 def test_host_paths_and_secret_names() -> None:
@@ -1311,6 +1369,23 @@ def test_spec_source_options() -> None:
         with pytest.raises(SystemExit) as stopped:
             run(*base, *stray)
         assert stopped.value.code == 2
+
+
+def test_host_path_options(capsys: pytest.CaptureFixture[str]) -> None:
+    base = ("--dry-run", "ci", "init", "--system", "x", "--job", "fetch", "--spec", "s.yml")
+    _, out = run(*base, "--host-path", "/srv/dd=/mnt/nfs/dd", "--host-path", "/var/a=/b=c")
+    assert json.loads(out)["host_paths"] == {"/srv/dd": "/mnt/nfs/dd", "/var/a": "/b=c"}
+    _, out = run(*base)
+    assert "host_paths" not in json.loads(out)
+    for wrong in ("/srv/dd", "srv/dd=/mnt", "/srv/dd=mnt", "=/mnt"):
+        with pytest.raises(SystemExit) as stopped:
+            run(*base, "--host-path", wrong)
+        assert stopped.value.code == 2
+        assert "a host path mapping is PATH=HOST" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as stopped:
+        run(*base, "--host-path", "/srv/dd=/a", "--host-path", "/srv/dd=/b")
+    assert stopped.value.code == 2
+    assert "--host-path maps /srv/dd twice" in capsys.readouterr().err
 
 
 @pytest.mark.usefixtures("registry")
