@@ -41,6 +41,11 @@ Follow `../RULES.md` throughout.
   namespaces. `ci init` refuses a runtime namespace that is not the side's
   `--runner`.
 
+- **Leave `subset.as_of` out.** A seed on the last ten days then counts
+  back from the generation's start time, so the window moves forward with
+  each build. A pinned `as_of` copies the same ten days
+  every time; suggest it only for a reproducible test or demo copy.
+
 ## Check it, without production data
 
 `datadouble plan --spec <spec>` reads only the catalog and checks the spec
