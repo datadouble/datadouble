@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Verify scans each image for personal data once**
+  ([#204](https://github.com/datadouble/datadouble/issues/204)). Every format
+  of an image holds the same rows, so the PII scan now runs on the first
+  format that restores rather than on each. Every format is still restored and
+  its row counts, references and assertions checked. Decision 170.
+
 ### Fixed
 
 - **Value rules no longer write NULL for values that differ only in trailing

@@ -98,7 +98,13 @@ from datadouble.subset import (
     key_conditions,
     nested_conditions,
 )
-from datadouble.verify import FormatReport, VerificationReport, check_image, restore_failed
+from datadouble.verify import (
+    FormatReport,
+    VerificationReport,
+    check_image,
+    pii_scan,
+    restore_failed,
+)
 from datadouble.versions import newest
 
 
@@ -833,7 +839,7 @@ class Run:
     def verify(
         self, working: WorkingDatabases, planned: Plan, group: PlannedGroup
     ) -> VerificationReport:
-        """Restore every format and check it."""
+        """Restore every format and check it, scanning the first for personal data."""
         packaged = self.required(Stage.PACKAGE, group.name)
         transformed = self.required(Stage.TRANSFORM, group.name)
         inputs = {
@@ -847,6 +853,9 @@ class Run:
 
         def work(directory: Path) -> dict[str, JsonValue]:
             reports: list[FormatReport] = []
+            # Every format holds the same rows, so one scan covers the image
+            # (decision 170): the first format that restores is scanned.
+            scanned = False
             for archive in _load(tuple[ImageArchive, ...], packaged.outputs["archives"]):
                 file = self._dir(Stage.PACKAGE, group.name) / archive.key.rsplit("/", 1)[1]
                 scratch = directory / str(archive.format)
@@ -855,9 +864,14 @@ class Run:
                     image, _ = unpack(file, scratch / "archive")
                     progress.step(f"restoring the {archive.format} format")
                     with working.restore(image, archive.format, scratch / "restored") as restored:
-                        reports.append(
-                            check_image(planned, group, archive.format, restored, expected)
-                        )
+                        checked = check_image(planned, group, archive.format, restored, expected)
+                        if not scanned:
+                            scan = pii_scan(planned, group, restored)
+                            checked = checked.model_copy(
+                                update={"checks": (*checked.checks, *scan)}
+                            )
+                            scanned = True
+                        reports.append(checked)
                 except (EngineError, ImageError, OSError) as error:
                     reports.append(restore_failed(archive.format, str(error)))
                 shutil.rmtree(scratch, ignore_errors=True)

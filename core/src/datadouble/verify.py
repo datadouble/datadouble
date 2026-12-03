@@ -4,8 +4,10 @@
 """Verification of a packaged golden image, restored into scratch space.
 
 Every format of every image is restored and checked: row counts against the
-working database, references between the image's tables, a PII scan of text
-and JSON columns, and the spec's assertions. Reports carry counts, never
+working database, references between the image's tables and the spec's
+assertions. The PII scan of text and JSON columns runs once per image, on the
+first format that restores, since every format holds the same rows
+(decision 170). Reports carry counts, never
 values, so a report never repeats the personal data it found.
 """
 
@@ -101,13 +103,12 @@ def check_image(
     restored: RestoredImage,
     expected: tuple[TableCount, ...],
 ) -> FormatReport:
-    """Run every check against a restored format."""
+    """Run every check but the PII scan (``pii_scan``) against a restored format."""
     checks = [Check(kind=CheckKind.RESTORE, name="restore", passed=True)]
     progress.step(f"counting the {image_format} format's rows")
     checks.append(_row_counts(restored, expected))
     progress.step(f"checking the {image_format} format's references")
     checks.extend(_references(plan, group, restored))
-    checks.extend(_pii_scan(plan, group, restored))
     if plan.assertions:
         progress.step(f"running {len(plan.assertions)} assertion(s)")
     checks.extend(
@@ -161,7 +162,8 @@ def _references(plan: Plan, group: PlannedGroup, restored: RestoredImage) -> lis
 _SCANNED = (ColumnKind.TEXT, ColumnKind.JSON)
 
 
-def _pii_scan(plan: Plan, group: PlannedGroup, restored: RestoredImage) -> list[Check]:
+def pii_scan(plan: Plan, group: PlannedGroup, restored: RestoredImage) -> list[Check]:
+    """Scan a restored format's text and JSON columns for personal data."""
     allow: defaultdict[ColumnRef, dict[tuple[str, Detector | None], list[re.Pattern[str]]]]
     allow = defaultdict(dict)
     for rule in plan.pii_allow:
