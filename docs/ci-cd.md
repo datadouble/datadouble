@@ -897,7 +897,17 @@ every system.
 Generated configuration:
 
 - **Pins the Datadouble version:** the native step at that release's tag, and
-  the release's image.
+  the release's image. The release is the running `datadouble`'s version, or
+  the one `--release` names. A development version, built from a commit no
+  release tag names (such as `0.0.5.dev3+gabc1234`), has no tag to pin, so
+  `ci init` refuses it unless `--release` names a release (decision 165).
+  The jobs then use that release's published pieces with this checkout's
+  generated configuration, so name a release whose pieces match this
+  checkout's. GitLab is stricter: its include pins the job template's
+  SHA-256, and `ci init` can hash only the installed template. GitLab
+  refuses the include if the named release's template differs from it, so
+  on GitLab `ci init` writes the jobs but its setup steps say to generate
+  them again with that release itself before using them.
 - **References secrets by name only.** Each job gets only the secrets named
   in the spec sections it reads, and mounts only the absolute paths on its
   own machine named there ([which settings become

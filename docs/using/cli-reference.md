@@ -221,7 +221,8 @@ Write CI/CD configuration for a spec's jobs.
 | `--work` `WORK` | The build's work directory, an absolute path in production scratch space. Build needs it, and so does every production job when notify sends recoveries to a webhook, since jobs record their last outcome there. |
 | `--side` `SIDE` | The side of the boundary prune runs on, when prune is the only job (one of production, non-production). |
 | `--output` `OUTPUT` | The repository root to write into (default: .). |
-| `--image` `IMAGE` | The Datadouble image the jobs run (default: this version's). |
+| `--image` `IMAGE` | The Datadouble image the jobs run (default: the release's). |
+| `--release` `RELEASE` | The Datadouble release whose action, templates, library or chart the jobs use, such as 1.2.3 (default: this version; required on a development version, and then it must be a release whose published pieces match this checkout's; on GitLab, regenerate with that release before use). |
 | `--agent` `AGENT` | Where jobs run Datadouble: on a runner with Docker, or in a Kubernetes pod (default: the system's own) (one of docker, kubernetes). |
 | `--cloud` `CLOUD` | The Kubernetes cloud that Kubernetes agents start in (default: the system's). |
 | `--manual` | Leave out every schedule and follow-on trigger, so only a person starts the jobs (or a request, for on-demand copies): for trying a branch's jobs beside the real ones. |
