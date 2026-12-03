@@ -1,0 +1,43 @@
+CHANGELOG.md
+  s_41bda92defa539::t_228ffd97a59f61 35-42
+adapters/postgres/README.md
+  s_41bda92defa539::t_ff7d507d320cdb 185
+adapters/postgres/src/datadouble_postgres/introspect.py
+  s_41bda92defa539::t_6b7c0f6a9d62af 378-380,473-474,476-484
+adapters/postgres/src/datadouble_postgres/source.py
+  s_41bda92defa539::t_49d6f7ab27bdea 118,170,202-207,219,231
+adapters/postgres/src/datadouble_postgres/working.py
+  s_41bda92defa539::t_579aa8208209ba 611
+adapters/postgres/tests/test_postgres.py
+  s_41bda92defa539::t_9c04ff95dfeb0a 1061-1063,1220,1222-1238
+core/src/datadouble/catalog.py
+  s_41bda92defa539::t_1bc5087dd3f69c 207-210,332,334-335,337-339,341-344
+core/src/datadouble/planner.py
+  s_41bda92defa539::t_905dc18f803073 1203-1209
+core/tests/test_planner.py
+  s_41bda92defa539::t_7379abc4b67843 884-910
+docs/architecture.md
+  s_41bda92defa539::t_06fedcd29ac62d 170-172
+docs/decisions.md
+  s_41bda92defa539::t_92d578ec9d45f4 2304
+docs/using/source-requirements.md
+  s_41bda92defa539::t_cd74ad25aff1ae 203-206
+skills/datadouble-spec/SKILL.md
+  s_41bda92defa539::t_e19bf369fd4b83 376-379
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "cf7027da2b3795b286db7fff7f81a561db6f1df1",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
