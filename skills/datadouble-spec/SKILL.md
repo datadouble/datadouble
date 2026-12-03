@@ -297,6 +297,10 @@ the copy holds, so show the person the options and let them pick:
 
 A Jailer subset already behaves as `none`; change the Jailer model instead.
 
+A `follow.down` or `edges` entry on a reference from an excluded table fails
+with `... is a reference of <table>, which exclude leaves out`. The spelling
+is right: drop the entry, or stop excluding the table.
+
 ## Several sizes of one copy
 
 When the person wants another size of a copy a spec already makes (a micro
