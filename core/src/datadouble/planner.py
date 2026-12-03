@@ -691,6 +691,13 @@ class _Planner:
                 return index
             if edge.virtual and (reference.columns is None or edge.columns == reference.columns):
                 return index
+        if declared is not None:
+            # Edges hold every kept table's foreign keys, so a declared one
+            # missing from them belongs to an excluded table.
+            self.problems.append(
+                f"{text!r} is a reference of {reference.child.name}, which exclude leaves out"
+            )
+            return None
         self.problems.append(f"{text!r} matches no reference in the catalog or virtual_fks")
         return None
 

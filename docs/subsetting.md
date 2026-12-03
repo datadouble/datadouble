@@ -233,6 +233,10 @@ That table copies no rows, so there is no parent to pull in (see
 [excludes and strict mode](excludes-and-strict-mode.md)). A reference from a
 table that keeps no rows itself needs none: it references nothing.
 
+An excluded table's own references are gone from the plan, so `follow.down`
+and `edges` can't name them. An entry that does fails the plan, and the
+message names the excluded table.
+
 **Not yet supported** (decision 52):
 
 - `drop` on a virtual reference with `when`;

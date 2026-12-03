@@ -408,6 +408,24 @@ subset:
     assert sum("is not a table or column" in p for p in reasons) == 2
 
 
+def test_references_of_excluded_tables_name_the_table() -> None:
+    reasons = problems(
+        """
+exclude: ["comments"]
+subset:
+  edges:
+    comments -> posts:
+      on_missing: null
+  follow:
+    down: ["posts -> comments"]
+"""
+    )
+    excluded = "is a reference of public.comments, which exclude leaves out"
+    assert f"'comments -> posts' {excluded}" in reasons
+    assert f"'posts -> comments' {excluded}" in reasons
+    assert not any("matches no reference" in p for p in reasons)
+
+
 def test_virtual_references() -> None:
     result = planned(
         CYCLE_FREE

@@ -121,6 +121,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   physical image is now built on a clean server, a rule that blanks a large
   column no longer leaves the image as large as the original data.
 
+- **`follow.down` and `edges` name the excluded table when an entry names
+  its reference** ([#114](https://github.com/datadouble/datadouble/issues/114)).
+  The plan used to say such a reference matched nothing in the catalog,
+  which reads as a misspelling.
 - PostgreSQL value rules no longer fail on values longer than about 2.7 kB:
   the replacements table indexes them with a hash index rather than a
   B-tree, whose entries cannot hold them.
