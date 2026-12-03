@@ -1,0 +1,21 @@
+core/src/datadouble/spec.py
+  s_41bda92defa539::t_ed45cee64b4f19 432-435
+docs/using/spec-reference.md
+  s_41bda92defa539::t_e195b8e99d08b1 576
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "fd032d5f71214a1b4aeba8128d91ebf8f9201d56",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
