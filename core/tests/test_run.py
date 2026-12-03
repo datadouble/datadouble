@@ -203,6 +203,11 @@ def test_a_whole_build(tmp_path: Path, registry: Registry, engine: FakeEngine) -
         CheckKind.REFERENCES,
         CheckKind.PII_SCAN,
     }
+    # Both formats hold the same rows, so only the first is scanned.
+    scanned = {
+        r.format: any(c.kind is CheckKind.PII_SCAN for c in r.checks) for r in report.formats
+    }
+    assert scanned == {ImageFormat.PHYSICAL: True, ImageFormat.LOGICAL: False}
     (summary,) = result.images
     assert summary.identity.engine_version == "1"
     assert summary.server_version == "1.0"
@@ -357,6 +362,9 @@ verify:
     assert failed[(CheckKind.PII_SCAN, "public.users.email")] == "3 value(s) look like email"
     assert failed[(CheckKind.PII_SCAN, "public.comments.body")] == "1 value(s) look like phone"
     assert failed[(CheckKind.ASSERTION, "no early users")] == "1 row(s) returned"
+    # The physical format didn't restore, so the logical one was scanned.
+    logical = next(r for r in report.formats if r.format is ImageFormat.LOGICAL)
+    assert any(c.kind is CheckKind.PII_SCAN for c in logical.checks)
     assert not (tmp_path / "store").exists()
 
 

@@ -2425,6 +2425,12 @@ Amends [decision 155](#decision-155).
 
 **Why:** These tables hold the database's own settings, such as `pg_cron`'s jobs, and a copy without them behaves differently from production. As catalog tables, they get seeds, excludes, strict mode and anonymization like any other, and their contents, which can include SQL with credentials, face the same review. The extension recreates its own rows in every working database, so copying them too would collide with them. Dropping a configuration table would need dropping the extension, which is the `omit` decision, not an exclude's.
 
+### 170. The PII scan runs once per image {#decision-170}
+
+**Decided:** Verify restores every format of an image and checks each one's row counts, references and assertions, but runs the PII scan only on the first format that restores. If that format fails to restore, the next one is scanned.
+
+**Why:** Every format is built from one dump of the anonymized working database: a logical image is the dump, and a physical image is the dump loaded into a fresh server (decision 157). Their rows are identical by construction, and the scan reads rows through the engine, never its files, so scanning a second format finds the same values again at the cost of reading every text and JSON column twice. What can differ between formats is whether they restore and arrive whole, and the per-format restore, counts, references and assertions catch that.
+
 ## Open
 
 No questions are open at present.

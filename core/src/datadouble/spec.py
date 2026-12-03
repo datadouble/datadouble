@@ -1327,9 +1327,10 @@ class Spec(_Model):
     package: Package = Package()
     """The image formats to produce, and the database accounts built into physical images."""
     verify: Verify = Verify()
-    """Checks every image must pass. Each image must restore, its row counts
-    and references must match, the PII scan must find nothing it doesn't
-    allow, and every assertion must return no rows. This section sets the PII
+    """Checks every image must pass. Each format of each image must restore,
+    and its row counts and references must match. The PII scan, which runs on
+    the first format that restores, must find nothing it doesn't allow, and
+    every assertion must return no rows. This section sets the PII
     scan's allowed values and the assertions. Allowed values under ``files.``
     and assertions with ``files: true`` apply to the spec's ``files``, and
     the rest to its sources."""
