@@ -171,14 +171,69 @@ But built-in strategies such as `faker` don't apply to it. Your choices are:
 - an `after_transform` hook;
 - keeping it as it is, if it holds no personal data.
 
-## Configuration tables
+## Configuration tables {#configuration-tables}
 
-Some extensions keep their own settings in tables. For example, `pg_cron`
-keeps its jobs in `cron.job`.
+Some PostgreSQL extensions keep their own settings in tables. For example,
+`pg_cron` keeps its jobs in `cron.job`. An extension marks such a table with
+`pg_extension_config_dump`, which lists it in `pg_extension.extconfig`.
 
-Datadouble leaves out every table an extension owns, so these tables are not
-in the catalog, and their rows are not copied. A working database creates the
-extension fresh, so its configuration tables start empty. A copy of a database
-that relies on scheduled jobs arrives with none.
-[#117](https://github.com/datadouble/datadouble/issues/117) tracks copying
-these tables like any other.
+Datadouble leaves out the other tables an extension owns, but it catalogs
+configuration tables like any other table. So a copy of a database that
+relies on scheduled jobs can have them:
+
+- **Rules apply as to any table.** Seeds can select a configuration table's
+  rows, `unselected` and `structure_only` decide what happens to it when
+  nothing selects it, and `anonymize` rules apply to its columns.
+- **Only the rows the extension did not insert are copied.** An extension
+  can give a condition (`extcondition`) that keeps out the rows it inserts
+  itself, such as PostGIS's standard spatial reference systems in
+  `spatial_ref_sys`. Datadouble reads the table through that condition. The
+  working database's `CREATE EXTENSION` puts the extension's own rows back.
+- **The extension makes the table.** `load` creates the extension first and
+  then copies the rows into the table it made. An excluded configuration
+  table, or one in another image group, keeps only the extension's own
+  rows, since only dropping the extension removes the table.
+- **The sequences behind it move past the rows.** A sequence the
+  extension also lists, such as `cron.jobid_seq`, is set past the largest
+  value its column holds, so a job scheduled in a copy gets a new number.
+- **Installing or dropping such an extension changes the catalog.** Its
+  configuration tables join the lock or leave it like any other table, so
+  strict mode reports them. Re-lock after reviewing them.
+- **Omitting the extension means excluding its tables.** A working database
+  without the extension has no such tables. So when you list the extension
+  in `sources.<name>.omit`, add its configuration tables to `exclude`, or
+  the plan fails and names them. The catalog records which extension makes
+  each one.
+
+The rows can be sensitive. `cron.job.command` holds arbitrary SQL, which can
+carry credentials, and its `database` and `username` columns name the
+source's own database and roles. Anonymize or rewrite them as you would any
+sensitive column.
+
+The jobs also run. A copy whose server preloads `pg_cron` runs every active
+job it holds, against the copy. Turn them off unless the copies should run
+them, for example:
+
+```yaml
+anonymize:
+  cron.job:
+    command:
+      expression: "'SELECT 1'"
+    username:
+      expression: "'app'"
+    active:
+      expression: "false"
+```
+
+Two more things to check with `pg_cron`:
+
+- `cron.job` has a row-level security policy that shows each role only its
+  own jobs. A source role that is neither a superuser nor `BYPASSRLS` reads
+  only its own jobs, and nothing reports the rest as missing.
+- Since version 1.3, `pg_cron` also lists `cron.job_run_details`, its run
+  history, as configuration. It can be large and holds the output of past
+  jobs. Leave it to `unselected`, or exclude it.
+
+Only PostgreSQL marks an add-on's tables as configuration this way. None of
+the other engines Datadouble supports has an equivalent, so their add-ons'
+tables are not copied.

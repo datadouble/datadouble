@@ -124,6 +124,9 @@ class ExtractedDatabase(BaseModel):
     """Every foreign-key constraint, including those declared only on partitions."""
     extensions: tuple[Extension, ...] = ()
     """Installed extensions, which ``load`` creates at the source's versions."""
+    configuration: tuple[TableName, ...] = ()
+    """Extensions' configuration tables, which ``CREATE EXTENSION`` makes: ``load``
+    copies rows into them and never drops them."""
 
 
 class ExtractIndex(BaseModel):
@@ -169,9 +172,12 @@ class PostgresSnapshot:
         self, table: TableName, condition: Condition, columns: tuple[ColumnName, ...]
     ) -> Iterable[KeyTuple]:
         """Distinct values of ``columns`` for the chosen rows."""
-        query = Renderer(self.catalog, self.physical.partitioned, self.as_of).select(
-            table, columns, condition, distinct=True
-        )
+        query = Renderer(
+            self.catalog,
+            self.physical.partitioned,
+            self.as_of,
+            configuration=self.physical.configuration,
+        ).select(table, columns, condition, distinct=True)
         try:
             with self.session.connections[database_of(table)].cursor() as cursor:
                 cursor.execute(query.text, query.params)
@@ -202,7 +208,12 @@ class PostgresSnapshot:
         )
         databases: list[ExtractedDatabase] = []
         for position, (database, snapshot) in enumerate(self.snapshots.items()):
-            own = frozenset(t for t in excluded if database_of(t) == database)
+            # An excluded configuration table stays, as CREATE EXTENSION makes it.
+            own = frozenset(
+                t
+                for t in excluded
+                if database_of(t) == database and t not in physical.configuration
+            )
             schema_file = f"schema-{position:03d}.dump"
             self.session.dump_schema(tools, database, snapshot, own, directory / schema_file)
             connection = self.session.connections[database]
@@ -213,12 +224,21 @@ class PostgresSnapshot:
                     omitted_views=_dependent_views(connection, database, own),
                     constraints=_constraints(connection, database),
                     extensions=physical.extensions.get(database, ()),
+                    configuration=tuple(
+                        sorted(t for t in physical.configuration if database_of(t) == database)
+                    ),
                 )
             )
         tables: list[ExtractedTable] = []
         for index, table in enumerate(progress.each("extracting table", plan.extracted())):
             names = copied_columns(catalog, physical, table)
-            renderer = Renderer(catalog, physical.partitioned, plan.as_of, selections)
+            renderer = Renderer(
+                catalog,
+                physical.partitioned,
+                plan.as_of,
+                selections,
+                configuration=physical.configuration,
+            )
             query = renderer.select(table, names, selections[table])
             file = f"{index:05d}.copy"
             rows = self._copy_out(table, query.text, query.params, directory / file)

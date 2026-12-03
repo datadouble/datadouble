@@ -174,6 +174,19 @@ requirement at the version the source runs (`pg_extension.extversion`).
 - **A managed service's own extensions** (`aws_s3`, `aws_commons`,
   `rds_tools`, `google_ml_integration`, `azure`) are in no public image.
   Leave them out with `sources.<name>.omit`, and exclude whatever uses them.
+- **Configuration tables are copied.** An extension's configuration tables
+  (`pg_extension.extconfig`, such as `pg_cron`'s `cron.job`) are in the
+  catalog, so seeds, `exclude`, `structure_only` and `anonymize` rules apply
+  to them. Rows are read through the extension's `extcondition`, which keeps
+  out the rows the extension inserts itself, and loaded into the tables
+  `CREATE EXTENSION` made. A sequence in `extconfig` is set past the rows of
+  the column whose default uses it. An excluded configuration table keeps
+  only the extension's own rows. When you omit an extension, exclude its
+  configuration tables too, or the plan fails naming them. `cron.job.command` can hold credentials, and its
+  `database` and `username` columns name the source's database and roles, so
+  anonymize them, and set `active` to false unless copies should run the
+  jobs. A source role without superuser or `BYPASSRLS` reads only its own
+  jobs through `cron.job`'s row-level security.
 - **Logical images** restore with `pg_restore`, which creates extensions at
   the restoring server's default version.
 

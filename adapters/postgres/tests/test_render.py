@@ -66,6 +66,19 @@ def test_simple_conditions() -> None:
     assert render(AllRows(), PAYMENT)[0] == 'SELECT "id" FROM "public"."payment" WHERE TRUE'
 
 
+def test_configuration_tables_are_read_through_their_condition() -> None:
+    configuration = {USERS: "WHERE name NOT LIKE 'sys%'", POSTS: ""}
+    renderer = Renderer(CATALOG, frozenset(), AS_OF, configuration=configuration)
+    query = renderer.select(USERS, (C("id"),), Predicate("users.id > 1"))
+    assert query.text.as_string(None) == (
+        'SELECT "id" FROM (SELECT * FROM ONLY "public"."users" WHERE name NOT LIKE \'sys%%\')'
+        ' AS "users" WHERE (users.id > 1)'
+    )
+    # An empty condition copies every row.
+    query = renderer.select(POSTS, (C("id"),), AllRows())
+    assert query.text.as_string(None) == 'SELECT "id" FROM ONLY "public"."posts" WHERE TRUE'
+
+
 def test_predicates_bind_as_of_and_escape_percent() -> None:
     sql, params = render(
         Predicate("created >= :as_of - interval '1 day' AND name LIKE 'a%' AND x::text = 'y'")

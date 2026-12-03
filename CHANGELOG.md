@@ -52,6 +52,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `national_id` and `iban` give fakes the scan accepts. The run output, the
   `pii scan` check and the image summary name the packs that ran. If your
   data comes from the UK as well, add `locales: [us, gb]`.
+
+- **PostgreSQL copies extensions' configuration tables**
+  ([#117](https://github.com/datadouble/datadouble/issues/117)). Tables an
+  extension lists in `pg_extension.extconfig`, such as `pg_cron`'s
+  `cron.job`, are now in the catalog like any other table, so seeds,
+  `unselected`, `exclude`, `structure_only` and `anonymize` rules apply to
+  them, and a copy keeps the selected scheduled jobs. Where the extension
+  gives a condition that marks the rows it inserts itself, those rows are
+  left out, and its sequences move past the copied rows. `cron.job.command`
+  can hold credentials, and its `database` and `username` columns name the
+  source's database and roles, so anonymize them, and turn off jobs that
+  copies should not run. Each such table records the extension that makes it
+  (`made_by`), and omitting the extension without excluding its
+  configuration tables fails the plan. Re-lock after upgrading if a source
+  has such an extension, since its configuration tables are new to the
+  catalog.
 - **Anonymization rules for values inside JSON documents**
   ([#174](https://github.com/datadouble/datadouble/issues/174)). A `paths`
   rule gives each JSON path in a column, such as `$.Email` or

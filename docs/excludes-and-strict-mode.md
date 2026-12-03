@@ -109,6 +109,13 @@ one at the source's version. So an extension upgraded on the source stops
 the build until someone checks that the working image has it and re-locks.
 A newly installed one does too, unless `data` is `off`.
 
+A PostgreSQL extension can also bring tables into the lock: its
+configuration tables, such as `pg_cron`'s `cron.job`, are cataloged like any
+other table (see
+[configuration tables](using/source-requirements.md#configuration-tables)).
+Installing such an extension adds them as new tables, and dropping it
+removes them.
+
 ### Levels {#levels}
 
 Not every kind of change is equally risky. A new column might hold personal

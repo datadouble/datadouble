@@ -443,6 +443,32 @@ def _drop(connection: Connection, ref: ObjectRef) -> tuple[sql.Composed, ...]:
     return (sql.SQL("DROP {} IF EXISTS {}{}").format(_DROPPED[ref.kind], name, arguments),)
 
 
+_SEQUENCES = """
+SELECT n.nspname, c.relname, a.attname,
+       pg_catalog.pg_get_serial_sequence(
+           pg_catalog.format('%I.%I', n.nspname, c.relname), a.attname)
+FROM pg_catalog.pg_class c
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_catalog.pg_attribute a
+  ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition
+  AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+UNION
+SELECT n.nspname, c.relname, a.attname, s.oid::pg_catalog.regclass::text
+FROM pg_catalog.pg_extension x
+CROSS JOIN LATERAL unnest(x.extconfig) AS u(relid)
+JOIN pg_catalog.pg_class s ON s.oid = u.relid AND s.relkind = 'S'
+JOIN pg_catalog.pg_depend d
+  ON d.refclassid = 'pg_catalog.pg_class'::regclass AND d.refobjid = s.oid
+  AND d.classid = 'pg_catalog.pg_attrdef'::regclass
+JOIN pg_catalog.pg_attrdef ad ON ad.oid = d.objid
+JOIN pg_catalog.pg_class c ON c.oid = ad.adrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_catalog.pg_attribute a ON a.attrelid = ad.adrelid AND a.attnum = ad.adnum
+"""
+"""Each table column and the sequence that numbers it, if any."""
+
+
 @dataclass(frozen=True, slots=True)
 class _Loading:
     """What loading each database of a group's working database needs."""
@@ -588,8 +614,11 @@ class PostgresWorking:
         self._restore(cluster, name, dump, "post-data", filter_toc(listing, views | foreign))
         with cluster.connect(name) as connection:
             self._sequences(connection)
+            # CREATE EXTENSION made the configuration tables, and only dropping the
+            # extension removes them; another group's has no rows here to remove.
+            configuration = frozenset(database.configuration)
             for table in own:
-                if table.table not in members:
+                if table.table not in members and table.table not in configuration:
                     _execute(
                         connection,
                         f"dropping {table.table}",
@@ -733,20 +762,12 @@ class PostgresWorking:
 
     @staticmethod
     def _sequences(connection: Connection) -> None:
-        """Move every column-owned sequence past the loaded rows."""
-        rows = connection.execute(
-            """
-            SELECT n.nspname, c.relname, a.attname,
-                   pg_catalog.pg_get_serial_sequence(
-                       pg_catalog.format('%I.%I', n.nspname, c.relname), a.attname)
-            FROM pg_catalog.pg_class c
-            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-            JOIN pg_catalog.pg_attribute a
-              ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
-            WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition
-              AND n.nspname NOT IN ('pg_catalog', 'information_schema')
-            """
-        ).fetchall()
+        """Move sequences past the loaded rows.
+
+        That is every column-owned sequence, and every sequence an extension lists as
+        configuration that a column default draws from (``cron.jobid_seq``).
+        """
+        rows = connection.execute(_SEQUENCES).fetchall()
         for schema, table, column, sequence in rows:
             if sequence is None:
                 continue

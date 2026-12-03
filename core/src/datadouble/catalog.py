@@ -204,6 +204,10 @@ class Table(_Model):
     """What its definition uses besides its foreign keys: a sequence or function
     in a column's default, a column's user-defined type, a function in a check
     constraint, or a table a row-level security policy reads."""
+    made_by: str | None = None
+    """The requirement that creates the table when it is installed, such as the
+    PostgreSQL extension whose configuration table it is; ``None`` for the
+    source's own tables. Copies that omit the requirement have no such table."""
 
     def column(self, name: ColumnName) -> Column | None:
         """The column called ``name``, if there is one."""
@@ -325,17 +329,19 @@ def _canonical(catalog: Catalog) -> str:
 
 
 def _empty_needs(catalog: Catalog) -> dict[str, dict[int, set[str]]]:
-    """What to leave out of a dump: tables' empty ``depends_on``.
+    """What to leave out of a dump: tables' empty ``depends_on`` and unset ``made_by``.
 
-    Catalogs from before tables listed what they need then hash as they did.
+    Catalogs from before tables listed what they need, or what made them, then hash
+    as they did.
     """
-    return {
-        "tables": {
-            index: {"depends_on"}
-            for index, table in enumerate(catalog.tables)
-            if not table.depends_on
-        }
+    found = {
+        index: {"depends_on"} if not table.depends_on else set[str]()
+        for index, table in enumerate(catalog.tables)
     }
+    for index, table in enumerate(catalog.tables):
+        if table.made_by is None:
+            found[index].add("made_by")
+    return {"tables": {index: fields for index, fields in found.items() if fields}}
 
 
 class CatalogLock(_Model):

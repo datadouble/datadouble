@@ -901,6 +901,33 @@ def test_omitted_requirements() -> None:
     assert "sources.app.omit names 'nope', which the source does not use" in caught.value.problems
 
 
+def test_tables_an_omitted_requirement_makes_must_be_excluded() -> None:
+    cron = Requirement(kind=RequirementKind.EXTENSION, name="pg_cron", version="1.6")
+    base = shop().model_copy(update={"requirements": (cron,)})
+    tables = tuple(
+        t.model_copy(update={"made_by": "pg_cron"}) if t.name.name == "staff" else t
+        for t in base.tables
+    )
+    live = base.model_copy(update={"tables": tables})
+    # A table no requirement makes hashes as it always did; one that is made does not.
+    assert live.fingerprint() != base.fingerprint()
+
+    def plan_with(excludes: str) -> Plan:
+        spec = quiet(
+            parse_spec("name: shop\nsources: {app: {engine: fake, omit: [pg_cron]}}\n" + excludes)
+        )
+        return plan(spec, one(live), CatalogLock.of(live), CAPABILITIES, PlanOptions(now=NOW))
+
+    assert plan_with(CYCLE_FREE).omitted == (cron,)
+    with pytest.raises(PlanError) as caught:
+        plan_with(CYCLE_FREE.replace('"staff", ', ""))
+    (staff,) = (t.name for t in tables if t.name.name == "staff")
+    assert (
+        f"{staff} is made by pg_cron, which the copies omit, so they have no such table;"
+        " exclude it too"
+    ) in caught.value.problems
+
+
 # Tables nothing selects, and seed patterns (subset.unselected, glob seeds)
 
 

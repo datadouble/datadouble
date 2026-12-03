@@ -405,6 +405,23 @@ fails with `requirement_unmet` when the working image lacks one.
 - **Columns of an add-on's type** (`geometry`, `vector`, `hstore`) have the
   kind `other`: `faker` does not apply, so suggest `null`, `expression` or
   keeping the column if it holds no personal data.
+- **PostgreSQL extensions' configuration tables are ordinary tables.**
+  Tables an extension lists in `pg_extension.extconfig`, such as `pg_cron`'s
+  `cron.job` or PostGIS's `spatial_ref_sys`, are in the lock, and seeds,
+  `exclude`, `structure_only` and `anonymize` apply to them. Only the rows the
+  extension did not insert itself are copied. Point out that
+  `cron.job.command` holds SQL that can carry credentials and that its
+  `database` and `username` columns name the source's database and roles,
+  and suggest `expression` rules for them. Copied jobs run in any copy
+  that preloads `pg_cron`, so suggest an `expression` rule that sets
+  `active` to `false`. `cron.job`'s row-level security shows a source
+  role that is neither superuser nor `BYPASSRLS` only its own jobs, without
+  an error. `cron.job_run_details` (run history) is configuration too
+  since `pg_cron` 1.3: suggest leaving it to `unselected` or excluding it.
+  If the person omits the extension, its configuration tables must be
+  excluded too, or the plan fails naming them. Installing or dropping such
+  an extension adds or removes tables in the lock, so strict mode reports
+  it, and the person re-locks after reviewing the tables.
 
 ## When the PII scan flags values
 
