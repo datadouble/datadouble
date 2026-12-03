@@ -1,0 +1,13 @@
+# Snyk policy: https://docs.snyk.io/manage-risk/policies/the-.snyk-file
+version: v1.25.0
+ignore:
+  SNYK-PYTHON-HTTPX-23352778:
+    - '*':
+        reason: >-
+          CVE-2026-142228: httpx decompresses a whole response before chunking
+          it, so a hostile server can exhaust memory. No release fixes it yet
+          (the fix is on httpx's master). Datadouble's http and salesforce
+          adapters call only the servers a spec names. Drop this ignore once
+          httpx releases the fix.
+        expires: 2027-01-03T00:00:00.000Z
+        created: 2026-12-03T00:00:00.000Z
