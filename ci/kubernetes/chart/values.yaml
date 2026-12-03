@@ -7,8 +7,10 @@
 # carry; a request's Application uses the side's, by this name.
 name: ""
 
-# The Datadouble image, pinned to a release.
-image: ghcr.io/datadouble/datadouble:v0.0.4
+# The Datadouble image, pinned to a release. Empty means the release the
+# chart was packaged for (its appVersion); a chart taken from the repository
+# rather than a release's package has none, so it needs one named here.
+image: ""
 # The uid and gid Datadouble runs as: the engine's owner (decision 86).
 user:
   uid: 999

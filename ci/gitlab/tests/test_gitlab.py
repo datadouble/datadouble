@@ -364,6 +364,18 @@ def test_the_entry_point() -> None:
     assert adapter().identity_token
 
 
+def test_another_release_than_the_running_one() -> None:
+    """The include's hash is the installed template's, so the setup steps say to regenerate."""
+    other = replace(SCENARIOS["production"], generator="1.2.4.dev3+gabc1234")
+    assert GitLab().generate(other)
+    first = GitLab().instructions(other)[0]
+    assert "generate them again with Datadouble 1.2.3 itself" in first
+    assert "Datadouble 1.2.4.dev3+gabc1234's copy" in first
+    assert not any(
+        "generate them again" in s for s in GitLab().instructions(SCENARIOS["production"])
+    )
+
+
 def test_keyless_signing() -> None:
     """Only the build job asks for an ID token, and passes it into the image for cosign."""
     config = jobs("keyless")

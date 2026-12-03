@@ -27,13 +27,13 @@ import pytest
 import yaml
 from pydantic import JsonValue, TypeAdapter
 
-from datadouble import __version__
 from datadouble.ci import CLAIM, Side
 from datadouble.programs import run_program
 from datadouble_argocd import NAME
 from datadouble_conformance.ci import (
     IMAGE_VARIABLE,
     POSTGRES,
+    RELEASE,
     CiConformance,
     CiHarness,
     Event,
@@ -56,7 +56,11 @@ def _charts(cluster: Cluster, scratch: Path) -> None:
     """A Helm repository in the cluster serving this checkout's chart."""
     packaged = scratch / "charts"
     packaged.mkdir()
-    done = run_program("helm", ["package", str(CHART), "--destination", str(packaged)])
+    done = run_program(
+        "helm",
+        ["package", str(CHART), "--version", RELEASE, "--app-version", RELEASE,
+         "--destination", str(packaged)],
+    )  # fmt: skip
     assert done.status == 0, done.stderr
     done = run_program("helm", ["repo", "index", str(packaged), "--url", CHARTS_URL])
     assert done.status == 0, done.stderr
@@ -253,7 +257,7 @@ class ArgoCdOnKind:
         source = spec["source"]
         assert isinstance(source, dict)
         del source["path"]
-        source.update({"repoURL": CHARTS_URL, "chart": "datadouble", "targetRevision": __version__})
+        source.update({"repoURL": CHARTS_URL, "chart": "datadouble", "targetRevision": RELEASE})
         # The suite starts every job itself; a schedule firing mid-test would race it.
         jobs = _at(source, "helm", "valuesObject", "jobs")
         assert isinstance(jobs, list)
@@ -554,6 +558,29 @@ def test_golden_files_render_and_validate(tmp_path: Path) -> None:
             assert checked.status == 0, (golden.name, checked.stdout, checked.stderr)
     linted = run_program("helm", ["lint", str(CHART)])
     assert linted.status == 0, linted.stdout
+
+
+def test_the_image_defaults_to_the_packaged_release(tmp_path: Path) -> None:
+    """The repository's chart needs an image; a release's package defaults to its own."""
+    golden = GOLDEN / "production" / "datadouble-shop-production.yaml.golden"
+    application = yaml.safe_load(golden.read_text("utf-8"))
+    values = application["spec"]["source"]["helm"]["valuesObject"]
+    del values["image"]
+    (tmp_path / "values.yaml").write_text(yaml.safe_dump(values), encoding="utf-8")
+    arguments = ["--values", str(tmp_path / "values.yaml")]
+    refused = run_program("helm", ["template", "shop", str(CHART), *arguments])
+    assert refused.status != 0
+    assert "this chart is not a release's package" in refused.stderr
+    packaged = run_program(
+        "helm",
+        ["package", str(CHART), "--version", RELEASE, "--app-version", RELEASE,
+         "--destination", str(tmp_path)],
+    )  # fmt: skip
+    assert packaged.status == 0, packaged.stderr
+    chart = tmp_path / f"datadouble-{RELEASE}.tgz"
+    rendered = run_program("helm", ["template", "shop", str(chart), *arguments])
+    assert rendered.status == 0, rendered.stderr
+    assert f"image: ghcr.io/datadouble/datadouble:v{RELEASE}" in rendered.stdout
 
 
 def test_every_spec_file_and_the_lock_are_mounted(tmp_path: Path) -> None:

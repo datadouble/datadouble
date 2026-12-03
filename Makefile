@@ -139,14 +139,17 @@ test-ci:
 # symlink to /private/tmp), since the sandbox matches the paths the venv's
 # scripts and links name literally. The judge model is pinned because with
 # the default model the judge failed on an expired claude.ai login, though
-# ANTHROPIC_API_KEY was set. EVAL_ARGS adds options, such as `--case
-# build-github --runs 1`.
+# ANTHROPIC_API_KEY was set. The checkout is installed at the plugin's
+# version (SETUPTOOLS_SCM_PRETEND_VERSION): a development version would fail
+# the skills' version check and `ci init` (decision 165). EVAL_ARGS adds
+# options, such as `--case build-github --runs 1`.
 validate-plugin:
 	claude plugin validate . --strict
 
 test-skills:
 	copy=$$(cd "$$(mktemp -d /tmp/datadouble-plugin.XXXXXX)" && pwd -P); \
 	cp -R .claude-plugin skills evals README.md LICENSE "$$copy"/ && \
+	SETUPTOOLS_SCM_PRETEND_VERSION="$$(jq -r .version .claude-plugin/plugin.json)" \
 	UV_PYTHON_INSTALL_DIR="$$copy/.python" UV_PROJECT_ENVIRONMENT="$$copy/.venv" \
 		uv sync --frozen --all-packages --no-dev --no-editable --managed-python --quiet && \
 	PATH="$$copy/.venv/bin:$$PATH" claude plugin eval "$$copy" --scaffold \

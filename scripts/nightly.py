@@ -6,9 +6,11 @@
 The nightly run (.github/workflows/nightly.yml) runs the jobs `datadouble ci
 init --system github-actions` writes for tests/nightly/nightly.yml, on a
 self-hosted runner it starts for the night. GitHub runs only workflows in the
-repository, so they are committed, adapted in two ways: they use this
-checkout's action rather than a release's, and they have no schedules, since
-the nightly run starts each one itself while its runner is up.
+repository, so they are committed, adapted in three ways: they use this
+checkout's action rather than a release's, they name no Datadouble version,
+and they have no schedules, since the nightly run starts each one itself while
+its runner is up. Naming no version keeps them current across commits and
+releases: a checkout's version changes with every commit (decision 165).
 
     uv run python scripts/nightly.py write   # after changing the spec or ci init
     uv run python scripts/nightly.py check   # fails if the committed ones differ
@@ -33,6 +35,22 @@ IMAGE = "datadouble:nightly"
 RUNNER = "datadouble-nightly"
 _USES = re.compile(r"uses: datadouble/datadouble/ci/github-actions@\S+")
 _SCHEDULE = re.compile(r"  schedule:\n(    - cron: [^\n]+\n)+")
+_VERSION = re.compile(r"\(Datadouble [^)]+\)")
+_RELEASED = re.compile(r"^## \[(\d+\.\d+\.\d+)\] - \d{4}-\d{2}-\d{2}$", re.MULTILINE)
+
+
+def latest_release(root: Path = ROOT) -> str:
+    """The newest release in ``CHANGELOG.md``, for ``ci init`` to pin.
+
+    :func:`adapt` replaces every pin with this checkout's action, and the jobs run
+    this checkout's image, so no release's pieces are used; but a development
+    version needs a real release named (decision 165).
+    """
+    found = _RELEASED.search((root / "CHANGELOG.md").read_text(encoding="utf-8"))
+    if found is None:
+        message = "CHANGELOG.md has no dated release section"
+        raise RuntimeError(message)
+    return found.group(1)
 
 
 # zizmor suggests GitHub's `$/` self-repository syntax for a local action, a
@@ -44,8 +62,9 @@ _HEADER = "# Copyright (c) 2026- Tight Line LLC\n# SPDX-License-Identifier: MIT\
 
 
 def adapt(workflow: str) -> str:
-    """A generated workflow, using this checkout's action and with no schedule."""
-    return _HEADER + _SCHEDULE.sub("", _USES.sub(_LOCAL, workflow))
+    """A generated workflow, using this checkout's action, with no version or schedule."""
+    local = _VERSION.sub("(this checkout)", _USES.sub(_LOCAL, workflow), count=1)
+    return _HEADER + _SCHEDULE.sub("", local)
 
 
 def _work(spec: Path) -> str:
@@ -71,6 +90,7 @@ def generate(root: Path = ROOT) -> dict[str, str]:
                 "output": str(repository),
                 "runner": RUNNER,
                 "image": IMAGE,
+                "release": latest_release(root),
                 **side,
             }
             response = api.handle_json(json.dumps(request))

@@ -15,7 +15,8 @@ datadouble ci init --system argocd --job fetch,provision,release,prune,activate 
 
 `--runner` sets the namespace the jobs run in. Each call writes one Argo CD
 Application, `argocd/datadouble-<spec>-<side>.yaml`, which installs the chart
-from this repository at the release's tag. Its values hold the jobs and a
+from this repository at the release's tag, and names the release's image in
+its values. Its values hold the jobs and a
 copy of the spec, every spec file it extends, and its catalog lock, so
 generate it again after changing any of them. The response lists what to set
 up:
@@ -52,6 +53,14 @@ per namespace at a time.
 of this repository instead, for an Argo CD that can't reach GitHub. The
 mirror must hold the release's tag, with `ci/kubernetes/chart` in it, and
 Argo CD must have the repository's credentials if it needs them.
+
+The chart in the repository has no version of its own: its `Chart.yaml` says
+`0.0.0`, since only the release tag holds the version (decision 165). The
+Applications don't depend on it, because their values name the image. Each
+GitHub release also has the chart packaged with its version,
+`datadouble-<version>.tgz`, for installing with Helm directly; its `image`
+defaults to that release's image. Installing the chart from the repository
+with Helm needs `image` set, or Helm refuses to render it.
 
 ### Where jobs find the spec
 

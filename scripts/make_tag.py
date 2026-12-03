@@ -9,10 +9,13 @@ a tag:
     uv run scripts/make_tag.py prepare 0.1.0   # from an up-to-date main
     uv run scripts/make_tag.py tag 0.1.0       # after the release PR merges
 
-``prepare`` refuses to run while ``[Unreleased]`` in ``CHANGELOG.md`` has no
-entries, runs ``make check``, sets every package to the new version (they share
-one version until 1.0) and relocks, moves the unreleased entries into a dated
-section, and opens the release pull request. ``tag`` checks the merged result and pushes the
+The tag is the version (decision 165). Every package reads it from Git when it
+is built, and the release workflow gives it to the image and the Helm chart, so
+no package file changes. ``prepare`` refuses to run while ``[Unreleased]`` in
+``CHANGELOG.md`` has no entries, runs ``make check``, moves the unreleased
+entries into a dated section, sets the Claude Code plugin's version (Claude
+Code reads the plugin from the repository, not from a release), and opens the
+release pull request. ``tag`` checks the merged result and pushes the
 ``v<version>`` tag, which starts the release workflow.
 """
 
@@ -20,25 +23,18 @@ import json
 import re
 import subprocess
 import sys
-import tomllib
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Protocol
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import TypeAdapter
 
 from datadouble.programs import run_program
 
 _SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
 _UNRELEASED = "## [Unreleased]"
-_PROJECT_VERSION = re.compile(r'^(version\s*=\s*)"[^"]*"', re.MULTILINE)
-_MEMBERS = TypeAdapter(list[str])
 _PLUGIN = Path(".claude-plugin/plugin.json")
-_CHART = Path("ci/kubernetes/chart/Chart.yaml")
-_CHART_VALUES = Path("ci/kubernetes/chart/values.yaml")
-_CHART_VERSION = re.compile(r"^(version|appVersion): \S+$", re.MULTILINE)
-_CHART_IMAGE = re.compile(r"^(image: ghcr\.io/datadouble/datadouble:v)\S+$", re.MULTILINE)
 _OBJECT = TypeAdapter(dict[str, object])
 
 
@@ -112,42 +108,15 @@ def has_release_section(changelog: str, version: str) -> bool:
     )
 
 
-def project_version(pyproject: str) -> str:
-    """The ``[project] version`` of a ``pyproject.toml``."""
-    version: object = tomllib.loads(pyproject).get("project", {}).get("version")
-    if not isinstance(version, str):
-        message = "pyproject.toml has no [project] version"
-        raise ReleaseError(message)
-    return version
-
-
-def set_project_version(pyproject: str, version: str) -> str:
-    """Set the ``[project] version`` of a ``pyproject.toml``."""
-    project_version(pyproject)
-    return _PROJECT_VERSION.sub(rf'\g<1>"{version}"', pyproject, count=1)
-
-
-def set_released_versions(root: Path, version: str) -> list[Path]:
-    """Set the version outside the packages, where the files exist; return those changed.
-
-    The Claude Code plugin's manifest, and the Helm chart with the image its
-    values name, are released with the packages.
-    """
-    changed: list[Path] = []
+def set_plugin_version(root: Path, version: str) -> Path | None:
+    """Set the Claude Code plugin's version, if there is a plugin; return its manifest."""
     plugin = root / _PLUGIN
-    if plugin.exists():
-        manifest = _OBJECT.validate_json(plugin.read_text(encoding="utf-8"))
-        manifest["version"] = version
-        plugin.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-        changed.append(plugin)
-    for path, pattern, replacement in (
-        (root / _CHART, _CHART_VERSION, rf"\g<1>: {version}"),
-        (root / _CHART_VALUES, _CHART_IMAGE, rf"\g<1>{version}"),
-    ):
-        if path.exists():
-            path.write_text(pattern.sub(replacement, path.read_text(encoding="utf-8")), "utf-8")
-            changed.append(path)
-    return changed
+    if not plugin.exists():
+        return None
+    manifest = _OBJECT.validate_json(plugin.read_text(encoding="utf-8"))
+    manifest["version"] = version
+    plugin.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return plugin
 
 
 def plugin_version(root: Path) -> str | None:
@@ -156,20 +125,6 @@ def plugin_version(root: Path) -> str | None:
     if not plugin.exists():
         return None
     return str(_OBJECT.validate_json(plugin.read_text(encoding="utf-8")).get("version"))
-
-
-def package_files(root: Path) -> list[Path]:
-    """The ``pyproject.toml`` of every workspace member."""
-    workspace = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
-    raw: object = workspace.get("tool", {}).get("uv", {}).get("workspace", {}).get("members")
-    try:
-        members = _MEMBERS.validate_python(raw)
-    except ValidationError:
-        members = []
-    if not members:
-        message = "the root pyproject.toml lists no workspace members"
-        raise ReleaseError(message)
-    return [root / member / "pyproject.toml" for member in members]
 
 
 def _require_clean_main(runner: Runner) -> None:
@@ -200,26 +155,16 @@ def prepare(version: str, root: Path, runner: Runner, day: date) -> str:
     branch = f"release/{tag}"
     runner("git", "switch", "--create", branch)
     changelog_path.write_text(changelog, encoding="utf-8")
-    for path in package_files(root):
-        path.write_text(
-            set_project_version(path.read_text(encoding="utf-8"), version), encoding="utf-8"
-        )
-        runner("git", "add", str(path))
-    for path in set_released_versions(root, version):
-        runner("git", "add", str(path))
-    # The lock records every workspace member's version.
-    runner("uv", "lock")
-    runner("git", "add", "uv.lock")
-    # The nightly run's workflows name the version that wrote them.
-    runner("uv", "run", "python", "scripts/nightly.py", "write")
-    runner("git", "add", ".github/workflows")
     runner("git", "add", str(changelog_path))
+    plugin = set_plugin_version(root, version)
+    if plugin is not None:
+        runner("git", "add", str(plugin))
     runner(
         "git",
         "commit",
         "--message",
-        f"Release {tag}\n\nSet every package to {version} and move the unreleased\n"
-        f"changelog entries into the {version} section.",
+        f"Release {tag}\n\nMove the unreleased changelog entries into the {version} section\n"
+        f"and set the plugin's version.",
     )
     runner("git", "push", "--set-upstream", "origin", branch)
     return runner(
@@ -229,9 +174,23 @@ def prepare(version: str, root: Path, runner: Runner, day: date) -> str:
         "--title",
         f"Release {tag}",
         "--body",
-        f"Sets every package to {version} and dates the changelog section. "
+        f"Dates the changelog section for {version} and sets the plugin's version. "
         f"After this merges, run `uv run scripts/make_tag.py tag {version}`.",
     ).strip()
+
+
+def check_release(root: Path, version: str) -> None:
+    """Raise unless the changelog has a dated section for ``version`` and the plugin is at it.
+
+    ``tag`` checks this before tagging, and the release workflow again for the tag.
+    """
+    if not has_release_section((root / "CHANGELOG.md").read_text(encoding="utf-8"), version):
+        message = f"CHANGELOG.md has no dated [{version}] section; has the release PR merged?"
+        raise ReleaseError(message)
+    found_plugin = plugin_version(root)
+    if found_plugin not in {None, version}:
+        message = f"{_PLUGIN} is at {found_plugin}, not {version}; has the release PR merged?"
+        raise ReleaseError(message)
 
 
 def tag(version: str, root: Path, runner: Runner) -> str:
@@ -239,18 +198,7 @@ def tag(version: str, root: Path, runner: Runner) -> str:
     name = f"v{version}"
     _require_clean_main(runner)
     _require_new_tag(runner, name)
-    for path in package_files(root):
-        found = project_version(path.read_text(encoding="utf-8"))
-        if found != version:
-            message = f"{path} is at {found}, not {version}; has the release PR merged?"
-            raise ReleaseError(message)
-    found_plugin = plugin_version(root)
-    if found_plugin not in {None, version}:
-        message = f"{_PLUGIN} is at {found_plugin}, not {version}; has the release PR merged?"
-        raise ReleaseError(message)
-    if not has_release_section((root / "CHANGELOG.md").read_text(encoding="utf-8"), version):
-        message = f"CHANGELOG.md has no dated [{version}] section"
-        raise ReleaseError(message)
+    check_release(root, version)
     runner("git", "tag", "--annotate", name, "--message", f"Release {version}")
     runner("git", "push", "origin", name)
     return name

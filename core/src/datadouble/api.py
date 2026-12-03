@@ -53,6 +53,7 @@ from datadouble.ci import (
     Side,
     SpecSource,
     SpecSourceKind,
+    jobs_release,
     pipeline,
     spec_path,
 )
@@ -415,7 +416,13 @@ class CiInitRequest(_Request):
     output: Path = Path()
     """The repository root the configuration is written into."""
     image: str | None = None
-    """The Datadouble image jobs run; this version's published image by default."""
+    """The Datadouble image jobs run; the release's published image by default."""
+    release: str | None = None
+    """The Datadouble release, such as ``1.2.3``, whose action, job template, shared library
+    or chart the jobs use; this version by default, and required when this version is a
+    development version, which no release has (decision 165). The generated files name it as
+    the Datadouble version, and GitLab's include pins the installed job template's hash, so
+    the release's published pieces must match this checkout's."""
     environment: tuple[str, ...] = ()
     """More environment variables every job passes on, for credentials adapters read
     from the environment, such as ``AWS_ACCESS_KEY_ID``."""
@@ -939,12 +946,14 @@ def _ci_init(request: CiInitRequest, registry: Registry) -> CiInitResponse:
     if request.cloud and agent is not Agent.KUBERNETES:
         message = "a cloud applies only to kubernetes agents"
         raise CiError(message)
+    release = jobs_release(request.release, __version__)
     lock = default_lock(request.spec)
     options = PipelineOptions(
         kinds=request.jobs,
         spec_path=jobs_spec,
-        image=request.image or f"{IMAGE}:v{__version__}",
-        version=__version__,
+        image=request.image or f"{IMAGE}:v{release}",
+        version=release,
+        generator=None if release == __version__ else __version__,
         owner=engine.owner,
         runner=request.runner,
         work=request.work,

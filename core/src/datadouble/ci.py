@@ -215,6 +215,35 @@ type SpecSource = Annotated[
 """``checkout``, ``{"mounted": {...}}`` or ``{"git": {...}}``."""
 
 
+_RELEASE = re.compile(r"(?!0\.0\.0$)\d+\.\d+\.\d+")
+"""A release's version. Anything else, such as ``0.0.5.dev3+gabc1234``, is a development
+version, built from a commit that no release tag names. ``0.0.0`` is no release either: it
+is the placeholder the repository's Helm chart carries."""
+
+
+def jobs_release(requested: str | None, version: str) -> str:
+    """The release whose published pieces the generated jobs use (decision 165).
+
+    Jobs pin a release's action, job template, shared library or chart, and its
+    image, by tag. ``requested`` names one; otherwise it is the running
+    ``version``, which must then be a release: a development version has no
+    tag, so jobs pinned to it would fail when they first ran.
+    """
+    if requested is not None:
+        if not _RELEASE.fullmatch(requested):
+            message = f"release must be a release's version, such as 1.2.3, not {requested!r}"
+            raise CiError(message)
+        return requested
+    if not _RELEASE.fullmatch(version):
+        message = (
+            f"Datadouble {version} is a development version, which no release publishes;"
+            " name the release whose action, templates, library, chart and image the jobs"
+            " use with --release"
+        )
+        raise CiError(message)
+    return version
+
+
 def spec_path(source: SpecSource, spec: Path, root: Path) -> str:
     """The path jobs pass as ``--spec``: ``<their spec directory>/<the spec's file name>``.
 
@@ -293,6 +322,7 @@ class Pipeline:
     image: str
     """The pinned Datadouble image the jobs run."""
     version: str
+    """The Datadouble release the jobs pin: its action, template, library or chart, by tag."""
     user: str
     """The ``uid:gid`` Datadouble runs as: the engine's owner (decision 86)."""
     identity_token: bool = False
@@ -318,6 +348,9 @@ class Pipeline:
     runtime: Mapping[str, JsonValue] | None = None
     """The spec's ``runtime`` section, for systems whose jobs run beside its pods."""
     spec_source: SpecSource = SpecSourceKind.CHECKOUT
+    generator: str | None = None
+    """The running Datadouble's version, when it isn't the release the jobs pin
+    (``ci init --release``); None when it is."""
     """Where jobs find the spec's directory."""
     manual: bool = False
     """Whether the jobs were generated without schedules or follow-on triggers
@@ -846,6 +879,9 @@ class PipelineOptions:
     remote: RemoteSettings = field(default_factory=RemoteSettings)
     """The settings the installed adapters declare remote, which never become mounts."""
     spec_source: SpecSource = SpecSourceKind.CHECKOUT
+    generator: str | None = None
+    """The running Datadouble's version, when it isn't the release the jobs pin
+    (``ci init --release``); None when it is."""
     manual: bool = False
     """Leave out every schedule and follow-on trigger, so only a person starts the jobs."""
     library_remote: str | None = None
@@ -879,6 +915,13 @@ def _manual(job: Job, *, manual: bool) -> Job:
         schedule=None,
         after=None,
     )
+
+
+def generated_by(pipeline: "Pipeline") -> str:
+    """Which Datadouble wrote the jobs, for headers, with the release they pin if it differs."""
+    if pipeline.generator is None:
+        return f"Datadouble {pipeline.version}"
+    return f"Datadouble {pipeline.generator}, pinning release {pipeline.version}"
 
 
 def manual_note(pipeline: "Pipeline", comment: str) -> str:
@@ -1062,6 +1105,7 @@ def pipeline(spec: Spec, options: PipelineOptions) -> Pipeline:
         spec_source=options.spec_source,
         manual=options.manual,
         library_remote=_library_remote(options),
+        generator=options.generator,
     )
 
 

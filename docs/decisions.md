@@ -2376,6 +2376,14 @@ Every query is meant for a production replica:
 
 Amends [decision 143](#decision-143).
 
+### 165. The release tag is the version {#decision-165}
+
+**Decided:** The `v<version>` tag is the only place a release's version lives in the repository's code. Every package declares `dynamic = ["version"]` and reads it from Git when it is built (`hatch-vcs`), so a build of a tagged commit is at the tag's version and a build of any other commit is a development version such as `0.0.5.dev3+gabc1234`. A build without Git history, such as a Docker build, is `0.0.0.dev0` unless it is given the version: the release workflow passes the tag's to the image build. `uv.lock` records no workspace member's version. The Helm chart in the repository says `0.0.0`, and the release workflow packages it with the tag's version and attaches the package to the GitHub release, whose `image` defaults to that release's. `ci init` pins jobs to the running version only when it is a release, and otherwise needs `--release` to name one. The nightly run's generated workflows name no version. The release pull request still dates the changelog section, and it sets the Claude Code plugin's version in `.claude-plugin/plugin.json`, the one copy of the version the repository keeps.
+
+**Why:** A release pull request that set the version touched 33 files, every one repeating what the tag already says. A development build that claimed the last release's version was wrong: it carried features that release lacked. A development version is honest, PyPI refuses it, and `ci init` refusing to pin it stops jobs that would fail on their first run, since no tag publishes that version's action, templates, library or chart. The plugin is the exception because Claude Code reads it from the repository, not from anything the release workflow builds, and its skills compare its version with the installed `datadouble`.
+
+Refines [decision 38](#decision-38).
+
 ## Open
 
 No questions are open at present.

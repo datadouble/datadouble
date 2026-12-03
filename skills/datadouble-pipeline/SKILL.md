@@ -68,6 +68,16 @@ Inspect first (rule 3), then ask in one round for what is missing:
    `datadouble-release`, `datadouble-prune` and `datadouble-activate`,
    generated together in a second `ci init`.
 
+`ci init` pins the jobs to the installed release: its action, template,
+library or chart at the release's tag, and its image. A `datadouble` built
+from a commit no release tag names reports a development version, such as
+`0.0.5.dev3+gabc1234`, and `ci init` refuses it unless `--release` names a
+published release whose action, templates, library and chart match the
+installed ones. On GitLab, jobs generated that way pin the template by the
+installed copy's hash, so regenerate them with that release before use. The
+version check in the shared rules stops before that happens; never pass
+`--release` yourself to get past it.
+
 ## Trying a branch first
 
 To run a branch's jobs beside the real ones before it merges (a separate

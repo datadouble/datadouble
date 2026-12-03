@@ -32,10 +32,10 @@ from xml.sax.saxutils import escape
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from datadouble import __version__
 from datadouble.ci import Side
 from datadouble.programs import run_program
 from datadouble_conformance.ci import (
+    RELEASE,
     RUNNERS,
     WORK_VARIABLE,
     CiConformance,
@@ -230,7 +230,7 @@ def _library(server: Server) -> Path:
         shutil.copytree(LIBRARY / "resources", library / "ci" / "jenkins" / "resources")
         _git(library, "init", "--quiet", "--initial-branch", "main")
         _commit(library, "The shared library")
-        _git(library, "tag", f"v{__version__}")
+        _git(library, "tag", f"v{RELEASE}")
     return library
 
 
