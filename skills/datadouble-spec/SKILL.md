@@ -469,10 +469,15 @@ adapter's README before adding one.
 
 `signing.cosign` signs every image `store` writes, with a key pair (`key`, a
 secret reference) or keyless (`keyless: true`). Keyless signing needs the CI
-system's identity token, and only GitHub Actions jobs get one. On GitLab,
+system's identity token, which GitHub Actions and GitLab jobs get. On
 Jenkins and Argo CD, `ci init` refuses a keyless `build` job, so give a key
-pair there. `trust` on the other side must match: a `public_key` for a key
-pair, `identity` and `issuer` for keyless signatures.
+pair there. On GitLab, the public Sigstore instance accepts only GitLab.com's
+tokens, so use a key pair on a self-managed GitLab. `trust` on the other side
+must match: a `public_key` for a key pair, `identity` and `issuer` for
+keyless signatures. On GitLab.com, `issuer` is `https://gitlab.com` and
+`identity` is
+`https://gitlab.com/<group>/<project>//.gitlab-ci.yml@refs/heads/<branch>`:
+the project, its CI configuration file and the branch the build ran from.
 
 ## Notifications
 

@@ -94,7 +94,7 @@ Give exactly one of `key`, to sign with a key pair, or `keyless: true`, to sign 
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `key` | [SecretRef](#secretref) |  | The private key, in cosign's encrypted format, as a secret reference. Its password comes from the `COSIGN_PASSWORD` environment variable. |
-| `keyless` | boolean | `false` | Whether to sign without a key, through the CI system's identity token. Only GitHub Actions jobs get one, so `ci init` refuses a keyless `build` job on other systems. |
+| `keyless` | boolean | `false` | Whether to sign without a key, through the CI system's identity token. GitHub Actions and GitLab jobs get one, so `ci init` refuses a keyless `build` job on other systems. |
 | `transparency_log` | boolean | `true` | Whether to record signatures in the transparency log. Turn it off only where the log cannot be reached. |
 
 ### CosignTrust

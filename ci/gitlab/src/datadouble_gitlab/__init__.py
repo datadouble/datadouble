@@ -28,6 +28,11 @@ pipeline run could override. The masked variable reaches ``git`` through a
 credential helper scoped to the repository's host, which reads it from the
 environment, so it is never on a command line or in the clone's
 configuration.
+
+A keyless ``build`` job requests an ID token for Sigstore (``id_tokens:`` with
+``aud: sigstore``) as ``SIGSTORE_ID_TOKEN`` and passes it into the image, where
+cosign reads it from the environment and trades it for a signing certificate
+that names the project's CI configuration and the ref it ran from.
 """
 
 import base64
@@ -81,6 +86,10 @@ _PLACEHOLDERS = {
     Placeholder.GENERATION: "$DATADOUBLE_GENERATION",
     Placeholder.DRY_RUN: "$DATADOUBLE_DRY_RUN",
 }
+SIGSTORE_VARIABLE = "SIGSTORE_ID_TOKEN"
+"""The variable a keyless ``build`` job's ID token is in, which cosign reads."""
+_AUDIENCE = "sigstore"
+"""The audience Sigstore's certificate authority requires of the token."""
 _REQUEST = (
     '$CI_PIPELINE_SOURCE == "merge_request_event"'
     " && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID == $CI_PROJECT_ID"
@@ -227,6 +236,23 @@ def _clone(pipeline: Pipeline) -> dict[str, JsonValue]:
     return {} if git is None else {"before_script": _clone_script(git)}
 
 
+def _signs_keyless(pipeline: Pipeline, job: Job) -> bool:
+    return job.kind is JobKind.BUILD and pipeline.identity_token
+
+
+def _id_tokens(pipeline: Pipeline, job: Job) -> dict[str, JsonValue]:
+    """The ID token a keyless ``build`` job requests for Sigstore; nothing for others."""
+    if not _signs_keyless(pipeline, job):
+        return {}
+    return {"id_tokens": {SIGSTORE_VARIABLE: {"aud": _AUDIENCE}}}
+
+
+def _passed(pipeline: Pipeline, job: Job) -> tuple[str, ...]:
+    """The variables the job passes into the image: the ID token after the spec's."""
+    keyless = (SIGSTORE_VARIABLE,) if _signs_keyless(pipeline, job) else ()
+    return tuple(dict.fromkeys((*job.environment, *keyless)))
+
+
 def _job(pipeline: Pipeline, job: Job, index: int, stop: str | None) -> dict[str, JsonValue]:
     invocation = job.invocations[index]
     triggers = invocation.when or job.triggers
@@ -261,8 +287,10 @@ def _job(pipeline: Pipeline, job: Job, index: int, stop: str | None) -> dict[str
         variables["DATADOUBLE_DOCKER_SOCKET"] = pipeline.docker_socket
     if job.mounts:
         variables["DATADOUBLE_MOUNTS"] = _lines(job.mounts)
-    if job.environment:
-        variables["DATADOUBLE_ENVIRONMENT"] = _lines(job.environment)
+    body |= _id_tokens(pipeline, job)
+    passed = _passed(pipeline, job)
+    if passed:
+        variables["DATADOUBLE_ENVIRONMENT"] = _lines(passed)
     if job.artifacts is not None:
         variables["DATADOUBLE_ARTIFACTS"] = job.artifacts
         # Paths replace the template's list, so the outputs file stays in it.
@@ -356,8 +384,8 @@ class GitLab:
 
     @property
     def identity_token(self) -> bool:
-        """Jobs request no ID token."""
-        return False
+        """Keyless ``build`` jobs request an ID token for Sigstore with ``id_tokens``."""
+        return True
 
     def generate(self, pipeline: Pipeline) -> tuple[GeneratedFile, ...]:
         """One file of jobs for the side of the boundary."""
@@ -387,6 +415,15 @@ class GitLab:
             )
         if pipeline.environment():
             steps.append("define each variable above as a masked, protected CI/CD variable")
+        if any(_signs_keyless(pipeline, job) for job in pipeline.jobs):
+            steps.append(
+                "keyless signing trades the build job's ID token with the public Sigstore"
+                " instance, which accepts GitLab.com's tokens only; in trust.cosign, issuer is"
+                " https://gitlab.com and identity is"
+                " https://gitlab.com/<group>/<project>//.gitlab-ci.yml@refs/heads/<branch>,"
+                " naming the project, its CI configuration file and the branch the pipeline"
+                " schedule runs on"
+            )
         hooks = _webhook_variables(pipeline)
         if hooks and any(requests & set(job.triggers) for job in pipeline.jobs):
             steps.append(
