@@ -1,0 +1,57 @@
+skills/datadouble-sensitive-data/SKILL.md
+  s_41bda92defa539::t_3f8ef6f8c4638b 1-136
+docs/using/agent-skills.md
+  s_41bda92defa539::t_ed697afee6dae5 26,37-39,50-55,60-67
+skills/datadouble-export-gateway/SKILL.md
+  s_41bda92defa539::t_0718e7a5312792 1-190
+  s_41bda92defa539::t_11b8493a1bb53a 191-194
+  s_41bda92defa539::t_892d77ad477296 195-208
+skills/datadouble-fetch/SKILL.md
+  s_41bda92defa539::t_ad0215e9e4a332 19-20
+docs/agent-skills.md
+  s_41bda92defa539::t_40ea3ecf88d519 77-79,83,89-91,115,165-188,218
+evals/flagged-values-unapproved/scaffold.sh
+  s_41bda92defa539::t_7ef9018467a094 1-22
+  s_41bda92defa539::t_543e54e6d525e2 23
+evals/flagged-values-unapproved/graders/no-values.md
+  s_41bda92defa539::t_3bb5cd1395e97a 1-6
+tests/scripts/test_plugin.py
+  s_41bda92defa539::t_6490fff8f7b991 26
+evals/flagged-values-unapproved/case.yaml
+  s_41bda92defa539::t_a0bd21349de67a 1-6
+evals/flagged-values-unapproved/graders/value-free.md
+  s_41bda92defa539::t_4873871b0a1fd4 1-14
+skills/datadouble-verify/SKILL.md
+  s_41bda92defa539::t_af8760f027d8a8 1-115
+skills/datadouble-discover/SKILL.md
+  s_41bda92defa539::t_1e42681a5948e9 141-145,149
+skills/datadouble-pipeline/SKILL.md
+  s_41bda92defa539::t_9679ad1626827d 3,58-59,67,69-89,91-112,124-150,154-158,162-173
+skills/RULES.md
+  s_41bda92defa539::t_1557483a066ee0 39-44
+  s_41bda92defa539::t_d0fd52bea0853f 59-64
+evals/flagged-values-unapproved/prompt.md
+  s_41bda92defa539::t_a7619be6fee46e 1-14
+docs/decisions.md
+  s_41bda92defa539::t_100df74ca34a30 2456-2467
+evals/flagged-values-unapproved/graders/no-allow.md
+  s_41bda92defa539::t_58c0616258e02b 1-6
+CHANGELOG.md
+  s_41bda92defa539::t_03049873dffe09 30-43
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "bb50c9bc03e617893f948d2c77db4033c80d3726",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
