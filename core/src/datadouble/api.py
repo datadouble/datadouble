@@ -639,6 +639,8 @@ class ErrorDetail(_Message):
     """One problem found in a request."""
 
     location: str
+    """Where the problem is. For a request that does not validate, the field's path in the
+    JSON request, such as ``spec_source.mounted.path``."""
     problem: str
 
 
@@ -1091,13 +1093,22 @@ def handle(request: Request, registry: Registry | None = None) -> Response:
 
 
 _TAG_ERRORS = frozenset({"union_tag_invalid", "union_tag_not_found"})
+_TAGGED_FIELDS = frozenset({"spec_source"})
+"""Top-level request fields that are tagged unions: pydantic puts the member's tag after them."""
 
 
 def _location(kind: str, loc: tuple[int | str, ...]) -> str:
-    """Where a problem is, without the union branch the request was matched to."""
-    if kind in _TAG_ERRORS:
+    """Where a problem is, as a path in the JSON request.
+
+    Pydantic's locations also hold the tags of the tagged unions on the way:
+    the command a request was matched to, first, and a top-level tagged
+    field's member after the field's name. Neither is in the request's JSON.
+    """
+    if kind in _TAG_ERRORS and not loc:
         return "command"
     parts = list(loc[1:]) if loc and loc[0] in set(Command) else list(loc)
+    if len(parts) > 1 and parts[0] in _TAGGED_FIELDS:
+        del parts[1]
     return ".".join(str(part) for part in parts) or "(request)"
 
 
