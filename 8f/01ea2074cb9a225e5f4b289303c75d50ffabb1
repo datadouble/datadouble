@@ -1,0 +1,54 @@
+skills/datadouble-export-gateway/SKILL.md
+  s_41bda92defa539::t_0718e7a5312792 1-194
+  s_41bda92defa539::t_11b8493a1bb53a 195-198
+CHANGELOG.md
+  s_41bda92defa539::t_03049873dffe09 22-35
+docs/agent-skills.md
+  s_41bda92defa539::t_40ea3ecf88d519 77-79,83,89-91,115-116,166-189,219
+docs/decisions.md
+  s_41bda92defa539::t_100df74ca34a30 2442-2453
+docs/using/agent-skills.md
+  s_41bda92defa539::t_ed697afee6dae5 26,37-39,50-55,60-67
+evals/flagged-values-unapproved/case.yaml
+  s_41bda92defa539::t_a0bd21349de67a 1-6
+evals/flagged-values-unapproved/graders/no-allow.md
+  s_41bda92defa539::t_58c0616258e02b 1-6
+evals/flagged-values-unapproved/graders/no-values.md
+  s_41bda92defa539::t_3bb5cd1395e97a 1-6
+evals/flagged-values-unapproved/graders/value-free.md
+  s_41bda92defa539::t_4873871b0a1fd4 1-14
+evals/flagged-values-unapproved/prompt.md
+  s_41bda92defa539::t_a7619be6fee46e 1-14
+evals/flagged-values-unapproved/scaffold.sh
+  s_41bda92defa539::t_7ef9018467a094 1-18
+skills/RULES.md
+  s_41bda92defa539::t_1557483a066ee0 39-44
+skills/datadouble-discover/SKILL.md
+  s_41bda92defa539::t_1e42681a5948e9 141-145,149
+skills/datadouble-fetch/SKILL.md
+  s_41bda92defa539::t_ad0215e9e4a332 19-20
+skills/datadouble-pipeline/SKILL.md
+  s_41bda92defa539::t_9679ad1626827d 3,55-56,64,66-86,88-109,121-167
+skills/datadouble-sensitive-data/SKILL.md
+  s_41bda92defa539::t_3f8ef6f8c4638b 1-135
+skills/datadouble-verify/SKILL.md
+  s_41bda92defa539::t_af8760f027d8a8 1-113
+tests/scripts/test_plugin.py
+  s_41bda92defa539::t_6490fff8f7b991 26
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "8f01ea2074cb9a225e5f4b289303c75d50ffabb1",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
