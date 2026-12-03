@@ -1,0 +1,125 @@
+.github/workflows/datadouble-nightly-build.yml
+  s_41bda92defa539::t_14b9ebbe34280f 4
+.github/workflows/datadouble-nightly-fetch.yml
+  s_41bda92defa539::t_2c52262e8c2909 4
+.github/workflows/datadouble-nightly-promote.yml
+  s_41bda92defa539::t_41c23e729cfb42 4
+.github/workflows/datadouble-nightly-provision.yml
+  s_41bda92defa539::t_86741a2ba1e801 4
+.github/workflows/datadouble-nightly-prune-non-production.yml
+  s_41bda92defa539::t_81cd141cb784ac 4
+.github/workflows/datadouble-nightly-prune-production.yml
+  s_41bda92defa539::t_7900e1c3b5649a 4
+.github/workflows/release.yml
+  s_41bda92defa539::t_6d92ef7dabe04d 7-11,24,52,61-64,158-160,198,216-217,221,231-247,253-264,308,327-331,338,340
+CHANGELOG.md
+  s_41bda92defa539::t_2174f48fe7178f 103-115
+CONTRIBUTING.md
+  s_41bda92defa539::t_ca65e54a90cd75 97-127
+Dockerfile
+  s_41bda92defa539::t_46fd3517b1ae3a 28-31,37
+adapters/btrfs/pyproject.toml
+  s_41bda92defa539::t_4bfb5f81ae302c 6-7,33,36-48
+adapters/docker/pyproject.toml
+  s_41bda92defa539::t_1561aa7c1e7ad6 6-7,36,39-51
+adapters/elasticsearch/pyproject.toml
+  s_41bda92defa539::t_1955e2adfd55ab 6-7,33,36-48
+adapters/files/pyproject.toml
+  s_41bda92defa539::t_2450357d213113 6-7,33,36-48
+adapters/http/pyproject.toml
+  s_41bda92defa539::t_bf7981110cb627 6-7,33,36-48
+adapters/kubernetes/pyproject.toml
+  s_41bda92defa539::t_fa2f7b9f2dc4d1 6-7,39,42-54
+adapters/mongodb/pyproject.toml
+  s_41bda92defa539::t_7777542a167d16 6-7,33,36-48
+adapters/mssql/pyproject.toml
+  s_41bda92defa539::t_38de7b78b55353 6-7,33,36-48
+adapters/mysql/pyproject.toml
+  s_41bda92defa539::t_c472a8edb7b8a0 6-7,33,36-48
+adapters/opensearch/pyproject.toml
+  s_41bda92defa539::t_4a55090bdf05f2 6-7,33,36-48
+adapters/oracle/pyproject.toml
+  s_41bda92defa539::t_adad7becf063a6 6-7,33,36-48
+adapters/postgres/pyproject.toml
+  s_41bda92defa539::t_e4241dcb04e7df 6-7,33,36-48
+adapters/redis/pyproject.toml
+  s_41bda92defa539::t_6d7ce2f393d3b6 6-7,33,36-48
+adapters/s3/pyproject.toml
+  s_41bda92defa539::t_15e979a507ed2b 6-7,33,36-48
+adapters/salesforce/pyproject.toml
+  s_41bda92defa539::t_659209cf4b0895 6-7,33,36-48
+adapters/vault/pyproject.toml
+  s_41bda92defa539::t_5d77e7f368e6cb 6-7,33,36-48
+ci/github-actions/pyproject.toml
+  s_41bda92defa539::t_40854abfd9faaa 6-7,33,36-48
+ci/gitlab/pyproject.toml
+  s_41bda92defa539::t_8eaff1c1b95500 6-7,33,36-48
+ci/jenkins/pyproject.toml
+  s_41bda92defa539::t_32b8cd73e169ee 6-7,33,36-48
+ci/jenkins/tests/test_jenkins_conformance.py
+  s_41bda92defa539::t_0ab7d639308baa 38,233
+ci/kubernetes/README.md
+  s_41bda92defa539::t_c7ea9c9d5c8080 18-19,57-64
+ci/kubernetes/chart/Chart.yaml
+  s_41bda92defa539::t_cdbf21328bb1d1 8-13
+ci/kubernetes/chart/templates/_helpers.tpl
+  s_41bda92defa539::t_5ea1018252a4ce 9-19,24
+ci/kubernetes/chart/values.yaml
+  s_41bda92defa539::t_307bc6e0e9dc7f 10-13
+ci/kubernetes/pyproject.toml
+  s_41bda92defa539::t_d7e19b4bc6bd86 6-7,33,36-48
+ci/kubernetes/tests/test_argocd_conformance.py
+  s_41bda92defa539::t_4f1d75b6729922 36,59-63,260
+conformance/pyproject.toml
+  s_41bda92defa539::t_ff5a01f34660d9 6-7,17,20-32
+conformance/src/datadouble_conformance/ci.py
+  s_41bda92defa539::t_d3b5fd1ddd8e93 47-49,483
+core/pyproject.toml
+  s_41bda92defa539::t_d7ed86686f40fa 6-7,48,51-63
+core/src/datadouble/api.py
+  s_41bda92defa539::t_fd9611cf76cd55 54,372-376,875,880-881
+core/src/datadouble/ci.py
+  s_41bda92defa539::t_b31a28fff3d4d6 218-245
+core/src/datadouble/cli.py
+  s_41bda92defa539::t_a16ade34963eab 77,304-309,624
+core/tests/test_ci.py
+  s_41bda92defa539::t_e7937a91235bc3 18,46,73-83,669-670,1331-1359
+docs/agent-skills.md
+  s_41bda92defa539::t_9c79de3a218747 44,64-69
+docs/ci-cd.md
+  s_41bda92defa539::t_5c355de5470a47 894-897
+docs/decisions.md
+  s_41bda92defa539::t_e056491fdaa221 2284-2291
+docs/how-our-ci-works.md
+  s_41bda92defa539::t_aaf928e6f8a05a 54-56
+docs/using/cli-reference.md
+  s_41bda92defa539::t_6592bef6c3ddd0 208-209
+scripts/make_tag.py
+  s_41bda92defa539::t_775d65bb3c6b2a 12-18,31,111-112,114-119,159-161,166-167,177,182-195,201
+scripts/nightly.py
+  s_41bda92defa539::t_f8fdf95269000e 9-13,38-41,53-55,81
+skills/datadouble-pipeline/SKILL.md
+  s_41bda92defa539::t_532c29e54879f3 71-77
+tests/scripts/test_make_tag.py
+  s_41bda92defa539::t_1c9448de561c2b 50-52,56,61-67,115-119,160-163,187-188,193,199
+tests/scripts/test_nightly.py
+  s_41bda92defa539::t_255cd60f07aef5 24,30
+tests/scripts/test_plugin.py
+  s_41bda92defa539::t_225fc1bbde3768 7,13-14,16-19
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "59373e96453e8f5585f6f71b53b2147e67b37eeb",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
