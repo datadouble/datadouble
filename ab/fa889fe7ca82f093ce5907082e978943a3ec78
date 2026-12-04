@@ -1,0 +1,35 @@
+adapters/btrfs/tests/test_btrfs.py
+  s_41bda92defa539::t_c2bbdfc135157f 37,44,53
+adapters/docker/tests/test_docker.py
+  s_41bda92defa539::t_9d7c66ed8804c0 261,268,277
+adapters/http/tests/test_http.py
+  s_41bda92defa539::t_34a2904605e9c0 17,85-90
+adapters/kubernetes/tests/test_kubernetes.py
+  s_41bda92defa539::t_100237b5903610 99,106,136,173-174
+core/tests/test_commands_operations.py
+  s_41bda92defa539::t_de88858c9be24e 55-56,59
+core/tests/test_operations.py
+  s_41bda92defa539::t_fcf7aaa1c4f476 37,40-41,46,147,151-152,159-161,180,182,288,432,434-443,453-454,951-952,960-962,964,967,1005-1042,1062,1133-1135,1137,1260-1263,1265,1289,1319-1321,1371
+core/tests/test_storage_images.py
+  s_41bda92defa539::t_8a84a54604e3f5 4,17-20,22-23,27,29,32-33,35,39,41,44,250-317,320-324,327,329-335,339,341-351
+docs/using/cli-reference.md
+  s_41bda92defa539::t_8584f21354bde1 117,136
+docs/using/spec-reference.md
+  s_41bda92defa539::t_3bd41f65581c29 477-478,484
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "abfa889fe7ca82f093ce5907082e978943a3ec78",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
