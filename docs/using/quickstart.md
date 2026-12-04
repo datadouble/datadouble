@@ -30,8 +30,16 @@ Datadouble itself runs in a container. It doesn't bundle any database
 software. Instead, it starts the database vendor's own images beside it
 whenever it needs a server or a tool such as `pg_dump` (decision 72).
 
-There is no published release yet, so build Datadouble's image from the
-checkout:
+Pull the newest release's image and tag it `datadouble`, the name the
+commands below use:
+
+```
+docker pull ghcr.io/datadouble/datadouble:latest
+docker tag ghcr.io/datadouble/datadouble:latest datadouble
+```
+
+To try a change you made to Datadouble itself, build the image from the
+checkout instead:
 
 ```
 docker build --target runtime --tag datadouble .

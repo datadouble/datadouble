@@ -6,8 +6,9 @@ store, and replicate. See the [README](README.md).
 
 ## Status
 
-Version 1 is built to [the v1 plan](docs/v1-plan.md) and under review before
-its first release; there is no release yet.
+Version 1 is built to [the v1 plan](docs/v1-plan.md) and still in review.
+Releases are published as 0.0.x versions; until 1.0 one may change the spec
+format or the commands, and the changelog says how.
 
 ## Building and testing
 
