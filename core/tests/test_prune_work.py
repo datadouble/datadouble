@@ -4,17 +4,28 @@
 """``prune --target work``: old generations' work directories."""
 
 import datetime as dt
+import errno
+import fcntl
 import json
 import os
+import shutil
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
 
 from datadouble import api
 from datadouble.names import Generation
-from datadouble.prune import DEFAULT_WORK, PruneError, PruneTarget, prune, prune_work
+from datadouble.prune import (
+    DEFAULT_WORK,
+    HEARTBEAT_WINDOW,
+    PruneError,
+    PruneTarget,
+    prune,
+    prune_work,
+)
 from datadouble.registry import Registry
-from datadouble.run import RunRecord, running
+from datadouble.run import RunRecord, locked_elsewhere, running
 from datadouble.spec import Spec, parse_spec
 
 T0 = dt.datetime(2026, 11, 1, tzinfo=dt.UTC)
@@ -125,9 +136,100 @@ def test_prune_never_removes_a_running_generation(tmp_path: Path, registry: Regi
     # open of the same file in this process conflicts as another process's would.
     with running(work / "shop" / OLD) as held:
         assert held
+        dry = prune_work(make_spec(), registry, work, dry_run=True)
         report = prune_work(make_spec(), registry, work)
+    assert [p.generation for p in dry.removed] == [MIDDLE]
     assert [p.generation for p in report.removed] == [MIDDLE]
     assert (work / "shop" / OLD / "run.json").is_file()
+    # Unlocked again, a dry run probes the lock and leaves it free.
+    assert [
+        p.generation for p in prune_work(make_spec(), registry, work, dry_run=True).removed
+    ] == [OLD]
+    assert not locked_elsewhere(work / "shop" / OLD)
+
+
+def test_a_dry_run_writes_nothing(tmp_path: Path, registry: Registry) -> None:
+    work = tmp_path / "work"
+    for name in (OLD, NEW):
+        generation(work, name)
+    before = sorted(str(p.relative_to(work)) for p in work.rglob("*"))
+    report = prune_work(make_spec(), registry, work, dry_run=True)
+    assert [p.generation for p in report.removed] == [OLD]
+    assert sorted(str(p.relative_to(work)) for p in work.rglob("*")) == before
+    assert not (work / "shop" / OLD / "run.lock").exists()
+
+
+def test_prune_leaves_a_generation_with_a_recent_heartbeat(
+    tmp_path: Path, registry: Registry
+) -> None:
+    work = tmp_path / "work"
+    for name in (OLD, MIDDLE, NEW):
+        generation(work, name)
+    # A run on another machine, where locks are not shared, beats; a crashed one stopped.
+    (work / "shop" / OLD / "heartbeat").touch()
+    stale = work / "shop" / MIDDLE / "heartbeat"
+    stale.touch()
+    old = (dt.datetime.now(tz=dt.UTC) - HEARTBEAT_WINDOW - dt.timedelta(minutes=1)).timestamp()
+    os.utime(stale, (old, old))
+    report = prune_work(make_spec(), registry, work)
+    assert [p.generation for p in report.removed] == [MIDDLE]
+    assert (work / "shop" / OLD).is_dir()
+
+
+def no_locks(*_arguments: object) -> None:
+    raise OSError(errno.ENOLCK, os.strerror(errno.ENOLCK))
+
+
+def test_prune_without_file_locks_removes_nothing(
+    tmp_path: Path, registry: Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = tmp_path / "work"
+    for name in (OLD, NEW):
+        generation(work, name)
+    left = work / "shop" / f"{MIDDLE}.pruning-1234abcd"
+    generation(work, MIDDLE).rename(left)
+    (work / "shop" / OLD / "run.lock").touch()
+    monkeypatch.setattr(fcntl, "flock", no_locks)
+    for dry_run in (True, False):
+        with pytest.raises(PruneError, match="does not support file locks") as raised:
+            prune_work(make_spec(), registry, work, dry_run=dry_run)
+        assert str(raised.value).endswith("Prune removed nothing")
+    assert sorted(p.name for p in (work / "shop").iterdir()) == [
+        OLD,
+        MIDDLE + ".pruning-1234abcd",
+        NEW,
+    ]
+
+
+def test_what_goes_while_prune_works_is_no_failure(
+    tmp_path: Path, registry: Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = tmp_path / "work"
+    for name in (OLD, NEW):
+        generation(work, name)
+    remove = shutil.rmtree
+
+    def raced(
+        path: Path, *, onexc: Callable[[Callable[..., object], str, BaseException], None]
+    ) -> None:
+        # Another prune removes it first.
+        remove(path)
+        remove(path, onexc=onexc)
+
+    monkeypatch.setattr(shutil, "rmtree", raced)
+    assert [p.generation for p in prune_work(make_spec(), registry, work).removed] == [OLD]
+    generation(work, OLD)
+    walk = os.walk
+
+    def vanishing(root: Path) -> Iterator[tuple[str, list[str], list[str]]]:
+        for directory, directories, names in walk(root):
+            yield directory, directories, [*names, "gone"]
+
+    monkeypatch.setattr(os, "walk", vanishing)
+    report = prune_work(make_spec(), registry, work, dry_run=True)
+    assert [p.bytes for p in report.removed] == [
+        10 + len((work / "shop" / OLD / "run.json").read_bytes())
+    ]
 
 
 def test_prune_finishes_what_an_earlier_prune_left(tmp_path: Path, registry: Registry) -> None:
@@ -198,3 +300,20 @@ def test_prune_work_through_the_api(tmp_path: Path, registry: Registry) -> None:
     assert isinstance(response, api.PruneResponse)
     assert [p.generation for p in response.result.removed] == [OLD]
     assert (work / "shop" / OLD).is_dir()
+    refused = api.handle_json(json.dumps({**request, "target": "store"}), registry)
+    assert isinstance(refused, api.ErrorResponse)
+    assert refused.details[0].problem.endswith("which only target work prunes")
+
+
+def test_prune_work_defaults_to_runs_work_directory(
+    tmp_path: Path, registry: Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    for name in (OLD, NEW):
+        generation(DEFAULT_WORK, name)
+    spec = tmp_path / "shop.yml"
+    spec.write_text(SPEC + "prune:\n  keep: 1\n  keep_days: 0\n", encoding="utf-8")
+    request = {"command": "prune", "spec": str(spec), "target": "work", "dry_run": True}
+    response = api.handle_json(json.dumps(request), registry)
+    assert isinstance(response, api.PruneResponse)
+    assert [p.generation for p in response.result.removed] == [OLD]

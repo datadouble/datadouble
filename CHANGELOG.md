@@ -48,9 +48,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   run is using, nor anything it can't tell is a generation directory. Given
   `--work`, `ci init` adds it to the production `prune` job, which now
   mounts the work directory. A run now holds a lock on its generation's
-  directory, so a second run of the same generation fails at once. If
-  `prune` can't remove a file, it removes the rest and then fails, naming
-  the file. Decision 174.
+  directory and touches a heartbeat file in it every five minutes, so a
+  second run of the same generation fails at once and `prune` leaves a
+  generation alone while either says it is in use. The work volume needs
+  file locking, as NFS without `nolock` has. If `prune` can't remove a file,
+  it removes the rest and then fails, naming the file. Decision 174.
 
 ## [0.0.6] - 2026-12-03
 

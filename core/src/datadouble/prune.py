@@ -27,10 +27,11 @@ import re
 import shutil
 import uuid
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, assert_never
+from typing import TYPE_CHECKING, NoReturn, assert_never
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -46,7 +47,15 @@ from datadouble.images import (
 )
 from datadouble.names import Generation
 from datadouble.replicate import Copy, CopyState, Line, Options, Replication
-from datadouble.run import PRUNING, RUN_RECORD, RunRecord, running
+from datadouble.run import (
+    HEARTBEAT,
+    NO_LOCKS,
+    PRUNING,
+    RUN_RECORD,
+    RunRecord,
+    locked_elsewhere,
+    running,
+)
 from datadouble.spec import Retention, Spec
 from datadouble.staging import Staging, remove_directory
 from datadouble.storage import Store
@@ -239,6 +248,9 @@ def _prune_staging(
 _GENERATION = re.compile(r"[0-9a-f]{16}")
 DEFAULT_WORK = Path(".datadouble")
 """The work directory ``run`` uses when it is given none."""
+HEARTBEAT_WINDOW = dt.timedelta(hours=1)
+"""How recent a generation's heartbeat keeps it from ``prune``: twelve of a run's beats,
+so a run's generation is safe even where locks are not shared between machines."""
 
 
 def _started(spec: Spec, path: Path) -> dt.datetime | None:
@@ -255,12 +267,16 @@ def _started(spec: Spec, path: Path) -> dt.datetime | None:
 
 
 def _tree_size(root: Path) -> int:
-    """The bytes of the files under ``root``, without following links."""
-    return sum(
-        (Path(directory) / name).lstat().st_size
-        for directory, _, names in os.walk(root)
-        for name in names
-    )
+    """The bytes of the files under ``root``, without following links.
+
+    A file that goes while it counts, as another prune removes it, counts nothing.
+    """
+    total = 0
+    for directory, _, names in os.walk(root):
+        for name in names:
+            with suppress(FileNotFoundError):
+                total += (Path(directory) / name).lstat().st_size
+    return total
 
 
 def _remove_tree(path: Path) -> str | None:
@@ -268,7 +284,8 @@ def _remove_tree(path: Path) -> str | None:
     failures: list[str] = []
 
     def failed(_function: Callable[..., object], _name: str, error: BaseException) -> None:
-        if not failures:
+        # What is already gone, as another prune removes it too, is no failure.
+        if not failures and not isinstance(error, FileNotFoundError):
             failures.append(str(error))
 
     shutil.rmtree(path, onexc=failed)
@@ -299,22 +316,30 @@ def _pruned(base: Path, path: Path) -> Pruned:
     )
 
 
-def _set_aside(base: Path, generation: Generation, *, dry_run: bool) -> tuple[Pruned | None, Path]:
-    """Unless a run holds the generation, report it and, unless ``dry_run``, move it aside.
+def _beating(path: Path, now: dt.datetime) -> bool:
+    """Whether the generation's heartbeat is recent: a run may be using it."""
+    try:
+        touched = (path / HEARTBEAT).stat().st_mtime
+    except FileNotFoundError:
+        return False
+    return dt.datetime.fromtimestamp(touched, tz=dt.UTC) > now - HEARTBEAT_WINDOW
 
-    It is moved under its lock, so no run resumes it once it is going. Returns
-    the report, or None if a run holds it, and where it now is.
+
+def _set_aside(base: Path, generation: Generation, *, dry_run: bool) -> Path | None:
+    """Unless a run holds the generation, move it aside (unless ``dry_run``); where it is.
+
+    It is moved under its lock, so no run resumes it once it is going. A dry
+    run only probes the lock, and writes nothing. None if a run holds it.
     """
     path = base / generation
+    if dry_run:
+        return None if locked_elsewhere(path) else path
     with running(path) as held:
         if not held:
-            return None, path
-        pruned = _pruned(base, path)
-        if dry_run:
-            return pruned, path
+            return None
         aside = path.with_name(f"{generation}{PRUNING}{uuid.uuid4().hex[:8]}")
         path.rename(aside)
-        return pruned, aside
+        return aside
 
 
 def _remove_trees(paths: list[Path]) -> list[tuple[str, str]]:
@@ -350,29 +375,43 @@ def prune_work(
     # What an earlier prune could not finish removing goes first.
     removed = [_pruned(base, path) for path in leftovers]
     failures: list[str] = []
+    now = clock()
     for generation in doomed:
+        if _beating(base / generation, now):
+            continue
         try:
-            pruned, aside = _set_aside(base, generation, dry_run=dry_run)
+            place = _set_aside(base, generation, dry_run=dry_run)
         except OSError as error:
+            if error.errno in NO_LOCKS:
+                message = (
+                    f"prune cannot lock {base / generation}: the work directory's filesystem"
+                    f" does not support file locks ({error.strerror}), so prune cannot tell"
+                    " whether a run is using it; mount the work volume with locking. Prune"
+                    " removed nothing"
+                )
+                raise PruneError(message) from None
             failures.append(f"{base / generation}: {error.strerror}")
             continue
-        if pruned is not None:
-            removed.append(pruned)
-            leftovers.append(aside)
+        if place is not None:
+            removed.append(_pruned(base, place))
+            leftovers.append(place)
     if not dry_run:
         for stem, failure in _remove_trees(leftovers):
             failures.append(failure)
             removed = [p for p in removed if p.generation != stem]
     if failures:
-        owner = registry.engine(spec.engine).owner
-        gone = ", ".join(f"{p.prefix}/{p.generation}" for p in removed) or "nothing"
-        message = (
-            f"prune could not remove all of the work directory: {'; '.join(failures)}."
-            f" A build's files belong to the user it runs as ({owner}); run prune as that"
-            f" user, or remove what is left by hand. Prune removed {gone}"
-        )
-        raise PruneError(message)
+        _unremoved(registry.engine(spec.engine).owner, failures, removed)
     return PruneResult(dry_run=dry_run, removed=tuple(removed))
+
+
+def _unremoved(owner: str, failures: list[str], removed: list[Pruned]) -> NoReturn:
+    gone = ", ".join(f"{p.prefix}/{p.generation}" for p in removed) or "nothing"
+    message = (
+        f"prune could not remove all of the work directory: {'; '.join(failures)}."
+        f" A build's files belong to the user it runs as ({owner}); run prune as that"
+        f" user, or remove what is left by hand. Prune removed {gone}"
+    )
+    raise PruneError(message)
 
 
 def _retire_pool(work: Replication, staging: Staging, prefix: str, *, dry_run: bool) -> list[Copy]:

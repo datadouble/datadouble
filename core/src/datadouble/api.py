@@ -76,7 +76,14 @@ from datadouble.planner import (
     plan,
 )
 from datadouble.promote import Promoted, PromoteError, promote
-from datadouble.prune import PruneError, PruneResult, PruneTarget, prune, prune_work
+from datadouble.prune import (
+    DEFAULT_WORK,
+    PruneError,
+    PruneResult,
+    PruneTarget,
+    prune,
+    prune_work,
+)
 from datadouble.registry import Registry, RegistryError, installed
 from datadouble.replicate import (
     Copy,
@@ -404,9 +411,17 @@ class PruneRequest(_Request):
     command: Literal[Command.PRUNE]
     spec: Path
     target: PruneTarget
-    work: Path = Path(".datadouble")
-    """The build's work directory, whose old generations ``work`` removes."""
+    work: Path | None = None
+    """The build's work directory, whose old generations ``work`` removes
+    (default: ``.datadouble``); only for that target."""
     dry_run: bool = False
+
+    @model_validator(mode="after")
+    def _work_only_for_work(self) -> "PruneRequest":
+        if self.work is not None and self.target is not PruneTarget.WORK:
+            message = "work names the work directory, which only target work prunes"
+            raise ValueError(message)
+        return self
 
 
 class CiInitRequest(_Request):
@@ -1089,7 +1104,8 @@ def _operate(request: Request, registry: Registry) -> Response:
         case PruneRequest():
             spec = load_spec(request.spec)
             if request.target is PruneTarget.WORK:
-                result = prune_work(spec, registry, request.work, dry_run=request.dry_run)
+                work = request.work or DEFAULT_WORK
+                result = prune_work(spec, registry, work, dry_run=request.dry_run)
             else:
                 result = prune(spec, registry, request.target, dry_run=request.dry_run)
             return PruneResponse(result=result, bytes=result.bytes)

@@ -32,8 +32,11 @@ Every build leaves its generation's directory in the work directory, with
 each stage's output and raw source data. `prune --target work --work <dir>`
 keeps the newest `keep` generation directories and any started within
 `keep_days`, failed ones included, so a failed build can still be resumed.
-It never touches a generation a run is using, or anything that isn't a
-generation directory. `ci init` adds it to the production prune job when
+It never touches a generation a run is using (its lock is held, or its
+heartbeat is under an hour old), or anything that isn't a generation
+directory. The work volume must support file locks; on NFS, not `nolock`.
+If `prune` fails saying the filesystem has no lock support, it removed
+nothing: have the person remount the volume with locking. `ci init` adds it to the production prune job when
 given `--work`. It must run as the user the build runs as, since the
 build's files are that user's; the generated jobs already do. If it fails
 naming a file it could not remove, it has removed the rest: have the person

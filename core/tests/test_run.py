@@ -2,8 +2,13 @@
 # SPDX-License-Identifier: MIT
 
 import datetime as dt
+import errno
+import fcntl
 import json
+import os
+import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -29,6 +34,7 @@ from datadouble.run import (
     Run,
     RunError,
     RunOptions,
+    RunRecord,
     RunResult,
     Stage,
     StageStatus,
@@ -289,6 +295,73 @@ def test_one_process_runs_a_generation(tmp_path: Path, registry: Registry) -> No
     root.rename(root.with_name("gone"))
     with pytest.raises(RunError, match="was removed by prune"):
         renamed.execute()
+
+
+def again_record(base: Path, generation: Generation) -> RunRecord:
+    return RunRecord.model_validate_json((base / generation / "run.json").read_bytes())
+
+
+def test_a_retry_whose_generation_prune_removed_starts_afresh(
+    tmp_path: Path, registry: Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parsed = parse_spec(SPEC.replace("STORE", str(tmp_path / "store")))
+    options = RunOptions(stages=(Stage.PLAN,), work=tmp_path / "work", retry_key="a")
+    first = Run(parsed, CatalogLock.of(shop()), registry, options, _clock).execute()
+    root = Path(first.work)
+    # prune moves it aside after the retry finds it, but before it starts.
+    retry = Run(parsed, CatalogLock.of(shop()), registry, options, _clock)
+    assert retry.resumed
+    root.rename(root.with_name(f"{root.name}.pruning-1234abcd"))
+    again = retry.execute()
+    assert again.generation != first.generation
+    assert statuses(again) == {"plan": "ran"}
+    # A record prune removes while the retry looks, and a generation gone once it is found.
+    base = tmp_path / "work" / "shop"
+    (base / "ffffffffffffffff").mkdir()
+    (base / "ffffffffffffffff" / "run.json").symlink_to(tmp_path / "nowhere")
+    assert Run(parsed, CatalogLock.of(shop()), registry, options, _clock).record == again_record(
+        base, again.generation
+    )
+
+    def retried(_self: Run) -> Generation:
+        return Generation("0000000000000002")
+
+    monkeypatch.setattr(Run, "_retried", retried)
+    fresh = Run(parsed, CatalogLock.of(shop()), registry, options, _clock)
+    assert not fresh.resumed
+    assert fresh.record.generation not in {first.generation, again.generation}
+
+
+def test_runs_need_file_locks(
+    tmp_path: Path, registry: Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def failing(code: int) -> Callable[..., None]:
+        def flock(*_arguments: object) -> None:
+            raise OSError(code, os.strerror(code))
+
+        return flock
+
+    monkeypatch.setattr(fcntl, "flock", failing(errno.ENOLCK))
+    with pytest.raises(RunError, match=r"does not support file locks .*mount the work volume"):
+        run(tmp_path, registry, stages=(Stage.PLAN,))
+    monkeypatch.setattr(fcntl, "flock", failing(errno.EIO))
+    with pytest.raises(OSError, match="Input/output error"):
+        run(tmp_path, registry, stages=(Stage.PLAN,))
+
+
+def test_a_run_beats_while_it_runs(tmp_path: Path) -> None:
+    heartbeat = tmp_path / run_module.HEARTBEAT
+    with run_module.beating(tmp_path, seconds=0.01):
+        os.utime(heartbeat, (0, 0))
+        deadline = time.monotonic() + 5
+        while heartbeat.stat().st_mtime == 0 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert heartbeat.stat().st_mtime > 0
+        # A heartbeat that cannot be written stops nothing.
+        heartbeat.unlink()
+        tmp_path.chmod(0o500)
+        time.sleep(0.05)
+    tmp_path.chmod(0o700)
 
 
 def test_partial_runs_and_resume(tmp_path: Path, registry: Registry) -> None:

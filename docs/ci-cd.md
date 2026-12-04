@@ -830,11 +830,28 @@ its generation's directory there, holding each stage's output and the
 engines' data directories, so a failed build can be resumed and read. The
 spec's newest `prune.keep` generation directories stay, along with any
 started within `prune.keep_days` days. A failed generation counts like any
-other, so the newest failures stay to be resumed. A generation a run is
-using is never removed: the run holds a lock on its directory, and `prune`
-skips any directory whose lock it cannot take. `prune` removes only
+other, so the newest failures stay to be resumed. `prune` removes only
 directories it can tell are generations, named by a generation ID and
 holding the spec's run record (`run.json`), and leaves anything else alone.
+`--work` is refused with any other target.
+
+A generation a run is using is never removed, and two things make sure of
+it. The run holds a file lock (`flock`) on `run.lock` in its directory, and
+`prune` skips any directory whose lock it cannot take. The run also touches
+`heartbeat` in its directory as it starts and every five minutes after, and
+`prune` skips any directory whose heartbeat is less than an hour old. The
+heartbeat covers volumes whose locks are not shared between machines, such
+as NFS mounted with `nolock` or `local_lock`, where a `prune` pod on one
+node cannot see a run's lock on another. Mount the work volume with locking
+all the same: a run and a `prune` refuse to start where the filesystem has
+no lock support at all, and `prune` then removes nothing. A crashed run
+keeps its generation for that hour too.
+
+`prune` removes only files. If a run was killed before it stopped its
+engine containers or pods, they are still labelled with the generation's
+directory, and removing the directory does not stop them. Resuming the
+generation stops them; otherwise remove them with the container runtime's
+own tools.
 
 A build's files belong to the user it runs as, which for most engines is
 the user the engine's image serves as, such as `999:999`. `prune` removes
@@ -845,7 +862,7 @@ file and listing the generations it did remove. The next `prune` finishes
 what is left.
 
 `prune` supports `--dry-run`, which reports what it would remove and the
-space it would recover.
+space it would recover. A dry run writes nothing, not even a lock file.
 
 ### activate {#activate}
 

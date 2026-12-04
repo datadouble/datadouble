@@ -359,6 +359,19 @@ def test_prune_alone_takes_a_side(tmp_path: Path) -> None:
         assert [i.arguments[4] for i in alone.jobs[0].invocations] == ["store", "export"]
 
 
+def test_production_prune_mounts_the_work_directory(tmp_path: Path) -> None:
+    # Without notify, nothing else puts the work directory in prune's mounts.
+    spec = make_spec(tmp_path)
+    assert spec.notify is None
+    work = tmp_path / "work"
+    planned = pipeline(spec, options(JobKind.PRUNE, work=work, side=Side.PRODUCTION))
+    (prune,) = planned.jobs
+    assert str(work) in prune.mounts
+    assert prune.invocations[2].arguments[5:7] == ("--work", str(work))
+    # On Kubernetes, the work claim's mount covers it.
+    assert PurePosixPath(str(work)).is_relative_to(claim_mount(planned))
+
+
 def test_what_jobs_need(tmp_path: Path) -> None:
     spec = make_spec(tmp_path)
     with pytest.raises(CiError, match="name the runner"):
