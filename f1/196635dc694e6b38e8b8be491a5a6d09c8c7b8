@@ -1,0 +1,33 @@
+docs/ci-cd.md
+  s_41bda92defa539::t_4b19a6e6efb19a 175,177-183,186-204,292-293,549-550,556-560,844-855,910-920
+docs/files.md
+  s_41bda92defa539::t_5904e6f3ed093e 372-374
+docs/using/quickstart.md
+  s_41bda92defa539::t_54545c96c489ee 328-332,335,339-350,353,376,384,392,426,439,479-480,537,609,624
+skills/datadouble-activate/SKILL.md
+  s_41bda92defa539::t_597b1c166c2bd1 20-26
+skills/datadouble-export-gateway/SKILL.md
+  s_41bda92defa539::t_872b206b8c8b6c 184,187,191-194
+skills/datadouble-promote/SKILL.md
+  s_41bda92defa539::t_1793caf8ecfd84 15-17
+skills/datadouble-prune/SKILL.md
+  s_41bda92defa539::t_0df3972bc50a36 22-33
+skills/datadouble-verify/SKILL.md
+  s_41bda92defa539::t_798ded00694501 16-18,69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "f1196635dc694e6b38e8b8be491a5a6d09c8c7b8",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
