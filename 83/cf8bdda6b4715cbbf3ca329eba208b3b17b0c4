@@ -1,0 +1,39 @@
+core/src/datadouble/images.py
+  s_41bda92defa539::t_beabd62a2a9a4c 7-13,16-25,28,30,34,47-48,68-107,109,117-118,124-127,130,134-142,184,192,230,235-241,245-246,273-276,293,300-304,306,322-348,353,356-370,374-401
+adapters/kubernetes/src/datadouble_kubernetes/__init__.py
+  s_41bda92defa539::t_6062fe27a8c023 402
+core/src/datadouble/api.py
+  s_41bda92defa539::t_fca10c298d8451 347-348,362
+core/src/datadouble/cli.py
+  s_41bda92defa539::t_a2a242f985b1c6 304-307,314-316,903,916,921-923,941-942
+core/src/datadouble/promote.py
+  s_41bda92defa539::t_6ef08db53943eb 32,34,88,121-123,130,144,173-176
+core/src/datadouble/prune.py
+  s_41bda92defa539::t_cfba4d58d46149 8-16,33,46,48,95-96,135-136,148-149,162-163,165,174,180,183-187,191,229-234,236,243,247,253
+core/src/datadouble/replicate.py
+  s_41bda92defa539::t_e000f7c5dddc8f 113-114,295
+core/src/datadouble/run.py
+  s_41bda92defa539::t_4ffe017c58a70d 65,68,839-850,855,857,870,876,883-885,1070-1072
+core/src/datadouble/signing.py
+  s_41bda92defa539::t_3e7c7c11391594 35
+core/src/datadouble/spec.py
+  s_41bda92defa539::t_d8bf0ba78d48f0 1096-1099,1112-1120
+core/src/datadouble/staging.py
+  s_41bda92defa539::t_c9dfcbd0d353c7 9-10,14-16,20-21,45,50,82-83,103-118,122-134,138,184-185,188,297,300,310-316,337,342,352,354,362,364-367,376-379,381-382,384,387
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "83cf8bdda6b4715cbbf3ca329eba208b3b17b0c4",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
