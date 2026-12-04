@@ -20,4 +20,4 @@ COPY public.customer (id, email, notes) FROM stdin;
 3	fake-0003@example.com	Wants invoices sent to odette.carrow@proton.me
 \.
 SQL
-tar -czf "$package/$generation.logical.tar.gz" -C "$scratch" manifest.json image
+tar -czf "$package/logical.tar.gz" -C "$scratch" manifest.json image

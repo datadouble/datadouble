@@ -342,6 +342,8 @@ def test_stores_that_cannot_list_read_the_index(tmp_path: Path) -> None:
     assert read_summary(store, "shop/all/fake-18", G3) == third
     assert read_summary(unlisted, "shop/all/fake-18", G2) is None
     assert read_summary(store, "shop/all/fake-18", Generation("g1")) is None
+    store.delete(third.identity.summary_key())
+    assert read_summary(unlisted, "shop/all/fake-18", G3) is None
     # A summary in a directory its identity does not name is not this generation's.
     store.put_bytes(first.identity.summary_key(), third.model_dump_json().encode())
     assert read_summary(unlisted, "shop/all/fake-18", G1) is None

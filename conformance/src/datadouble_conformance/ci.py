@@ -35,6 +35,7 @@ from pydantic import JsonValue
 
 from datadouble import api
 from datadouble.ci import JobKind, Side
+from datadouble.images import ImageSummary
 from datadouble.names import Generation
 from datadouble.programs import run_program
 from datadouble.replicate import Copy
@@ -315,13 +316,16 @@ class World:
         )  # fmt: skip
 
     def generations(self, under: Path) -> list[str]:
-        """Image generations in a store or staging.
+        """Image generations in a store or staging: the IDs their summaries name.
 
-        A store holds ``<generation>.summary.json``; staging ``<generation>/summary.json``.
+        Both hold each generation's ``summary.json`` in its own directory.
         """
-        stored = {path.name.split(".")[0] for path in under.rglob("*.summary.json")}
-        staged = {path.parent.name for path in under.rglob("summary.json")}
-        return sorted(stored | staged)
+        return sorted(
+            {
+                ImageSummary.model_validate_json(path.read_bytes()).identity.generation
+                for path in under.rglob("summary.json")
+            }
+        )
 
     def copies(self, mode: str) -> tuple[Copy, ...]:
         """Copies ``replicate`` recorded, listed by ``copies`` as the engine's user."""

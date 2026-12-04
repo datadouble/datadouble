@@ -1207,6 +1207,19 @@ def test_staging_and_copies_belong_to_the_serving_user(tmp_path: Path, registry:
         replicate(spec, elsewhere, Options())
 
 
+def test_only_complete_directories_are_staged(tmp_path: Path, registry: Registry) -> None:
+    spec = promoted(tmp_path, registry, "0000000000010001")
+    staging = Staging(settings(spec))
+    assert staging.directories(PREFIX) == {}
+    fetch(spec, registry)
+    place = staging.place(PREFIX, Generation("0000000000010001"))
+    # A copy under another name, such as a partial download, is not staged.
+    shutil.copytree(place, place.with_name(f"{place.name}.partial-1"))
+    assert staging.directories(PREFIX) == {Generation("0000000000010001"): place.name}
+    with pytest.raises(StagingError, match=f"0000000000020001 is not staged for {PREFIX}"):
+        staging.place(PREFIX, Generation("0000000000020001"))
+
+
 def test_staging_it_cannot_use(tmp_path: Path, registry: Registry) -> None:
     spec = promoted(tmp_path, registry, "0000000000010001")
     (tmp_path / "staging").write_text("not a directory", encoding="utf-8")
