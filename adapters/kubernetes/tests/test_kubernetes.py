@@ -96,12 +96,14 @@ SUMMARY = ImageSummary(
         engine=EngineName("postgres"),
         engine_version="18",
         generation=Generation("0193a7c21b4e9f30"),
+        directory="20241208T193216Z-18.1",
     ),
     built_at=dt.datetime(2026, 11, 1, tzinfo=dt.UTC),
     archives=(),
     manifest_sha256="0" * 64,
     verification=Verification(passed=True, locales=(Locale.US,), checks=1, failed=0),
     strict=Strict(),
+    server_version="18.1",
 )
 
 
@@ -131,6 +133,7 @@ def record(copy_id: str) -> Copy:
         id=copy_id,
         prefix="shop/all/postgres-18",
         generation=Generation("0193a7c21b4e9f30"),
+        directory="20241208T193216Z-18.1",
         kind=CopyKind.VOLUME,
         mode=ReplicateMode.POOL,
         adapter="k8s-pv",
@@ -167,13 +170,8 @@ def test_local_volumes(tmp_path: Path, cluster: Path) -> None:
     metadata = volume["metadata"]
     assert isinstance(metadata, dict)
     assert metadata["labels"]["datadouble.dev/engine-version"] == "18"
-    assert "datadouble.dev/server-version" not in metadata["labels"]
-    # A summary naming the exact server labels the volume with it too.
-    exact_summary = SUMMARY.model_copy(update={"server_version": "18.3"})
-    replicator.create("def", image(tmp_path / "second"), exact_summary)
-    exact = objects(cluster)["PersistentVolume/datadouble-def"]["metadata"]
-    assert isinstance(exact, dict)
-    assert exact["labels"]["datadouble.dev/server-version"] == "18.3"
+    assert metadata["labels"]["datadouble.dev/server-version"] == "18.1"
+    assert metadata["labels"]["datadouble.dev/generation"] == "0193a7c21b4e9f30"
     copy = record("abc")
     assert replicator.claim_state(copy) is ClaimState.FREE
     set_phase(cluster, "datadouble-abc", "Bound")

@@ -34,12 +34,16 @@ from datadouble.images import (
     ImageArchive,
     ImageIdentity,
     ImageSummary,
+    IndexedGeneration,
     Verification,
     current_lines,
+    generation_directory,
+    generations,
     index_key,
     pack,
     read_index,
     read_summary,
+    stored,
 )
 from datadouble.names import EngineName, Generation, GroupName, SpecName
 from datadouble.promote import PromoteError, promote
@@ -140,15 +144,21 @@ def build(
     version: str = "18",
     built_at: dt.datetime = T0,
     engine: str = "fake",
+    server: str | None = None,
 ) -> ImageSummary:
     """Put an image into the build store, as ``run`` would."""
     store = FilesystemStore(tmp_path / "build")
+    server_version = server or f"{version}.1"
+    taken = stored(store, f"shop/all/{engine}-{version}")
     identity = ImageIdentity(
         spec=SpecName("shop"),
         group=GroupName("all"),
         engine=EngineName(engine),
         engine_version=version,
         generation=Generation(generation),
+        directory=generation_directory(
+            Generation(generation), server_version, {d: g for g, d in taken.items()}
+        ),
     )
     files = tmp_path / "files" / f"{engine}-{generation}"
     files.mkdir(parents=True)
@@ -167,9 +177,9 @@ def build(
             passed=passed, locales=(Locale.US,), checks=4, failed=0 if passed else 1
         ),
         strict=strict,
+        server_version=server_version,
     )
-    report = identity.summary_key().replace(".summary.json", ".verify.json")
-    store.put_bytes(report, b'{"group": "all", "formats": []}')
+    store.put_bytes(identity.report_key(), b'{"group": "all", "formats": []}')
     if signed:
         store.put_bytes(bundle_key(summary), sign(summary, CosignSigning(key=EnvSecret(env="K"))))
         summary = summary.model_copy(update={"signature": bundle_key(summary)})
@@ -275,7 +285,7 @@ def test_promote_refuses_tampering(tmp_path: Path, registry: Registry) -> None:
 
 def test_promote_without_a_verification_report(tmp_path: Path, registry: Registry) -> None:
     summary = build(tmp_path, "0000000000010001")
-    report = summary.identity.summary_key().replace(".summary.json", ".verify.json")
+    report = summary.identity.report_key()
     FilesystemStore(tmp_path / "build").delete(report)
     promote(make_spec(tmp_path), registry)
     assert FilesystemStore(tmp_path / "export").get_bytes(report) is None
@@ -419,9 +429,18 @@ def test_promote_writes_the_index_and_prune_keeps_it(tmp_path: Path, registry: R
     for generation in ("0000000000010001", "0000000000020001", "0000000000030001"):
         build(tmp_path, generation)
         promote(spec, registry, generation=Generation(generation))
-        assert read_index(export, "shop", "all").lines["fake-18"][-1] == generation
+        assert read_index(export, "shop", "all").lines["fake-18"][-1].generation == generation
     assert read_index(export, "shop", "all").lines == {
-        "fake-18": ("0000000000010001", "0000000000020001", "0000000000030001")
+        "fake-18": (
+            IndexedGeneration(generation="0000000000010001", directory="19700101T000000Z-18.1"),
+            IndexedGeneration(
+                generation="0000000000020001", directory="19700101T000000Z-18.1-0001"
+            ),
+            IndexedGeneration(
+                generation="0000000000030001",
+                directory="19700101T000000Z-18.1-0000000000030001",
+            ),
+        )
     }
     assert FilesystemStore(tmp_path / "build").get_bytes(index_key("shop", "all")) is None
 
@@ -431,7 +450,8 @@ def test_promote_writes_the_index_and_prune_keeps_it(tmp_path: Path, registry: R
     prune(spec, registry, PruneTarget.EXPORT, dry_run=True, clock=later)
     assert len(read_index(export, "shop", "all").lines["fake-18"]) == 3
     prune(spec, registry, PruneTarget.EXPORT, clock=later)
-    assert read_index(export, "shop", "all").lines == {"fake-18": ("0000000000030001",)}
+    (left,) = read_index(export, "shop", "all").lines["fake-18"]
+    assert left.generation == "0000000000030001"
     prune(spec, registry, PruneTarget.STORE, clock=later)
     assert FilesystemStore(tmp_path / "build").get_bytes(index_key("shop", "all")) is None
 
@@ -928,8 +948,8 @@ def test_every_entry_is_withdrawn_whatever_fails(tmp_path: Path, registry: Regis
 
 def test_prune_never_removes_a_channels_target(tmp_path: Path, registry: Registry) -> None:
     spec = make_spec(tmp_path, "prune: {keep: 1, keep_days: 0, keep_versions: 1}")
-    for generation in ("0000000000010001", "0000000000020001", "0000000000030001"):
-        build(tmp_path, generation)
+    second = [build(tmp_path, g) for g in ("0000000000010001", "0000000000020001")][1]
+    build(tmp_path, "0000000000030001")
     promote(spec, registry, generation=Generation("0000000000010001"))
     build_store = FilesystemStore(tmp_path / "build")
 
@@ -937,12 +957,14 @@ def test_prune_never_removes_a_channels_target(tmp_path: Path, registry: Registr
     report = prune(
         spec, registry, PruneTarget.STORE, dry_run=True, clock=lambda: T0 + dt.timedelta(days=1)
     )
-    assert [p.generation for p in report.removed] == ["0000000000020001"]
+    assert [(p.generation, p.directory) for p in report.removed] == [
+        ("0000000000020001", second.identity.directory)
+    ]
     assert report.bytes > 0
-    assert len(build_store.list(f"{PREFIX}/0000000000020001.")) == 4
+    assert len(build_store.list(f"{second.identity.location()}/")) == 4
     done = prune(spec, registry, PruneTarget.STORE, clock=lambda: T0 + dt.timedelta(days=1))
     assert [p.generation for p in done.removed] == ["0000000000020001"]
-    assert build_store.list(f"{PREFIX}/0000000000020001.") == []
+    assert build_store.list(f"{second.identity.location()}/") == []
     assert prune(spec, registry, PruneTarget.EXPORT).removed == ()
 
 
@@ -980,6 +1002,44 @@ def test_prune_staging(tmp_path: Path, registry: Registry) -> None:
     assert copies_of(newer) == ()
 
 
+OLD, NEW, OLDER_AGAIN = "0000000003e80001", "0000000007d00001", "000000000bb80001"
+"""Generations built one, two and three seconds after 1970."""
+
+
+def test_prune_can_drop_older_servers(tmp_path: Path, registry: Registry) -> None:
+    spec = make_spec(tmp_path, "prune:\n  keep: 5\n  keep_older_servers: false\n")
+    build(tmp_path, OLD, server="18.9")
+    pinned = build(tmp_path, "0000000003e90001", server="18.9")
+    newest = build(tmp_path, NEW, server="18.13")
+    assert newest.identity.directory == "19700101T000002Z-18.13"
+    store = FilesystemStore(tmp_path / "build")
+    point_channel(store, PREFIX, "pinned", pinned.identity.generation)
+    # Within keep and keep_days, an older server's generation goes; a channel's target stays.
+    done = prune(spec, registry, PruneTarget.STORE)
+    assert [(p.generation, p.directory) for p in done.removed] == [(OLD, "19700101T000001Z-18.9")]
+    assert generations(store, PREFIX) == [pinned.identity.generation, NEW]
+    # The newest generation is the reference, so a downgrade loses nothing.
+    build(tmp_path, OLDER_AGAIN, server="18.10")
+    assert prune(spec, registry, PruneTarget.STORE).removed == ()
+    assert (
+        prune(make_spec(tmp_path, "prune:\n  keep: 5\n"), registry, PruneTarget.STORE).removed == ()
+    )
+
+
+def test_prune_staging_can_drop_older_servers(tmp_path: Path, registry: Registry) -> None:
+    spec = make_spec(tmp_path)
+    for generation, server in ((OLD, "18.9"), (NEW, "18.13")):
+        build(tmp_path, generation, server=server)
+        promote(spec, registry, generation=Generation(generation))
+        fetch(spec, registry)
+    activate(spec, "19700101T000001Z-18.9")
+    activate(spec, Generation(NEW))
+    strict = make_spec(tmp_path, "prune:\n  keep_older_servers: false\n")
+    report = prune(strict, registry, PruneTarget.STAGING)
+    assert [(p.generation, p.directory) for p in report.removed] == [(OLD, "19700101T000001Z-18.9")]
+    assert Staging(settings(spec)).staged(PREFIX) == [NEW]
+
+
 def test_prune_errors(registry: Registry) -> None:
     bare = parse_spec("name: shop\nsources: {app: {engine: fake}}\n")
     with pytest.raises(PruneError, match="no store stores"):
@@ -999,7 +1059,7 @@ def test_signing_payload_ignores_the_signature(tmp_path: Path) -> None:
     assert payload(summary) == payload(unsigned)
     assert (
         hashlib.sha256(payload(summary)).hexdigest()
-        in (tmp_path / "build" / PREFIX / "0000000000010001.sigstore.json").read_text()
+        in (tmp_path / "build" / summary.identity.bundle_key()).read_text()
     )
 
 
@@ -1070,10 +1130,11 @@ def test_repointing_a_channel_keeps_its_history(tmp_path: Path) -> None:
 def test_fetch_recovers_from_leftovers(tmp_path: Path, registry: Registry) -> None:
     spec = promoted(tmp_path, registry, "0000000000010001")
     line = tmp_path / "staging" / PREFIX
-    (line / "0000000000010001.partial-1").mkdir(parents=True)
-    (line / f"0000000000010001.partial-{os.getpid()}").mkdir()
+    directory = "19700101T000000Z-18.1"
+    (line / f"{directory}.partial-1").mkdir(parents=True)
+    (line / f"{directory}.partial-{os.getpid()}").mkdir()
     fetch(spec, registry)
-    assert sorted(p.name for p in line.iterdir()) == [".lock", "0000000000010001", "channels"]
+    assert sorted(p.name for p in line.iterdir()) == [".lock", directory, "channels"]
     (line / "channels" / "active.json").unlink()
     (again,) = fetch(spec, registry)
     assert again.status is FetchStatus.SKIPPED
@@ -1196,8 +1257,12 @@ def test_fetch_and_activate_move_a_groups_lines_together(
         current = staging.channel(prefix)
         assert current is not None
         assert current.generation == G1
+    # A generation can be named by its database line's directory.
+    newest = staging.directories(PREFIX)[Generation(G2)]
+    assert [c.generation for c in activate(spec, newest)] == [G2, G2]
+    activate(spec, Generation(G1))
     # A generation missing from the files line is not activated on either line.
-    shutil.rmtree(staging.line(FILES_PREFIX) / G2)
+    shutil.rmtree(staging.place(FILES_PREFIX, Generation(G2)))
     with pytest.raises(StagingError, match=f"{G2} is not staged for {FILES_PREFIX}"):
         activate(spec, Generation(G2))
     current = staging.channel(PREFIX)
@@ -1221,7 +1286,7 @@ def test_fetch_stages_every_line_or_none(tmp_path: Path, registry: Registry) -> 
         fetch(spec, registry)
     export.delete(summary.identity.summary_key())
     # Another generation keeps the files line listed.
-    export.put_bytes(f"{FILES_PREFIX}/{G2}.summary.json", b"{}")
+    export.put_bytes(f"{FILES_PREFIX}/20000101T000000Z-1.1/summary.json", b"{}")
     with pytest.raises(StagingError, match=f"the summary of {FILES_PREFIX}/{G1} is missing"):
         fetch(spec, registry)
     assert not list((tmp_path / "staging").rglob("summary.json"))
@@ -1251,7 +1316,9 @@ def test_files_are_fetched_physical_beside_a_logical_database(
     )
     # The database line has no logical archive here, so it fails; the files line asked
     # for physical, which it has.
-    with pytest.raises(StagingError, match=f"{PREFIX}/{G1}.summary.json has no logical archive"):
+    with pytest.raises(
+        StagingError, match=f"{PREFIX}/19700101T000000Z-18.1/summary.json has no logical archive"
+    ):
         fetch(logical, registry)
 
 
@@ -1301,7 +1368,7 @@ def test_replicating_files_errors(tmp_path: Path, registry: Registry) -> None:
     with pytest.raises(ReplicateError, match="made no copy of the files"):
         replicate(spec, wired, Options())
     # The incomplete copy, files and all, is removed on the next run.
-    shutil.rmtree(Staging(settings(spec)).line(FILES_PREFIX) / G1)
+    shutil.rmtree(Staging(settings(spec)).place(FILES_PREFIX, Generation(G1)))
     (Staging(settings(spec)).line(FILES_PREFIX) / "keep").mkdir()
     with pytest.raises(ReplicateError, match=f"{G1} is not staged for {FILES_PREFIX}"):
         replicate(spec, registry, Options())

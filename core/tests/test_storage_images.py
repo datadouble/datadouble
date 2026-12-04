@@ -1,6 +1,7 @@
 # Copyright (c) 2026- Tight Line LLC
 # SPDX-License-Identifier: MIT
 
+import datetime as dt
 import errno
 import io
 import os
@@ -13,21 +14,34 @@ import pytest
 
 from datadouble.images import (
     ImageError,
+    ImageIdentity,
+    ImageSummary,
+    IndexedGeneration,
+    Verification,
     digest,
+    generation_directory,
+    generation_time,
     generations,
     image_lines,
     index_key,
+    named,
     new_generation,
+    outdated,
     pack,
     read_index,
+    read_summary,
+    stored,
     unpack,
+    version_key,
     version_line,
     write_index,
 )
-from datadouble.names import Generation
+from datadouble.names import EngineName, Generation, GroupName, SpecName
 from datadouble.settings import SettingsError
+from datadouble.spec import ImageFormat, Strict
 from datadouble.storage import (
     FilesystemStore,
+    Store,
     StoreError,
     check_key,
     directory_mode,
@@ -233,25 +247,108 @@ def test_version_lines(version: str, parts: int, line: str) -> None:
     assert version_line(version, parts) == line
 
 
+G1, G2, G3 = (Generation(f"{millis:012x}0001") for millis in (1_000, 1_500, 2_000))
+
+
+def put_summary(store: Store, line: str, generation: Generation, server: str) -> ImageSummary:
+    """Write a generation's summary in its directory, as ``run`` would."""
+    engine, _, version = line.rpartition("-")
+    prefix = f"shop/all/{line}"
+    taken = {d: g for g, d in stored(store, prefix).items()}
+    summary = ImageSummary(
+        identity=ImageIdentity(
+            spec=SpecName("shop"),
+            group=GroupName("all"),
+            engine=EngineName(engine),
+            engine_version=version,
+            generation=generation,
+            directory=generation_directory(generation, server, taken),
+        ),
+        built_at=dt.datetime(2026, 12, 4, tzinfo=dt.UTC),
+        archives=(),
+        manifest_sha256="0" * 64,
+        verification=Verification(passed=True, checks=1, failed=0),
+        strict=Strict(),
+        server_version=server,
+    )
+    store.put_bytes(summary.identity.summary_key(), summary.model_dump_json().encode())
+    return summary
+
+
+def test_generation_directories() -> None:
+    generation = Generation("019aea7d0e4f9c2b")
+    assert generation_time(generation) == dt.datetime(
+        2025, 12, 4, 17, 50, 55, 567000, tzinfo=dt.UTC
+    )
+    assert generation_time(Generation("nope")) is None
+    name = "20251204T175055Z-8.4.11"
+    assert generation_directory(generation, "8.4.11", {}) == name
+    assert generation_directory(generation, "8.4.11", {name: generation}) == name
+    other = Generation("019aea7d0e4f0001")
+    taken = {name: other}
+    assert generation_directory(generation, "8.4.11", taken) == f"{name}-9c2b"
+    taken[f"{name}-9c2b"] = Generation("019aea7d0e009c2b")
+    assert generation_directory(generation, "8.4.11", taken) == f"{name}-{generation}"
+    assert generation_directory(generation, "16.0 (CU28)", {}) == "20251204T175055Z-16.0__CU28_"
+    with pytest.raises(ImageError, match="'g1' is not a generation ID"):
+        generation_directory(Generation("g1"), "1", {})
+
+
+def test_a_generation_is_named_by_its_id_or_directory() -> None:
+    directories = {G1: "a", G2: "b"}
+    assert named(directories, G2) == G2
+    assert named(directories, "a") == G1
+    assert named(directories, "c") is None
+
+
+@pytest.mark.parametrize(
+    ("versions", "older"),
+    [
+        ({}, set[str]()),
+        ({"1": "8.4.9", "2": "8.4.13", "3": "8.4.10"}, {"1"}),
+        ({"1": "8.4.13", "2": "8.4.9"}, set[str]()),
+        ({"1": "16.0.4325.4-CU28", "2": "16.0.4325.4-CU29"}, {"1"}),
+    ],
+)
+def test_outdated_servers(versions: dict[str, str], older: set[str]) -> None:
+    assert outdated({Generation(g): v for g, v in versions.items()}) == older
+    assert version_key("8.4.9") < version_key("8.4.13")
+
+
 def test_stores_that_cannot_list_read_the_index(tmp_path: Path) -> None:
     store = FilesystemStore(tmp_path)
-    for key in (
-        "shop/all/fake-9/0002.summary.json",
-        "shop/all/fake-18/0001.summary.json",
-        "shop/all/fake-18/0003.summary.json",
-        "shop/all/fake-18/0003.physical.tar.gz",
-        "shop/all/fake-18/channels/latest.json",
-    ):
-        store.put_bytes(key, b"{}")
+    put_summary(store, "fake-9", G2, "9.1")
+    first = put_summary(store, "fake-18", G1, "18.1")
+    third = put_summary(store, "fake-18", G3, "18.1")
+    store.put_bytes(third.identity.archive_key(ImageFormat.PHYSICAL), b"{}")
+    store.put_bytes("shop/all/fake-18/channels/latest.json", b"{}")
     unlisted = Unlisted(tmp_path)
     assert image_lines(unlisted, "shop", "all") == []
+    assert read_summary(unlisted, "shop/all/fake-18", G1) is None
     index = write_index(store, "shop", "all")
-    assert index.lines == {"fake-9": ("0002",), "fake-18": ("0001", "0003")}
+    assert index.lines == {
+        "fake-9": (IndexedGeneration(generation=G2, directory="19700101T000001Z-9.1"),),
+        "fake-18": (
+            IndexedGeneration(generation=G1, directory="19700101T000001Z-18.1"),
+            IndexedGeneration(generation=G3, directory="19700101T000002Z-18.1"),
+        ),
+    }
     assert read_index(unlisted, "shop", "all") == index
     assert image_lines(unlisted, "shop", "all") == image_lines(store, "shop", "all")
     assert image_lines(unlisted, "shop", "all") == ["shop/all/fake-9", "shop/all/fake-18"]
-    assert generations(unlisted, "shop/all/fake-18") == [Generation("0001"), Generation("0003")]
+    assert generations(unlisted, "shop/all/fake-18") == [G1, G3]
     assert generations(unlisted, "shop/all/fake-17") == []
+    assert read_summary(unlisted, "shop/all/fake-18", G1) == first
+    assert read_summary(store, "shop/all/fake-18", G3) == third
+    assert read_summary(unlisted, "shop/all/fake-18", G2) is None
+    assert read_summary(store, "shop/all/fake-18", Generation("g1")) is None
+    # A summary in a directory its identity does not name is not this generation's.
+    store.put_bytes(first.identity.summary_key(), third.model_dump_json().encode())
+    assert read_summary(unlisted, "shop/all/fake-18", G1) is None
+    assert read_summary(store, "shop/all/fake-18", G1) is None
+    store.put_bytes(first.identity.summary_key(), b"{}")
+    with pytest.raises(ImageError, match=r"^shop/all/fake-18/19700101T000001Z-18.1/summary.json"):
+        read_summary(store, "shop/all/fake-18", G1)
     assert store.list("shop/all/index") == [index_key("shop", "all")]
     store.put_bytes(index_key("shop", "all"), b'{"lines": {"fake-18": 3}}')
     with pytest.raises(ImageError, match=r"^shop/all/index\.json in filesystem:.* is not a valid"):

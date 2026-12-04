@@ -14,7 +14,7 @@ import certifi
 import httpx
 import pytest
 
-from datadouble.images import ImageIndex, image_lines, index_key
+from datadouble.images import ImageIndex, IndexedGeneration, image_lines, index_key
 from datadouble.names import Generation
 from datadouble.registry import installed
 from datadouble.secrets import SecretError
@@ -82,7 +82,12 @@ def test_is_read_only(tmp_path: Path) -> None:
 
 
 def test_lists_through_the_index() -> None:
-    index = ImageIndex(lines={"fake-18": (Generation("0002"),), "fake-9": (Generation("0001"),)})
+    index = ImageIndex(
+        lines={
+            "fake-18": (IndexedGeneration(generation=Generation("0002"), directory="b"),),
+            "fake-9": (IndexedGeneration(generation=Generation("0001"), directory="a"),),
+        }
+    )
     http = store({f"/exports/{index_key('shop', 'all')}": index.model_dump_json().encode()})
     assert image_lines(http, "shop", "all") == ["shop/all/fake-9", "shop/all/fake-18"]
     assert image_lines(http, "shop", "other") == []

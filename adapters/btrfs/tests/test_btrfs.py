@@ -34,12 +34,14 @@ SUMMARY = ImageSummary(
         engine=EngineName("postgres"),
         engine_version="18",
         generation=Generation("0193a7c21b4e9f30"),
+        directory="20241208T193216Z-18.1",
     ),
     built_at=dt.datetime(2026, 11, 1, tzinfo=dt.UTC),
     archives=(),
     manifest_sha256="0" * 64,
     verification=Verification(passed=True, locales=(Locale.US,), checks=1, failed=0),
     strict=Strict(),
+    server_version="18.1",
 )
 
 
@@ -48,6 +50,7 @@ def record(copy_id: str) -> Copy:
         id=copy_id,
         prefix="shop/all/postgres-18",
         generation=Generation("0193a7c21b4e9f30"),
+        directory="20241208T193216Z-18.1",
         kind=CopyKind.VOLUME,
         mode=ReplicateMode.POOL,
         adapter="btrfs",

@@ -474,11 +474,14 @@ What `prune` keeps.
 
 An image line is one image group's images for one engine version, such as `postgres-18`. For each image line, `prune` keeps the newest `keep` generations, anything built within `keep_days`, and whatever a channel points at. It never removes a channel's target. In the build's work directory, it keeps the spec's newest `keep` generations' directories, failed ones included, and any started within `keep_days`.
 
+With `keep_older_servers` false, a line also loses every generation that an older server built than built its newest generation, even within `keep` and `keep_days`; a channel's target still stays.
+
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `keep` | integer | `3` | How many of the newest generations each image line keeps. At least 1. In staging, `fetch.keep` applies instead. |
 | `keep_days` | integer | `7` | Keep every generation built within this many days. 0 or more. |
 | `keep_versions` | integer | `2` | How many of a group's newest engine versions keep their generations, counted for each engine apart, so a files line is never an old version of the database's. Older versions keep only their channels' targets, and lose their unclaimed pool copies. At least 1. |
+| `keep_older_servers` | boolean | `true` | Keep generations an older server built. When false, `prune` removes from each image line every generation whose server version (compared by its numbers, so 8.4.9 is older than 8.4.13) is older than that of the line's newest generation by build time, even within `keep` and `keep_days`. It never removes a channel's target, and the newest generation is never older than itself, so a downgraded server never loses the newest image. It applies to the stores, the export stores and staging (`prune --target staging`), and not to the work directory. |
 
 ### Rule
 

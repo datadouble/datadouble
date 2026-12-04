@@ -52,10 +52,11 @@ def test_the_whole_non_production_side(spec_file: Path, tmp_path: Path) -> None:
     code, out = run("promote", *spec)
     assert code == ExitCode.SUCCESS
     assert out.startswith(
-        "promoted shop/all/fake-18/0000000000010001 to channel latest in filesystem:"
+        "promoted shop/all/fake-18/19700101T000000Z-18.1 (0000000000010001)"
+        " to channel latest in filesystem:"
     )
     code, out = run("fetch", *spec, "--group", "all")
-    assert out == "shop/all/fake-18: fetched 0000000000010001\n"
+    assert out == "shop/all/fake-18: fetched 19700101T000000Z-18.1 (0000000000010001)\n"
     code, out = run("replicate", *spec, "--owner", "mr-7")
     assert code == ExitCode.SUCCESS
     assert out.startswith("replicate: 1 copies recorded\n  made ")

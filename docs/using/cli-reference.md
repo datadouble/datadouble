@@ -114,7 +114,7 @@ Copy verified, signed images to the export stores.
 | `--ci-record` `FILE` | With --ci-job, the file the generated job records its last outcome in, so that a success after anything else notifies as a recovery. ci init names it. |
 | `--spec` `SPEC` | The spec file, in YAML or JSON (required). |
 | `--group` `GROUPS` | An image group to work on (repeatable; default: every group). |
-| `--generation` `GENERATION` | The generation to promote (default: the newest). |
+| `--generation` `GENERATION` | The generation to promote, by ID or directory name (default: the newest). |
 
 ## `datadouble fetch`
 
@@ -133,7 +133,7 @@ Point the staging channel at a staged generation, such as an older one to roll b
 | Argument | Description |
 |---|---|
 | `--ci-record` `FILE` | With --ci-job, the file the generated job records its last outcome in, so that a success after anything else notifies as a recovery. ci init names it. |
-| `GENERATION` | The staged generation to point the channel at (required). |
+| `GENERATION` | The staged generation to point the channel at, by ID or directory name (required). |
 | `--spec` `SPEC` | The spec file, in YAML or JSON (required). |
 | `--group` `GROUPS` | An image group to work on (repeatable; default: every group). |
 
