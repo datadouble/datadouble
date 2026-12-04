@@ -28,9 +28,10 @@ from datadouble.channels import point_channel
 from datadouble.images import (
     ImageSummary,
     digest,
-    generations,
     image_lines,
+    named,
     read_summary,
+    stored,
     write_index,
 )
 from datadouble.names import Generation, GroupName
@@ -84,7 +85,7 @@ def check_signature(store: Store, summary: ImageSummary, trust: CosignTrust) -> 
 
 
 def _problems(summary: ImageSummary, required: Strict) -> list[str]:
-    name = f"{summary.identity.prefix()}/{summary.identity.generation}"
+    name = summary.identity.location()
     problems: list[str] = []
     verification = summary.verification
     if not verification.passed or verification.failed or not verification.checks:
@@ -117,16 +118,16 @@ class _Promotion:
 
     def candidate(self, prefix: str, generation: Generation | None) -> _Candidate | str | None:
         """The image to promote from one line, the reasons it may not be, or None."""
-        known = generations(self.source, prefix)
-        chosen = generation or known[-1]
-        summary = read_summary(self.source, prefix, chosen) if chosen in known else None
+        known = stored(self.source, prefix)
+        chosen = named(known, generation) if generation is not None else list(known)[-1]
+        summary = read_summary(self.source, prefix, chosen) if chosen is not None else None
         if summary is None:
             return None
         problems = _problems(summary, self.settings.strict)
         try:
             bundle = check_signature(self.source, summary, self.trust)
         except SigningError as error:
-            problems.append(f"{prefix}/{summary.identity.generation}: {error}")
+            problems.append(f"{summary.identity.location()}: {error}")
             bundle = b""
         files: dict[str, Path] = {}
         for archive in summary.archives:
@@ -140,7 +141,7 @@ class _Promotion:
 
     def copy(self, candidate: _Candidate) -> Promoted:
         summary = candidate.summary
-        report_key = summary.identity.summary_key().replace(".summary.json", ".verify.json")
+        report_key = summary.identity.report_key()
         report = self.source.get_bytes(report_key)
         for target in self.targets:
             for key, local in candidate.files.items():
@@ -169,7 +170,10 @@ def promote(
     groups: tuple[GroupName, ...] = (),
     generation: Generation | None = None,
 ) -> tuple[Promoted, ...]:
-    """Promote the newest (or the given) generation of each group; all or nothing."""
+    """Promote the newest (or the given) generation of each group; all or nothing.
+
+    ``generation`` is a generation ID or the name of its directory.
+    """
     require_inside("promote", registry)
     with tempfile.TemporaryDirectory(prefix="dd-promote-") as directory:
         promotion = _Promotion(spec, registry, Path(directory))

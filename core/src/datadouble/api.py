@@ -344,7 +344,8 @@ class PromoteRequest(_Groups):
 
     command: Literal[Command.PROMOTE]
     generation: Generation | None = None
-    """The generation to promote; the newest in the build's store when omitted."""
+    """The generation to promote, by ID or directory name; the newest in the build's store
+    when omitted."""
 
 
 class FetchRequest(_Groups):
@@ -358,6 +359,7 @@ class ActivateRequest(_Groups):
 
     command: Literal[Command.ACTIVATE]
     generation: Generation
+    """The staged generation, by ID or directory name."""
 
 
 class ReplicateRequest(_Groups):

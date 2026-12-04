@@ -32,7 +32,7 @@ def payload(summary: ImageSummary) -> bytes:
 
 def bundle_key(summary: ImageSummary) -> str:
     """The store key of the signature bundle beside the summary."""
-    return summary.identity.summary_key().replace(".summary.json", ".sigstore.json")
+    return summary.identity.bundle_key()
 
 
 def _key(ref: SecretRef) -> str:

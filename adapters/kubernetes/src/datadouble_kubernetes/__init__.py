@@ -399,7 +399,7 @@ class PvReplicator:
                 "engine": identity.engine,
                 "engine-version": identity.engine_version,
                 "generation": identity.generation,
-                **({"server-version": summary.server_version} if summary.server_version else {}),
+                "server-version": summary.server_version,
             }
         )
         volume: dict[str, JsonValue] = {

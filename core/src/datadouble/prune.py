@@ -5,13 +5,15 @@
 
 For each image line, ``prune`` keeps the newest ``prune.keep`` generations
 (``fetch.keep`` in staging), anything built within ``prune.keep_days``, and
-whatever any channel points at. Of a group's engine versions, only the newest
-``prune.keep_versions`` of each engine keep their generations (a spec with
-``files`` has a files line beside the database's); older versions keep only
-their channels' targets, and their unclaimed pool copies are removed and
-their announcements withdrawn. A channel's target is never removed.
-``--dry-run`` reports what would go. In
-the export stores, each group's index is rewritten to match what is left, or
+whatever any channel points at. With ``prune.keep_older_servers`` false, it
+also removes every generation an older server built than built the line's
+newest generation, even one ``keep`` or ``keep_days`` would keep.
+Of a group's engine versions, only the newest ``prune.keep_versions`` of each
+engine keep their generations (a spec with ``files`` has a files line beside
+the database's); older versions keep only their channels' targets, and their
+unclaimed pool copies are removed and their announcements withdrawn. A
+channel's target is never removed. ``--dry-run`` reports what would go. In the
+export stores, each group's index is rewritten to match what is left, or
 removed when nothing is.
 
 In the work directory, the spec's newest ``prune.keep`` generation
@@ -28,7 +30,7 @@ import shutil
 import uuid
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn, assert_never
@@ -39,10 +41,11 @@ from datadouble.announce import AnnounceError, withdraw
 from datadouble.channels import Channel
 from datadouble.images import (
     current_lines,
-    generations,
     image_lines,
     index_key,
+    outdated,
     read_summary,
+    stored,
     write_index,
 )
 from datadouble.names import Generation
@@ -89,6 +92,8 @@ class Pruned(BaseModel):
     location: str
     prefix: str
     generation: Generation
+    directory: str | None = None
+    """The generation's directory in the line; None for a work directory, named by its ID."""
     bytes: int
 
 
@@ -127,6 +132,8 @@ class _Rules:
     cutoff: dt.datetime
     current_version: bool
     protected: set[Generation]
+    outdated: set[Generation] = field(default_factory=set[Generation])
+    """Generations an older server built than the newest's, removed whatever their age."""
 
 
 def _doomed(
@@ -138,7 +145,8 @@ def _doomed(
     for generation in known:
         when = built(generation)
         recent = rules.current_version and when is not None and when >= rules.cutoff
-        if generation not in newest and generation not in rules.protected and not recent:
+        kept = (generation in newest or recent) and generation not in rules.outdated
+        if not kept and generation not in rules.protected:
             removable.append(generation)
     return removable
 
@@ -151,8 +159,10 @@ def _prune_store(
         lines = image_lines(store, spec.name, group)
         current = current_lines(lines, retention.keep_versions)
         for prefix in lines:
-            summaries = {g: read_summary(store, prefix, g) for g in generations(store, prefix)}
+            directories = stored(store, prefix)
+            summaries = {g: read_summary(store, prefix, g) for g in directories}
             built = {g: s.built_at for g, s in summaries.items() if s is not None}
+            versions = {g: s.server_version for g, s in summaries.items() if s is not None}
             doomed = _doomed(
                 list(summaries),
                 built.get,
@@ -161,18 +171,24 @@ def _prune_store(
                     cutoff=cutoff,
                     current_version=prefix in current,
                     protected=_protected(_store_channels(store, prefix)),
+                    outdated=set() if retention.keep_older_servers else outdated(versions),
                 ),
             )
             for generation in doomed:
                 summary = summaries[generation]
                 size = sum(a.digest.size for a in summary.archives) if summary else 0
+                directory = directories[generation]
                 removed.append(
                     Pruned(
-                        location=store.describe(), prefix=prefix, generation=generation, bytes=size
+                        location=store.describe(),
+                        prefix=prefix,
+                        generation=generation,
+                        directory=directory,
+                        bytes=size,
                     )
                 )
                 if not dry_run:
-                    for key in store.list(f"{prefix}/{generation}."):
+                    for key in store.list(f"{prefix}/{directory}/"):
                         store.delete(key)
     return removed
 
@@ -210,24 +226,31 @@ def _prune_staging(
         for prefix in lines:
             with staging.locked(prefix):
                 channel = staging.channel(prefix)
-                staged = staging.staged(prefix)
+                directories = staging.directories(prefix)
+                versions = {
+                    g: staging.summary(prefix, g).server_version
+                    for g in directories
+                    if not retention.keep_older_servers
+                }
                 doomed = _doomed(
-                    staged,
+                    list(directories),
                     lambda _generation: None,
                     _Rules(
                         keep=spec.fetch.keep,
                         cutoff=dt.datetime.max.replace(tzinfo=dt.UTC),
                         current_version=prefix in current,
                         protected=_protected([channel] if channel else []),
+                        outdated=outdated(versions),
                     ),
                 )
                 for generation in doomed:
-                    path = staging.line(prefix) / generation
+                    path = staging.line(prefix) / directories[generation]
                     removed.append(
                         Pruned(
                             location=str(staging.root),
                             prefix=prefix,
                             generation=generation,
+                            directory=directories[generation],
                             bytes=_size(path),
                         )
                     )

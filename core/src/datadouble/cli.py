@@ -301,14 +301,19 @@ def _group_arguments(parser: argparse.ArgumentParser) -> None:
 def _operation_parsers(add: _Add) -> None:
     promote = add(api.Command.PROMOTE, "copy verified, signed images to the export stores")
     _group_arguments(promote)
-    promote.add_argument("--generation", help="the generation to promote (default: the newest)")
+    promote.add_argument(
+        "--generation",
+        help="the generation to promote, by ID or directory name (default: the newest)",
+    )
     fetch = add(api.Command.FETCH, "bring new promoted images into staging")
     _group_arguments(fetch)
     activate = add(
         api.Command.ACTIVATE,
         "point the staging channel at a staged generation, such as an older one to roll back",
     )
-    activate.add_argument("generation", help="the staged generation to point the channel at")
+    activate.add_argument(
+        "generation", help="the staged generation to point the channel at, by ID or directory name"
+    )
     _group_arguments(activate)
     replicate = add(
         api.Command.REPLICATE, "fill the pool, or make on-demand copies, and announce them"
@@ -895,7 +900,7 @@ def _run_lines(response: api.RunResponse) -> list[str]:
 def _copy_line(copy: Copy, verb: str) -> str:
     where = ", ".join(f"{k}={v}" for k, v in copy.location.items())
     owner = f" for {copy.owner}" if copy.owner else ""
-    return f"  {verb} {copy.id} ({copy.kind}, {copy.generation}{owner}) {where}".rstrip()
+    return f"  {verb} {copy.id} ({copy.kind}, {copy.directory}{owner}) {where}".rstrip()
 
 
 def _operation_lines(
@@ -908,12 +913,14 @@ def _operation_lines(
     match response:
         case api.PromoteResponse():
             return [
-                f"promoted {p.summary.identity.prefix()}/{p.summary.identity.generation} "
+                f"promoted {p.summary.identity.location()} ({p.summary.identity.generation}) "
                 f"to channel {p.channel} in {', '.join(p.stores)}"
                 for p in response.promoted
             ]
         case api.FetchResponse():
-            return [f"{f.prefix}: {f.status} {f.generation}" for f in response.fetched]
+            return [
+                f"{f.prefix}: {f.status} {f.directory} ({f.generation})" for f in response.fetched
+            ]
         case api.ActivateResponse():
             return [f"channel {c.name} now points at {c.generation}" for c in response.channels]
         case api.CopiesResponse():
@@ -931,7 +938,8 @@ def _operation_lines(
         case api.PruneResponse():
             verb = "would remove" if response.result.dry_run else "removed"
             lines = [
-                f"  {verb} {p.prefix}/{p.generation} from {p.location} ({p.bytes} bytes)"
+                f"  {verb} {p.prefix}/{p.directory or p.generation} from {p.location}"
+                f" ({p.bytes} bytes)"
                 for p in response.result.removed
             ]
             lines.extend(f"  {verb} copy {c}" for c in response.result.copies_removed)

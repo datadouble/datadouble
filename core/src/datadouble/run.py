@@ -62,8 +62,10 @@ from datadouble.images import (
     ImageIdentity,
     ImageSummary,
     Verification,
+    generation_directory,
     new_generation,
     pack,
+    stored,
     unpack,
     version_line,
 )
@@ -834,14 +836,25 @@ class Run:
 
         self._stage(Stage.TRANSFORM, group.name, inputs, work)
 
-    def identity(self, group: PlannedGroup, version: str) -> ImageIdentity:
-        """The identity of the group's image in this generation."""
+    def identity(self, group: PlannedGroup, line: str, server_version: str) -> ImageIdentity:
+        """The identity of the group's image in this generation.
+
+        Its directory is named for the generation's start and ``server_version``,
+        unless another generation in a store's line already has that name.
+        """
+        prefix = f"{self.spec.name}/{group.name}/{self.engine.name}-{line}"
+        taken = {
+            directory: generation
+            for store in self.stores()
+            for generation, directory in stored(store, prefix).items()
+        }
         return ImageIdentity(
             spec=self.spec.name,
             group=group.name,
             engine=self.engine.name,
-            engine_version=version,
+            engine_version=line,
             generation=self.record.generation,
+            directory=generation_directory(self.record.generation, server_version, taken),
         )
 
     def package(
@@ -854,21 +867,22 @@ class Run:
         """Package every requested format of the group's image."""
         extracts = context.extract
         version = working.server_version()
-        identity = self.identity(
-            group, version_line(version, self.engine.capabilities().version_line)
-        )
+        line = version_line(version, self.engine.capabilities().version_line)
         accounts = self.accounts()
         inputs = {
             "transform": fingerprint(self.required(Stage.TRANSFORM, group.name)),
             "formats": planned.formats,
             "version": version,
-            "line": identity.engine_version,
+            "line": line,
             # Keyed, so a changed password packages again without the inputs revealing it.
             "accounts": [_account_digest(context.key, account) for account in accounts],
         }
 
         def work(directory: Path) -> dict[str, JsonValue]:
             transformed = self.required(Stage.TRANSFORM, group.name)
+            # The stores are listed only when the group is packaged, so a resumed
+            # generation keeps the directory it was given.
+            identity = self.identity(group, line, version)
             build = {
                 "identity": identity,
                 "datadouble": __version__,
@@ -1053,8 +1067,9 @@ class Run:
                     name = archive.key.rsplit("/", 1)[1]
                     progress.step(f"writing the {archive.format} archive to {store.describe()}")
                     store.put_file(archive.key, self._dir(Stage.PACKAGE, group.name) / name)
-                report_key = summary.identity.summary_key().replace(".summary.json", ".verify.json")
-                store.put_bytes(report_key, report.model_dump_json(indent=2).encode())
+                store.put_bytes(
+                    summary.identity.report_key(), report.model_dump_json(indent=2).encode()
+                )
                 if bundle is not None:
                     store.put_bytes(bundle_key(summary), bundle)
                 # The summary goes last: its presence means the image is complete.

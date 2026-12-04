@@ -4,25 +4,34 @@
 """Golden images: identity, packing, and the image summary stored beside each one.
 
 An image is identified by spec, group, engine, engine version and generation.
-Each requested format is packed as its own compressed tar archive holding the
-engine's files under ``image/`` and the build manifest as ``manifest.json``.
-The image summary, a few kilobytes of JSON, sits next to the archives so it
-can be read without downloading them:
+Each generation of an image line has a directory of its own, named for people
+to read: the build's start time in UTC and the exact server version that
+built it (see :func:`generation_directory`). Each requested format is packed
+there as its own compressed tar archive holding the engine's files under
+``image/`` and the build manifest as ``manifest.json``. The image summary, a
+few kilobytes of JSON, sits next to the archives so it can be read without
+downloading them:
 
     shop/all/postgres-18/
-      0193a7c21b4e9f30.logical.tar.gz
-      0193a7c21b4e9f30.physical.tar.gz
-      0193a7c21b4e9f30.summary.json
+      20261204T151100Z-18.1/
+        logical.tar.gz
+        physical.tar.gz
+        summary.json
 
-Stores that cannot list keys, such as a web server, are read through an index
-``promote`` writes under each ``<spec>/<group>/`` (``index.json``), naming
-the group's image lines and the generations with a summary in each.
+The generation ID stays the image's identity: the summary, channels and PV
+labels name it. Stores that cannot list keys, such as a web server, are read
+through an index ``promote`` writes under each ``<spec>/<group>/``
+(``index.json``), naming the group's image lines and, in each, the generations
+with a summary and their directories.
 """
 
+import datetime as dt
 import hashlib
+import re
 import secrets
 import tarfile
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
 
@@ -35,6 +44,8 @@ from datadouble.storage import ListingUnsupportedError, Store
 CODEC: Literal["gz"] = "gz"
 """Compression for image archives (gzip, from the standard library)."""
 _CHUNK = 1 << 20
+SUMMARY = "summary.json"
+"""The name of the image summary in a generation's directory."""
 
 
 class ImageError(Exception):
@@ -54,8 +65,48 @@ def new_generation(now_ms: int | None = None) -> Generation:
     return Generation(f"{millis:012x}{secrets.token_hex(2)}")
 
 
+_STAMP = "%Y%m%dT%H%M%SZ"
+_UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
+_ID = re.compile(r"[0-9a-f]{16}")
+
+
+def generation_time(generation: Generation) -> dt.datetime | None:
+    """When a generation's build started, from its ID; None if it is no generation ID."""
+    if not _ID.fullmatch(generation):
+        return None
+    return dt.datetime.fromtimestamp(int(generation[:12], 16) / 1000, tz=dt.UTC)
+
+
+def _stamp(generation: Generation) -> str | None:
+    started = generation_time(generation)
+    return None if started is None else started.strftime(_STAMP)
+
+
+def generation_directory(
+    generation: Generation, server_version: str, taken: Mapping[str, Generation]
+) -> str:
+    """The directory name of a generation in its image line.
+
+    It is the build's start time in UTC to the second, from the generation ID,
+    a dash, and the exact server version that built it, such as
+    ``20261204T151100Z-8.4.11``. Characters a store key cannot hold become
+    ``_``. If another generation in ``taken`` (directory to generation) holds
+    that name, a dash and the ID's last four hex digits follow, and if that is
+    taken too, a dash and the whole ID.
+    """
+    stamp = _stamp(generation)
+    if stamp is None:
+        message = f"{generation!r} is not a generation ID"
+        raise ImageError(message)
+    name = f"{stamp}-{_UNSAFE.sub('_', server_version)}"
+    for candidate in (name, f"{name}-{generation[-4:]}"):
+        if taken.get(candidate, generation) == generation:
+            return candidate
+    return f"{name}-{generation}"
+
+
 class ImageIdentity(_Model):
-    """What an image is: the parts consumers select by."""
+    """What an image is: the parts consumers select by, and where it is stored."""
 
     spec: SpecName
     group: GroupName
@@ -63,18 +114,32 @@ class ImageIdentity(_Model):
     engine_version: str
     """The major version of the server that restores the image."""
     generation: Generation
+    directory: str
+    """The generation's directory in its image line (:func:`generation_directory`)."""
 
     def prefix(self) -> str:
         """The store directory holding this image's generations."""
         return f"{self.spec}/{self.group}/{self.engine}-{self.engine_version}"
 
+    def location(self) -> str:
+        """The store directory of this generation."""
+        return f"{self.prefix()}/{self.directory}"
+
     def archive_key(self, image_format: ImageFormat) -> str:
         """The store key of one format's archive."""
-        return f"{self.prefix()}/{self.generation}.{image_format}.tar.{CODEC}"
+        return f"{self.location()}/{image_format}.tar.{CODEC}"
 
     def summary_key(self) -> str:
         """The store key of the image summary."""
-        return f"{self.prefix()}/{self.generation}.summary.json"
+        return f"{self.location()}/{SUMMARY}"
+
+    def report_key(self) -> str:
+        """The store key of the verification report."""
+        return f"{self.location()}/verify.json"
+
+    def bundle_key(self) -> str:
+        """The store key of the signature bundle."""
+        return f"{self.location()}/sigstore.json"
 
 
 class Digest(_Model):
@@ -116,7 +181,7 @@ class Verification(_Model):
 class ImageSummary(_Model):
     """The small file stored beside each image, readable without downloading it."""
 
-    summary_format: Literal[1] = 1
+    summary_format: Literal[2] = 2
     identity: ImageIdentity
     built_at: AwareDatetime
     archives: tuple[ImageArchive, ...]
@@ -124,7 +189,7 @@ class ImageSummary(_Model):
     verification: Verification
     strict: Strict
     """The strict-mode levels the image was built with."""
-    server_version: str | None = None
+    server_version: str
     """The exact version of the server that wrote the image; the identity names its line."""
     accounts: tuple[str, ...] = ()
     """The users of the accounts physical copies carry (``package.accounts``)."""
@@ -162,17 +227,23 @@ def unpack(archive: Path, destination: Path) -> tuple[Path, bytes]:
     return image, manifest.read_bytes()
 
 
-_SUMMARY = ".summary.json"
-_LINE_DEPTH = 3  # spec/group/engine-version/file
+_LINE_DEPTH = 4  # spec/group/engine-version/directory/file
 INDEX = "index.json"
 """The name of the index under each ``<spec>/<group>/``."""
+
+
+class IndexedGeneration(_Model):
+    """One generation in an image index, and its directory."""
+
+    generation: Generation
+    directory: str
 
 
 class ImageIndex(_Model):
     """A group's image lines and generations, for stores that cannot list keys."""
 
-    index_format: Literal[1] = 1
-    lines: dict[str, tuple[Generation, ...]]
+    index_format: Literal[2] = 2
+    lines: dict[str, tuple[IndexedGeneration, ...]]
     """Each image line (``<engine>-<version>``) and its generations with a summary, oldest
     first."""
 
@@ -199,7 +270,10 @@ def write_index(store: Store, spec: str, group: str) -> ImageIndex:
     """List a group's image lines and generations and write them as its index."""
     index = ImageIndex(
         lines={
-            prefix.rsplit("/", 1)[1]: tuple(generations(store, prefix))
+            prefix.rsplit("/", 1)[1]: tuple(
+                IndexedGeneration(generation=generation, directory=directory)
+                for generation, directory in stored(store, prefix).items()
+            )
             for prefix in image_lines(store, spec, group)
         }
     )
@@ -216,16 +290,20 @@ def image_lines(store: Store, spec: str, group: str) -> list[str]:
         found = {
             "/".join(key.split("/")[:3])
             for key in store.list(f"{spec}/{group}/")
-            if key.endswith(_SUMMARY) and key.count("/") == _LINE_DEPTH
+            if key.endswith(f"/{SUMMARY}") and key.count("/") == _LINE_DEPTH
         }
     except ListingUnsupportedError:
         found = {f"{spec}/{group}/{line}" for line in read_index(store, spec, group).lines}
     return sorted(found, key=_version_order)
 
 
+def version_key(version: str) -> tuple[int, ...]:
+    """A version's numbers, to compare versions numerically: ``8.4.9`` before ``8.4.13``."""
+    return tuple(int(part) for part in re.findall(r"[0-9]+", version))
+
+
 def _version_order(prefix: str) -> tuple[int, ...]:
-    version = prefix.rsplit("-", 1)[-1]
-    return tuple(int(part) for part in version.split(".") if part.isdigit())
+    return version_key(prefix.rsplit("-", 1)[-1])
 
 
 def line_engine(prefix: str) -> str:
@@ -241,26 +319,86 @@ def current_lines(prefixes: list[str], keep: int) -> set[str]:
     return {prefix for lines in by_engine.values() for prefix in lines[-keep:]}
 
 
-def generations(store: Store, prefix: str) -> list[Generation]:
-    """The generations with a summary under an image line, oldest first.
+def _summary_at(store: Store, key: str) -> ImageSummary | None:
+    data = store.get_bytes(key)
+    if data is None:
+        return None
+    try:
+        return ImageSummary.model_validate_json(data)
+    except ValidationError:
+        message = f"{key} in {store.describe()} is not a valid image summary"
+        raise ImageError(message) from None
+
+
+def _listed(store: Store, prefix: str, start: str) -> dict[Generation, ImageSummary]:
+    """The summaries in the generation directories under ``prefix`` named ``start...``.
+
+    A summary counts only in the directory its identity names.
+    """
+    found: dict[Generation, ImageSummary] = {}
+    for key in store.list(f"{prefix}/{start}"):
+        if key.endswith(f"/{SUMMARY}") and key.count("/") == prefix.count("/") + 2:
+            summary = _summary_at(store, key)
+            if summary is not None and summary.identity.summary_key() == key:
+                found[summary.identity.generation] = summary
+    return found
+
+
+def stored(store: Store, prefix: str) -> dict[Generation, str]:
+    """The generations with a summary under an image line, oldest first, and their directories.
 
     A store that cannot list keys is read through the group's index.
     """
     try:
-        return sorted(
-            Generation(key.rsplit("/", 1)[1].removesuffix(_SUMMARY))
-            for key in store.list(f"{prefix}/")
-            if key.endswith(_SUMMARY) and key.count("/") == prefix.count("/") + 1
-        )
+        found = {g: s.identity.directory for g, s in _listed(store, prefix, "").items()}
     except ListingUnsupportedError:
         spec, group, line = prefix.split("/")
-        return sorted(read_index(store, spec, group).lines.get(line, ()))
+        entries = read_index(store, spec, group).lines.get(line, ())
+        found = {entry.generation: entry.directory for entry in entries}
+    return dict(sorted(found.items()))
+
+
+def named(directories: Mapping[Generation, str], name: str) -> Generation | None:
+    """The generation a name means: a generation ID, or the name of its directory."""
+    if name in directories:
+        return Generation(name)
+    return next((g for g, directory in directories.items() if directory == name), None)
+
+
+def generations(store: Store, prefix: str) -> list[Generation]:
+    """The generations with a summary under an image line, oldest first."""
+    return list(stored(store, prefix))
 
 
 def read_summary(store: Store, prefix: str, generation: Generation) -> ImageSummary | None:
-    """A generation's image summary, if the store has it."""
-    data = store.get_bytes(f"{prefix}/{generation}{_SUMMARY}")
-    return None if data is None else ImageSummary.model_validate_json(data)
+    """A generation's image summary, if the store has it.
+
+    A store that can list keys is searched among the directories named for the
+    generation's start time; one that cannot is read through the group's index.
+    """
+    stamp = _stamp(generation)
+    if stamp is None:
+        return None
+    try:
+        return _listed(store, prefix, f"{stamp}-").get(generation)
+    except ListingUnsupportedError:
+        directory = stored(store, prefix).get(generation)
+    if directory is None:
+        return None
+    summary = _summary_at(store, f"{prefix}/{directory}/{SUMMARY}")
+    return summary if summary is not None and summary.identity.generation == generation else None
+
+
+def outdated(versions: Mapping[Generation, str]) -> set[Generation]:
+    """The generations built by an older server than the newest generation's.
+
+    The newest generation by build time is the reference, so it is never
+    outdated, even when an older server built it than built one before it.
+    """
+    if not versions:
+        return set()
+    reference = version_key(versions[max(versions)])
+    return {g for g, version in versions.items() if version_key(version) < reference}
 
 
 def version_line(version: str, parts: int) -> str:
