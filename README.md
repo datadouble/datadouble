@@ -19,8 +19,11 @@ different systems:
 | Files | Filesystem trees |
 | SaaS | Salesforce |
 
-> **Status: in review.** Version 1 is built to [the v1 plan](docs/v1-plan.md)
-> and under review before its first release. There is no release yet.
+> **Status: early releases.** Version 1 is built to [the v1 plan](docs/v1-plan.md)
+> and still in review. Each [release](https://github.com/datadouble/datadouble/releases)
+> publishes the packages to PyPI and a signed image to
+> `ghcr.io/datadouble/datadouble`. Until 1.0, a release may change the spec
+> format or the commands; the [changelog](CHANGELOG.md) says how.
 
 ## Why
 
