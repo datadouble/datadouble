@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`prune.keep_older_servers` drops images built by an older server**
+  ([#216](https://github.com/datadouble/datadouble/issues/216)). Set to
+  `false`, `prune` removes every generation in an image line that an older
+  server built than built the line's newest generation, even within `keep`
+  and `keep_days`, though never a channel's target. Versions compare by
+  their numbers, so 8.4.9 is older than 8.4.13, and the newest generation by
+  build time is the reference, so a build on a downgraded server never loses
+  the newest image. It applies to the stores, the export stores and
+  `--target staging`. It defaults to `true`, which keeps today's behaviour.
+  Decision 175.
+
+### Changed
+
+- **Each generation is stored in a directory people can read**
+  ([#216](https://github.com/datadouble/datadouble/issues/216)). An image
+  line now holds one directory per generation, named for the build's start
+  in UTC and the server version that built it, such as
+  `postgres-18/20261204T151100Z-18.4/`, with `logical.tar.gz`,
+  `physical.tar.gz`, `summary.json`, `verify.json` and `sigstore.json`
+  inside. Staging is laid out the same way. Generation IDs still identify
+  images in summaries, channels, the index, copies and PV labels;
+  `index.json` now lists each generation with its directory, and
+  `promote --generation` and `activate` accept either the ID or the
+  directory's name. `promote`, `fetch` and `prune` print the directory with
+  the ID. Decision 175.
+
+  **Upgrading:** Datadouble no longer reads the flat layout, so images
+  stored by 0.0.7 or earlier are not found. Build again to fill the build
+  stores, then promote and fetch to refill the export stores and staging.
+  Until then `promote`, `fetch` and `prune` see no images, and summaries in
+  the old format fail to load. Once the new images are in place, remove the
+  old flat files from each line: in a filesystem store or staging, the files
+  and directories directly under `<spec>/<group>/<engine>-<line>/` whose
+  names start with a 16-hex-digit ID (for example
+  `find <root> -mindepth 4 -maxdepth 4 -regextype egrep -regex '.*/[0-9a-f]{16}([.].*)?' -exec rm -rf {} +`),
+  and in S3 the keys matching `<spec>/<group>/<engine>-<line>/<16 hex>.*`.
+  Copies made from the old staging keep working until they are released,
+  but `replicate` and `activate` can't use the old staged generations.
+
 ## [0.0.7] - 2026-12-04
 
 ### Added

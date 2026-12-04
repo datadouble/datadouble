@@ -529,12 +529,15 @@ provision. A physical image is the stopped server's files.
 
 ### 50. Image archives and store layout {#decision-50}
 
+*Amended by [decision 175](#decision-175).*
+
 **Decided:**
 
 - Each format of an image is its own gzip tar archive. It holds the engine's
   files and the build manifest.
-- For each generation, a store holds `<generation>.<format>.tar.gz` for each
-  format, `<generation>.summary.json` and `<generation>.verify.json`.
+- For each generation, a store holds a directory named as decision 175
+  describes, with `<format>.tar.gz` for each format, `summary.json` and
+  `verify.json`.
 
 **Why:**
 
@@ -629,13 +632,13 @@ so non-production can read it.
 
 ### 58. How images are signed {#decision-58}
 
-*Amended by [decision 148](#decision-148).*
+*Amended by [decisions 148](#decision-148) and [175](#decision-175).*
 
 **Decided:**
 
 - cosign signs the image's summary, without its signature field. The summary
   names every archive's SHA-256.
-- The Sigstore bundle is stored as `<generation>.sigstore.json`.
+- The Sigstore bundle is stored as `sigstore.json` in the generation's directory.
 - The spec gives a key as a secret reference (`{env: NAME}` or `{file: PATH}`), and
   cosign gets it as `env://NAME` or a path.
 - Keyless signing works through the CI system's identity.
@@ -1521,6 +1524,8 @@ Applications often also want a read-only account for reporting tools, and such a
 
 ### 122. A read-only HTTP store {#decision-122}
 
+*Amended by [decision 175](#decision-175).*
+
 **Decided:** A read-only `http` store (`datadouble-http`, its own package like `s3`) lets `fetch` read an export store that a web server serves.
 
 **Reading.**
@@ -1536,7 +1541,7 @@ Applications often also want a read-only account for reporting tools, and such a
 - `auth` requires an `https://` URL, so credentials never cross the network in clear text.
 - `ca_bundle` replaces the default trust. The default is httpx's (certifi's bundle, or `SSL_CERT_FILE` and `SSL_CERT_DIR`), not the operating system's store.
 
-**The index.** Stores that cannot list keys raise `ListingUnsupportedError` from `list`. `image_lines` and `generations` then read `<spec>/<group>/index.json`.
+**The index.** Stores that cannot list keys raise `ListingUnsupportedError` from `list`. `image_lines`, `generations` and `read_summary` then read `<spec>/<group>/index.json`, which lists each line's generations by ID with their directories.
 
 - `promote` rewrites each export store's index from a listing of that store, after each image's summary and channel.
 - `prune --target export` rewrites it after pruning, and removes it when a group has nothing left.
@@ -2484,6 +2489,22 @@ Amends [decision 162](#decision-162).
 **Why:** Every run leaves its whole working set behind, raw source data and the engines' data directories included, and nothing removed it, so the work volume grew by every build. A separate target fits how `prune` already works: one target per place, each its own command line in the job, with the same dry run and report. Running it as part of `store` would tie two unrelated places together, and a store prune can run where the work directory isn't mounted. Counting failed generations against `keep` keeps the rule simple and the same as the stores', while still keeping the failures someone is most likely to resume. A lock tells a running generation apart from an abandoned one, since a build can run for hours and `keep_days` may be 0, and the heartbeat backs it up where locks don't reach across machines. `flock` already guards staging lines on shared volumes. Removing as the job's own user, rather than through the container runtime, keeps `prune` free of engines: the builds already run as the engine's image owner (decision 86), so the files are the job's own.
 
 Amends [decision 173](#decision-173).
+
+### 175. Each generation has a directory people can read {#decision-175}
+
+**Decided:** In every store, export store and staging directory, each generation of an image line has a directory of its own, `<spec>/<group>/<engine>-<line>/<directory>/`, holding `<format>.tar.gz` for each format, `summary.json`, `verify.json` and, when signed, `sigstore.json`. Channels stay at `<line>/channels/<name>.json`.
+
+- The directory's name is the build's start time in UTC to the second (`YYYYMMDDTHHMMSSZ`), taken from the millisecond part of the generation ID, then a dash and the exact server version that built the image, the summary's `server_version`, such as `20261204T151100Z-8.4.11`. Characters a store key can't hold become `_`.
+- If another generation in the line already has that name, which needs the same second and the same server version, the name gets a dash and the ID's last four hex digits; if that is taken too, a dash and the whole ID. The build chooses the name when it packages the group's image, from the generations already in the spec's stores, and records it in the summary's identity (`identity.directory`). It never changes afterwards: `promote`, `fetch` and staging use the recorded name.
+- The generation ID stays the identity. The summary, channels (current and previous targets), copies, announcements and PV labels name generations by ID. `index.json` lists each line's generations by ID with their directories, and is the only way a store that cannot list keys finds a directory. A store that can list finds a generation's directory by listing the names that start with its start time, and accepts a summary only in the directory its identity names. `promote --generation` and `activate` take an ID or a directory's name; with `files`, `activate` resolves a name on the database's line, since the lines' directories differ in their server versions.
+- A staged directory counts only if its `summary.json` names it, so a partial download or a directory being deleted is never staged.
+- The summary's format is 2 and the index's format is 2, and `server_version` is required. Nothing reads the earlier flat layout: stores, export stores and staging made before are rebuilt, or promoted and fetched again.
+
+**`prune.keep_older_servers`** (default `true`). When `false`, `prune` removes from each image line every generation whose server version is older than that of the line's newest generation by build time, even within `keep` and `keep_days`. A channel's target still stays. Versions compare by their numbers, so 8.4.9 is older than 8.4.13. It applies to `--target store`, `export` and `staging`, not to `work` or to `fetch`'s trimming by `fetch.keep`. It works within a line, while `keep_versions` chooses whole lines, so the two don't interact: a line beyond `keep_versions` keeps only its channels' targets either way.
+
+**Why:** A directory listing of opaque hex IDs told nobody which build was which, and finding one generation's files meant matching a prefix across a flat directory. A name built from the start time and server version says when and on what each image was built, sorts by time like the ID, and fits store keys. The suffix keeps names unique without making every name long, and recording the name in the summary means no reader has to recompute it or know what else was stored when it was built. Keeping the ID as identity leaves channels, copies and labels stable and short. The newest generation by build time is the reference for `keep_older_servers`, not the highest version stored, because after a server downgrade the highest version would make `prune` delete the newest image.
+
+Amends [decisions 50](#decision-50), [58](#decision-58) and [122](#decision-122).
 
 ## Open
 

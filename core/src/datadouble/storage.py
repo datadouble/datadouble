@@ -3,7 +3,7 @@
 
 """Storage for finished, immutable artifacts: golden images and their summaries.
 
-Stores are addressed by keys like ``spec/group/postgres-18/<generation>.summary.json``.
+Stores are addressed by keys like ``spec/group/postgres-18/<directory>/summary.json``.
 Storage adapters register under the ``datadouble.stores`` entry point group;
 each entry point names a callable that takes the store's settings from the
 spec and returns a :class:`Store`. The filesystem store lives here.
