@@ -39,7 +39,8 @@ The options:
   the side's namespace. The production side always needs one, and so does
   either side on GitLab, Jenkins and Argo CD.
 - `--work` is `build`'s work directory, an absolute path in production
-  scratch space. It is kept between runs, so a retried build resumes.
+  scratch space. It is kept between runs, so a retried build resumes, and
+  the production `prune` job removes old generations from it.
 - `--side` sets the side when you generate `prune` on its own, since `prune`
   runs on either side.
 - `--spec-source` sets where the jobs find the spec's directory: the CI
@@ -77,7 +78,7 @@ Datadouble decides the jobs, so they are the same on every system (decision
 | build | production | plan through store | weekly schedule (Mondays at 02:00), or by hand |
 | promote | production | promote | a build that succeeds or warns, or by hand |
 | lock | production | lock, publishing the new lock and its changes for review | by hand |
-| prune | either | prune | daily schedule (04:00), or by hand |
+| prune | either | prune, in production also of the work directory | daily schedule (04:00), or by hand |
 | fetch | non-production | fetch | every 15 minutes, or by hand |
 | provision | non-production | replicate | hourly, after fetch, or by hand (pool); a pull or merge request opening (on demand) |
 | release | non-production | release | a daily sweep of expired copies (03:30), or by hand; also a closed pull or merge request (on demand) |

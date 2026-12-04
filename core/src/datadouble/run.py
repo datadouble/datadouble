@@ -15,14 +15,15 @@ production. Only verified images reach a store.
 """
 
 import datetime as dt
+import fcntl
 import hashlib
 import hmac
 import json
 import os
 import shutil
 import time
-from collections.abc import Callable, Iterable, Mapping
-from contextlib import ExitStack
+from collections.abc import Callable, Generator, Iterable, Mapping
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -273,6 +274,32 @@ def _now() -> dt.datetime:
     return dt.datetime.now(tz=dt.UTC)
 
 
+RUN_RECORD = "run.json"
+"""The file in a generation's directory recording what it was started with."""
+_RUNNING = "run.lock"
+PRUNING = ".pruning-"
+"""What ``prune`` adds to a generation directory's name while it removes it."""
+
+
+@contextmanager
+def running(root: Path) -> Generator[bool]:
+    """Hold a generation directory's lock, if no other process does; yields whether it did.
+
+    A run holds it while it executes, and ``prune`` takes it before removing the
+    directory, so neither removes nor resumes a generation the other is using.
+    """
+    descriptor = os.open(root / _RUNNING, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+    finally:
+        os.close(descriptor)
+
+
 class Run:
     """One generation's work directory and the stages that fill it."""
 
@@ -296,7 +323,7 @@ class Run:
             self.record = self._record()
             self.root = (options.work / spec.name / self.record.generation).resolve()
         else:
-            self.record = RunRecord.model_validate_json((options.within / "run.json").read_bytes())
+            self.record = RunRecord.model_validate_json((options.within / RUN_RECORD).read_bytes())
             self.root = options.within / spec.engine
             self.root.mkdir(exist_ok=True)
         self.records: list[StageRecord] = []
@@ -313,7 +340,10 @@ class Run:
         key = self.options.retry_key
         if key is None:
             return None
-        for path in sorted((self.options.work / self.spec.name).glob("*/run.json"), reverse=True):
+        base = self.options.work / self.spec.name
+        for path in sorted(base.glob(f"*/{RUN_RECORD}"), reverse=True):
+            if PRUNING in path.parent.name:
+                continue
             record = RunRecord.model_validate_json(path.read_bytes())
             if record.retry_key == key:
                 return record.generation
@@ -333,12 +363,12 @@ class Run:
             root = self.options.work / self.spec.name / generation
             try:
                 root.mkdir(parents=True, exist_ok=False)
-                (root / "run.json").write_text(record.model_dump_json(indent=2), encoding="utf-8")
+                (root / RUN_RECORD).write_text(record.model_dump_json(indent=2), encoding="utf-8")
             except OSError as error:
                 message = f"cannot start a generation in {self.options.work}: {error.strerror}"
                 raise RunError(message) from None
             return record
-        path = self.options.work / self.spec.name / resume / "run.json"
+        path = self.options.work / self.spec.name / resume / RUN_RECORD
         if not path.is_file():
             message = f"there is no generation {resume} of {self.spec.name} to resume"
             raise RunError(message)
@@ -975,8 +1005,23 @@ class Run:
 
         A spec with ``files`` builds them as a second source in the same
         generation: their extract follows the source's, and their groups' images
-        come after the source's.
+        come after the source's. One process at a time runs a generation.
         """
+        generation = f"generation {self.record.generation} of {self.spec.name}"
+        with ExitStack() as held:
+            try:
+                alone = held.enter_context(running(self.root))
+            except FileNotFoundError:
+                alone = None
+            if alone is None or not (self.root / RUN_RECORD).is_file():
+                message = f"{generation} was removed by prune"
+                raise RunError(message)
+            if not alone:
+                message = f"{generation} is already running"
+                raise RunError(message)
+            return self._report()
+
+    def _report(self) -> RunResult:
         stages = f"stages {','.join(self.options.stages)}"
         detail = f"resumed, {stages}" if self.resumed else stages
         with progress.stage(

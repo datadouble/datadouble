@@ -97,7 +97,7 @@ The operations work on what earlier runs left behind:
 |---|---|
 | claim | Takes an unclaimed copy from the pool for an owner |
 | release | Destroys copies by ID, owner or expiry, and any copy that was never finished |
-| prune | Applies retention to images in stores and the staging directory; never removes a channel's target |
+| prune | Applies retention to images in stores and the staging directory, and to old generations' work directories; never removes a channel's target |
 | activate | Points the staging channel at a generation already staged (rollback) |
 
 ### Jobs and the production boundary {#jobs}
@@ -994,8 +994,8 @@ while `package` runs: the dump, and the fresh server it is restored into,
 which is compact because it holds only the anonymized rows.
 
 Each stage's output stays in the work directory so a run can resume, so
-every group of a spec needs this space until the generation's directory is
-removed.
+every group of a spec needs this space until `prune --target work` removes
+the generation's directory ([prune](ci-cd.md#prune)).
 
 ### Engine software runs in the vendor's images {#engine-software-runs-in-the-vendors-images}
 

@@ -755,11 +755,12 @@ class _Context:
     model: Spec
     side: Side
     chosen: frozenset[JobKind]
-    work: str
+    work: str | None
+    """The build's work directory, as an absolute path, when ``ci init`` was given one."""
 
 
 def _build(context: _Context) -> Job:
-    arguments = ("run", _STAGES, "--spec", context.spec, "--work", context.work)
+    arguments = ("run", _STAGES, "--spec", context.spec, "--work", str(context.work))
     return Job(
         JobKind.BUILD,
         (Trigger.SCHEDULE, Trigger.MANUAL),
@@ -828,13 +829,18 @@ def _release(context: _Context) -> Job:
 
 
 def _prune(context: _Context) -> Job:
+    """Prune each of the side's targets; in production, also the work directory, if known."""
+    invocations = [
+        Invocation(("prune", "--spec", context.spec, "--target", target, Placeholder.DRY_RUN))
+        for target in _PRUNE_TARGETS[context.side]
+    ]
+    if context.side is Side.PRODUCTION and context.work is not None:
+        arguments = ("prune", "--spec", context.spec, "--target", "work", "--work", context.work)
+        invocations.append(Invocation((*arguments, Placeholder.DRY_RUN)))
     return Job(
         JobKind.PRUNE,
         (Trigger.SCHEDULE, Trigger.MANUAL),
-        tuple(
-            Invocation(("prune", "--spec", context.spec, "--target", target, Placeholder.DRY_RUN))
-            for target in _PRUNE_TARGETS[context.side]
-        ),
+        tuple(invocations),
         schedule="0 4 * * *",
         parameters=(Placeholder.DRY_RUN,),
     )
@@ -1189,6 +1195,12 @@ def pipeline(spec: Spec, options: PipelineOptions) -> Pipeline:
             )
             raise CiError(message)
         extra.append(options.work)
+    # Production's prune removes old generations from the work directory it is given.
+    pruned = (
+        options.work
+        if side is Side.PRODUCTION and options.work is not None and options.work.is_absolute()
+        else None
+    )
     if JobKind.PROMOTE in chosen and spec.promote is None:
         message = "promote needs the spec's `promote` section"
         raise CiError(message)
@@ -1197,7 +1209,9 @@ def pipeline(spec: Spec, options: PipelineOptions) -> Pipeline:
         raise CiError(message)
     shared = _spec_mounts(options)
     records = _records(spec, side, options.work)
-    context = _Context(options.spec_path, spec, side, chosen, str(options.work))
+    context = _Context(
+        options.spec_path, spec, side, chosen, None if pruned is None else str(pruned)
+    )
     jobs = tuple(
         replace(
             _manual(_recording(_JOBS[kind](context), spec, records), manual=options.manual),
@@ -1207,6 +1221,7 @@ def pipeline(spec: Spec, options: PipelineOptions) -> Pipeline:
                 side,
                 (
                     *(extra if kind is JobKind.BUILD else ()),
+                    *((pruned,) if kind is JobKind.PRUNE and pruned is not None else ()),
                     *(() if records is None else (records,)),
                     *shared,
                 ),

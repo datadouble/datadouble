@@ -164,10 +164,11 @@ database copies, and trials still in progress. Remove everything else:
   copies` lists them, `datadouble release` destroys them), then its
   `<name>/` directory or prefix in every store, the export and staging, its
   work directory, its thin spec and lock, and its jobs.
-- **Finished generations' work directories**, the real spec's included.
-  `prune` does not remove work directories yet (issue #206), and each holds
-  a build's whole working set, raw source data included. Leave a failed
-  generation's directory until the person is done with it.
+- **Old generations' work directories.** Each holds a build's whole working
+  set, raw source data included. The production `prune` job removes the
+  real spec's beyond its prune settings (`prune --target work`), as long as
+  the production jobs were generated with `--work`. Don't remove a failed
+  generation's directory by hand until the person is done with it.
 
 Ask before removing anything. Inside the boundary the person, or a job they
 run, does the removing (rule 6). List what was removed in the summary.

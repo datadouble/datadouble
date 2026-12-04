@@ -810,8 +810,9 @@ announcements to remove by hand.
 ### prune {#prune}
 
 `prune` applies retention to images in any store and in the staging
-directory. Its `--target` says where: `store` (the build's stores), `export`
-(the export stores) or `staging`. For each image line it keeps:
+directory, and to old generations in the build's work directory. Its
+`--target` says where: `store` (the build's stores), `export` (the export
+stores), `staging` or `work`. For each image line it keeps:
 
 - the newest `prune.keep` generations (3 by default; `fetch.keep` in the
   staging directory);
@@ -822,6 +823,26 @@ Retention also works by compatibility line. Only a group's newest
 `prune.keep_versions` lines (2 by default) keep their generations. Older
 lines keep only their channels' targets. With `--target staging`, their
 unclaimed pool copies are removed too.
+
+With `--target work`, `prune` removes old generations' directories from the
+build's work directory, which it is given with `--work`. Every `run` leaves
+its generation's directory there, holding each stage's output and the
+engines' data directories, so a failed build can be resumed and read. The
+spec's newest `prune.keep` generation directories stay, along with any
+started within `prune.keep_days` days. A failed generation counts like any
+other, so the newest failures stay to be resumed. A generation a run is
+using is never removed: the run holds a lock on its directory, and `prune`
+skips any directory whose lock it cannot take. `prune` removes only
+directories it can tell are generations, named by a generation ID and
+holding the spec's run record (`run.json`), and leaves anything else alone.
+
+A build's files belong to the user it runs as, which for most engines is
+the user the engine's image serves as, such as `999:999`. `prune` removes
+them as an ordinary user, so it must run as that same user. The generated
+jobs all run as the same user, so the production `prune` job can. If
+`prune` cannot remove a file, it finishes the rest, then fails, naming the
+file and listing the generations it did remove. The next `prune` finishes
+what is left.
 
 `prune` supports `--dry-run`, which reports what it would remove and the
 space it would recover.
@@ -929,8 +950,8 @@ Generated configuration:
     - `provision` and `release` read `fetch`, `replicate`, `announce` and
       `runtime`;
     - `activate` reads `fetch`;
-    - `prune` reads `store` and `promote` in production, and `fetch` and
-      `replicate` outside it;
+    - `prune` reads `store` and `promote` in production, where it also mounts
+      the work directory, and `fetch` and `replicate` outside it;
     - every job reads `notify`, and gets each `--env NAME` given, for
       credentials that adapters read from the environment, such as
       `AWS_ACCESS_KEY_ID`.
@@ -963,8 +984,10 @@ its own. GitLab, Jenkins and Argo CD need `--runner` on both sides: runner
 tags, agent labels, or the side's namespace. On GitHub, a non-production call
 without it runs on any `self-hosted` runner. `build` also needs `--work`, an
 absolute work directory, and so does every production job when `notify`
-sends recoveries to a webhook (see [recoveries](#recoveries)). See [where
-jobs run](#where-jobs-run).
+sends recoveries to a webhook (see [recoveries](#recoveries)). Given
+`--work`, the production `prune` job also mounts the work directory and
+removes old generations from it with `prune --target work`
+([prune](#prune)). See [where jobs run](#where-jobs-run).
 
 #### Which settings become mounts {#which-settings-become-mounts}
 

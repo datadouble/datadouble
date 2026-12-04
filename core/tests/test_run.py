@@ -271,6 +271,26 @@ def test_resume_after_a_failure(
     assert not resumed.failed()
 
 
+def test_one_process_runs_a_generation(tmp_path: Path, registry: Registry) -> None:
+    first = run(tmp_path, registry, stages=(Stage.PLAN,))
+    root = Path(first.work)
+    with run_module.running(root) as held:
+        assert held
+        with pytest.raises(RunError, match=r"generation \w+ of shop is already running"):
+            run(tmp_path, registry, resume=first.generation)
+    parsed = parse_spec(SPEC.replace("STORE", str(tmp_path / "store")))
+    options = RunOptions(stages=ALL, work=tmp_path / "work", resume=first.generation)
+    # prune removes it after the run reads its record, but before it starts.
+    started = Run(parsed, CatalogLock.of(shop()), registry, options, _clock)
+    renamed = Run(parsed, CatalogLock.of(shop()), registry, options, _clock)
+    (root / "run.json").unlink()
+    with pytest.raises(RunError, match="was removed by prune"):
+        started.execute()
+    root.rename(root.with_name("gone"))
+    with pytest.raises(RunError, match="was removed by prune"):
+        renamed.execute()
+
+
 def test_partial_runs_and_resume(tmp_path: Path, registry: Registry) -> None:
     first = run(tmp_path, registry, stages=(Stage.PLAN, Stage.EXTRACT))
     assert statuses(first) == {"plan": "ran", "extract": "ran"}

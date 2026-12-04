@@ -6,6 +6,7 @@
 import io
 import json
 import re
+import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
@@ -205,7 +206,9 @@ def test_the_production_side(tmp_path: Path) -> None:
     assert promote.triggers == (Trigger.AFTER, Trigger.MANUAL)
     assert promote.environment == ("COSIGN_PUB",)
     assert promote.mounts == (str(tmp_path / "build"), str(tmp_path / "export"))
-    assert [i.arguments[4] for i in prune.invocations] == ["store", "export"]
+    assert [i.arguments[4] for i in prune.invocations] == ["store", "export", "work"]
+    assert prune.invocations[2].arguments[5:] == ("--work", "/srv/work", Placeholder.DRY_RUN)
+    assert "/srv/work" in prune.mounts
     assert prune.parameters == (Placeholder.DRY_RUN,)
     assert prune.environment == ()
     assert planned.environment() == ("COSIGN_KEY", "COSIGN_PASSWORD", "COSIGN_PUB", "SHOP_KEY")
@@ -347,6 +350,13 @@ def test_the_lock_job(tmp_path: Path) -> None:
 def test_prune_alone_takes_a_side(tmp_path: Path) -> None:
     planned = pipeline(make_spec(tmp_path), options(JobKind.PRUNE, side=Side.NON_PRODUCTION))
     assert planned.side is Side.NON_PRODUCTION
+    # Only production's prune has a work directory, and only when it is given one.
+    assert [i.arguments[4] for i in planned.jobs[0].invocations] == ["staging"]
+    for work in (None, Path("work")):
+        alone = pipeline(
+            make_spec(tmp_path), options(JobKind.PRUNE, work=work, side=Side.PRODUCTION)
+        )
+        assert [i.arguments[4] for i in alone.jobs[0].invocations] == ["store", "export"]
 
 
 def test_what_jobs_need(tmp_path: Path) -> None:
@@ -1119,6 +1129,10 @@ def test_retry_keys(tmp_path: Path, registry: Registry) -> None:
         "work": str(tmp_path / "work"),
     }
     first = api.handle_json(json.dumps({**base, "retry_key": "a"}), registry)
+    assert isinstance(first, api.RunResponse)
+    # A generation prune is removing is never resumed.
+    root = Path(first.result.work)
+    shutil.copytree(root, root.with_name(f"{root.name}.pruning-1234abcd"))
     again = api.handle_json(json.dumps({**base, "retry_key": "a"}), registry)
     other = api.handle_json(json.dumps({**base, "retry_key": "b"}), registry)
     assert isinstance(first, api.RunResponse)
@@ -1182,6 +1196,7 @@ def test_jobs_record_their_outcomes_for_recoveries(tmp_path: Path) -> None:
     assert [i.arguments[2] for i in prune.invocations] == [
         f"{records}/shop.prune.1.json",
         f"{records}/shop.prune.2.json",
+        f"{records}/shop.prune.3.json",
     ]
     assert "/srv/work" in promote.mounts
     assert "/srv/work" in prune.mounts

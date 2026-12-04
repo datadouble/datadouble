@@ -136,6 +136,18 @@ spec:
             - $(DATADOUBLE_DRY_RUN)
             environment:
             - ALERTS_WEBHOOK
+          - job: prune
+            arguments:
+            - prune
+            - --spec
+            - datadouble/shop.yml
+            - --target
+            - work
+            - --work
+            - /srv/datadouble/work
+            - $(DATADOUBLE_DRY_RUN)
+            environment:
+            - ALERTS_WEBHOOK
         - name: lock
           schedule: ''
           timeoutMinutes: 60

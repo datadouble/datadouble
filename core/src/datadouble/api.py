@@ -76,7 +76,7 @@ from datadouble.planner import (
     plan,
 )
 from datadouble.promote import Promoted, PromoteError, promote
-from datadouble.prune import PruneError, PruneResult, PruneTarget, prune
+from datadouble.prune import PruneError, PruneResult, PruneTarget, prune, prune_work
 from datadouble.registry import Registry, RegistryError, installed
 from datadouble.replicate import (
     Copy,
@@ -399,11 +399,13 @@ class CopiesRequest(_Groups):
 
 
 class PruneRequest(_Request):
-    """Apply retention to the build's stores, the export stores, or staging."""
+    """Apply retention to the build's stores, the export stores, staging, or the work directory."""
 
     command: Literal[Command.PRUNE]
     spec: Path
     target: PruneTarget
+    work: Path = Path(".datadouble")
+    """The build's work directory, whose old generations ``work`` removes."""
     dry_run: bool = False
 
 
@@ -1086,7 +1088,10 @@ def _operate(request: Request, registry: Registry) -> Response:
             )
         case PruneRequest():
             spec = load_spec(request.spec)
-            result = prune(spec, registry, request.target, dry_run=request.dry_run)
+            if request.target is PruneTarget.WORK:
+                result = prune_work(spec, registry, request.work, dry_run=request.dry_run)
+            else:
+                result = prune(spec, registry, request.target, dry_run=request.dry_run)
             return PruneResponse(result=result, bytes=result.bytes)
         case CiInitRequest():
             return _ci_init(request, registry)

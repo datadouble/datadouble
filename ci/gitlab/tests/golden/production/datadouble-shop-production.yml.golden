@@ -86,6 +86,7 @@ datadouble-shop-prune-production-1:
     DATADOUBLE_USER: 999:999
     DATADOUBLE_MOUNTS: |
       /srv/datadouble/store
+      /srv/datadouble/work
     DATADOUBLE_ENVIRONMENT: |
       ALERTS_WEBHOOK
     DATADOUBLE_ARGUMENTS: |
@@ -109,6 +110,7 @@ datadouble-shop-prune-production-2:
     DATADOUBLE_USER: 999:999
     DATADOUBLE_MOUNTS: |
       /srv/datadouble/store
+      /srv/datadouble/work
     DATADOUBLE_ENVIRONMENT: |
       ALERTS_WEBHOOK
     DATADOUBLE_ARGUMENTS: |
@@ -117,6 +119,32 @@ datadouble-shop-prune-production-2:
       datadouble/shop.yml
       --target
       export
+      $DATADOUBLE_DRY_RUN
+datadouble-shop-prune-production-3:
+  extends: .datadouble
+  tags:
+  - prod-db
+  resource_group: datadouble-shop-prune-production
+  timeout: 60m
+  rules:
+  - if: $DATADOUBLE_JOB == "shop-prune-production" && $CI_PIPELINE_SOURCE =~ /^(api|schedule|trigger|web)$/
+  variables:
+    DATADOUBLE_CI_JOB: prune
+    DATADOUBLE_IMAGE: ghcr.io/datadouble/datadouble:v1.2.3
+    DATADOUBLE_USER: 999:999
+    DATADOUBLE_MOUNTS: |
+      /srv/datadouble/store
+      /srv/datadouble/work
+    DATADOUBLE_ENVIRONMENT: |
+      ALERTS_WEBHOOK
+    DATADOUBLE_ARGUMENTS: |
+      prune
+      --spec
+      datadouble/shop.yml
+      --target
+      work
+      --work
+      /srv/datadouble/work
       $DATADOUBLE_DRY_RUN
 datadouble-shop-lock:
   extends: .datadouble
