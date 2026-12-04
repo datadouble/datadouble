@@ -1,0 +1,27 @@
+CHANGELOG.md
+  s_41bda92defa539::t_8f988580d063a4 10-50
+adapters/http/README.md
+  s_41bda92defa539::t_57ad151ade7108 71-76
+core/src/datadouble/storage.py
+  s_41bda92defa539::t_ce34f979c9d8a4 6
+docs/architecture.md
+  s_41bda92defa539::t_ccb602e620cf15 934-945
+docs/decisions.md
+  s_41bda92defa539::t_91adf7e448eb7a 532-533,538-540,635,641,1527-1528,1544,2493-2508
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "448213183495b1be125a755a8932c316c70f0fc1",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
