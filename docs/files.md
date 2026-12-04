@@ -369,7 +369,9 @@ asks for logical images gets logical database images and physical files
 images. A files image's engine is `files`, and its
 [compatibility line](ci-cd.md#compatibility-lines) is `1`, the version of
 the tree's layout. So the shop's image line is `shop/all/files-1`,
-and an archive is stored as `shop/all/files-1/<generation>.physical.tar.gz`.
+and an archive is stored as `shop/all/files-1/<directory>/physical.tar.gz`,
+where the directory is named for the build's start and the layout's version,
+such as `20261204T151100Z-1`.
 The database's groups are built first, then the files' groups. From `promote`
 on, a group's two images travel together: `promote` copies both, `fetch`
 stages both and `activate` moves both. Each copy that `replicate` makes is

@@ -172,17 +172,36 @@ Here is one image group's directory in a store:
 
 ```
 export-store/shop/billing/
-  index.json                           # image lines and generations, for stores that cannot list
+  index.json                    # image lines and generations, for stores that cannot list
   postgres-18/
-    0193a7c21b4e9f30.physical.tar.gz   # one archive per format, possibly many GB
-    0193a7c21b4e9f30.logical.tar.gz
-    0193a7c21b4e9f30.verify.json       # the full verification report
-    0193a7c21b4e9f30.sigstore.json     # the signature bundle
-    0193a7c21b4e9f30.summary.json      # the image summary, written last
-    channels/latest.json               # points at generation 0193a7c21b4e9f30
+    20241208T193216Z-18.1/      # one generation
+      physical.tar.gz           # one archive per format, possibly many GB
+      logical.tar.gz
+      verify.json               # the full verification report
+      sigstore.json             # the signature bundle
+      summary.json              # the image summary, written last
+    channels/latest.json        # points at generation 0193a7c21b4e9f30
 ```
 
-The `index.json` file is explained under [export stores](#the-index).
+Each generation has a directory of its own, named so people can read it: the
+time its build started, in UTC to the second, then a dash and the exact
+server version that built it. The time comes from the generation's ID, whose
+first 12 hex digits are the build's start in milliseconds since 1970, so
+`0193a7c21b4e9f30` started at 19:32:16 on 8 December 2024. Characters a store
+key can't hold, anything but letters, digits, `.`, `_` and `-`, become `_`.
+Two generations of one line get the same name only if their builds started
+in the same second on the same server version. Then the later one adds a dash
+and the last four hex digits of its ID, such as `20241208T193216Z-18.1-9f30`,
+and in the unlikely case that is taken too, a dash and its whole ID. The
+build chooses the name when it packages the image, from the generations
+already in the spec's stores, and the summary records it, so the name never
+changes as the image is promoted, fetched or pruned.
+
+The generation ID is still the image's identity. The summary, the channels,
+the index, copies and the labels on persistent volumes name it, and
+`promote --generation` and `activate` accept either the ID or the
+directory's name. The `index.json` file is explained under
+[export stores](#the-index).
 
 ### Channels {#channels}
 
@@ -270,7 +289,8 @@ the summary covers the image's contents. `store` signs the summary without its
 `signature` field, then stores:
 
 - the signature, as a Sigstore bundle beside the summary
-  (`<generation>.sigstore.json`, shown under [image summaries](#image-summaries));
+  (`sigstore.json` in the generation's directory, shown under
+  [image summaries](#image-summaries));
 - the summary, with `signature` set to the bundle's key.
 
 `promote` copies the bundle to the export stores with the image, so `fetch`
@@ -526,16 +546,18 @@ promote:
 `fetch` lists the store to find each image group's engine versions. Web
 servers have no standard way to list a directory. So `promote` writes an
 **index**, `index.json`, under each `<spec>/<group>/` directory on every export
-store. It names the group's image lines and the generations that have a
-summary in each.
+store. It names the group's image lines and, in each, the generations that
+have a summary, by ID, with each one's directory.
 
 - `promote` rewrites the index after each image's summary and channel.
 - `prune --target export` rewrites it to match what is left, or removes it
   when nothing is left.
 
-A store that cannot list keys reads the index instead. `fetch` takes only the
-line names from it, then reads the channel and summary as it would from any
-store. So the `http` store needs nothing specific to one web server, and
+A store that cannot list keys reads the index instead. `fetch` takes the line
+names from it, reads the channel, which names a generation by ID, and finds
+that generation's directory in the index to read its summary. A store that
+can list finds the directory by listing the names that start with the
+generation's start time, since the ID gives that. So the `http` store needs nothing specific to one web server, and
 everything else in the store's layout is unchanged.
 
 `promote` rebuilds the index by listing each export store. So an S3 export
@@ -819,6 +841,18 @@ stores), `staging` or `work`. For each image line it keeps:
 - in stores, anything built within `prune.keep_days` days (7 by default);
 - always, whatever any channel points at.
 
+With `prune.keep_older_servers: false`, `prune` also removes each line's
+generations that an older server built than built the line's newest
+generation, even ones `keep` or `keep_days` would keep. Versions compare by
+their numbers, so 8.4.9 is older than 8.4.13. The newest generation by build
+time is the reference, not the highest version stored, so a build on a
+downgraded server never loses its own newest image. A channel's target still
+stays. The setting applies to the stores, the export stores and
+`--target staging`; `fetch` trims staging by `fetch.keep` alone. It works
+inside each line, so it is separate from `keep_versions`, which chooses
+whole lines: a line beyond `keep_versions` keeps only its channels' targets
+either way.
+
 Retention also works by compatibility line. Only a group's newest
 `prune.keep_versions` lines (2 by default) keep their generations. Older
 lines keep only their channels' targets. With `--target staging`, their
@@ -873,13 +907,17 @@ channel back at a previous generation that the staging directory still
 holds, and new copies come from that generation. Pool copies of other
 generations are then recycled as [release](#release) describes.
 
-To find a generation to activate, look in the staging directory. Each staged
-generation is a directory named by its ID under its image line, such as
-`shop/billing/postgres-18/0193a7c21b4e9f30/`, and the line's
-`channels/active.json` (named by `fetch.staging_channel`) lists the
-generations the channel pointed at before. `fetch`'s JSON output names the
-generation each line now has, and `activate` given a generation that is not
-staged fails and lists the ones that are.
+To find a generation to activate, look in the staging directory. It is laid
+out like a store: each staged generation is a directory under its image line,
+named as in the stores for its build's start and server version, such as
+`shop/billing/postgres-18/20241208T193216Z-18.1/`, holding the unpacked
+image and its `summary.json`. The line's `channels/active.json` (named by
+`fetch.staging_channel`) lists, by ID, the generations the channel pointed
+at before. `activate` takes either the generation's ID or its directory's
+name; with `files`, the name is the database line's, since the files line's
+directory carries the files layout's version instead. `fetch`'s output names
+the directory and ID each line now has, and `activate` given a generation
+that is not staged fails and lists the ones that are.
 
 ## CI/CD adapters {#ci-cd-adapters}
 

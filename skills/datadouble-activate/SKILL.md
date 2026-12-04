@@ -17,6 +17,13 @@ undo it: only a newer promoted image moves the channel on (decision 59).
 With `files`, it moves the database's and the files' channels together, and
 refuses a generation that is not staged on both.
 
+Name the generation by its ID or by its directory's name in staging, such as
+`20261204T151100Z-8.4.11`: the build's start in UTC and the server version
+that built it. Each image line in staging holds one directory per generation,
+so `ls` on the line shows what can be activated. With `files`, use the
+database line's directory name (or the ID): the files line's directory ends
+with the files layout's version instead.
+
 - GitHub Actions: run the workflow with the `generation` input.
 - GitLab CI: run a pipeline with `DATADOUBLE_JOB` and `DATADOUBLE_GENERATION`.
 - Jenkins: build the job with the `GENERATION` parameter.
