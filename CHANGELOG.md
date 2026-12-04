@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.7] - 2026-12-04
+
 ### Added
 
 - **Docker agents can bind the spec's directories from another path on the
