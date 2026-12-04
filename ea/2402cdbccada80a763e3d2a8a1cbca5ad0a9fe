@@ -1,0 +1,37 @@
+CHANGELOG.md
+  s_41bda92defa539::t_b7ba057ae0d7c7 51-55
+core/src/datadouble/api.py
+  s_41bda92defa539::t_c8a38b6189296f 79-86,414-416,419-425,1107-1108
+core/src/datadouble/prune.py
+  s_41bda92defa539::t_89e3fbf677b0f6 30,34,50-58,251-253,270-279,287-288,319-329,331-332,335-336,339,342,378,380-381,383,385-392,395-397,403,407-416
+core/src/datadouble/run.py
+  s_41bda92defa539::t_619620e2ba5f6a 18,25,28,281-285,288-289,299,311-359,404-409,417,420-422,428-446,1079-1094,1100-1111,1115
+core/tests/test_ci.py
+  s_41bda92defa539::t_f3903db0e9aeb8 362-374
+core/tests/test_prune_work.py
+  s_41bda92defa539::t_0963828b20ffb9 7-8,11-12,19-26,28,139,141,144-232,303-319
+core/tests/test_run.py
+  s_41bda92defa539::t_6cf42f480fe77e 5-6,8-9,11,37,300-366
+docs/ci-cd.md
+  s_41bda92defa539::t_cc6fa129bd1fdc 833,836-854,865
+docs/decisions.md
+  s_41bda92defa539::t_51123f45938aaa 2475-2480,2484
+skills/datadouble-prune/SKILL.md
+  s_41bda92defa539::t_cf10ab6be24b1d 35-39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "ea2402cdbccada80a763e3d2a8a1cbca5ad0a9fe",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
