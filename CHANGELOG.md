@@ -40,6 +40,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   store to `fetch` over HTTPS. `datadouble-pipeline` now walks through a
   pipeline from scratch, tries a changed spec under a temporary name, and
   removes what a finished trial leaves. Decision 173.
+- **`prune` removes old generations' work directories**
+  ([#206](https://github.com/datadouble/datadouble/issues/206)).
+  `prune --target work --work DIR` keeps the spec's newest `prune.keep`
+  generation directories, failed ones included, and any started within
+  `prune.keep_days`, and removes the rest. It never removes a generation a
+  run is using, nor anything it can't tell is a generation directory. Given
+  `--work`, `ci init` adds it to the production `prune` job, which now
+  mounts the work directory. A run now holds a lock on its generation's
+  directory and touches a heartbeat file in it every five minutes, so a
+  second run of the same generation fails at once and `prune` leaves a
+  generation alone while either says it is in use. The work volume needs
+  file locking, as NFS without `nolock` has. If `prune` can't remove a file,
+  it removes the rest and then fails, naming the file. Decision 174.
 
 ## [0.0.6] - 2026-12-03
 

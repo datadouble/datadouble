@@ -23,8 +23,8 @@ Serve exactly the directory `promote.to`'s filesystem store writes, and
 nothing above it:
 
 - **Never the work directory.** It holds the source's extracted, raw
-  production data while a build runs, and afterwards (old generations'
-  work directories stay until someone removes them).
+  production data while a build runs, and afterwards (`prune` keeps the
+  newest generations' work directories).
 - **Never the build store** (`store`). Its images have not passed
   `promote`'s checks of verification, strict levels and signature.
 - On Kubernetes (Jenkins' Kubernetes agents, Argo CD), the work directory

@@ -195,13 +195,14 @@ List copies.
 
 ## `datadouble prune`
 
-Remove old images, as the spec's prune settings say.
+Remove old images and work directories, as the spec's prune settings say.
 
 | Argument | Description |
 |---|---|
 | `--ci-record` `FILE` | With --ci-job, the file the generated job records its last outcome in, so that a success after anything else notifies as a recovery. ci init names it. |
 | `--spec` `SPEC` | The spec file, in YAML or JSON (required). |
-| `--target` `TARGET` | Where to prune: the build's stores, the export stores, or staging (one of store, export, staging) (required). |
+| `--target` `TARGET` | Where to prune: the build's stores, the export stores, staging, or the work directory's old generations (one of store, export, staging, work) (required). |
+| `--work` `WORK` | The build's work directory, for --target work (default: .datadouble). |
 | `--dry-run` | Report what would be removed, and the space it would recover, without removing it. |
 
 ## `datadouble ci`
@@ -218,7 +219,7 @@ Write CI/CD configuration for a spec's jobs.
 | `--job` `JOBS` | The jobs to write, comma-separated or repeated, all on one side of the boundary: build,promote,fetch,provision,release,prune,activate,lock (required). |
 | `--spec` `SPEC` | The spec file, in YAML or JSON (required). |
 | `--runner` `RUNNER` | The runner the jobs run on. Jobs on the production side (build, promote, lock, and prune there) need it, and so does every job on GitLab, Jenkins and Argo CD. |
-| `--work` `WORK` | The build's work directory, an absolute path in production scratch space. Build needs it, and so does every production job when notify sends recoveries to a webhook, since jobs record their last outcome there. |
+| `--work` `WORK` | The build's work directory, an absolute path in production scratch space. Build needs it, and so does every production job when notify sends recoveries to a webhook, since jobs record their last outcome there. Production's prune job removes old generations from it. |
 | `--side` `SIDE` | The side of the boundary prune runs on, when prune is the only job (one of production, non-production). |
 | `--output` `OUTPUT` | The repository root to write into (default: .). |
 | `--image` `IMAGE` | The Datadouble image the jobs run (default: the release's). |

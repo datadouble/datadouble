@@ -122,6 +122,12 @@ def test_dry_runs_build_requests() -> None:
             "target": "export",
             "dry_run": True,
         },
+        ("prune", "--spec", "s", "--target", "work", "--work", "/srv/work"): {
+            "command": "prune",
+            "spec": "s",
+            "target": "work",
+            "work": "/srv/work",
+        },
         ("claim", "--spec", "s", "--owner", "o"): {"command": "claim", "spec": "s", "owner": "o"},
     }
     for argv, expected in cases.items():

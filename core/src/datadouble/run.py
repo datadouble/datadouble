@@ -15,14 +15,17 @@ production. Only verified images reach a store.
 """
 
 import datetime as dt
+import errno
+import fcntl
 import hashlib
 import hmac
 import json
 import os
 import shutil
+import threading
 import time
-from collections.abc import Callable, Iterable, Mapping
-from contextlib import ExitStack
+from collections.abc import Callable, Generator, Iterable, Mapping
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -273,6 +276,87 @@ def _now() -> dt.datetime:
     return dt.datetime.now(tz=dt.UTC)
 
 
+RUN_RECORD = "run.json"
+"""The file in a generation's directory recording what it was started with."""
+RUN_LOCK = "run.lock"
+"""The file a run holds an exclusive ``flock`` on while it executes."""
+HEARTBEAT = "heartbeat"
+"""The file a run touches every :data:`HEARTBEAT_SECONDS` while it executes."""
+HEARTBEAT_SECONDS = 5 * 60
+PRUNING = ".pruning-"
+"""What ``prune`` adds to a generation directory's name while it removes it."""
+NO_LOCKS = frozenset({errno.ENOLCK, errno.EOPNOTSUPP})
+"""The errors of a filesystem that cannot lock files, such as NFS mounted ``nolock``."""
+
+
+@contextmanager
+def running(root: Path) -> Generator[bool]:
+    """Hold a generation directory's lock, if no other process does; yields whether it did.
+
+    A run holds it while it executes, and ``prune`` takes it before removing the
+    directory, so neither removes nor resumes a generation the other is using.
+    """
+    descriptor = os.open(root / RUN_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+    finally:
+        os.close(descriptor)
+
+
+def locked_elsewhere(root: Path) -> bool:
+    """Whether another process holds a generation directory's lock; changes nothing.
+
+    A directory without a lock file has never been locked.
+    """
+    try:
+        descriptor = os.open(root / RUN_LOCK, os.O_RDONLY)
+    except FileNotFoundError:
+        return False
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    else:
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+        return False
+    finally:
+        os.close(descriptor)
+
+
+@contextmanager
+def beating(root: Path, seconds: float = HEARTBEAT_SECONDS) -> Generator[None]:
+    """Touch the generation's heartbeat now and every ``seconds`` until the block ends.
+
+    ``prune`` leaves a generation with a recent heartbeat alone, even where
+    locks are not shared between machines.
+    """
+    heartbeat = root / HEARTBEAT
+    heartbeat.touch()
+    stop = threading.Event()
+
+    def beat() -> None:
+        while not stop.wait(seconds):
+            with suppress(OSError):
+                heartbeat.touch()
+
+    thread = threading.Thread(target=beat, name=f"heartbeat {root.name}", daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join()
+
+
+class _RemovedError(Exception):
+    """The generation's directory was removed by ``prune`` before the run started."""
+
+
 class Run:
     """One generation's work directory and the stages that fill it."""
 
@@ -296,7 +380,7 @@ class Run:
             self.record = self._record()
             self.root = (options.work / spec.name / self.record.generation).resolve()
         else:
-            self.record = RunRecord.model_validate_json((options.within / "run.json").read_bytes())
+            self.record = RunRecord.model_validate_json((options.within / RUN_RECORD).read_bytes())
             self.root = options.within / spec.engine
             self.root.mkdir(exist_ok=True)
         self.records: list[StageRecord] = []
@@ -313,8 +397,16 @@ class Run:
         key = self.options.retry_key
         if key is None:
             return None
-        for path in sorted((self.options.work / self.spec.name).glob("*/run.json"), reverse=True):
-            record = RunRecord.model_validate_json(path.read_bytes())
+        base = self.options.work / self.spec.name
+        for path in sorted(base.glob(f"*/{RUN_RECORD}"), reverse=True):
+            if PRUNING in path.parent.name:
+                continue
+            try:
+                data = path.read_bytes()
+            except FileNotFoundError:
+                # prune removed it after the glob found it.
+                continue
+            record = RunRecord.model_validate_json(data)
             if record.retry_key == key:
                 return record.generation
         return None
@@ -322,28 +414,35 @@ class Run:
     def _record(self) -> RunRecord:
         resume = self.options.resume or self._retried()
         if resume is None:
-            created = self.clock()
-            generation = new_generation(int(created.timestamp() * 1000))
-            record = RunRecord(
-                generation=generation,
-                spec=self.spec.name,
-                created_at=created,
-                retry_key=self.options.retry_key,
-            )
-            root = self.options.work / self.spec.name / generation
-            try:
-                root.mkdir(parents=True, exist_ok=False)
-                (root / "run.json").write_text(record.model_dump_json(indent=2), encoding="utf-8")
-            except OSError as error:
-                message = f"cannot start a generation in {self.options.work}: {error.strerror}"
-                raise RunError(message) from None
-            return record
-        path = self.options.work / self.spec.name / resume / "run.json"
+            return self._start()
+        path = self.options.work / self.spec.name / resume / RUN_RECORD
         if not path.is_file():
+            if self.options.resume is None:
+                # prune removed the retried generation: the retry starts afresh.
+                return self._start()
             message = f"there is no generation {resume} of {self.spec.name} to resume"
             raise RunError(message)
         self.resumed = True
         return RunRecord.model_validate_json(path.read_bytes())
+
+    def _start(self) -> RunRecord:
+        """A new generation."""
+        created = self.clock()
+        generation = new_generation(int(created.timestamp() * 1000))
+        record = RunRecord(
+            generation=generation,
+            spec=self.spec.name,
+            created_at=created,
+            retry_key=self.options.retry_key,
+        )
+        root = self.options.work / self.spec.name / generation
+        try:
+            root.mkdir(parents=True, exist_ok=False)
+            (root / RUN_RECORD).write_text(record.model_dump_json(indent=2), encoding="utf-8")
+        except OSError as error:
+            message = f"cannot start a generation in {self.options.work}: {error.strerror}"
+            raise RunError(message) from None
+        return record
 
     def key(self) -> bytes:
         """The anonymization key: from the spec, or generated once per generation."""
@@ -975,8 +1074,48 @@ class Run:
 
         A spec with ``files`` builds them as a second source in the same
         generation: their extract follows the source's, and their groups' images
-        come after the source's.
+        come after the source's. One process at a time runs a generation.
         """
+        try:
+            return self._alone()
+        except _RemovedError:
+            if self.options.resume is not None or not self.resumed:
+                message = (
+                    f"generation {self.record.generation} of {self.spec.name} was removed by prune"
+                )
+                raise RunError(message) from None
+        # prune removed the generation this retry found, after it found it: start afresh.
+        self.record = self._start()
+        self.root = (self.options.work / self.spec.name / self.record.generation).resolve()
+        self.resumed = False
+        return self.execute()
+
+    def _alone(self) -> RunResult:
+        """Execute under the generation's lock and heartbeat, unless another process runs it."""
+        generation = f"generation {self.record.generation} of {self.spec.name}"
+        with ExitStack() as held:
+            try:
+                alone = held.enter_context(running(self.root))
+            except FileNotFoundError:
+                raise _RemovedError from None
+            except OSError as error:
+                if error.errno not in NO_LOCKS:
+                    raise
+                message = (
+                    f"cannot lock {generation} in {self.options.work}: its filesystem does not"
+                    f" support file locks ({error.strerror}); mount the work volume with locking,"
+                    " such as NFS without nolock"
+                )
+                raise RunError(message) from None
+            if not (self.root / RUN_RECORD).is_file():
+                raise _RemovedError
+            if not alone:
+                message = f"{generation} is already running"
+                raise RunError(message)
+            held.enter_context(beating(self.root))
+            return self._report()
+
+    def _report(self) -> RunResult:
         stages = f"stages {','.join(self.options.stages)}"
         detail = f"resumed, {stages}" if self.resumed else stages
         with progress.stage(

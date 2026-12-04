@@ -98,6 +98,18 @@ pipeline {
                 }
             }
         }
+        stage('datadouble prune 3') {
+            steps {
+                withCredentials([string(credentialsId: 'ALERTS_WEBHOOK', variable: 'ALERTS_WEBHOOK')]) {
+                    datadouble(
+                        job: 'prune',
+                        container: 'datadouble',
+                        environment: ['ALERTS_WEBHOOK'],
+                        arguments: ['prune', '--ci-record', '/srv/datadouble/work/.datadouble-notify/shop.prune.3.json', '--spec', 'datadouble/shop.yml', '--target', 'work', '--work', '/srv/datadouble/work', (params.DRY_RUN ? '--dry-run' : '')],
+                    )
+                }
+            }
+        }
     }
     post {
         failure {

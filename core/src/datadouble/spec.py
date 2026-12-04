@@ -1090,7 +1090,9 @@ class Retention(_Model):
     An image line is one image group's images for one engine version, such as
     ``postgres-18``. For each image line, ``prune`` keeps the newest ``keep``
     generations, anything built within ``keep_days``, and whatever a channel
-    points at. It never removes a channel's target.
+    points at. It never removes a channel's target. In the build's work
+    directory, it keeps the spec's newest ``keep`` generations' directories,
+    failed ones included, and any started within ``keep_days``.
     """
 
     keep: int = Field(default=3, ge=1)

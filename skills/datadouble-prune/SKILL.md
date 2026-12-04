@@ -6,7 +6,7 @@ description: Set up retention for Datadouble's golden images in the build store,
 # The prune job
 
 Follow `../RULES.md` throughout. `prune` runs on both sides: the build and
-export stores in production, staging outside it.
+export stores and the work directory in production, staging outside it.
 
 ## Retention
 
@@ -26,10 +26,26 @@ targets (Secrets, vault paths) as `release`. If it fails naming
 announcements left behind, the copies and images are already gone: tell the
 person to remove those announcements by hand.
 
+## The work directory
+
+Every build leaves its generation's directory in the work directory, with
+each stage's output and raw source data. `prune --target work --work <dir>`
+keeps the newest `keep` generation directories and any started within
+`keep_days`, failed ones included, so a failed build can still be resumed.
+It never touches a generation a run is using (its lock is held, or its
+heartbeat is under an hour old), or anything that isn't a generation
+directory. The work volume must support file locks; on NFS, not `nolock`.
+If `prune` fails saying the filesystem has no lock support, it removed
+nothing: have the person remount the volume with locking. `ci init` adds it to the production prune job when
+given `--work`. It must run as the user the build runs as, since the
+build's files are that user's; the generated jobs already do. If it fails
+naming a file it could not remove, it has removed the rest: have the person
+check who owns that file.
+
 ## See before it removes
 
 ```
-datadouble prune --spec <spec> --target <store|export|staging> --dry-run
+datadouble prune --spec <spec> --target <store|export|staging|work> --dry-run
 ```
 
 reports what would go and the space recovered. Show the person that before

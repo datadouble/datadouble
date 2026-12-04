@@ -76,7 +76,14 @@ from datadouble.planner import (
     plan,
 )
 from datadouble.promote import Promoted, PromoteError, promote
-from datadouble.prune import PruneError, PruneResult, PruneTarget, prune
+from datadouble.prune import (
+    DEFAULT_WORK,
+    PruneError,
+    PruneResult,
+    PruneTarget,
+    prune,
+    prune_work,
+)
 from datadouble.registry import Registry, RegistryError, installed
 from datadouble.replicate import (
     Copy,
@@ -399,12 +406,22 @@ class CopiesRequest(_Groups):
 
 
 class PruneRequest(_Request):
-    """Apply retention to the build's stores, the export stores, or staging."""
+    """Apply retention to the build's stores, the export stores, staging, or the work directory."""
 
     command: Literal[Command.PRUNE]
     spec: Path
     target: PruneTarget
+    work: Path | None = None
+    """The build's work directory, whose old generations ``work`` removes
+    (default: ``.datadouble``); only for that target."""
     dry_run: bool = False
+
+    @model_validator(mode="after")
+    def _work_only_for_work(self) -> "PruneRequest":
+        if self.work is not None and self.target is not PruneTarget.WORK:
+            message = "work names the work directory, which only target work prunes"
+            raise ValueError(message)
+        return self
 
 
 class CiInitRequest(_Request):
@@ -1086,7 +1103,11 @@ def _operate(request: Request, registry: Registry) -> Response:
             )
         case PruneRequest():
             spec = load_spec(request.spec)
-            result = prune(spec, registry, request.target, dry_run=request.dry_run)
+            if request.target is PruneTarget.WORK:
+                work = request.work or DEFAULT_WORK
+                result = prune_work(spec, registry, work, dry_run=request.dry_run)
+            else:
+                result = prune(spec, registry, request.target, dry_run=request.dry_run)
             return PruneResponse(result=result, bytes=result.bytes)
         case CiInitRequest():
             return _ci_init(request, registry)

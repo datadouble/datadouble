@@ -38,6 +38,7 @@ jobs:
           user: 999:999
           mounts: |
             /srv/datadouble/store
+            /srv/datadouble/work
           environment: |
             ALERTS_WEBHOOK
           arguments: |
@@ -57,6 +58,7 @@ jobs:
           user: 999:999
           mounts: |
             /srv/datadouble/store
+            /srv/datadouble/work
           environment: |
             ALERTS_WEBHOOK
           arguments: |
@@ -65,4 +67,26 @@ jobs:
             datadouble/shop.yml
             --target
             export
+            ${{ inputs.dry-run && '--dry-run' || '' }}
+      - name: datadouble prune
+        uses: datadouble/datadouble/ci/github-actions@v1.2.3
+        env:
+          ALERTS_WEBHOOK: ${{ secrets.ALERTS_WEBHOOK }}
+        with:
+          job: prune
+          image: ghcr.io/datadouble/datadouble:v1.2.3
+          user: 999:999
+          mounts: |
+            /srv/datadouble/store
+            /srv/datadouble/work
+          environment: |
+            ALERTS_WEBHOOK
+          arguments: |
+            prune
+            --spec
+            datadouble/shop.yml
+            --target
+            work
+            --work
+            /srv/datadouble/work
             ${{ inputs.dry-run && '--dry-run' || '' }}

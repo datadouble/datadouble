@@ -183,9 +183,9 @@ temporary name: a thin spec that `extends` the real one and sets its own
 and work directory apart from the real ones. Once the trial is finished,
 the skill has its copies, images, staging, work directory, spec, lock and
 jobs removed. Only the current images, what `prune` keeps, their copies
-and trials still in progress may exist. `prune` does not yet remove work
-directories (issue #206), so the skill also has finished generations' work
-directories removed, since each holds raw source data (decision 173).
+and trials still in progress may exist. The production `prune` job removes
+the real spec's old work directories, each of which holds raw source data
+(decision 174).
 
 ### Skills check version compatibility
 

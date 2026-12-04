@@ -37,6 +37,7 @@ jobs:
           mounts: |
             /var/tmp/datadouble-nightly/export
             /var/tmp/datadouble-nightly/store
+            /var/tmp/datadouble-nightly/work
           arguments: |
             prune
             --spec
@@ -53,10 +54,30 @@ jobs:
           mounts: |
             /var/tmp/datadouble-nightly/export
             /var/tmp/datadouble-nightly/store
+            /var/tmp/datadouble-nightly/work
           arguments: |
             prune
             --spec
             tests/nightly/nightly.yml
             --target
             export
+            ${{ inputs.dry-run && '--dry-run' || '' }}
+      - name: datadouble prune
+        uses: ./ci/github-actions # zizmor: ignore[self-repository]
+        with:
+          job: prune
+          image: datadouble:nightly
+          user: 999:999
+          mounts: |
+            /var/tmp/datadouble-nightly/export
+            /var/tmp/datadouble-nightly/store
+            /var/tmp/datadouble-nightly/work
+          arguments: |
+            prune
+            --spec
+            tests/nightly/nightly.yml
+            --target
+            work
+            --work
+            /var/tmp/datadouble-nightly/work
             ${{ inputs.dry-run && '--dry-run' || '' }}

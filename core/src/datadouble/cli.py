@@ -345,13 +345,20 @@ def _operation_parsers(add: _Add) -> None:
     )
     copies = add(api.Command.COPIES, "list copies")
     _group_arguments(copies)
-    prune = add(api.Command.PRUNE, "remove old images, as the spec's prune settings say")
+    prune = add(
+        api.Command.PRUNE,
+        "remove old images and work directories, as the spec's prune settings say",
+    )
     prune.add_argument("--spec", required=True, help="the spec file, in YAML or JSON")
     prune.add_argument(
         "--target",
         required=True,
         choices=[target.value for target in PruneTarget],
-        help="where to prune: the build's stores, the export stores, or staging",
+        help="where to prune: the build's stores, the export stores, staging, or the work"
+        " directory's old generations",
+    )
+    prune.add_argument(
+        "--work", help="the build's work directory, for --target work (default: .datadouble)"
     )
     prune.add_argument(
         "--dry-run",
@@ -389,7 +396,8 @@ def _ci_parsers(add: _Add) -> None:
         "--work",
         help="the build's work directory, an absolute path in production scratch space."
         " Build needs it, and so does every production job when notify sends recoveries to a"
-        " webhook, since jobs record their last outcome there",
+        " webhook, since jobs record their last outcome there. Production's prune job removes"
+        " old generations from it",
     )
     init.add_argument(
         "--side",
@@ -688,6 +696,8 @@ def _announce_fields(arguments: _Arguments) -> dict[str, JsonValue]:
 
 def _prune_fields(arguments: _Arguments) -> dict[str, JsonValue]:
     fields: dict[str, JsonValue] = {"spec": arguments.spec, "target": arguments.target}
+    if arguments.work:
+        fields["work"] = arguments.work
     if arguments.report_only:
         fields["dry_run"] = True
     return fields
