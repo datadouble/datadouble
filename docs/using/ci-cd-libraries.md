@@ -305,7 +305,9 @@ Then the cluster. `ci init` lists each of these steps in its `instructions`:
 2. Set up the plugin's cloud, with the Role the plugin documents (pods,
    `pods/exec`, `pods/log`, events).
 3. Create the `datadouble` PersistentVolumeClaim in the namespace, owned by
-   the engine's user, and each claim the runtime's `claims` lists.
+   the engine's user, and each claim the runtime's `claims` lists. The
+   `datadouble` claim needs storage with file locks, since a build locks its
+   work directory ([prune](../ci-cd.md#prune)).
 4. Create the pods' service account, `datadouble-<spec>-<side>`, with RBAC
    for engine pods: pods, their logs, exec and port forwarding, Secrets, and
    reading PersistentVolumeClaims. On the non-production side, `k8s-pv` also

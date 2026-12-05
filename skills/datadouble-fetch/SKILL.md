@@ -68,8 +68,10 @@ must never be the source's or the production stores' credentials (rule 5).
 ## Engine versions
 
 `fetch` takes the newest compatibility line in the export store unless
-`fetch.engine_version` names one (`8.4`, not `8.4.13`). When the source moves
-to a new line, say so: consumers serving copies need a server of that line.
+`fetch.engine_version` names one (`8.4`, not `8.4.13`). The line is the
+working server's, so it moves when the source moves to a new line, or when
+the spec's working `image` is of a newer line than the source. When it moves,
+say so: consumers serving copies need a server of that line.
 
 With a `files` section, each group also has a files line (`files-1`) in the
 same generation. `fetch` stages both or neither: it fails if their export

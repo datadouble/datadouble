@@ -1,6 +1,6 @@
 ---
 name: datadouble-prune
-description: Set up retention for Datadouble's golden images in the build store, the export store and staging - keep the last N generations and anything recent, never what a channel points to. Use when stores grow, or to see what pruning would remove.
+description: Set up retention for Datadouble's golden images in the build store, the export store, staging and the build's work directory - keep the last N generations and anything recent, never what a channel points to. Use when stores grow, or to see what pruning would remove.
 ---
 
 # The prune job
@@ -28,8 +28,9 @@ when someone patches the source's server and wants the old builds gone at
 once. It works inside a line; `keep_versions` still decides which whole lines
 keep anything. It applies to `--target staging` too, but not to `fetch`'s
 own trimming by `fetch.keep`. The dry run lists each generation as
-`<line>/<directory>`, the directory named for the build's start and server
-version.
+`<spec>/<group>/<engine>-<line>/<directory>`, the directory named for the
+build's start and server version, and each work directory as
+`<spec>/<generation ID>`.
 
 In staging, an engine line older than `keep_versions` also loses its
 unclaimed pool copies, and their announcements are withdrawn as `release`
@@ -46,10 +47,12 @@ keeps the newest `keep` generation directories and any started within
 `keep_days`, failed ones included, so a failed build can still be resumed.
 It never touches a generation a run is using (its lock is held, or its
 heartbeat is under an hour old), or anything that isn't a generation
-directory. The work volume must support file locks; on NFS, not `nolock`.
-If `prune` fails saying the filesystem has no lock support, it removed
-nothing: have the person remount the volume with locking. `ci init` adds it to the production prune job when
-given `--work`. It must run as the user the build runs as, since the
+directory. The work volume must support file locks. On NFS mounted with
+`nolock` or `local_lock`, locks stay on one machine, so only the heartbeat
+keeps a `prune` on another node away from a running build; suggest mounting
+with shared locks. If `prune` fails saying the filesystem has no lock
+support, it removed nothing: have the person remount the volume with
+locking. `ci init` adds it to the production prune job when given `--work`. It must run as the user the build runs as, since the
 build's files are that user's; the generated jobs already do. If it fails
 naming a file it could not remove, it has removed the rest: have the person
 check who owns that file.

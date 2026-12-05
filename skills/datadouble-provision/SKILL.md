@@ -73,7 +73,9 @@ type "Variable", protected, unmasked; see the adapter's README).
 Images are filed by the engine's compatibility line, not its exact version:
 `17` for PostgreSQL, `8.4` for MySQL (8.0 and 8.4 are separate lines). A
 build follows the source's exact version on its own, so a patch upgrade on the
-source needs no spec change. Tell the person that consumers should select
+source needs no spec change. The line is the working server's, so a working
+`image` of a newer line than the source's (an 8.5 image for an 8.4 source)
+files images under that newer line. Tell the person that consumers should select
 copies by line (`datadouble.dev/engine-version`) and run the newest release of
 that line (`mysql:8.4`), which opens every copy of it; Oracle copies need
 exactly the version on each copy (`datadouble.dev/server-version`). A Helm chart cannot read the

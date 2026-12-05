@@ -27,7 +27,11 @@ here happens inside the production boundary.
   beside the loaded database. Unpacking the image in `verify` briefly needs
   one more copy. Suggest XFS or btrfs for large databases. Keep the work
   directory on one filesystem, since the moves between its stages become
-  full copies across two.
+  full copies across two. It needs file locks: a run locks its generation's
+  directory, so a second run of the same generation fails at once, and a
+  filesystem with no lock support fails the run (on NFS, mount without
+  `nolock`). Old generations' directories hold raw source data, and the
+  production `prune` job removes them (`datadouble-prune`).
 - Time and scratch space for packaging. A physical image is built by
   restoring the anonymized data into a fresh server, so `package` takes
   about as long as `load` and needs room for a dump and a second copy of the

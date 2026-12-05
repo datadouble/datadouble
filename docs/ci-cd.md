@@ -136,9 +136,11 @@ version that is (decision 120):
 | Redis | Major and minor | `7.4` | Each minor version writes its own RDB version |
 | Elasticsearch, OpenSearch | Major and minor | `8.15` | A snapshot restores only on the same or a later minor |
 
-A build uses the source's exact version. When the source is upgraded within a
-line, the next image joins that line. An upgrade to a new line starts a
-new series of images. One image group's images for one engine and
+The line comes from the working server that built the image, which by default
+runs the source's exact version. When the source is upgraded within a line,
+the next image joins that line. An upgrade to a new line starts a new series
+of images, and so does a working `image` of a newer line than the source's: a
+MySQL 8.4 source built on an 8.5 image makes `mysql-8.5` images. One image group's images for one engine and
 compatibility line, such as `postgres-18`, make up an **image line**. The
 image summary (below) also records the exact version, as `server_version`.
 
@@ -1320,7 +1322,9 @@ controls: GitHub `concurrency`, GitLab `resource_group`, Jenkins
 CD. Different systems may run jobs for the same spec, so the core also locks
 each image line in the staging directory: only one `fetch`, `replicate` or
 `release` works on a line at a time. An operation on a group with `files`
-holds both its lines' locks.
+holds both its lines' locks. A `run` also locks its generation's work
+directory, so two runs never work on the same generation at once
+([prune](#prune)).
 
 **Failure.** There is no continue-on-error switch. A failed stage stops the
 job.

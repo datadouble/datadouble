@@ -111,6 +111,11 @@ contains names, types and versions, never values (decision 123).
   workspace and every absolute path in the spec mounted at the same path.
 - Those paths, existing and owned by the engine's user (`999:999` for
   PostgreSQL).
+- Where the runner holds a spec directory at another path, such as an NFS
+  share mounted elsewhere, `ci init --host-path PATH=HOST` binds every path
+  under `PATH` from the same place under `HOST`, and the job still sees the
+  spec's paths. A job that starts engines on the `docker` runtime refuses it
+  (see [paths that live elsewhere on the runner](https://datadouble.tightlinesoftware.com/ci-cd/#host-paths)).
 - On agents inside the production boundary, `DATADOUBLE_BOUNDARY=inside` in
   the agent's environment (decision 98).
 
@@ -245,7 +250,8 @@ The response's `instructions` list what to set up:
   them, and `ACCOUNT_RULES` the service account's below.
 - The `datadouble` claim: `ReadWriteMany`, or `ReadWriteOnce` with the
   runtime's `node` set so every pod runs on that node, owned by the engine's
-  user.
+  user, on storage with file locks (on NFS, without `nolock`), since a build
+  locks its generation's work directory against `prune`.
 - Each other claim the runtime's `claims` lists, owned by the engine's user.
 - The service account the pods run as, `datadouble-<spec>-<side>`, or the
   existing account `--service-account` names, with a Role

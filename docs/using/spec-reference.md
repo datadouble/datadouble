@@ -533,7 +533,7 @@ Datadouble checks the fields below. The engine adapter checks the settings insid
 |---|---|---|---|
 | `engine` (required) | string |  | The engine adapter that reads this source, such as `postgres`. Every source of a spec must use the same one. |
 | `connection` | map of JSON |  | Where the server is and what to read. The engine adapter checks these settings. |
-| `image` | string |  | The vendor image that working databases and engine tools run in. By default, the engine adapter picks the official image for the newest source's version. Either every source gives the same image, or none does. |
+| `image` | string |  | The vendor image that working databases and engine tools run in. By default, the engine adapter picks the official image for the newest source's version. Either every source gives the same image, or none does. Images are filed under the working server's compatibility line, so an image of a newer line than the source's makes images of that line. |
 | `server` | map of JSON |  | Settings for the engine's working servers, such as PostgreSQL's `shared_preload_libraries`. The engine adapter checks them. Every source must give the same settings, because one working server holds every source. |
 | `omit` | list of string |  | Requirements this source uses that copies leave out, by name. Requirements are extensions, plugins and modules. Anything that uses an omitted requirement must be excluded too, or the build fails. |
 
