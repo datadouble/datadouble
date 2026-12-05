@@ -7,7 +7,7 @@
 # jOOQ's port, fetched at a pinned commit and checked against its SHA-256; see
 # dev/sakila/LICENSE.txt.
 
-FROM mcr.microsoft.com/mssql/server:2022-CU28-ubuntu-22.04@sha256:4525e3efac9f3e241cb003bb2ff2a82818b502f37e12049d788b1a9fa7e13b7f
+FROM mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04@sha256:4402d880dd4c34bfa7d8705e56a86cd6c88da80a1f6bbbe741f999e76264a090
 
 ADD --chmod=0644 \
     --checksum=sha256:994d6f2c71aa7c25a7d661ba59c1d8125fac7fe112724231bfebd1fa4ea7e03b \

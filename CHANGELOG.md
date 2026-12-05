@@ -37,6 +37,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `index.json` until the next `promote` rewrites it. Build, promote and
   fetch again, as after upgrading to 0.0.8.
 
+### Fixed
+
+- **SQL Server's development and test server runs 2022 CU27**
+  ([#222](https://github.com/datadouble/datadouble/issues/222)). Microsoft
+  withdrew the CU28 image from its registry, so it can no longer be pulled.
+  The docs and the spec skill now say what a source on a withdrawn update
+  needs: `sources.<name>.image` naming a copy of that update's image in a
+  private registry.
+
 ## [0.0.8] - 2026-12-05
 
 ### Added

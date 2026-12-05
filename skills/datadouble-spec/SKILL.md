@@ -402,6 +402,13 @@ fails with `requirement_unmet` when the working image lacks one.
   too. Explain that, and add it only when the person asks (rule 4). Managed
   services' own extensions, such as `aws_s3` on Amazon RDS, are the usual
   case.
+- **SQL Server images disappear.** The default image is the source's release
+  and cumulative update, such as `2022-CU27-ubuntu-22.04`, and Microsoft
+  withdraws old update images from its registry. When pulling it fails with
+  "not found", suggest a `sources.<name>.image` naming a private-registry
+  copy of that update's image. The working server's build must match the
+  source's, so a later update's image is no substitute; the other way out
+  is updating the source.
 - **Columns of an add-on's type** (`geometry`, `vector`, `hstore`) have the
   kind `other`: `faker` does not apply, so suggest `null`, `expression` or
   keeping the column if it holds no personal data.

@@ -17,7 +17,7 @@ Spec settings::
 The catalog is the URL's database, which must allow snapshot isolation.
 Extract runs no programs in containers. Working databases and restores run in
 Microsoft's SQL Server image of the source's release and cumulative update
-(``mcr.microsoft.com/mssql/server:2022-CU28-ubuntu-22.04``), or in
+(``mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04``), or in
 ``sources.<name>.image``, through the spec's container runtime, as uid and gid 10001,
 which Datadouble must run as too. They run SQL Server under its licence terms,
 which the operator accepts with ``sources.<name>.server.accept_eula``; Developer
