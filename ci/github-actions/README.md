@@ -86,6 +86,11 @@ lock contains names, types and versions, never values (decision 123).
 - Those paths, existing and owned by the engine's user (`999:999` for
   PostgreSQL), which Datadouble runs as. The action fails on a path the
   runner lacks, rather than let Docker create it owned by root.
+- Where the runner holds a spec directory at another path, such as an NFS
+  share mounted elsewhere, `ci init --host-path PATH=HOST` binds every path
+  under `PATH` from the same place under `HOST`, and the job still sees the
+  spec's paths. A job that starts engines on the `docker` runtime refuses it
+  (see [paths that live elsewhere on the runner](https://datadouble.tightlinesoftware.com/ci-cd/#host-paths)).
 
 ### Another Docker command or socket
 

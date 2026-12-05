@@ -92,7 +92,7 @@ when real values may be read, and serving the export store over HTTPS:
 | `datadouble-fetch` | Non-production staging and the `fetch` job | `ci init --job fetch` |
 | `datadouble-provision` | `replicate` and `announce`: pool or on-demand mode, clone kind, announce targets | `ci init --job provision` |
 | `datadouble-release` | Teardown hooks for on-demand copies, the expiry sweep, pool recycling | `ci init --job release` |
-| `datadouble-prune` | Retention for stores and staging | `ci init --job prune`, `prune --dry-run` |
+| `datadouble-prune` | Retention for stores, staging and the build's work directory | `ci init --job prune`, `prune --dry-run` |
 | `datadouble-activate` | The rollback job, and how to use it | `ci init --job activate` |
 
 `datadouble-pipeline` asks for everything up front: the CI/CD system on each

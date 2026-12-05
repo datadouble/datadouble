@@ -841,6 +841,12 @@ signs the images the new way:
 datadouble run plan,extract,load,transform,package,verify,store --spec prod.yml --resume 0193a7c21b4e9f30
 ```
 
+A run holds a lock on its generation's directory while it works, so a second
+run of the same generation, such as a retry started while the first is still
+going, fails at once, saying the generation is already running. The same
+lock keeps `prune` away from a generation in use
+([prune](ci-cd.md#prune)).
+
 The generation also fixes two values, so a resumed run produces the same
 values as the first attempt:
 

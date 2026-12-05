@@ -93,6 +93,11 @@ lock contains names, types and versions, never values (decision 123).
   directory and every absolute path in the spec mounted at the same path.
 - Those paths, existing and owned by the engine's user (`999:999` for
   PostgreSQL).
+- Where the runner holds a spec directory at another path, such as an NFS
+  share mounted elsewhere, `ci init --host-path PATH=HOST` binds every path
+  under `PATH` from the same place under `HOST`, and the job still sees the
+  spec's paths. A job that starts engines on the `docker` runtime refuses it
+  (see [paths that live elsewhere on the runner](https://datadouble.tightlinesoftware.com/ci-cd/#host-paths)).
 - On runners inside the production boundary, `DATADOUBLE_BOUNDARY=inside` in
   the runner's `environment` (decision 98).
 

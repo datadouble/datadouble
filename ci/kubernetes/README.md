@@ -28,7 +28,10 @@ up:
   `runtime.kubernetes.namespace` out: the engine pods then start in the
   namespace of the job's pod, each side's own, so one spec serves both
   sides. A namespace that is set must be `--runner` for jobs that start
-  engines, or `ci init` refuses.
+  engines, or `ci init` refuses. Its storage must support file locks, since
+  a build locks its generation's work directory and `prune` respects the
+  lock; on NFS, mount without `nolock` so pods on different nodes see each
+  other's locks ([prune](https://datadouble.tightlinesoftware.com/ci-cd/#prune)).
 - **Each claim the runtime's `claims` lists that this side's jobs use,** if
   any. A job's pod mounts each claim its paths are on, at its own `mount`; a
   pod that runs a follower after its leader (`promote` after `build`) mounts

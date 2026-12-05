@@ -9,7 +9,7 @@ developer can connect to.
 
 You will:
 
-1. build Datadouble's container image;
+1. get Datadouble's container image;
 2. start a throwaway PostgreSQL database to copy from;
 3. write a **spec**, the file that tells Datadouble what to copy and how to
    anonymize it;
@@ -24,7 +24,7 @@ You need Docker and a checkout of
 command from the root of the checkout. The commands work on Linux, and on
 macOS with OrbStack.
 
-## 1. Build the image
+## 1. Get the image
 
 Datadouble itself runs in a container. It doesn't bundle any database
 software. Instead, it starts the database vendor's own images beside it
@@ -211,7 +211,8 @@ datadouble --json plan --spec shop/shop.yml --lock shop/out/shop.lock
 ```
 
 `run` saves the same plan as `plan.json` in the build's work directory, under
-`shop/out/work/shop/<generation>/plan/`.
+`shop/out/work/shop/<generation>/plan/`, where `<generation>` is the ID that
+`run` prints first.
 
 When it finishes, `run` lists each stage it ran, then the verification
 result, then the image summary it stored. Look at what it wrote:
@@ -223,8 +224,11 @@ ls shop/out/store/shop/all/postgres-18/
 
 In that path, `shop` is the spec's name and `all` is the default image group,
 which holds every table. `postgres-18` is the engine and the major version of
-the source's server. The directory holds the image itself (a physical and a
-logical archive), its summary, and the verification result.
+the server that built the image, which by default runs the source's exact
+version, here 18.4. Inside it is one directory for this build, the image's
+**generation**, named for the time the build started and that exact version,
+such as `20261201T214815Z-18.4`. That directory holds the image itself (a physical and
+a logical archive), its summary, and the verification result.
 
 ### Why the lock matters
 
@@ -325,7 +329,7 @@ datadouble run plan,extract,load,transform,package,verify,store \
     --spec shop/shop.yml --lock shop/out/shop.lock --work shop/out/work
 ```
 
-Each build makes a new **generation** of the image, identified by an ID such
+Each build makes a new generation of the image, identified by an ID such
 as `01a233948f1e4820`. The store keeps each generation in a directory named
 for the time its build started, in UTC, and the exact PostgreSQL version that
 built it. The store now holds two. The new one has a signature,

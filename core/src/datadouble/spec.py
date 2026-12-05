@@ -350,7 +350,9 @@ class Source(_Model):
     image: str | None = None
     """The vendor image that working databases and engine tools run in. By
     default, the engine adapter picks the official image for the newest
-    source's version. Either every source gives the same image, or none does."""
+    source's version. Either every source gives the same image, or none does.
+    Images are filed under the working server's compatibility line, so an image
+    of a newer line than the source's makes images of that line."""
     server: dict[str, JsonValue] = Field(default_factory=dict[str, JsonValue])
     """Settings for the engine's working servers, such as PostgreSQL's
     ``shared_preload_libraries``. The engine adapter checks them. Every source

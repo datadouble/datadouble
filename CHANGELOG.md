@@ -32,8 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   images in summaries, channels, the index, copies and PV labels;
   `index.json` now lists each generation with its directory, and
   `promote --generation` and `activate` accept either the ID or the
-  directory's name. `promote`, `fetch` and `prune` print the directory with
-  the ID. Decision 175.
+  directory's name. `promote` and `fetch` print the directory with the ID,
+  and `prune` prints the directory. Decision 175.
 
   **Upgrading:** nothing reads the flat layout, so after upgrading:
 
