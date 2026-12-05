@@ -29,13 +29,14 @@ import datetime as dt
 import hashlib
 import re
 import secrets
+import sys
 import tarfile
 import time
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, ValidationError
 
 from datadouble.names import EngineName, Generation, GroupName, SpecName
 from datadouble.spec import ImageFormat, Locale, Strict
@@ -68,6 +69,22 @@ def new_generation(now_ms: int | None = None) -> Generation:
 _STAMP = "%Y%m%dT%H%M%SZ"
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
 _ID = re.compile(r"[0-9a-f]{16}")
+
+
+def _one_segment(name: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", name) or name in {".", ".."}:
+        message = f"{name!r} is not a generation directory's name"
+        raise ValueError(message)
+    return name
+
+
+DirectoryName = Annotated[str, AfterValidator(_one_segment)]
+"""A generation directory's name: one path segment of the characters store keys allow."""
+
+
+def warn(message: str) -> None:
+    """Say on standard error that something was skipped; standard output stays clean."""
+    sys.stderr.write(f"warning: {message}\n")
 
 
 def generation_time(generation: Generation) -> dt.datetime | None:
@@ -114,7 +131,7 @@ class ImageIdentity(_Model):
     engine_version: str
     """The major version of the server that restores the image."""
     generation: Generation
-    directory: str
+    directory: DirectoryName
     """The generation's directory in its image line (:func:`generation_directory`)."""
 
     def prefix(self) -> str:
@@ -236,7 +253,7 @@ class IndexedGeneration(_Model):
     """One generation in an image index, and its directory."""
 
     generation: Generation
-    directory: str
+    directory: DirectoryName
 
 
 class ImageIndex(_Model):
@@ -319,15 +336,18 @@ def current_lines(prefixes: list[str], keep: int) -> set[str]:
     return {prefix for lines in by_engine.values() for prefix in lines[-keep:]}
 
 
-def _summary_at(store: Store, key: str) -> ImageSummary | None:
+def summary_at(store: Store, key: str) -> ImageSummary | None:
+    """The summary under ``key``; None if there is none, or (with a warning) it is unreadable."""
     data = store.get_bytes(key)
     if data is None:
         return None
     try:
         return ImageSummary.model_validate_json(data)
     except ValidationError:
-        message = f"{key} in {store.describe()} is not a valid image summary"
-        raise ImageError(message) from None
+        # One unreadable summary, such as one an older version wrote, must not
+        # hide the rest of the line.
+        warn(f"skipping {key} in {store.describe()}: it is not a valid image summary")
+        return None
 
 
 def _listed(store: Store, prefix: str, start: str) -> dict[Generation, ImageSummary]:
@@ -338,7 +358,7 @@ def _listed(store: Store, prefix: str, start: str) -> dict[Generation, ImageSumm
     found: dict[Generation, ImageSummary] = {}
     for key in store.list(f"{prefix}/{start}"):
         if key.endswith(f"/{SUMMARY}") and key.count("/") == prefix.count("/") + 2:
-            summary = _summary_at(store, key)
+            summary = summary_at(store, key)
             if summary is not None and summary.identity.summary_key() == key:
                 found[summary.identity.generation] = summary
     return found
@@ -385,8 +405,11 @@ def read_summary(store: Store, prefix: str, generation: Generation) -> ImageSumm
         directory = stored(store, prefix).get(generation)
     if directory is None:
         return None
-    summary = _summary_at(store, f"{prefix}/{directory}/{SUMMARY}")
-    return summary if summary is not None and summary.identity.generation == generation else None
+    key = f"{prefix}/{directory}/{SUMMARY}"
+    summary = summary_at(store, key)
+    if summary is None or summary.identity.summary_key() != key:
+        return None
+    return summary if summary.identity.generation == generation else None
 
 
 def outdated(versions: Mapping[Generation, str]) -> set[Generation]:

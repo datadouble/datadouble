@@ -40,6 +40,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from datadouble.announce import AnnounceError, withdraw
 from datadouble.channels import Channel
 from datadouble.images import (
+    SUMMARY,
     current_lines,
     image_lines,
     index_key,
@@ -188,7 +189,11 @@ def _prune_store(
                     )
                 )
                 if not dry_run:
-                    for key in store.list(f"{prefix}/{directory}/"):
+                    # The summary goes last, so a prune that stops part way still
+                    # finds the generation, and the next one finishes it.
+                    keys = store.list(f"{prefix}/{directory}/")
+                    last = f"{prefix}/{directory}/{SUMMARY}"
+                    for key in [k for k in keys if k != last] + [k for k in keys if k == last]:
                         store.delete(key)
     return removed
 

@@ -28,7 +28,9 @@ from datadouble.channels import point_channel
 from datadouble.images import (
     ImageSummary,
     digest,
+    generations,
     image_lines,
+    line_engine,
     named,
     read_summary,
     stored,
@@ -36,7 +38,7 @@ from datadouble.images import (
 )
 from datadouble.names import Generation, GroupName
 from datadouble.signing import SigningError, bundle_key, verify
-from datadouble.spec import CosignTrust, Spec, Strict
+from datadouble.spec import FILES, CosignTrust, Spec, Strict
 from datadouble.storage import Store
 
 if TYPE_CHECKING:
@@ -116,13 +118,36 @@ class _Promotion:
         ]
         self.scratch = scratch
 
-    def candidate(self, prefix: str, generation: Generation | None) -> _Candidate | str | None:
-        """The image to promote from one line, the reasons it may not be, or None."""
-        known = stored(self.source, prefix)
-        chosen = named(known, generation) if generation is not None else list(known)[-1]
-        summary = read_summary(self.source, prefix, chosen) if chosen is not None else None
+    def chosen(
+        self, group: str, prefixes: list[str], name: str
+    ) -> tuple[Generation, list[str]] | str:
+        """The generation ``name`` means and the lines holding it, or why there is none.
+
+        A directory's name is looked up on the group's database lines, since the
+        files line's directory carries another server version; the ID it finds
+        then names the generation on every line. A spec with ``files`` needs it on
+        a files line too, as the group's lines travel together.
+        """
+        known = {prefix: stored(self.source, prefix) for prefix in prefixes}
+        database = [p for p in prefixes if line_engine(p) == self.spec.engine]
+        found = next((g for p in database if (g := named(known[p], name)) is not None), None)
+        if found is None:
+            return f"{self.spec.name}/{group}: no generation {name}"
+        lines = [p for p in prefixes if found in known[p]]
+        if self.spec.files is not None and not any(line_engine(p) == FILES for p in lines):
+            return f"{self.spec.name}/{group}: generation {found} has no files image"
+        return found, lines
+
+    def candidate(self, prefix: str, generation: Generation | None) -> _Candidate | str:
+        """The image to promote from one line (its newest without ``generation``), or why not."""
+        if generation is None:
+            known = generations(self.source, prefix)
+            if not known:
+                return f"{prefix}: no generation has a readable summary"
+            generation = known[-1]
+        summary = read_summary(self.source, prefix, generation)
         if summary is None:
-            return None
+            return f"{prefix}: the summary of {generation} is missing"
         problems = _problems(summary, self.settings.strict)
         try:
             bundle = check_signature(self.source, summary, self.trust)
@@ -152,10 +177,13 @@ class _Promotion:
             target.put_bytes(
                 summary.identity.summary_key(), summary.model_dump_json(indent=2).encode()
             )
+            # The index names the generation's directory before the channel names
+            # the generation, so a fetch through the index never finds a channel
+            # pointing at a generation it cannot locate.
+            write_index(target, summary.identity.spec, summary.identity.group)
             point_channel(
                 target, candidate.prefix, self.settings.channel, summary.identity.generation
             )
-            write_index(target, summary.identity.spec, summary.identity.group)
         return Promoted(
             summary=summary,
             channel=self.settings.channel,
@@ -184,11 +212,17 @@ def promote(
             prefixes = image_lines(promotion.source, spec.name, group)
             if not prefixes:
                 problems.append(f"{spec.name}/{group}: no images in {promotion.source.describe()}")
-            found = [promotion.candidate(prefix, generation) for prefix in prefixes]
+                continue
+            if generation is None:
+                found = [promotion.candidate(prefix, None) for prefix in prefixes]
+            else:
+                chosen = promotion.chosen(group, prefixes, generation)
+                if isinstance(chosen, str):
+                    problems.append(chosen)
+                    continue
+                found = [promotion.candidate(prefix, chosen[0]) for prefix in chosen[1]]
             problems.extend(item for item in found if isinstance(item, str))
             candidates.extend(item for item in found if isinstance(item, _Candidate))
-            if prefixes and generation is not None and all(item is None for item in found):
-                problems.append(f"{spec.name}/{group}: no generation {generation}")
         if problems:
             raise PromoteError(tuple(problems))
         return tuple(promotion.copy(candidate) for candidate in candidates)

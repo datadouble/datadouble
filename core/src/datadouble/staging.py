@@ -37,7 +37,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from datadouble.channels import Channel, point_channel, read_channel
 from datadouble.engine import check_owner
@@ -50,6 +50,7 @@ from datadouble.images import (
     named,
     read_summary,
     unpack,
+    warn,
 )
 from datadouble.names import Generation, GroupName
 from datadouble.promote import check_signature
@@ -112,7 +113,14 @@ class Staging:
             return found
         for path in line.iterdir():
             if path.is_dir() and (path / SUMMARY).is_file():
-                identity = ImageSummary.model_validate_json((path / SUMMARY).read_bytes()).identity
+                try:
+                    data = (path / SUMMARY).read_bytes()
+                    identity = ImageSummary.model_validate_json(data).identity
+                except (OSError, ValidationError):
+                    # Such as a generation an older version staged: it is not used,
+                    # and it does not stop the line's other generations.
+                    warn(f"skipping {path}: its {SUMMARY} is not a readable image summary")
+                    continue
                 if identity.directory == path.name:
                     found[identity.generation] = path.name
         return dict(sorted(found.items()))
@@ -325,6 +333,9 @@ def _checked(
     summary = read_summary(source, prefix, generation)
     if summary is None:
         message = f"the summary of {prefix}/{generation} is missing"
+        raise StagingError(message)
+    if summary.identity.prefix() != prefix:
+        message = f"the summary of {prefix}/{generation} names another line"
         raise StagingError(message)
     try:
         check_signature(source, summary, trust)

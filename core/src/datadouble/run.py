@@ -66,6 +66,7 @@ from datadouble.images import (
     new_generation,
     pack,
     stored,
+    summary_at,
     unpack,
     version_line,
 )
@@ -840,7 +841,9 @@ class Run:
         """The identity of the group's image in this generation.
 
         Its directory is named for the generation's start and ``server_version``,
-        unless another generation in a store's line already has that name.
+        unless another generation in a store's line already has that name. A
+        generation already stored under another name, as when a resumed run finds
+        a different server version, is refused rather than stored twice.
         """
         prefix = f"{self.spec.name}/{group.name}/{self.engine.name}-{line}"
         taken = {
@@ -848,13 +851,23 @@ class Run:
             for store in self.stores()
             for generation, directory in stored(store, prefix).items()
         }
+        generation = self.record.generation
+        directory = generation_directory(generation, server_version, taken)
+        earlier = sorted(d for d, g in taken.items() if g == generation and d != directory)
+        if earlier:
+            message = (
+                f"generation {generation} is already stored as {prefix}/{earlier[0]}, but the"
+                f" working server is now {server_version}; start a new generation rather"
+                " than resuming this one"
+            )
+            raise RunError(message)
         return ImageIdentity(
             spec=self.spec.name,
             group=group.name,
             engine=self.engine.name,
             engine_version=line,
-            generation=self.record.generation,
-            directory=generation_directory(self.record.generation, server_version, taken),
+            generation=generation,
+            directory=directory,
         )
 
     def package(
@@ -1062,6 +1075,17 @@ class Run:
             if self.spec.signing is not None:
                 bundle = sign(summary, self.spec.signing.cosign)
                 signed = summary.model_copy(update={"signature": bundle_key(summary)})
+            # Another build may have taken the name since packaging chose it, such
+            # as one started in the same second on another machine.
+            for store in stores:
+                there = summary_at(store, summary.identity.summary_key())
+                if there is not None and there.identity.generation != summary.identity.generation:
+                    message = (
+                        f"{store.describe()} already holds generation"
+                        f" {there.identity.generation} in {summary.identity.location()};"
+                        " start a new generation"
+                    )
+                    raise RunError(message)
             for store in stores:
                 for archive in summary.archives:
                     name = archive.key.rsplit("/", 1)[1]
