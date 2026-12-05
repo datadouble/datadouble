@@ -61,8 +61,9 @@ from datadouble.images import (
     ImageError,
     ImageIdentity,
     ImageSummary,
+    LayoutValues,
     Verification,
-    generation_directory,
+    generation_names,
     new_generation,
     pack,
     stored,
@@ -840,10 +841,12 @@ class Run:
     def identity(self, group: PlannedGroup, line: str, server_version: str) -> ImageIdentity:
         """The identity of the group's image in this generation.
 
-        Its directory is named for the generation's start and ``server_version``,
-        unless another generation in a store's line already has that name. A
-        generation already stored under another name, as when a resumed run finds
-        a different server version, is refused rather than stored twice.
+        Its directory and file prefix are rendered from the spec's ``layout`` once,
+        here, and recorded in the identity; every later write uses the recorded
+        names. The directory gets a suffix if another generation in a store's line
+        already has its name. A generation already stored under another name, as
+        when a resumed run finds a different server version, is refused rather
+        than stored twice.
         """
         prefix = f"{self.spec.name}/{group.name}/{self.engine.name}-{line}"
         taken = {
@@ -852,7 +855,15 @@ class Run:
             for generation, directory in stored(store, prefix).items()
         }
         generation = self.record.generation
-        directory = generation_directory(generation, server_version, taken)
+        values = LayoutValues(
+            spec=self.spec.name,
+            group=group.name,
+            engine=self.engine.name,
+            line=line,
+            version=server_version,
+            generation=generation,
+        )
+        directory, file_prefix = generation_names(self.spec.layout, values, taken)
         earlier = sorted(d for d, g in taken.items() if g == generation and d != directory)
         if earlier:
             message = (
@@ -868,6 +879,7 @@ class Run:
             engine_version=line,
             generation=generation,
             directory=directory,
+            file_prefix=file_prefix,
         )
 
     def package(

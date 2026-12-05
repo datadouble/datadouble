@@ -940,15 +940,20 @@ Datadouble keeps two kinds of space apart:
 In storage, and in the staging directory laid out the same way, each image
 group's images sit under `<spec>/<group>/<engine>-<line>/`, one directory per
 compatibility line, and each generation has a directory of its own inside
-it, named for its build's start in UTC and the exact server version that
-built it, such as `20261204T151100Z-8.4.11`. That directory holds one
-`<format>.tar.gz` archive per format, the image summary (`summary.json`), the
-verification report (`verify.json`) and the signature (`sigstore.json`). The
+it, by default named for its build's start in UTC and the exact server
+version that built it, such as `20261204T151100Z-8.4.11`. That directory
+holds one `<format>.tar.gz` archive per format, the image summary
+(`summary.json`), the verification report (`verify.json`) and the signature
+(`sigstore.json`). The spec's `layout` can name the directory differently and
+put a prefix before each file's name; the summary records both names, and
+every reader takes them from there. Staging keeps the directory's name and
+the fixed file names. The
 line is the working server's version, not the source's: a spec whose working
 `image` is MySQL 8.5 makes `mysql-8.5` images from an 8.4 source, and the
 build manifest records the source's own version. The
 generation ID stays the image's identity, and channels, the index and copies
-name it. [Image summaries](ci-cd.md#image-summaries) gives the naming rule.
+name it. [Image summaries](ci-cd.md#image-summaries) gives the naming rule,
+and [naming generations your own way](ci-cd.md#layout) the `layout` section.
 
 Working databases are throwaway servers the engine adapter starts in scratch
 space, one per image group. An adapter may keep one server for a whole run

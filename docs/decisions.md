@@ -2513,6 +2513,26 @@ Amends [decision 173](#decision-173).
 
 Amends [decisions 50](#decision-50), [58](#decision-58) and [122](#decision-122).
 
+### 176. The spec's `layout` names each generation's directory and files {#decision-176}
+
+**Decided:** A top-level `layout` section holds two templates, `directory` and `file`, written with variables such as `%{spec}`. The defaults, `%{time}-%{version}` and `%{file}`, give the names of [decision 175](#decision-175).
+
+- The variables are `%{spec}`, `%{group}`, `%{engine}`, `%{line}` (the image line's version, such as `8.4`), `%{version}` (the exact server version, such as `8.4.11`), `%{time}` (the build's start in UTC, such as `20261205T190134Z`) and `%{id}` (the generation ID). `file` also takes `%{directory}`, the directory's final name after any collision suffix.
+- `file` must end with `%{file}`, the fixed part of each name: `<format>.tar.gz`, `summary.json`, `verify.json` or `sigstore.json`. What comes before it is the generation's **file prefix**, shared by all its files. So `directory: "%{spec}-%{time}-%{version}"` with `file: "%{directory}-%{file}"` stores `shop-qa/omnibus/mysql-8.4/shop-qa-20261205T190134Z-8.4.11/shop-qa-20261205T190134Z-8.4.11-logical.tar.gz`.
+- `directory` must use `%{time}` or `%{id}`. The build checks for a taken name only in the spec's own stores, so a name without either could be free there while an export store or staging still holds an older generation under it. With either variable, two generations share a name only if they start in the same second, and `promote` refuses to copy a generation into a directory where an export store holds another one.
+- An unknown variable, a `file` that doesn't end with `%{file}` or uses it twice, and literal text with anything but letters, digits, `.`, `_` and `-` are spec errors. In a variable's value, other characters become `_`. A directory template that is `.`, `..` or empty is refused.
+- Each variable has one value per generation. `%{time}` comes from the generation ID's milliseconds, as the default name's time does, never from the clock when a file is written.
+- The build renders both templates once, when it packages the group's image, and records the directory and the file prefix in the summary's signed identity (`identity.directory`, `identity.file_prefix`). Collision handling applies to the directory as before, and the file prefix is rendered after it. Every later write, `store` and `promote`'s copies into the export stores included, and every reader (`fetch`, staging, `prune`, signature checks, `activate`, the index) uses the recorded names and never renders the templates again. A spec whose `layout` changes therefore still reads, promotes and prunes generations named before, and one line may hold generations named both ways. A resumed generation keeps the names it was packaged with.
+- A store that can list keys finds generations by listing the line for keys ending in `summary.json` one directory down, and accepts a summary only at the key its identity names. To find one generation it tries keys showing the generation's start time or ID first. The index lists each generation's file prefix beside its directory.
+- Staging keeps each generation in a directory of the recorded name, but its files keep their fixed names (`image/`, `manifest.json`, `summary.json`): staging is a working copy for `replicate`, not something people download.
+- `prune` reports each store or staging generation as `<directory> (<id>)`, and `fetch` and `promote` print the directory with the ID as before. `prune` reads each line's summaries once, whatever the layout.
+- A summary's `signature` must be its identity's bundle key, so the signature is read from the same recorded name it was written to.
+- The summary's format is 3 and the index's format is 3. Nothing reads format 2: images stored before are rebuilt, or promoted and fetched again.
+
+**Why:** A file downloaded from an export store loses the path that said which spec and build it came from, and two specs' `logical.tar.gz` collide in one downloads folder. Templates let a team put the context into the names without Datadouble guessing a naming scheme for everyone. The section is top-level, beside `store`, because it names keys in every store and export store rather than configuring one stage. Keeping a fixed tail on every file means a store can still be listed for summaries whatever the layout, and recording the rendered names in the signed identity, rather than the templates, means no reader needs the spec that built an image or a clock that agrees with it.
+
+Amends [decision 175](#decision-175).
+
 ## Open
 
 No questions are open at present.

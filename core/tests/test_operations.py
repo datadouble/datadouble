@@ -37,9 +37,10 @@ from datadouble.images import (
     ImageIdentity,
     ImageSummary,
     IndexedGeneration,
+    LayoutValues,
     Verification,
     current_lines,
-    generation_directory,
+    generation_names,
     generations,
     index_key,
     pack,
@@ -74,6 +75,7 @@ from datadouble.spec import (
     Fetch,
     FileSecret,
     ImageFormat,
+    Layout,
     Locale,
     ObjectLevel,
     Spec,
@@ -148,20 +150,31 @@ def build(
     built_at: dt.datetime = T0,
     engine: str = "fake",
     server: str | None = None,
+    layout: Layout | None = None,
 ) -> ImageSummary:
     """Put an image into the build store, as ``run`` would."""
     store = FilesystemStore(tmp_path / "build")
     server_version = server or f"{version}.1"
     taken = stored(store, f"shop/all/{engine}-{version}")
+    values = LayoutValues(
+        spec=SpecName("shop"),
+        group=GroupName("all"),
+        engine=EngineName(engine),
+        line=version,
+        version=server_version,
+        generation=Generation(generation),
+    )
+    directory, file_prefix = generation_names(
+        layout or Layout(), values, {d: g for g, d in taken.items()}
+    )
     identity = ImageIdentity(
         spec=SpecName("shop"),
         group=GroupName("all"),
         engine=EngineName(engine),
         engine_version=version,
         generation=Generation(generation),
-        directory=generation_directory(
-            Generation(generation), server_version, {d: g for g, d in taken.items()}
-        ),
+        directory=directory,
+        file_prefix=file_prefix,
     )
     files = tmp_path / "files" / f"{engine}-{generation}"
     files.mkdir(parents=True)
@@ -436,14 +449,19 @@ def test_promote_writes_the_index_and_prune_keeps_it(tmp_path: Path, registry: R
     assert read_index(export, "shop", "all").lines == {
         "fake-18": (
             IndexedGeneration(
-                generation=Generation("0000000000010001"), directory="19700101T000000Z-18.1"
+                generation=Generation("0000000000010001"),
+                directory="19700101T000000Z-18.1",
+                file_prefix="",
             ),
             IndexedGeneration(
-                generation=Generation("0000000000020001"), directory="19700101T000000Z-18.1-0001"
+                generation=Generation("0000000000020001"),
+                directory="19700101T000000Z-18.1-0001",
+                file_prefix="",
             ),
             IndexedGeneration(
                 generation=Generation("0000000000030001"),
                 directory="19700101T000000Z-18.1-0000000000030001",
+                file_prefix="",
             ),
         )
     }
@@ -528,6 +546,29 @@ def test_promote_finds_a_generation_by_its_database_directory_on_every_line(
     with pytest.raises(PromoteError) as caught:
         promote(spec, registry, generation=Generation("0000000000030001"))
     assert caught.value.problems == ("shop/all: generation 0000000000030001 has no files image",)
+
+
+def test_promote_refuses_a_directory_another_generation_holds(
+    tmp_path: Path, registry: Registry
+) -> None:
+    spec = make_spec(tmp_path)
+    first = build(tmp_path, "0000000000010001")
+    promote(spec, registry)
+    # The build store forgets the first generation, so a build in the same
+    # millisecond takes its directory's name again.
+    build_store = FilesystemStore(tmp_path / "build")
+    for key in build_store.list(f"{first.identity.location()}/"):
+        build_store.delete(key)
+    second = build(tmp_path, "0000000000010002")
+    assert second.identity.directory == first.identity.directory
+    with pytest.raises(PromoteError) as caught:
+        promote(spec, registry)
+    (problem,) = caught.value.problems
+    assert problem == (
+        f"{first.identity.location()}: filesystem:{tmp_path / 'export'} already holds"
+        " generation 0000000000010001 there; build a new generation"
+    )
+    assert export_channel(tmp_path) == "0000000000010001"
 
 
 def test_promote_a_line_without_a_readable_summary(

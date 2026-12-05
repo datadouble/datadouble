@@ -16,6 +16,7 @@ from datadouble.spec import (
     FileSecret,
     HashRule,
     ImageFormat,
+    LayoutVariable,
     NullRule,
     ObjectLevel,
     OnMissing,
@@ -40,6 +41,29 @@ def test_minimal_spec_defaults() -> None:
     assert spec.images[GroupName("all")].include == ("*",)
     assert spec.package.formats is None
     assert spec.store == ()
+    assert spec.layout.directory == "%{time}-%{version}"
+    assert spec.layout.file == "%{file}"
+
+
+def test_layout_templates() -> None:
+    spec = parse_spec(
+        MINIMAL
+        + "layout:\n  directory: '%{spec}-%{time}-%{version}'\n"
+        + "  file: 'file-%{directory}-%{file}'\n"
+    )
+    variable = LayoutVariable
+    assert spec.layout.directory_parts() == (
+        variable.SPEC,
+        "-",
+        variable.TIME,
+        "-",
+        variable.VERSION,
+    )
+    # Literal text that reads like a variable's name is still literal text.
+    assert spec.layout.prefix_parts() == ("file-", variable.DIRECTORY, "-")
+    files = parse_spec(MINIMAL + "layout: {file: '%{id}file%{file}'}").layout
+    assert files.prefix_parts() == (variable.ID, "file")
+    assert not isinstance(files.prefix_parts()[1], LayoutVariable)
 
 
 def test_full_spec_in_yaml() -> None:
@@ -185,6 +209,26 @@ def test_json_is_accepted() -> None:
         ),
         (MINIMAL + "subset: {edges: {'a -> b': {}}}", "subset.edges.a -> b", "exactly one"),
         (MINIMAL + "package: {formats: []}", "package.formats", "at least 1"),
+        (MINIMAL + "layout: {directory: '%{date}'}", "layout.directory", "unknown variable"),
+        (MINIMAL + "layout: {directory: '%{file}'}", "layout.directory", "unknown variable"),
+        (
+            MINIMAL + "layout: {directory: '%{directory}-x'}",
+            "layout.directory",
+            "unknown variable %{directory}",
+        ),
+        (MINIMAL + "layout: {directory: 'a/%{id}'}", "layout.directory", "outside its variables"),
+        (MINIMAL + "layout: {directory: '%{id'}", "layout.directory", "outside its variables"),
+        (MINIMAL + "layout: {directory: '..'}", "layout.directory", "cannot name a directory"),
+        (MINIMAL + "layout: {directory: '%{spec}-%{version}'}", "layout.directory", "%{time} or"),
+        (MINIMAL + "layout: {directory: images}", "layout.directory", "%{time} or %{id}"),
+        (MINIMAL + "layout: {directory: ''}", "layout.directory", "cannot name a directory"),
+        (MINIMAL + "layout: {file: '%{file}-x'}", "layout.file", "must end with %{file}"),
+        (MINIMAL + "layout: {file: 'x'}", "layout.file", "must end with %{file}"),
+        (MINIMAL + "layout: {file: ''}", "layout.file", "must end with %{file}"),
+        (MINIMAL + "layout: {file: '%{file}%{file}'}", "layout.file", "only once"),
+        (MINIMAL + "layout: {file: '%{when}-%{file}'}", "layout.file", "unknown variable"),
+        (MINIMAL + "layout: {file: 'a b%{file}'}", "layout.file", "outside its variables"),
+        (MINIMAL + "layout: {name: x}", "layout.name", "Extra inputs"),
         (MINIMAL + "objects: [{function: a, view: b}]", "objects.0", "at most 1"),
         (
             MINIMAL

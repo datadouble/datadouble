@@ -12,6 +12,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
@@ -776,6 +777,148 @@ class Package(_Model):
     them with the engine's own image. None by default."""
 
 
+class LayoutVariable(StrEnum):
+    """A variable in a ``layout`` template, written ``%{name}``.
+
+    - ``spec``: the spec's name.
+    - ``group``: the image group.
+    - ``engine``: the engine, such as ``mysql``.
+    - ``line``: the image line's version, such as ``8.4``.
+    - ``version``: the exact server version that built the image, such as ``8.4.11``.
+    - ``time``: the build's start time in UTC, such as ``20261205T190134Z``.
+    - ``id``: the generation ID.
+    - ``directory``: the generation's directory, in ``file`` only.
+    - ``file``: the fixed part of each file's name, at the end of ``file`` only.
+    """
+
+    SPEC = "spec"
+    GROUP = "group"
+    ENGINE = "engine"
+    LINE = "line"
+    VERSION = "version"
+    TIME = "time"
+    ID = "id"
+    DIRECTORY = "directory"
+    FILE = "file"
+
+
+LayoutPart = str | LayoutVariable
+"""A piece of a parsed ``layout`` template: literal text, or a variable."""
+
+_LAYOUT_VARIABLE = re.compile(r"%\{([^}]*)\}")
+_LAYOUT_LITERAL = re.compile(r"[A-Za-z0-9._-]*")
+_DIRECTORY_VARIABLES = frozenset(LayoutVariable) - {LayoutVariable.DIRECTORY, LayoutVariable.FILE}
+
+
+def layout_parts(template: str, allowed: frozenset[LayoutVariable]) -> tuple[LayoutPart, ...]:
+    """A ``layout`` template's literal text and variables, in order.
+
+    Raises :class:`ValueError` for a variable not in ``allowed``, and for literal
+    text with characters a store key can't hold.
+    """
+
+    def literal(text: str) -> list[LayoutPart]:
+        if not _LAYOUT_LITERAL.fullmatch(text):
+            message = (
+                f"{template!r} has the text {text!r} outside its variables; only letters,"
+                " digits, `.`, `_` and `-` may appear there"
+            )
+            raise ValueError(message)
+        return [text] if text else []
+
+    parts: list[LayoutPart] = []
+    position = 0
+    for match in _LAYOUT_VARIABLE.finditer(template):
+        parts.extend(literal(template[position : match.start()]))
+        name = match.group(1)
+        if name not in {variable.value for variable in allowed}:
+            known = ", ".join(f"%{{{v}}}" for v in LayoutVariable if v in allowed)
+            message = f"{template!r} uses the unknown variable %{{{name}}}; it may use {known}"
+            raise ValueError(message)
+        parts.append(LayoutVariable(name))
+        position = match.end()
+    parts.extend(literal(template[position:]))
+    return tuple(parts)
+
+
+class Layout(_Model):
+    """How each generation's directory and files are named in the stores.
+
+    Each template is text with variables written ``%{name}``:
+
+    - ``%{spec}``: the spec's name.
+    - ``%{group}``: the image group.
+    - ``%{engine}``: the engine, such as ``mysql``.
+    - ``%{line}``: the image line's version, such as ``8.4``.
+    - ``%{version}``: the exact server version that built the image, such as ``8.4.11``.
+    - ``%{time}``: the build's start time in UTC, such as ``20261205T190134Z``.
+    - ``%{id}``: the generation ID.
+    - ``%{directory}``: the directory's final name, in ``file`` only.
+    - ``%{file}``: the fixed part of each file's name, at the end of ``file``.
+
+    Text outside the variables may hold only letters, digits, ``.``, ``_`` and
+    ``-``. In a variable's value, any other character becomes ``_``.
+
+    The build renders both templates once, when it packages a generation, and
+    records the names in the image's summary. ``%{time}`` comes from the
+    generation ID, so the directory and every file in it show the same time,
+    however long the files take to write. Every later reader, such as
+    ``promote``, ``fetch`` and ``prune``, uses the recorded names, so a spec
+    whose layout changes still reads the generations it named before.
+    """
+
+    directory: str = "%{time}-%{version}"
+    """The name of each generation's directory in its image line, such as
+    ``20261205T190134Z-8.4.11``. It may use ``%{spec}``, ``%{group}``,
+    ``%{engine}``, ``%{line}``, ``%{version}``, ``%{time}`` and ``%{id}``,
+    and must use ``%{time}`` or ``%{id}``, so each generation has a directory of
+    its own. If another generation in the line already has the name, as when
+    two builds start in the same second, the build adds a dash and the ID's
+    last four hex digits, or failing that, the whole ID."""
+    file: str = "%{file}"
+    """The name of each file in a generation's directory. It must end with
+    ``%{file}``, the fixed part of each name: ``logical.tar.gz``,
+    ``physical.tar.gz``, ``summary.json``, ``verify.json`` and
+    ``sigstore.json``. The text before it is shared by every file of the
+    generation. It may use the same variables as ``directory``, and also
+    ``%{directory}``, the directory's final name."""
+
+    @field_validator("directory")
+    @classmethod
+    def _directory(cls, value: str) -> str:
+        if value in {"", ".", ".."}:
+            message = f"{value!r} cannot name a directory"
+            raise ValueError(message)
+        parts = layout_parts(value, _DIRECTORY_VARIABLES)
+        if not any(part in {LayoutVariable.TIME, LayoutVariable.ID} for part in parts):
+            message = (
+                f"{value!r} must use %{{time}} or %{{id}}, so that each generation gets a"
+                " directory of its own in every store"
+            )
+            raise ValueError(message)
+        return value
+
+    @field_validator("file")
+    @classmethod
+    def _file(cls, value: str) -> str:
+        parts = layout_parts(value, frozenset(LayoutVariable))
+        if not parts or parts[-1] is not LayoutVariable.FILE:
+            message = f"{value!r} must end with %{{file}}, the fixed part of each file's name"
+            raise ValueError(message)
+        if any(part is LayoutVariable.FILE for part in parts[:-1]):
+            message = f"{value!r} may use %{{file}} only once, at its end"
+            raise ValueError(message)
+        return value
+
+    def directory_parts(self) -> tuple[LayoutPart, ...]:
+        """The parsed ``directory`` template."""
+        return layout_parts(self.directory, _DIRECTORY_VARIABLES)
+
+    def prefix_parts(self) -> tuple[LayoutPart, ...]:
+        """The parsed ``file`` template without its closing ``%{file}``."""
+        return layout_parts(self.file, frozenset(LayoutVariable))[:-1]
+
+
 CHUNK_ROWS = 10_000
 """The rows one anonymizing statement changes at most, unless the spec says otherwise."""
 
@@ -1367,6 +1510,12 @@ class Spec(_Model):
     the search bit wherever it has the read bit (``0750`` for ``0640``). Modes
     that let anyone but the owner write, or that don't let the owner read and
     write, are refused."""
+    layout: Layout = Layout()
+    """How each generation's directory and files are named in the stores, as
+    ``directory`` and ``file`` templates. By default a generation's directory
+    is named for its start time and server version, such as
+    ``20261205T190134Z-8.4.11``, and its files have their fixed names, such as
+    ``summary.json``."""
     signing: Signing | None = None
     """How the build signs its images."""
     trust: Trust | None = None
@@ -1458,6 +1607,7 @@ class Spec(_Model):
             verify=self.verify.split()[1],
             runtime=self.runtime,
             store=self.store,
+            layout=self.layout,
             signing=self.signing,
             secrets=self.secrets,
         )

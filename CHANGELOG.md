@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The spec's `layout` section names each generation's directory and files**
+  ([#220](https://github.com/datadouble/datadouble/issues/220)). Two
+  templates, `directory` (default `%{time}-%{version}`) and `file` (default
+  `%{file}`), take `%{spec}`, `%{group}`, `%{engine}`, `%{line}`,
+  `%{version}`, `%{time}` and `%{id}`, and `file` also `%{directory}`.
+  `directory` must use `%{time}` or `%{id}`, and `file` must end with
+  `%{file}`, the fixed part of each name, so
+  `directory: "%{spec}-%{time}-%{version}"` with
+  `file: "%{directory}-%{file}"` stores
+  `shop-qa/omnibus/mysql-8.4/shop-qa-20261205T190134Z-8.4.11/shop-qa-20261205T190134Z-8.4.11-logical.tar.gz`.
+  The build renders the names once, when it packages the image, and records
+  them in the summary; every later step uses the recorded names, so changing
+  the layout never strands older generations. The defaults keep today's
+  names. Decision 176.
+
+### Changed
+
+- **`prune` prints each generation it removes as `<directory> (<id>)`**
+  ([#220](https://github.com/datadouble/datadouble/issues/220)), so its
+  output matches both the store's listing and the channels.
+- **BREAKING: the image summary's format is 3 and the index's is 3**
+  ([#220](https://github.com/datadouble/datadouble/issues/220)). The
+  summary's identity and each index entry now carry `file_prefix`. Nothing
+  reads format 2. After upgrading, 0.0.8's summaries in stores and staging
+  are skipped with a warning, and `fetch` through `http` rejects the old
+  `index.json` until the next `promote` rewrites it. Build, promote and
+  fetch again, as after upgrading to 0.0.8.
+
 ## [0.0.8] - 2026-12-05
 
 ### Added

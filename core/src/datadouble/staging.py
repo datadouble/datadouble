@@ -12,7 +12,9 @@ Staging is a local directory laid out like a store::
       copies.json                 copies made from this line (see replicate)
 
 Each generation's directory has the name it has in the stores, such as
-``20261204T151100Z-18.1`` (see :func:`datadouble.images.generation_directory`).
+``20261204T151100Z-18.1`` (see :func:`datadouble.images.generation_names`).
+Its files keep their fixed names, ``image/`` and ``summary.json``, whatever
+file prefix the stores' names carry.
 
 ``fetch`` reads the export store's channel and the image summary, and downloads
 an image only when its generation is not staged yet. A generation is unpacked

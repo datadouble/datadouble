@@ -319,12 +319,13 @@ class World:
     def generations(self, under: Path) -> list[str]:
         """Image generations in a store or staging: the IDs their summaries name.
 
-        Both hold each generation's ``summary.json`` in its own directory.
+        Both hold each generation's summary in its own directory, its name ending
+        in ``summary.json`` after any file prefix.
         """
         return sorted(
             {
                 ImageSummary.model_validate_json(path.read_bytes()).identity.generation
-                for path in under.rglob("summary.json")
+                for path in under.rglob("*summary.json")
             }
         )
 

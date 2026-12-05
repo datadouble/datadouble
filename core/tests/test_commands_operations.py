@@ -26,7 +26,8 @@ from datadouble.replicate import (
     ReplicateError,
     copies_of,
 )
-from datadouble.spec import SpecError, parse_spec
+from datadouble.spec import Layout, SpecError, parse_spec
+from datadouble.storage import FilesystemStore
 
 
 @pytest.fixture
@@ -75,6 +76,71 @@ def test_the_whole_non_production_side(spec_file: Path, tmp_path: Path) -> None:
     assert out == "prune: would remove 0 bytes\n"
     code, out = run("prune", *spec, "--target", "store")
     assert out == "prune: removed 0 bytes\n"
+
+
+CUSTOM = Layout(directory="%{spec}-%{time}-%{version}", file="%{directory}-%{file}")
+
+
+def test_generations_are_named_by_custom_directories(
+    tmp_path: Path, registry: Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(api, "installed", lambda: registry)
+    # The spec now names generations another way; every command reads the names
+    # each generation recorded.
+    layout = (
+        "layout:\n  directory: 'renamed-%{id}'\n  file: 'x-%{file}'\n"
+        "prune:\n  keep: 1\n  keep_days: 0\n"
+    )
+    spec_file = tmp_path / "shop.yml"
+    spec_file.write_text(
+        make_spec(tmp_path, layout, mode="on-demand", size=1).model_dump_json(
+            by_alias=True, exclude_none=True
+        ),
+        encoding="utf-8",
+    )
+    spec = ("--spec", str(spec_file))
+    old = build(tmp_path, "0000000000010001")
+    new = build(tmp_path, "0000000000020001", layout=CUSTOM)
+    newest = build(tmp_path, "0000000000030001", layout=CUSTOM)
+    assert new.identity.directory == "shop-19700101T000000Z-18.1"
+    assert newest.identity.directory == "shop-19700101T000000Z-18.1-0001"
+    for summary in (old, new):
+        code, out = run("promote", *spec, "--generation", summary.identity.directory)
+        assert code == ExitCode.SUCCESS
+        assert out.startswith(
+            f"promoted {summary.identity.location()} ({summary.identity.generation}) to channel"
+        )
+    export = FilesystemStore(tmp_path / "export")
+    assert export.list(f"{new.identity.location()}/") == sorted(
+        f"{new.identity.location()}/shop-19700101T000000Z-18.1-{name}"
+        for name in ("physical.tar.gz", "sigstore.json", "summary.json", "verify.json")
+    )
+    code, out = run("fetch", *spec)
+    assert out == f"shop/all/fake-18: fetched {new.identity.directory} (0000000000020001)\n"
+    staged_new = tmp_path / "staging" / new.identity.location()
+    assert sorted(path.name for path in staged_new.iterdir()) == [
+        "image",
+        "manifest.json",
+        "summary.json",
+    ]
+    run("promote", *spec, "--generation", old.identity.directory)
+    run("fetch", *spec)
+    code, out = run("activate", new.identity.directory, *spec)
+    assert (code, out) == (ExitCode.SUCCESS, "channel active now points at 0000000000020001\n")
+    code, out = run("prune", *spec, "--target", "store")
+    removed = [line for line in out.splitlines() if line.startswith("  removed")]
+    build_store = f"filesystem:{tmp_path / 'build'}"
+    assert [line.split(" (", 1)[0] for line in removed] == [
+        f"  removed shop/all/fake-18/{old.identity.directory}",
+        f"  removed shop/all/fake-18/{new.identity.directory}",
+    ]
+    assert removed[1].startswith(
+        f"  removed shop/all/fake-18/{new.identity.directory} (0000000000020001)"
+        f" from {build_store} ("
+    )
+    assert FilesystemStore(tmp_path / "build").list(f"{new.identity.location()}/") == []
+    code, out = run("prune", *spec, "--target", "staging", "--dry-run")
+    assert out == "prune: would remove 0 bytes\n"
 
 
 def test_pools_and_claims(spec_file: Path, tmp_path: Path) -> None:
