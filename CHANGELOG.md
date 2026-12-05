@@ -7,6 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`prune.keep_older_servers` drops images built by an older server**
+  ([#216](https://github.com/datadouble/datadouble/issues/216)). Set to
+  `false`, `prune` removes every generation in an image line that an older
+  server built than built the line's newest generation, even within `keep`
+  and `keep_days`, though never a channel's target. Versions compare by
+  their numbers, so 8.4.9 is older than 8.4.13, and the newest generation by
+  build time is the reference, so a build on a downgraded server never loses
+  the newest image. It applies to the stores, the export stores and
+  `--target staging`. It defaults to `true`, which keeps today's behaviour.
+  Decision 175.
+
+### Changed
+
+- **Each generation is stored in a directory people can read**
+  ([#216](https://github.com/datadouble/datadouble/issues/216)). An image
+  line now holds one directory per generation, named for the build's start
+  in UTC and the server version that built it, such as
+  `postgres-18/20261204T151100Z-18.4/`, with `logical.tar.gz`,
+  `physical.tar.gz`, `summary.json`, `verify.json` and `sigstore.json`
+  inside. Staging is laid out the same way. Generation IDs still identify
+  images in summaries, channels, the index, copies and PV labels;
+  `index.json` now lists each generation with its directory, and
+  `promote --generation` and `activate` accept either the ID or the
+  directory's name. `promote`, `fetch` and `prune` print the directory with
+  the ID. Decision 175.
+
+  **Upgrading:** nothing reads the flat layout, so after upgrading:
+
+  - **Build stores.** The old `<id>.*` files are invisible. `promote` says
+    there are no images until a build stores one in the new layout, and
+    `prune` never removes the old files.
+  - **Export stores.** `fetch` fails until the first new `promote`: from a
+    store it can list, it finds no image lines; through `http`, the old
+    `index.json` is rejected as not a valid image index. `promote` writes a
+    new index and moves the channel, and `fetch` works again.
+  - **Staging.** Each old `<line>/<id>/` directory is skipped with a warning
+    on standard error by every staging command. Until `fetch` stages a new
+    generation, `replicate` and `activate` fail, saying the active generation
+    is not staged. Copies already made are independent of the staged image
+    and keep working; `release` and `prune` remove them as before.
+
+  So build, then promote, then fetch. After that, delete the old files by
+  hand, since `prune` no longer sees them: in each build store and export
+  store, the files directly under `<spec>/<group>/<engine>-<line>/` named
+  `<16 hex digits>.*`; in staging, the directories there named by a 16-hex
+  ID (and any `<id>.partial-*` or `<id>.deleting-*` left behind). With GNU
+  find, for a filesystem store or staging root:
+  `find ROOT -mindepth 4 -maxdepth 4 -regextype egrep -regex '.*/[0-9a-f]{16}([.].*)?' -exec rm -rf {} +`.
+  In S3, delete the keys matching `<spec>/<group>/<engine>-<line>/<16 hex>.*`.
+
 ## [0.0.7] - 2026-12-04
 
 ### Added

@@ -181,14 +181,17 @@ get() {
 }
 get "$base/index.json"
 get "$base/postgres-18/channels/latest.json"
-get "$base/postgres-18/<generation>.summary.json" \
+get "$base/postgres-18/<directory>/summary.json" \
     | jq '.archives[] | {key, size: .digest.size, sha256: .digest.sha256}'
 scratch=$(mktemp -d)
-get -o "$scratch/check.tar.gz" "$base/postgres-18/<generation>.logical.tar.gz"
+get -o "$scratch/check.tar.gz" "$base/postgres-18/<directory>/logical.tar.gz"
 sha256sum "$scratch/check.tar.gz" && rm -r "$scratch"
 ```
 
-Pick the archive with the smallest `size` (often the logical one). Its hash
+The channel names the generation by ID; `index.json` lists each line's
+generations with their directories, such as `20261204T151100Z-18.1` (the
+build's start in UTC and the server version), so take `<directory>` from the
+index entry with the channel's generation. Pick the archive with the smallest `size` (often the logical one). Its hash
 must match the summary's `digest.sha256`. Then check the refusals: without
 credentials the server answers `401`; from another
 address it refuses. Finally run the `fetch` job once by hand.

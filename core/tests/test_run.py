@@ -1314,3 +1314,50 @@ def test_a_failed_transform_is_never_packaged_and_starts_again(
     assert all(
         str(u["email"]).endswith(("example.com", "example.net", "example.org")) for u in users
     )
+
+
+BEFORE_STORE = (
+    Stage.PLAN,
+    Stage.EXTRACT,
+    Stage.LOAD,
+    Stage.TRANSFORM,
+    Stage.PACKAGE,
+    Stage.VERIFY,
+)
+
+
+def test_store_refuses_a_directory_another_generation_took(
+    tmp_path: Path, registry: Registry
+) -> None:
+    built = run(tmp_path, registry, stages=BEFORE_STORE)
+    # Another machine's build started in the same second on the same server and
+    # stored first, after this one chose the name.
+    done = run(tmp_path / "other", registry)
+    (theirs,) = done.images
+    directory = images.generation_directory(built.generation, "1.0", {})
+    foreign = theirs.model_copy(
+        update={
+            "identity": theirs.identity.model_copy(
+                update={"generation": Generation("0000000000000002"), "directory": directory}
+            )
+        }
+    )
+    store = FilesystemStore(tmp_path / "store")
+    store.put_bytes(foreign.identity.summary_key(), foreign.model_dump_json().encode())
+    with pytest.raises(RunError, match="already holds generation 0000000000000002 in"):
+        run(tmp_path, registry, resume=built.generation)
+    assert store.list(f"{foreign.identity.location()}/") == [foreign.identity.summary_key()]
+
+
+def test_a_resumed_build_on_another_server_version_is_refused(
+    tmp_path: Path, registry: Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = run(tmp_path, registry)
+    (summary,) = first.images
+
+    def newer(_self: object) -> str:
+        return "1.1"
+
+    monkeypatch.setattr("fake_engine.FakeWorking.server_version", newer)
+    with pytest.raises(RunError, match=f"already stored as {summary.identity.location()}"):
+        run(tmp_path, registry, resume=first.generation)

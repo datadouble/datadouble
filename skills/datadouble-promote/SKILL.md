@@ -12,8 +12,9 @@ boundary, after `build`.
 
 - `promote.to`: the export stores. Non-production gets read-only credentials
   for these and nothing else. `promote` also writes an `index.json` under
-  each `<spec>/<group>/` there, which `fetch` reads when the export store is
-  served by a web server (the read-only `http` store, in `fetch.from` only).
+  each `<spec>/<group>/` there, listing each line's generations by ID with
+  their directories, which `fetch` reads when the export store is served by
+  a web server (the read-only `http` store, in `fetch.from` only).
   Point `promote.to` at the directory or bucket itself, never at `http`.
   `promote` lists each export store to rebuild the index, so S3 export
   stores need `s3:ListBucket` for `promote`'s credentials.

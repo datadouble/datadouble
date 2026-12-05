@@ -13,7 +13,9 @@ right way, not to make the check quiet (rule 4).
 ## 1. Read the report
 
 The build prints the report at the end of its log, and a stored image
-carries it as `<generation>.verify.json` beside its summary. A failed
+carries it as `verify.json` beside its summary, in the generation's
+directory (named for the build's start and server version, such as
+`20261204T151100Z-8.4.11`). A failed
 image is not stored, so its report is in the job's log and in the
 generation's work directory (`<work>/<spec>/<generation>/verify/`).
 
@@ -64,8 +66,7 @@ until proven otherwise. Follow `datadouble-sensitive-data` before reading
 any. If you may read them:
 
 - Look in the image that failed: its archives are in the generation's work
-  directory (`package/<group>/<generation>.logical.tar.gz` and
-  `.physical.tar.gz`), and the logical archive holds plain SQL or the
+  directory (`package/<group>/logical.tar.gz` and `physical.tar.gz`), and the logical archive holds plain SQL or the
   engine's dump. Don't query the production source for this.
 - Run Datadouble's own detectors next to the data, so you see exactly what
   the scan saw: `datadouble.pii.Detectors` with the spec's locale packs,

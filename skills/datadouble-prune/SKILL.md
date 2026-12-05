@@ -19,6 +19,18 @@ the `http` store finds stay current. `--target export`
 prunes the stores in `promote.to`, the ones `promote` writes; the read-only
 `http` store in `fetch.from` is never pruned.
 
+With `keep_older_servers: false`, each line also loses every generation an
+older server built than built its newest generation (versions compare by
+number, so 8.4.9 is older than 8.4.13), even inside `keep` and `keep_days`.
+The newest generation by build time is the reference, so a downgraded server
+never loses the newest image, and a channel's target still stays. Suggest it
+when someone patches the source's server and wants the old builds gone at
+once. It works inside a line; `keep_versions` still decides which whole lines
+keep anything. It applies to `--target staging` too, but not to `fetch`'s
+own trimming by `fetch.keep`. The dry run lists each generation as
+`<line>/<directory>`, the directory named for the build's start and server
+version.
+
 In staging, an engine line older than `keep_versions` also loses its
 unclaimed pool copies, and their announcements are withdrawn as `release`
 would. So the staging prune job needs the same rights to the announce

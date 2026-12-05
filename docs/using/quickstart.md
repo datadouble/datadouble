@@ -325,27 +325,32 @@ datadouble run plan,extract,load,transform,package,verify,store \
     --spec shop/shop.yml --lock shop/out/shop.lock --work shop/out/work
 ```
 
-Each build makes a new **generation** of the image, named by an ID such as
-`01a233948f1e4820`. The store now holds two. The new one has a signature,
-`<generation>.sigstore.json`, beside its summary:
+Each build makes a new **generation** of the image, identified by an ID such
+as `01a233948f1e4820`. The store keeps each generation in a directory named
+for the time its build started, in UTC, and the exact PostgreSQL version that
+built it. The store now holds two. The new one has a signature,
+`sigstore.json`, beside its summary:
 
 ```
-ls shop/out/store/shop/all/postgres-18/
+ls shop/out/store/shop/all/postgres-18/*
 ```
 
 ```
-01a233946f1c2a96.logical.tar.gz
-01a233946f1c2a96.physical.tar.gz
-01a233946f1c2a96.summary.json
-01a233946f1c2a96.verify.json
-01a233948f1e4820.logical.tar.gz
-01a233948f1e4820.physical.tar.gz
-01a233948f1e4820.sigstore.json
-01a233948f1e4820.summary.json
-01a233948f1e4820.verify.json
+shop/out/store/shop/all/postgres-18/20261201T214815Z-18.4:
+logical.tar.gz
+physical.tar.gz
+summary.json
+verify.json
+
+shop/out/store/shop/all/postgres-18/20261201T214823Z-18.4:
+logical.tar.gz
+physical.tar.gz
+sigstore.json
+summary.json
+verify.json
 ```
 
-Your generation IDs will differ.
+Your directories' times will differ.
 
 ### Promote {#quickstart-promote}
 
@@ -368,7 +373,7 @@ datadouble promote --spec shop/shop.yml
 ```
 
 ```
-promoted shop/all/postgres-18/01a233948f1e4820 to channel latest in filesystem:shop/out/export
+promoted shop/all/postgres-18/20261201T214823Z-18.4 (01a233948f1e4820) to channel latest in filesystem:shop/out/export
 ```
 
 `promote` pointed the export store's `latest` **channel** at the generation.
@@ -376,7 +381,7 @@ A channel is a named pointer to one generation, and the non-production side
 follows it ([channels](../ci-cd.md#channels)).
 
 To see the gate at work, try to promote the first generation, which has no
-signature. Use the ID of your own first generation:
+signature. Use the ID of your own first generation, or its directory's name:
 
 ```
 datadouble promote --spec shop/shop.yml --generation 01a233946f1c2a96
@@ -384,7 +389,7 @@ datadouble promote --spec shop/shop.yml --generation 01a233946f1c2a96
 
 ```
 error: promote refused: 1 problem
-  promote: shop/all/postgres-18/01a233946f1c2a96: the image is not signed
+  promote: shop/all/postgres-18/20261201T214815Z-18.4: the image is not signed
 ```
 
 In production, `promote` is a job on the production side that runs after
@@ -418,7 +423,7 @@ datadouble fetch --spec shop/shop.yml
 ```
 
 ```
-shop/all/postgres-18: fetched 01a233948f1e4820
+shop/all/postgres-18: fetched 20261201T214823Z-18.4 (01a233948f1e4820)
 ```
 
 `fetch` read the export store's `latest` channel, checked the image's
@@ -431,7 +436,7 @@ datadouble fetch --spec shop/shop.yml
 ```
 
 ```
-shop/all/postgres-18: skipped 01a233948f1e4820
+shop/all/postgres-18: skipped 20261201T214823Z-18.4 (01a233948f1e4820)
 ```
 
 That check reads only a few bytes, so in production the `fetch` job runs on

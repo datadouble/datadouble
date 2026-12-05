@@ -6,15 +6,19 @@
 Staging is a local directory laid out like a store::
 
     <staging>/<spec>/<group>/<engine>-<version>/
-      <generation>/image/         the unpacked image replicate copies from
-      <generation>/summary.json
+      <directory>/image/          the unpacked image replicate copies from
+      <directory>/summary.json
       channels/active.json        the staging channel
       copies.json                 copies made from this line (see replicate)
+
+Each generation's directory has the name it has in the stores, such as
+``20261204T151100Z-18.1`` (see :func:`datadouble.images.generation_directory`).
 
 ``fetch`` reads the export store's channel and the image summary, and downloads
 an image only when its generation is not staged yet. A generation is unpacked
 under a temporary name and renamed when complete, under a lock, so ``replicate``
-never copies a partial image. Staging keeps the newest generations, so
+never copies a partial image: a directory counts as staged only when it holds a
+summary that names it. Staging keeps the newest generations, so
 ``activate`` can move the staging channel back to an earlier one; a rollback
 holds until a newer generation is fetched.
 
@@ -33,17 +37,20 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from datadouble.channels import Channel, point_channel, read_channel
 from datadouble.engine import check_owner
 from datadouble.images import (
+    SUMMARY,
     ImageSummary,
     digest,
     image_lines,
     line_engine,
+    named,
     read_summary,
     unpack,
+    warn,
 )
 from datadouble.names import Generation, GroupName
 from datadouble.promote import check_signature
@@ -73,6 +80,8 @@ class Fetched(BaseModel):
 
     prefix: str
     generation: Generation
+    directory: str
+    """The generation's directory in the line."""
     status: FetchStatus
     removed: tuple[Generation, ...] = ()
     """Older generations removed from staging to keep it to ``fetch.keep``."""
@@ -92,22 +101,49 @@ class Staging:
         """The directory of one image line."""
         return self.root / prefix
 
-    def image(self, prefix: str, generation: Generation) -> Path:
-        """The unpacked image of a staged generation."""
-        return self.line(prefix) / generation / "image"
+    def directories(self, prefix: str) -> dict[Generation, str]:
+        """Completely staged generations, oldest first, and their directories.
+
+        A directory counts only if it holds a summary naming it, so a partial
+        download or a directory being deleted never does.
+        """
+        found: dict[Generation, str] = {}
+        line = self.line(prefix)
+        if not line.is_dir():
+            return found
+        for path in line.iterdir():
+            if path.is_dir() and (path / SUMMARY).is_file():
+                try:
+                    data = (path / SUMMARY).read_bytes()
+                    identity = ImageSummary.model_validate_json(data).identity
+                except (OSError, ValidationError):
+                    # Such as a generation an older version staged: it is not used,
+                    # and it does not stop the line's other generations.
+                    warn(f"skipping {path}: its {SUMMARY} is not a readable image summary")
+                    continue
+                if identity.directory == path.name:
+                    found[identity.generation] = path.name
+        return dict(sorted(found.items()))
 
     def staged(self, prefix: str) -> list[Generation]:
         """Completely staged generations, oldest first."""
-        line = self.line(prefix)
-        return sorted(
-            Generation(path.name)
-            for path in line.iterdir()
-            if path.is_dir() and (path / "summary.json").is_file() and "." not in path.name
-        )
+        return list(self.directories(prefix))
+
+    def place(self, prefix: str, generation: Generation) -> Path:
+        """The directory of a staged generation."""
+        directory = self.directories(prefix).get(generation)
+        if directory is None:
+            message = f"{generation} is not staged for {prefix}"
+            raise StagingError(message)
+        return self.line(prefix) / directory
+
+    def image(self, prefix: str, generation: Generation) -> Path:
+        """The unpacked image of a staged generation."""
+        return self.place(prefix, generation) / "image"
 
     def summary(self, prefix: str, generation: Generation) -> ImageSummary:
         """A staged generation's summary."""
-        path = self.line(prefix) / generation / "summary.json"
+        path = self.place(prefix, generation) / SUMMARY
         return ImageSummary.model_validate_json(path.read_bytes())
 
     def channel(self, prefix: str) -> Channel | None:
@@ -153,10 +189,11 @@ class Staging:
         """Remove all but the newest ``keep`` generations, and never the channel's target."""
         channel = self.channel(prefix)
         protected = {channel.generation} if channel else set[Generation]()
-        staged = self.staged(prefix)
+        directories = self.directories(prefix)
+        staged = list(directories)
         removable = [g for g in staged[: max(len(staged) - keep, 0)] if g not in protected]
         for generation in removable:
-            remove_directory(self.line(prefix) / generation)
+            remove_directory(self.line(prefix) / directories[generation])
         for leftover in self.line(prefix).glob("*.partial-*"):
             remove_directory(leftover)
         return tuple(removable)
@@ -265,9 +302,10 @@ def _fetch_lines(
         for prefix in lines
         if generation not in staging.staged(prefix)
     }
-    _stage(source, staging, missing, generation)
+    _stage(source, staging, missing)
     results: list[Fetched] = []
     for prefix in lines:
+        directory = staging.directories(prefix)[generation]
         if prefix in missing:
             staging.point(prefix, generation)
             removed = staging.trim(prefix, staging.settings.keep)
@@ -277,7 +315,13 @@ def _fetch_lines(
                 staging.point(prefix, generation)
             removed, status = (), FetchStatus.SKIPPED
         results.append(
-            Fetched(prefix=prefix, generation=generation, status=status, removed=removed)
+            Fetched(
+                prefix=prefix,
+                generation=generation,
+                directory=directory,
+                status=status,
+                removed=removed,
+            )
         )
     return results
 
@@ -290,6 +334,9 @@ def _checked(
     if summary is None:
         message = f"the summary of {prefix}/{generation} is missing"
         raise StagingError(message)
+    if summary.identity.prefix() != prefix:
+        message = f"the summary of {prefix}/{generation} names another line"
+        raise StagingError(message)
     try:
         check_signature(source, summary, trust)
     except SigningError as error:
@@ -298,14 +345,12 @@ def _checked(
     return summary
 
 
-def _stage(
-    source: Store, staging: Staging, missing: dict[str, ImageSummary], generation: Generation
-) -> None:
+def _stage(source: Store, staging: Staging, missing: dict[str, ImageSummary]) -> None:
     """Download and unpack every line's image, then rename them all into place."""
     partials: dict[str, Path] = {}
     try:
         for prefix, summary in missing.items():
-            partial = staging.line(prefix) / f"{generation}.partial-{os.getpid()}"
+            partial = staging.line(prefix) / f"{summary.identity.directory}.partial-{os.getpid()}"
             if partial.exists():
                 shutil.rmtree(partial)
             partial.mkdir(parents=True)
@@ -315,9 +360,9 @@ def _stage(
                 ImageFormat.PHYSICAL if line_engine(prefix) == FILES else staging.settings.format
             )
             _download(source, summary, image_format, partial)
-            (partial / "summary.json").write_text(summary.model_dump_json(indent=2), "utf-8")
+            (partial / SUMMARY).write_text(summary.model_dump_json(indent=2), "utf-8")
         for prefix, partial in partials.items():
-            partial.rename(staging.line(prefix) / generation)
+            partial.rename(staging.line(prefix) / missing[prefix].identity.directory)
     except BaseException:
         for partial in partials.values():
             shutil.rmtree(partial, ignore_errors=True)
@@ -325,9 +370,12 @@ def _stage(
 
 
 def activate(
-    spec: Spec, generation: Generation, *, groups: tuple[GroupName, ...] = ()
+    spec: Spec, generation: str, *, groups: tuple[GroupName, ...] = ()
 ) -> tuple[Channel, ...]:
-    """Point the staging channels of each group's lines at a staged generation, together."""
+    """Point the staging channels of each group's lines at a staged generation, together.
+
+    ``generation`` is a generation ID or the name of its directory.
+    """
     if spec.fetch is None:
         message = "the spec needs a `fetch` section to activate a generation"
         raise StagingError(message)
@@ -336,11 +384,16 @@ def activate(
     for group in groups or tuple(spec.images):
         lines = group_lines(spec, staging.lines(spec.name, group), str(staging.root))
         with staging.locked(*lines):
+            # A name means the same generation on every line: the database line's
+            # directory, or the ID, which the lines share.
+            found = named(staging.directories(lines[0]), generation)
+            chosen = Generation(generation) if found is None else found
             for prefix in lines:
-                if generation not in staging.staged(prefix):
+                directories = staging.directories(prefix)
+                if chosen not in directories:
                     message = f"{generation} is not staged for {prefix}; staged: " + (
-                        ", ".join(staging.staged(prefix)) or "none"
+                        ", ".join(f"{d} ({g})" for g, d in directories.items()) or "none"
                     )
                     raise StagingError(message)
-            channels.extend(staging.point(prefix, generation) for prefix in lines)
+            channels.extend(staging.point(prefix, chosen) for prefix in lines)
     return tuple(channels)

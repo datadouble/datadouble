@@ -931,6 +931,19 @@ Datadouble keeps two kinds of space apart:
 - **Storage** holds finished, immutable artifacts. Storage adapters handle
   nothing else.
 
+In storage, and in the staging directory laid out the same way, each image
+group's images sit under `<spec>/<group>/<engine>-<line>/`, one directory per
+compatibility line, and each generation has a directory of its own inside
+it, named for its build's start in UTC and the exact server version that
+built it, such as `20261204T151100Z-8.4.11`. That directory holds one
+`<format>.tar.gz` archive per format, the image summary (`summary.json`), the
+verification report (`verify.json`) and the signature (`sigstore.json`). The
+line is the working server's version, not the source's: a spec whose working
+`image` is MySQL 8.5 makes `mysql-8.5` images from an 8.4 source, and the
+build manifest records the source's own version. The
+generation ID stays the image's identity, and channels, the index and copies
+name it. [Image summaries](ci-cd.md#image-summaries) gives the naming rule.
+
 Working databases are throwaway servers the engine adapter starts in scratch
 space, one per image group. An adapter may keep one server for a whole run
 and serve each stage's database on it in turn. Oracle does this, since its

@@ -19,6 +19,7 @@ container running as root.
 
 import json
 import os
+import re
 import secrets
 import tempfile
 import uuid
@@ -35,6 +36,7 @@ from pydantic import JsonValue
 
 from datadouble import api
 from datadouble.ci import JobKind, Side
+from datadouble.images import ImageSummary
 from datadouble.names import Generation
 from datadouble.programs import run_program
 from datadouble.replicate import Copy
@@ -315,13 +317,16 @@ class World:
         )  # fmt: skip
 
     def generations(self, under: Path) -> list[str]:
-        """Image generations in a store or staging.
+        """Image generations in a store or staging: the IDs their summaries name.
 
-        A store holds ``<generation>.summary.json``; staging ``<generation>/summary.json``.
+        Both hold each generation's ``summary.json`` in its own directory.
         """
-        stored = {path.name.split(".")[0] for path in under.rglob("*.summary.json")}
-        staged = {path.parent.name for path in under.rglob("summary.json")}
-        return sorted(stored | staged)
+        return sorted(
+            {
+                ImageSummary.model_validate_json(path.read_bytes()).identity.generation
+                for path in under.rglob("summary.json")
+            }
+        )
 
     def copies(self, mode: str) -> tuple[Copy, ...]:
         """Copies ``replicate`` recorded, listed by ``copies`` as the engine's user."""
@@ -555,8 +560,8 @@ class CiConformance:
         assert shop.generations(shop.base / "export") == [first]
         fetched = run("fetch")
         assert fetched.state is State.SUCCESS
-        assert f"fetched {first}" in fetched.log
-        assert f"skipped {first}" in run("fetch").log
+        assert re.search(rf"fetched \S+ \({first}\)", fetched.log)
+        assert re.search(rf"skipped \S+ \({first}\)", run("fetch").log)
 
         assert run("provision", Event.REQUEST_OPENED, request=7).state is State.SUCCESS
         (copy,) = shop.copies("on-demand")
@@ -569,7 +574,7 @@ class CiConformance:
         second = Generation(run("build", run_id="102").outputs["generation"])
         assert second != first
         assert run("promote").state is State.SUCCESS
-        assert f"fetched {second}" in run("fetch").log
+        assert re.search(rf"fetched \S+ \({second}\)", run("fetch").log)
         activated = run("activate", inputs={"generation": first})
         assert activated.state is State.SUCCESS
         assert f"now points at {first}" in activated.log

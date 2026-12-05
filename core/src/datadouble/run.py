@@ -62,8 +62,11 @@ from datadouble.images import (
     ImageIdentity,
     ImageSummary,
     Verification,
+    generation_directory,
     new_generation,
     pack,
+    stored,
+    summary_at,
     unpack,
     version_line,
 )
@@ -834,14 +837,37 @@ class Run:
 
         self._stage(Stage.TRANSFORM, group.name, inputs, work)
 
-    def identity(self, group: PlannedGroup, version: str) -> ImageIdentity:
-        """The identity of the group's image in this generation."""
+    def identity(self, group: PlannedGroup, line: str, server_version: str) -> ImageIdentity:
+        """The identity of the group's image in this generation.
+
+        Its directory is named for the generation's start and ``server_version``,
+        unless another generation in a store's line already has that name. A
+        generation already stored under another name, as when a resumed run finds
+        a different server version, is refused rather than stored twice.
+        """
+        prefix = f"{self.spec.name}/{group.name}/{self.engine.name}-{line}"
+        taken = {
+            directory: generation
+            for store in self.stores()
+            for generation, directory in stored(store, prefix).items()
+        }
+        generation = self.record.generation
+        directory = generation_directory(generation, server_version, taken)
+        earlier = sorted(d for d, g in taken.items() if g == generation and d != directory)
+        if earlier:
+            message = (
+                f"generation {generation} is already stored as {prefix}/{earlier[0]}, but the"
+                f" working server is now {server_version}; start a new generation rather"
+                " than resuming this one"
+            )
+            raise RunError(message)
         return ImageIdentity(
             spec=self.spec.name,
             group=group.name,
             engine=self.engine.name,
-            engine_version=version,
-            generation=self.record.generation,
+            engine_version=line,
+            generation=generation,
+            directory=directory,
         )
 
     def package(
@@ -854,21 +880,22 @@ class Run:
         """Package every requested format of the group's image."""
         extracts = context.extract
         version = working.server_version()
-        identity = self.identity(
-            group, version_line(version, self.engine.capabilities().version_line)
-        )
+        line = version_line(version, self.engine.capabilities().version_line)
         accounts = self.accounts()
         inputs = {
             "transform": fingerprint(self.required(Stage.TRANSFORM, group.name)),
             "formats": planned.formats,
             "version": version,
-            "line": identity.engine_version,
+            "line": line,
             # Keyed, so a changed password packages again without the inputs revealing it.
             "accounts": [_account_digest(context.key, account) for account in accounts],
         }
 
         def work(directory: Path) -> dict[str, JsonValue]:
             transformed = self.required(Stage.TRANSFORM, group.name)
+            # The stores are listed only when the group is packaged, so a resumed
+            # generation keeps the directory it was given.
+            identity = self.identity(group, line, version)
             build = {
                 "identity": identity,
                 "datadouble": __version__,
@@ -1048,13 +1075,25 @@ class Run:
             if self.spec.signing is not None:
                 bundle = sign(summary, self.spec.signing.cosign)
                 signed = summary.model_copy(update={"signature": bundle_key(summary)})
+            # Another build may have taken the name since packaging chose it, such
+            # as one started in the same second on another machine.
+            for store in stores:
+                there = summary_at(store, summary.identity.summary_key())
+                if there is not None and there.identity.generation != summary.identity.generation:
+                    message = (
+                        f"{store.describe()} already holds generation"
+                        f" {there.identity.generation} in {summary.identity.location()};"
+                        " start a new generation"
+                    )
+                    raise RunError(message)
             for store in stores:
                 for archive in summary.archives:
                     name = archive.key.rsplit("/", 1)[1]
                     progress.step(f"writing the {archive.format} archive to {store.describe()}")
                     store.put_file(archive.key, self._dir(Stage.PACKAGE, group.name) / name)
-                report_key = summary.identity.summary_key().replace(".summary.json", ".verify.json")
-                store.put_bytes(report_key, report.model_dump_json(indent=2).encode())
+                store.put_bytes(
+                    summary.identity.report_key(), report.model_dump_json(indent=2).encode()
+                )
                 if bundle is not None:
                     store.put_bytes(bundle_key(summary), bundle)
                 # The summary goes last: its presence means the image is complete.
