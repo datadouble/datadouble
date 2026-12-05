@@ -3,7 +3,7 @@
 
 # Runs for a v* tag pushed by `scripts/make_tag.py tag`. Publishes the signed,
 # attested container image, the Python packages through PyPI trusted
-# publishing (after a maintainer approves the pypi environment), and a GitHub
+# publishing (in the pypi environment, which the publishers name), and a GitHub
 # release whose notes are the version's changelog section, with the packaged
 # Helm chart attached.
 #

@@ -118,8 +118,9 @@ A release takes two steps, because `main` only accepts pull requests:
 The tag starts the release workflow. It checks the changelog and plugin
 against the tag, builds every package from the tag and fails if any came out
 at another version, then publishes the signed image, the packages on PyPI
-(after a maintainer approves the `pypi` environment) and the GitHub release,
-with the packaged chart attached.
+and the GitHub release, with the packaged chart attached. Only a maintainer
+can push a `v*` tag (the "Release tags" ruleset), so nothing waits for
+approval after it.
 
 `make test-skills`, the skill scenarios a maintainer runs before a release,
 installs this checkout at the plugin's version rather than its development
