@@ -79,8 +79,17 @@ Open **datadouble/datadouble → Settings** and set:
       request has created them, since GitHub only offers checks it has seen.
     - blocks force pushes and deletion;
     - requires linear history.
-4. **Environments:** create an environment named `pypi`, with yourself as a
-   required reviewer. Every PyPI release then waits for your approval.
+
+    Create a second ruleset, "Release tags", for tags matching `v*`. It
+    restricts creating, updating and deleting them, with the repository
+    admin role as the only bypass. A release starts when a `v*` tag is
+    pushed, and it publishes the image and the packages in one run, so this
+    is what keeps anyone but a maintainer from releasing.
+4. **Environments:** create an environment named `pypi` that only `v*` tags
+   may deploy to, with no required reviewers. PyPI's trusted publishers name
+   it, so the publish job must keep running in it. It asks for no approval,
+   because the tag ruleset already decides who can release, and an approval
+   on the packages alone would leave the image ungated.
 5. **Pages → Build and deployment:**
     - source "GitHub Actions";
     - custom domain `datadouble.tightlinesoftware.com`;
@@ -177,8 +186,7 @@ So create every project first, then give each one the same publisher:
     - **Owner:** `datadouble`;
     - **Repository name:** `datadouble`;
     - **Workflow name:** `release.yml`;
-    - **Environment name:** `pypi`, the environment that waits for your
-      approval.
+    - **Environment name:** `pypi`, the environment the publish job runs in.
 
     Unlike pending publishers, existing projects can share one publisher.
 4. **Clean up.** Delete each project's `0.0.0` release (**Manage →
