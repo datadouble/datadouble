@@ -1044,7 +1044,10 @@ A spec with several sources gives every source the same `image` and
 runs the newest of their versions.
 
 SQL Server images are tagged by release and cumulative update rather than
-by build (`mcr.microsoft.com/mssql/server:2022-CU28-ubuntu-22.04`). Microsoft
+by build (`mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04`).
+Microsoft also withdraws cumulative-update images from its registry. A
+source on a withdrawn update then needs `sources.<name>.image`, naming a
+copy of that update's image in a private registry. Microsoft
 ships no schema tool in an image, so the adapter scripts the schema from the
 catalog views (decision 85).
 
