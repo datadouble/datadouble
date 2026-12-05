@@ -4,6 +4,7 @@
 import datetime as dt
 import errno
 import io
+import json
 import os
 import stat
 import tarfile
@@ -348,10 +349,39 @@ def test_stores_that_cannot_list_read_the_index(tmp_path: Path) -> None:
     store.put_bytes(first.identity.summary_key(), third.model_dump_json().encode())
     assert read_summary(unlisted, "shop/all/fake-18", G1) is None
     assert read_summary(store, "shop/all/fake-18", G1) is None
-    store.put_bytes(first.identity.summary_key(), b"{}")
-    with pytest.raises(ImageError, match=r"^shop/all/fake-18/19700101T000001Z-18.1/summary.json"):
-        read_summary(store, "shop/all/fake-18", G1)
+    # A summary in the directory the index names, but whose identity names another,
+    # is not that generation's either.
+    moved = first.model_copy(
+        update={"identity": first.identity.model_copy(update={"directory": "elsewhere"})}
+    )
+    store.put_bytes(first.identity.summary_key(), moved.model_dump_json().encode())
+    assert read_summary(unlisted, "shop/all/fake-18", G1) is None
+    store.put_bytes(first.identity.summary_key(), first.model_dump_json().encode())
+    assert read_summary(unlisted, "shop/all/fake-18", G1) == first
     assert store.list("shop/all/index") == [index_key("shop", "all")]
     store.put_bytes(index_key("shop", "all"), b'{"lines": {"fake-18": 3}}')
     with pytest.raises(ImageError, match=r"^shop/all/index\.json in filesystem:.* is not a valid"):
         image_lines(unlisted, "shop", "all")
+
+
+def test_an_unreadable_summary_is_skipped(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = FilesystemStore(tmp_path)
+    good = put_summary(store, "fake-18", G3, "18.1")
+    # Such as one an older version wrote.
+    store.put_bytes("shop/all/fake-18/19700101T000001Z-18.1/summary.json", b'{"summary_format": 1}')
+    assert stored(store, "shop/all/fake-18") == {G3: good.identity.directory}
+    assert read_summary(store, "shop/all/fake-18", G1) is None
+    assert "warning: skipping shop/all/fake-18/19700101T000001Z-18.1/summary.json" in (
+        capsys.readouterr().err
+    )
+
+
+@pytest.mark.parametrize("directory", ["..", ".", "../fake-9/x", "a/b", ""])
+def test_index_directories_stay_in_their_line(tmp_path: Path, directory: str) -> None:
+    store = FilesystemStore(tmp_path)
+    index = {"lines": {"fake-18": [{"generation": G1, "directory": directory}]}}
+    store.put_bytes(index_key("shop", "all"), json.dumps(index).encode())
+    with pytest.raises(ImageError, match="is not a valid image index"):
+        read_index(Unlisted(tmp_path), "shop", "all")

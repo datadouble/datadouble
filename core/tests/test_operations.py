@@ -17,6 +17,8 @@ import pytest
 from pydantic import JsonValue
 
 from datadouble import announce as announce_module
+from datadouble import promote as promote_module
+from datadouble import staging as staging_module
 from datadouble.announce import (
     Announced,
     AnnounceError,
@@ -28,7 +30,7 @@ from datadouble.announce import (
     withdraw,
 )
 from datadouble.boundary import BoundaryError
-from datadouble.channels import point_channel, read_channel
+from datadouble.channels import Channel, point_channel, read_channel
 from datadouble.engine import EngineError
 from datadouble.images import (
     ImageArchive,
@@ -82,6 +84,7 @@ from datadouble.spec import (
 from datadouble.staging import FetchStatus, Staging, StagingError, activate, fetch
 from datadouble.storage import (
     FilesystemStore,
+    Store,
     StoreError,
 )
 from fake_engine import ENGINES, FakeEngine
@@ -477,6 +480,99 @@ def test_fetch_reads_the_index_of_a_store_that_cannot_list(
     FilesystemStore(tmp_path / "export").delete(index_key("shop", "all"))
     with pytest.raises(StagingError, match="there are no images in filesystem:"):
         fetch(fetching, unlisting)
+
+
+def test_promote_names_the_directory_in_the_index_before_the_channel(
+    tmp_path: Path, registry: Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[tuple[str, ...]] = []
+    real = promote_module.point_channel
+
+    def pointing(store: Store, prefix: str, name: str, generation: Generation) -> Channel:
+        # A fetch through the index at this moment must find the generation.
+        line = prefix.rsplit("/", 1)[1]
+        entries = read_index(store, "shop", "all").lines[line]
+        seen.append(tuple(e.generation for e in entries if e.generation == generation))
+        return real(store, prefix, name, generation)
+
+    monkeypatch.setattr(promote_module, "point_channel", pointing)
+    promoted(tmp_path, registry, "0000000000010001")
+    assert seen == [("0000000000010001",)]
+
+
+def test_promote_finds_a_generation_by_its_database_directory_on_every_line(
+    tmp_path: Path, registry: Registry
+) -> None:
+    spec = with_files(tmp_path, registry, G1, G2)
+    export = FilesystemStore(tmp_path / "export")
+    database = read_summary(export, PREFIX, Generation(G1))
+    files = read_summary(export, FILES_PREFIX, Generation(G1))
+    assert database is not None
+    assert files is not None
+    assert database.identity.directory != files.identity.directory
+    promoted_ = promote(spec, registry, generation=Generation(database.identity.directory))
+    assert {(p.summary.identity.prefix(), p.summary.identity.generation) for p in promoted_} == {
+        (PREFIX, G1),
+        (FILES_PREFIX, G1),
+    }
+    for prefix in (PREFIX, FILES_PREFIX):
+        channel = read_channel(export, prefix, "latest")
+        assert channel is not None
+        assert channel.generation == G1
+    # The files line's own directory names nothing on the database line.
+    with pytest.raises(PromoteError) as caught:
+        promote(spec, registry, generation=Generation(files.identity.directory))
+    assert caught.value.problems == (f"shop/all: no generation {files.identity.directory}",)
+    # A generation built on the database line alone is refused, not half promoted.
+    build(tmp_path, "0000000000030001")
+    with pytest.raises(PromoteError) as caught:
+        promote(spec, registry, generation=Generation("0000000000030001"))
+    assert caught.value.problems == ("shop/all: generation 0000000000030001 has no files image",)
+
+
+def test_promote_a_line_without_a_readable_summary(
+    tmp_path: Path, registry: Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = make_spec(tmp_path)
+    store = FilesystemStore(tmp_path / "build")
+    store.put_bytes(f"{PREFIX}/19700101T000000Z-18.1/summary.json", b"{}")
+    with pytest.raises(PromoteError) as caught:
+        promote(spec, registry)
+    assert caught.value.problems == (f"{PREFIX}: no generation has a readable summary",)
+    build(tmp_path, "0000000000020001")
+    monkeypatch.setattr(promote_module, "read_summary", lambda *_args: None)
+    with pytest.raises(PromoteError) as caught:
+        promote(spec, registry, generation=Generation("0000000000020001"))
+    assert caught.value.problems == (f"{PREFIX}: the summary of 0000000000020001 is missing",)
+
+
+def test_old_and_unreadable_staged_summaries_are_skipped(
+    tmp_path: Path, registry: Registry, capsys: pytest.CaptureFixture[str]
+) -> None:
+    spec = promoted(tmp_path, registry, "0000000000010001")
+    line = tmp_path / "staging" / PREFIX
+    # A generation an older version staged, named by its ID, and an unreadable one.
+    (line / "0000000000000005").mkdir(parents=True)
+    (line / "0000000000000005" / "summary.json").write_text('{"summary_format": 1}', "utf-8")
+    (line / "broken").mkdir()
+    (line / "broken" / "summary.json").write_text("{}", "utf-8")
+    (line / "broken" / "summary.json").chmod(0)
+    (fetched,) = fetch(spec, registry)
+    assert fetched.status is FetchStatus.FETCHED
+    assert Staging(settings(spec)).staged(PREFIX) == ["0000000000010001"]
+    err = capsys.readouterr().err
+    assert f"warning: skipping {line / '0000000000000005'}: its summary.json" in err
+    assert f"warning: skipping {line / 'broken'}" in err
+
+
+def test_fetch_refuses_a_summary_of_another_line(
+    tmp_path: Path, registry: Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = promoted(tmp_path, registry, "0000000000010001")
+    other = build(tmp_path, "0000000000010002", version="17")
+    monkeypatch.setattr(staging_module, "read_summary", lambda *_args: other)
+    with pytest.raises(StagingError, match="names another line"):
+        fetch(spec, registry)
 
 
 @pytest.mark.integration
@@ -1026,6 +1122,36 @@ def test_prune_can_drop_older_servers(tmp_path: Path, registry: Registry) -> Non
     assert (
         prune(make_spec(tmp_path, "prune:\n  keep: 5\n"), registry, PruneTarget.STORE).removed == ()
     )
+
+
+def test_prune_export_drops_older_servers_the_channel_used_to_name(
+    tmp_path: Path, registry: Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = make_spec(tmp_path, "prune:\n  keep: 5\n  keep_older_servers: false\n")
+    old = build(tmp_path, OLD, server="18.9")
+    promote(spec, registry, generation=Generation(OLD))
+    build(tmp_path, NEW, server="18.13")
+    promote(spec, registry, generation=Generation(NEW))
+    export = FilesystemStore(tmp_path / "export")
+    channel = read_channel(export, PREFIX, "latest")
+    assert channel is not None
+    assert (channel.generation, channel.previous) == (NEW, (OLD,))
+    deleted: list[str] = []
+    real = FilesystemStore.delete
+
+    def deleting(store: FilesystemStore, key: str) -> None:
+        deleted.append(key)
+        real(store, key)
+
+    monkeypatch.setattr(FilesystemStore, "delete", deleting)
+    # A channel's earlier targets are history, not targets: they don't keep it.
+    done = prune(spec, registry, PruneTarget.EXPORT)
+    assert [p.generation for p in done.removed] == [OLD]
+    # The summary goes last, so an interrupted prune still finds the generation.
+    gone = [key for key in deleted if key.startswith(old.identity.location())]
+    assert gone[-1] == old.identity.summary_key()
+    assert len(gone) == 4
+    assert [e.generation for e in read_index(export, "shop", "all").lines["fake-18"]] == [NEW]
 
 
 def test_prune_staging_can_drop_older_servers(tmp_path: Path, registry: Registry) -> None:
