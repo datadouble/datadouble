@@ -45,8 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   names start with a 16-hex-digit ID (for example
   `find <root> -mindepth 4 -maxdepth 4 -regextype egrep -regex '.*/[0-9a-f]{16}([.].*)?' -exec rm -rf {} +`),
   and in S3 the keys matching `<spec>/<group>/<engine>-<line>/<16 hex>.*`.
-  Copies made from the old staging keep working until they are released,
-  but `replicate` and `activate` can't use the old staged generations.
+  Copies already made keep working and can be released as before, but
+  `replicate` and `activate` use only generations staged in the new layout.
 
 ## [0.0.7] - 2026-12-04
 

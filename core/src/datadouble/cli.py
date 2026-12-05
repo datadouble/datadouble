@@ -900,7 +900,7 @@ def _run_lines(response: api.RunResponse) -> list[str]:
 def _copy_line(copy: Copy, verb: str) -> str:
     where = ", ".join(f"{k}={v}" for k, v in copy.location.items())
     owner = f" for {copy.owner}" if copy.owner else ""
-    return f"  {verb} {copy.id} ({copy.kind}, {copy.directory}{owner}) {where}".rstrip()
+    return f"  {verb} {copy.id} ({copy.kind}, {copy.generation}{owner}) {where}".rstrip()
 
 
 def _operation_lines(

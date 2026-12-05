@@ -476,8 +476,8 @@ datadouble replicate --spec shop/shop.yml
 
 ```
 replicate: 2 copies recorded
-  made 1cff0d1fafb3 (instance, 20261201T214823Z-18.4) host=localhost, port=32771, database=postgres, user=postgres, container=datadouble-1cff0d1fafb3, volume=datadouble-1cff0d1fafb3
-  made d904db10fc3c (instance, 20261201T214823Z-18.4) host=localhost, port=32772, database=postgres, user=postgres, container=datadouble-d904db10fc3c, volume=datadouble-d904db10fc3c
+  made 1cff0d1fafb3 (instance, 01a233948f1e4820) host=localhost, port=32771, database=postgres, user=postgres, container=datadouble-1cff0d1fafb3, volume=datadouble-1cff0d1fafb3
+  made d904db10fc3c (instance, 01a233948f1e4820) host=localhost, port=32772, database=postgres, user=postgres, container=datadouble-d904db10fc3c, volume=datadouble-d904db10fc3c
   announced to dotenv:shop/out/copies.env
 ```
 
@@ -534,7 +534,7 @@ datadouble claim --spec shop/shop.yml --owner alice
 
 ```
 claim: 2 copies recorded
-  claimed 1cff0d1fafb3 (instance, 20261201T214823Z-18.4 for alice) host=localhost, port=32771, database=postgres, user=postgres, container=datadouble-1cff0d1fafb3, volume=datadouble-1cff0d1fafb3
+  claimed 1cff0d1fafb3 (instance, 01a233948f1e4820 for alice) host=localhost, port=32771, database=postgres, user=postgres, container=datadouble-1cff0d1fafb3, volume=datadouble-1cff0d1fafb3
   announced to dotenv:shop/out/copies.env
 ```
 
@@ -606,7 +606,7 @@ datadouble release --spec shop/shop.yml --owner alice
 
 ```
 release: 1 copies recorded
-  removed 1cff0d1fafb3 (instance, 20261201T214823Z-18.4 for alice) host=localhost, port=32771, database=postgres, user=postgres, container=datadouble-1cff0d1fafb3, volume=datadouble-1cff0d1fafb3
+  removed 1cff0d1fafb3 (instance, 01a233948f1e4820 for alice) host=localhost, port=32771, database=postgres, user=postgres, container=datadouble-1cff0d1fafb3, volume=datadouble-1cff0d1fafb3
   withdrew dotenv:shop/out/copies.env
 ```
 
@@ -621,7 +621,7 @@ datadouble replicate --spec shop/shop.yml
 
 ```
 replicate: 2 copies recorded
-  made f33c5f91cf42 (instance, 20261201T214823Z-18.4) host=localhost, port=32773, database=postgres, user=postgres, container=datadouble-f33c5f91cf42, volume=datadouble-f33c5f91cf42
+  made f33c5f91cf42 (instance, 01a233948f1e4820) host=localhost, port=32773, database=postgres, user=postgres, container=datadouble-f33c5f91cf42, volume=datadouble-f33c5f91cf42
   announced to dotenv:shop/out/copies.env
 ```
 

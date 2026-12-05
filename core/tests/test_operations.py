@@ -432,12 +432,14 @@ def test_promote_writes_the_index_and_prune_keeps_it(tmp_path: Path, registry: R
         assert read_index(export, "shop", "all").lines["fake-18"][-1].generation == generation
     assert read_index(export, "shop", "all").lines == {
         "fake-18": (
-            IndexedGeneration(generation="0000000000010001", directory="19700101T000000Z-18.1"),
             IndexedGeneration(
-                generation="0000000000020001", directory="19700101T000000Z-18.1-0001"
+                generation=Generation("0000000000010001"), directory="19700101T000000Z-18.1"
             ),
             IndexedGeneration(
-                generation="0000000000030001",
+                generation=Generation("0000000000020001"), directory="19700101T000000Z-18.1-0001"
+            ),
+            IndexedGeneration(
+                generation=Generation("0000000000030001"),
                 directory="19700101T000000Z-18.1-0000000000030001",
             ),
         )

@@ -110,8 +110,6 @@ class Copy(_Model):
     id: str
     prefix: str
     generation: Generation
-    directory: str
-    """The generation's directory in staging and the stores."""
     kind: CopyKind
     mode: ReplicateMode
     adapter: str
@@ -292,7 +290,6 @@ class Replication:
             id=uuid.uuid4().hex[:12],
             prefix=line.prefix,
             generation=generation,
-            directory=summary.identity.directory,
             kind=self.replicator.kind,
             mode=mode,
             adapter=self.adapter,

@@ -274,7 +274,6 @@ def unit_copy(copy_id: str, kind: CopyKind) -> Copy:
         id=copy_id,
         prefix="shop/all/fake-1",
         generation=Generation("0193a7c21b4e9f30"),
-        directory="20241208T193216Z-1.0",
         kind=kind,
         mode=ReplicateMode.POOL,
         adapter="docker-volume",
