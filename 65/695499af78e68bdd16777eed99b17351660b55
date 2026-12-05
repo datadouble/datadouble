@@ -1,0 +1,49 @@
+CHANGELOG.md
+  s_41bda92defa539::t_2f0f11b47d8a95 35-36
+ci/github-actions/README.md
+  s_41bda92defa539::t_1421c764a52ce2 89-93
+ci/gitlab/README.md
+  s_41bda92defa539::t_3f06e216d3d335 96-100
+ci/jenkins/README.md
+  s_41bda92defa539::t_9282076ce95196 114-118,253-254
+ci/kubernetes/README.md
+  s_41bda92defa539::t_887382d94ea983 31-34
+core/src/datadouble/spec.py
+  s_41bda92defa539::t_d9676297f0a31c 353-355
+docs/agent-skills.md
+  s_41bda92defa539::t_d065dc545c021c 95
+docs/architecture.md
+  s_41bda92defa539::t_98a4f8e478095d 844-849
+docs/ci-cd.md
+  s_41bda92defa539::t_b81387c9619282 139-143,1325-1327
+docs/using/ci-cd-libraries.md
+  s_41bda92defa539::t_d1f9803315efb7 308-310
+docs/using/quickstart.md
+  s_41bda92defa539::t_94dd68804b1070 12,27,214-215,227-231,332
+docs/using/spec-reference.md
+  s_41bda92defa539::t_581630d52fbadd 536
+skills/datadouble-build/SKILL.md
+  s_41bda92defa539::t_e701b28bd28ccb 30-34
+skills/datadouble-fetch/SKILL.md
+  s_41bda92defa539::t_c4c34f11ae7503 71-74
+skills/datadouble-provision/SKILL.md
+  s_41bda92defa539::t_089501a51c1fe0 76-78
+skills/datadouble-prune/SKILL.md
+  s_41bda92defa539::t_09a5de642189c1 3,31-33,50-55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "65695499af78e68bdd16777eed99b17351660b55",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
