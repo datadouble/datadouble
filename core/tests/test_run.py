@@ -1354,6 +1354,10 @@ def test_a_resumed_build_on_another_server_version_is_refused(
 ) -> None:
     first = run(tmp_path, registry)
     (summary,) = first.images
-    monkeypatch.setattr("fake_engine.FakeWorking.server_version", lambda _self: "1.1")
+
+    def newer(_self: object) -> str:
+        return "1.1"
+
+    monkeypatch.setattr("fake_engine.FakeWorking.server_version", newer)
     with pytest.raises(RunError, match=f"already stored as {summary.identity.location()}"):
         run(tmp_path, registry, resume=first.generation)

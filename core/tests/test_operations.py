@@ -486,7 +486,7 @@ def test_promote_names_the_directory_in_the_index_before_the_channel(
     tmp_path: Path, registry: Registry, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seen: list[tuple[str, ...]] = []
-    real = promote_module.point_channel
+    real = point_channel
 
     def pointing(store: Store, prefix: str, name: str, generation: Generation) -> Channel:
         # A fetch through the index at this moment must find the generation.
@@ -540,7 +540,11 @@ def test_promote_a_line_without_a_readable_summary(
         promote(spec, registry)
     assert caught.value.problems == (f"{PREFIX}: no generation has a readable summary",)
     build(tmp_path, "0000000000020001")
-    monkeypatch.setattr(promote_module, "read_summary", lambda *_args: None)
+
+    def nothing(*_args: object) -> None:
+        return None
+
+    monkeypatch.setattr(promote_module, "read_summary", nothing)
     with pytest.raises(PromoteError) as caught:
         promote(spec, registry, generation=Generation("0000000000020001"))
     assert caught.value.problems == (f"{PREFIX}: the summary of 0000000000020001 is missing",)
@@ -570,7 +574,11 @@ def test_fetch_refuses_a_summary_of_another_line(
 ) -> None:
     spec = promoted(tmp_path, registry, "0000000000010001")
     other = build(tmp_path, "0000000000010002", version="17")
-    monkeypatch.setattr(staging_module, "read_summary", lambda *_args: other)
+
+    def another(*_args: object) -> ImageSummary:
+        return other
+
+    monkeypatch.setattr(staging_module, "read_summary", another)
     with pytest.raises(StagingError, match="names another line"):
         fetch(spec, registry)
 
