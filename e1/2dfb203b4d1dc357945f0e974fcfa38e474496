@@ -1,0 +1,24 @@
+docs/external-services.md
+  s_41bda92defa539::t_feb2a9979d4bdb 82-92
+  s_41bda92defa539::t_9ba6a4fafa4e37 189
+.github/workflows/release.yml
+  s_41bda92defa539::t_352fa2c0effba7 6
+CONTRIBUTING.md
+  s_41bda92defa539::t_f737d26e8a4a8e 121-123
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "e12dfb203b4d1dc357945f0e974fcfa38e474496",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
