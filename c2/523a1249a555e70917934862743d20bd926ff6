@@ -1,0 +1,75 @@
+core/src/datadouble/spec.py
+  s_41bda92defa539::t_f210bc29f3c535 780-894
+  s_41bda92defa539::t_9a73e75fe66d52 15
+  s_41bda92defa539::t_7d4c4c34bc441d 895-913,1505-1510,1602
+CHANGELOG.md
+  s_41bda92defa539::t_1a761256c58a2a 10-38
+adapters/btrfs/tests/test_btrfs.py
+  s_41bda92defa539::t_6e87fdd37bac65 38
+adapters/docker/tests/test_docker.py
+  s_41bda92defa539::t_7dcaaae80eb11e 262
+adapters/http/README.md
+  s_41bda92defa539::t_241a619c45e5f9 71-72,76
+adapters/http/tests/test_http.py
+  s_41bda92defa539::t_386928da486e21 87-92
+adapters/kubernetes/tests/test_kubernetes.py
+  s_41bda92defa539::t_d63cc3531dbbef 100
+core/src/datadouble/cli.py
+  s_41bda92defa539::t_89e261d5e6a331 941
+core/src/datadouble/images.py
+  s_41bda92defa539::t_52222a432bdd2e 8-13,21-24,29,46,53-57,93-103,121-144,146-152,154,159-178,191-193,203-206,209,213,217,221,263,315,319-323,329,357,374,417-420,423-426,429-433,436-444,448,452-459,475-478,484,486-493
+core/src/datadouble/prune.py
+  s_41bda92defa539::t_abeb3d78bf0559 100-104,200-201,441,480
+core/src/datadouble/run.py
+  s_41bda92defa539::t_e340c700dcda02 64,66,844-849,858-866,882
+core/src/datadouble/staging.py
+  s_41bda92defa539::t_a34883c4d5498e 15-17
+core/tests/test_commands_operations.py
+  s_41bda92defa539::t_8d3d011a9ead3b 29-30,81-145
+core/tests/test_operations.py
+  s_41bda92defa539::t_8e462479fab103 40,43,78,153,159-169,176-177,452-454,457-459,464
+core/tests/test_run.py
+  s_41bda92defa539::t_1b413f96aa1d59 29-30,53,1340-1348,1363-1386
+core/tests/test_spec.py
+  s_41bda92defa539::t_95373dcc542322 19,44-66,212-229
+core/tests/test_storage_images.py
+  s_41bda92defa539::t_5d2dfb7fb846ea 21,24,43,255-257,262-270,278-279,292-302,310-317,320,322-323,325-374,410-412,414-415,448-469,484-490,492-493
+docs/architecture.md
+  s_41bda92defa539::t_7b3add6ec38415 943-950,955-956
+docs/ci-cd.md
+  s_41bda92defa539::t_1fa495b9a2f6f7 217-285,630,638-644,939-949
+docs/decisions.md
+  s_41bda92defa539::t_2242cf14f50721 2516-2533
+docs/files.md
+  s_41bda92defa539::t_d8a1337f03a04d 374-377
+docs/using/spec-reference.md
+  s_41bda92defa539::t_2bd438ceb431a6 46,311-335
+skills/datadouble-activate/SKILL.md
+  s_41bda92defa539::t_263876a72fd689 21-25,27-28
+skills/datadouble-export-gateway/SKILL.md
+  s_41bda92defa539::t_e2ef03cd39d4ef 184,187,192-196
+skills/datadouble-promote/SKILL.md
+  s_41bda92defa539::t_ac99af35282542 16,19-21
+skills/datadouble-prune/SKILL.md
+  s_41bda92defa539::t_5711cf2e0a2367 31-37
+skills/datadouble-spec/SKILL.md
+  s_41bda92defa539::t_fbf8150064eab8 567-603
+skills/datadouble-verify/SKILL.md
+  s_41bda92defa539::t_69478ea2628907 17-21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "c2523a1249a555e70917934862743d20bd926ff6",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
