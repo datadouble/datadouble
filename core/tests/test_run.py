@@ -26,6 +26,8 @@ from datadouble.names import (
     EngineName,
     FileDigest,
     Generation,
+    GroupName,
+    SpecName,
     TableName,
 )
 from datadouble.planner import AccountNames, Capabilities, Plan, PlannedRule, PlanOptions
@@ -48,6 +50,7 @@ from datadouble.spec import (
     HashOptions,
     HashRule,
     ImageFormat,
+    Layout,
     NullOptions,
     NullRule,
     PathsRule,
@@ -1334,7 +1337,15 @@ def test_store_refuses_a_directory_another_generation_took(
     # stored first, after this one chose the name.
     done = run(tmp_path / "other", registry)
     (theirs,) = done.images
-    directory = images.generation_directory(built.generation, "1.0", {})
+    values = images.LayoutValues(
+        spec=SpecName("shop"),
+        group=GroupName("all"),
+        engine=EngineName("fake"),
+        line="1",
+        version="1.0",
+        generation=built.generation,
+    )
+    directory, _ = images.generation_names(Layout(), values, {})
     foreign = theirs.model_copy(
         update={
             "identity": theirs.identity.model_copy(
@@ -1347,6 +1358,30 @@ def test_store_refuses_a_directory_another_generation_took(
     with pytest.raises(RunError, match="already holds generation 0000000000000002 in"):
         run(tmp_path, registry, resume=built.generation)
     assert store.list(f"{foreign.identity.location()}/") == [foreign.identity.summary_key()]
+
+
+def test_every_name_of_a_generation_shows_its_start_time(
+    tmp_path: Path, registry: Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout = 'layout:\n  directory: "%{spec}-%{time}-%{version}"\n  file: "%{time}-%{file}"\n'
+    built = run(tmp_path, registry, spec=SPEC + layout, stages=BEFORE_STORE)
+    started = images.generation_time(built.generation)
+    assert started is not None
+    stamp = started.strftime("%Y%m%dT%H%M%SZ")
+    # Hours pass before the files are stored, and the spec's layout changes:
+    # every file still carries the names chosen when the generation was packaged.
+    real = time.time_ns
+    monkeypatch.setattr(time, "time_ns", lambda: real() + 5 * 3600 * 10**9)
+    changed = layout.replace("%{time}-%{file}", "later-%{time}-%{file}")
+    done = run(tmp_path, registry, spec=SPEC + changed, resume=built.generation)
+    (summary,) = done.images
+    assert summary.identity.directory == f"shop-{stamp}-1.0"
+    assert summary.identity.file_prefix == f"{stamp}-"
+    keys = FilesystemStore(tmp_path / "store").list(f"{summary.identity.location()}/")
+    assert [key.rsplit("/", 1)[1] for key in keys] == [
+        f"{stamp}-{name}"
+        for name in ("logical.tar.gz", "physical.tar.gz", "summary.json", "verify.json")
+    ]
 
 
 def test_a_resumed_build_on_another_server_version_is_refused(

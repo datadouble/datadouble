@@ -371,7 +371,10 @@ images. A files image's engine is `files`, and its
 the tree's layout. So the shop's image line is `shop/all/files-1`,
 and an archive is stored as `shop/all/files-1/<directory>/physical.tar.gz`,
 where the directory is named for the build's start and the layout's version,
-such as `20261204T151100Z-1`.
+such as `20261204T151100Z-1`. A spec's [`layout`](ci-cd.md#layout) names the
+files line's generations too: there `%{engine}` is `files` and `%{version}`
+and `%{line}` are `1`. `promote --generation` and `activate` still look a
+directory's name up on the database's line.
 The database's groups are built first, then the files' groups. From `promote`
 on, a group's two images travel together: `promote` copies both, `fetch`
 stages both and `activate` moves both. Each copy that `replicate` makes is

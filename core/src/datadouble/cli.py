@@ -938,8 +938,7 @@ def _operation_lines(
         case api.PruneResponse():
             verb = "would remove" if response.result.dry_run else "removed"
             lines = [
-                f"  {verb} {p.prefix}/{p.directory or p.generation} from {p.location}"
-                f" ({p.bytes} bytes)"
+                f"  {verb} {p.prefix}/{p.name} from {p.location} ({p.bytes} bytes)"
                 for p in response.result.removed
             ]
             lines.extend(f"  {verb} copy {c}" for c in response.result.copies_removed)

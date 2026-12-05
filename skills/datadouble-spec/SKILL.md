@@ -564,6 +564,43 @@ keyless signatures. On GitLab.com, `issuer` is `https://gitlab.com` and
 `https://gitlab.com/<group>/<project>//.gitlab-ci.yml@refs/heads/<branch>`:
 the project, its CI configuration file and the branch the build ran from.
 
+## Names in the stores
+
+Each generation's directory is named `%{time}-%{version}` by default, such as
+`20261205T190134Z-8.4.11`, and its files keep their fixed names
+(`logical.tar.gz`, `summary.json` and so on). When someone wants names that
+say more once a file is downloaded, set the spec's `layout`:
+
+```yaml
+layout:
+  directory: "%{spec}-%{time}-%{version}"
+  file: "%{directory}-%{file}"
+```
+
+That stores `shop-qa/omnibus/mysql-8.4/shop-qa-20261205T190134Z-8.4.11/shop-qa-20261205T190134Z-8.4.11-logical.tar.gz`.
+
+- **Variables:** `%{spec}`, `%{group}`, `%{engine}`, `%{line}` (such as
+  `8.4`), `%{version}` (the exact server version, such as `8.4.11`),
+  `%{time}` and `%{id}`; `file` also takes `%{directory}`, the final name.
+  Anything else is a spec error, as is text outside the variables other than
+  letters, digits, `.`, `_` and `-`.
+- **`file` must end with `%{file}`**, the fixed part; what comes before is a
+  prefix every file of the generation shares.
+- **`%{time}` is the build's start, from the generation ID**, never the clock
+  at write time, so the directory and every file show the same time.
+- **The names are chosen once, when the image is packaged,** and recorded in
+  its summary (`identity.directory`, `identity.file_prefix`). `promote`,
+  `fetch`, `prune`, `activate` and the index all use the recorded names, so
+  changing `layout` later is safe: older generations keep their names and
+  stay readable. A resumed generation that was already packaged keeps its
+  names too.
+- **`directory` must use `%{time}` or `%{id}`**, so every generation gets a
+  directory of its own in every store. A name already taken in the line, as
+  when two builds start in the same second, gets a suffix, `-<last four hex
+  digits of the ID>` or `-<whole ID>`, as the default names do.
+- **Staging ignores the file prefix:** its directories carry the same names,
+  but hold `image/` and `summary.json`.
+
 ## Notifications
 
 Who hears about a generated CI job that fails, warns or recovers is the spec's

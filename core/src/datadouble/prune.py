@@ -45,8 +45,8 @@ from datadouble.images import (
     image_lines,
     index_key,
     outdated,
-    read_summary,
     stored,
+    summaries,
     write_index,
 )
 from datadouble.names import Generation
@@ -96,6 +96,11 @@ class Pruned(BaseModel):
     directory: str | None = None
     """The generation's directory in the line; None for a work directory, named by its ID."""
     bytes: int
+
+    @property
+    def name(self) -> str:
+        """How people know the generation: ``<directory> (<id>)``, or the ID alone."""
+        return f"{self.directory} ({self.generation})" if self.directory else self.generation
 
 
 class PruneResult(BaseModel):
@@ -161,11 +166,12 @@ def _prune_store(
         current = current_lines(lines, retention.keep_versions)
         for prefix in lines:
             directories = stored(store, prefix)
-            summaries = {g: read_summary(store, prefix, g) for g in directories}
-            built = {g: s.built_at for g, s in summaries.items() if s is not None}
-            versions = {g: s.server_version for g, s in summaries.items() if s is not None}
+            found = summaries(store, prefix)
+            known = {g: found.get(g) for g in directories}
+            built = {g: s.built_at for g, s in known.items() if s is not None}
+            versions = {g: s.server_version for g, s in known.items() if s is not None}
             doomed = _doomed(
-                list(summaries),
+                list(known),
                 built.get,
                 _Rules(
                     keep=retention.keep,
@@ -176,7 +182,7 @@ def _prune_store(
                 ),
             )
             for generation in doomed:
-                summary = summaries[generation]
+                summary = known[generation]
                 size = sum(a.digest.size for a in summary.archives) if summary else 0
                 directory = directories[generation]
                 removed.append(
@@ -192,8 +198,8 @@ def _prune_store(
                     # The summary goes last, so a prune that stops part way still
                     # finds the generation, and the next one finishes it.
                     keys = store.list(f"{prefix}/{directory}/")
-                    last = f"{prefix}/{directory}/{SUMMARY}"
-                    for key in [k for k in keys if k != last] + [k for k in keys if k == last]:
+                    last = [k for k in keys if k.endswith(SUMMARY)]
+                    for key in [k for k in keys if k not in last] + last:
                         store.delete(key)
     return removed
 
@@ -433,7 +439,7 @@ def prune_work(
 
 
 def _unremoved(owner: str, failures: list[str], removed: list[Pruned]) -> NoReturn:
-    gone = ", ".join(f"{p.prefix}/{p.generation}" for p in removed) or "nothing"
+    gone = ", ".join(f"{p.prefix}/{p.name}" for p in removed) or "nothing"
     message = (
         f"prune could not remove all of the work directory: {'; '.join(failures)}."
         f" A build's files belong to the user it runs as ({owner}); run prune as that"
@@ -472,7 +478,7 @@ def _prune_and_withdraw(
         withdrawn = withdraw(spec, registry, tuple(retired))
     except AnnounceError as error:
         # The pruning itself is done, so say what it was.
-        gone = [f"{p.prefix}/{p.generation}" for p in staged]
+        gone = [f"{p.prefix}/{p.name}" for p in staged]
         gone.extend(f"copy {copy.id}" for copy in copies)
         error.add_note(f"prune removed {', '.join(gone) or 'nothing else'}")
         raise

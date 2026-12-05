@@ -14,8 +14,11 @@ right way, not to make the check quiet (rule 4).
 
 The build prints the report at the end of its log, and a stored image
 carries it as `verify.json` beside its summary, in the generation's
-directory (named for the build's start and server version, such as
-`20261204T151100Z-8.4.11`). A failed
+directory (by default named for the build's start and server version, such
+as `20261204T151100Z-8.4.11`). If the spec has a `layout` section, the
+directory and file names follow it, such as
+`shop-qa-20261205T190134Z-8.4.11/shop-qa-20261205T190134Z-8.4.11-verify.json`;
+the summary's `identity.directory` and `identity.file_prefix` give the names. A failed
 image is not stored, so its report is in the job's log and in the
 generation's work directory (`<work>/<spec>/<generation>/verify/`).
 

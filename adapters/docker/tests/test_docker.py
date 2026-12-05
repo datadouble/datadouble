@@ -259,6 +259,7 @@ def summary() -> ImageSummary:
             engine_version="1",
             generation=Generation("0193a7c21b4e9f30"),
             directory="20241208T193216Z-1.0",
+            file_prefix="",
         ),
         built_at=dt.datetime(2026, 11, 1, tzinfo=dt.UTC),
         archives=(),

@@ -214,6 +214,80 @@ ID): it names the generation on both lines, and a generation missing from
 either line is refused. The `index.json` file is explained under
 [export stores](#the-index).
 
+#### Naming generations your own way {#layout}
+
+The default names say when and on what a generation was built, but not which
+spec or group it belongs to. That is fine inside a store, where the path
+says the rest. It is less fine once someone downloads `logical.tar.gz` for
+two specs and finds two files of the same name. The spec's `layout` section
+names each generation's directory and files from two templates:
+
+```yaml
+layout:
+  directory: "%{spec}-%{time}-%{version}"
+  file: "%{directory}-%{file}"
+```
+
+With that layout, spec `shop-qa` stores the logical archive of its
+`omnibus` group, built on MySQL 8.4.11, at
+
+```
+shop-qa/omnibus/mysql-8.4/shop-qa-20261205T190134Z-8.4.11/shop-qa-20261205T190134Z-8.4.11-logical.tar.gz
+```
+
+beside `shop-qa-20261205T190134Z-8.4.11-summary.json` and the rest.
+
+The templates take these variables:
+
+| Variable | Value |
+|---|---|
+| `%{spec}` | the spec's name |
+| `%{group}` | the image group, such as `omnibus` |
+| `%{engine}` | the engine, such as `mysql` |
+| `%{line}` | the image line's version, such as `8.4` |
+| `%{version}` | the exact server version that built the image, such as `8.4.11` |
+| `%{time}` | the build's start time in UTC, such as `20261205T190134Z` |
+| `%{id}` | the generation ID |
+| `%{directory}` | the directory's final name, in `file` only |
+| `%{file}` | the fixed part of each file's name, at the end of `file` only |
+
+`directory` defaults to `%{time}-%{version}` and `file` to `%{file}`, which
+give the names described above. A few rules keep every name safe and
+findable:
+
+- `directory` must use `%{time}` or `%{id}`, so each generation has a
+  directory of its own in every store, the export stores and staging
+  included.
+- `file` must end with `%{file}`, the fixed part: `logical.tar.gz`,
+  `physical.tar.gz`, `summary.json`, `verify.json` or `sigstore.json`.
+  Everything before it is a prefix that every file of the generation shares.
+- Text outside the variables may hold only letters, digits, `.`, `_` and
+  `-`. In a variable's value, any other character becomes `_`, as in the
+  default names. An unknown variable is a spec error.
+- If another generation in the line already has the directory's name, as
+  when two builds start in the same second, the name gets the same suffix as
+  a default name would: a dash and the ID's last four hex digits, or failing
+  that, the whole ID. `%{directory}` in `file` is the name after any suffix.
+  `promote` refuses to copy a generation into a directory where an export
+  store already holds another one.
+
+Each variable has one value per generation. `%{time}` is the build's start,
+taken from the generation ID like the default name's time, never the clock
+when a file is written. So the directory and every file in it show the same
+time, even though the archives, the report and the summary are written
+minutes or hours apart, and copied to the export stores later still.
+
+The build renders both templates once, when it packages the image, and the
+summary's identity records the directory and the file prefix (`directory`
+and `file_prefix`). Every later step takes the names from that record:
+`store`, `promote` when it copies the files to the export stores, `fetch`,
+`prune`, signature checks and the index. None of them reads the spec's
+`layout`. So a spec whose layout changes keeps reading, promoting and
+pruning the generations it named before, and one image line can hold
+generations named both ways. Staging keeps each generation in a directory of
+the same name, but its files keep their fixed names, `summary.json` and the
+unpacked `image/`.
+
 ### Channels {#channels}
 
 Images are addressed through **channels**: named, movable pointers such as
@@ -558,7 +632,7 @@ promote:
 servers have no standard way to list a directory. So `promote` writes an
 **index**, `index.json`, under each `<spec>/<group>/` directory on every export
 store. It names the group's image lines and, in each, the generations that
-have a summary, by ID, with each one's directory.
+have a summary, by ID, with each one's directory and file prefix.
 
 - `promote` rewrites the index after each image's summary and channel.
 - `prune --target export` rewrites it to match what is left, or removes it
@@ -566,10 +640,13 @@ have a summary, by ID, with each one's directory.
 
 A store that cannot list keys reads the index instead. `fetch` takes the line
 names from it, reads the channel, which names a generation by ID, and finds
-that generation's directory in the index to read its summary. A store that
-can list finds the directory by listing the names that start with the
-generation's start time, since the ID gives that. So the `http` store needs nothing specific to one web server, and
-everything else in the store's layout is unchanged.
+that generation's directory and file prefix in the index to read its
+summary. A store that can list keys finds a generation by listing its line
+and reading the summaries there, trying first the names that show the
+generation's start time or ID, as the default names do. Either way, a summary
+counts only where its own identity says it is. So the `http` store needs
+nothing specific to one web server, and everything else in the store's
+layout is unchanged.
 
 `promote` rebuilds the index by listing each export store. So an S3 export
 store needs `s3:ListBucket` for `promote`'s credentials.
@@ -863,6 +940,17 @@ stays. The setting applies to the stores, the export stores and
 inside each line, so it is separate from `keep_versions`, which chooses
 whole lines: a line beyond `keep_versions` keeps only its channels' targets
 either way.
+
+`prune` names each generation it removes by its directory, then its ID, so
+you can match the line both to the store's listing and to a channel:
+
+```
+prune: removed 1843921 bytes
+  removed shop-qa/omnibus/mysql-8.4/shop-qa-20261204T190112Z-8.4.11 (01a2426e92579c2b) from s3://exports (1843921 bytes)
+```
+
+A generation's files go before its summary, whatever the layout named them,
+so a prune that stops part way still finds the generation next time.
 
 Retention also works by compatibility line. Only a group's newest
 `prune.keep_versions` lines (2 by default) keep their generations. Older

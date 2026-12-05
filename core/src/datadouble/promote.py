@@ -29,6 +29,7 @@ from datadouble.images import (
     ImageSummary,
     digest,
     generations,
+    held,
     image_lines,
     line_engine,
     named,
@@ -154,6 +155,13 @@ class _Promotion:
         except SigningError as error:
             problems.append(f"{summary.identity.location()}: {error}")
             bundle = b""
+        for target in self.targets:
+            others = held(target, summary.identity.location()) - {generation}
+            if others:
+                problems.append(
+                    f"{summary.identity.location()}: {target.describe()} already holds"
+                    f" generation {min(others)} there; build a new generation"
+                )
         files: dict[str, Path] = {}
         for archive in summary.archives:
             local = self.scratch / archive.key.replace("/", "_")

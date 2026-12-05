@@ -68,12 +68,12 @@ this one.
 Web servers have no standard way to list files, and `fetch` lists the store
 to find each group's image lines (engine compatibility lines). So `promote` writes an
 index, `<spec>/<group>/index.json`, beside the images on every export store,
-naming the group's image lines and, in each, the generations with a summary
-and each one's directory, and rewrites it after each image's summary and
+naming the group's image lines and, in each, the generations with a summary,
+each one's directory and the prefix of its files' names, and rewrites it after each image's summary and
 channel; `prune --target export` rewrites it too, and removes it when nothing
 is left. Over `http`, `fetch` reads the index's line names, reads the line's
 channel, which names a generation by ID, and reads that generation's summary
-from the directory the index gives it. The `http` store needs nothing
+from the directory and file name the index gives it. The `http` store needs nothing
 server-specific: no directory listing has to be turned on. The store's other
 files and layout are unchanged.
 

@@ -28,9 +28,13 @@ when someone patches the source's server and wants the old builds gone at
 once. It works inside a line; `keep_versions` still decides which whole lines
 keep anything. It applies to `--target staging` too, but not to `fetch`'s
 own trimming by `fetch.keep`. The dry run lists each generation as
-`<spec>/<group>/<engine>-<line>/<directory>`, the directory named for the
-build's start and server version, and each work directory as
-`<spec>/<generation ID>`.
+`<spec>/<group>/<engine>-<line>/<directory> (<generation ID>)`, and each work
+directory as `<spec>/<generation ID>`. The directory is named for the build's
+start and server version unless the spec's `layout` names it otherwise, so
+match generations to channels by the ID in parentheses. Each generation's
+directory and file names come from its own summary, never from the current
+spec's `layout`, so changing the layout doesn't stop `prune` from finding and
+removing generations named the old way.
 
 In staging, an engine line older than `keep_versions` also loses its
 unclaimed pool copies, and their announcements are withdrawn as `release`

@@ -84,8 +84,12 @@ def test_is_read_only(tmp_path: Path) -> None:
 def test_lists_through_the_index() -> None:
     index = ImageIndex(
         lines={
-            "fake-18": (IndexedGeneration(generation=Generation("0002"), directory="b"),),
-            "fake-9": (IndexedGeneration(generation=Generation("0001"), directory="a"),),
+            "fake-18": (
+                IndexedGeneration(generation=Generation("0002"), directory="b", file_prefix=""),
+            ),
+            "fake-9": (
+                IndexedGeneration(generation=Generation("0001"), directory="a", file_prefix=""),
+            ),
         }
     )
     http = store({f"/exports/{index_key('shop', 'all')}": index.model_dump_json().encode()})

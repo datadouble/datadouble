@@ -12,15 +12,18 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from datadouble.images import (
     ImageError,
     ImageIdentity,
+    ImageIndex,
     ImageSummary,
     IndexedGeneration,
+    LayoutValues,
     Verification,
     digest,
-    generation_directory,
+    generation_names,
     generation_time,
     generations,
     image_lines,
@@ -32,6 +35,7 @@ from datadouble.images import (
     read_index,
     read_summary,
     stored,
+    summaries,
     unpack,
     version_key,
     version_line,
@@ -39,7 +43,7 @@ from datadouble.images import (
 )
 from datadouble.names import EngineName, Generation, GroupName, SpecName
 from datadouble.settings import SettingsError
-from datadouble.spec import ImageFormat, Strict
+from datadouble.spec import ImageFormat, Layout, Strict
 from datadouble.storage import (
     FilesystemStore,
     Store,
@@ -251,11 +255,22 @@ def test_version_lines(version: str, parts: int, line: str) -> None:
 G1, G2, G3 = (Generation(f"{millis:012x}0001") for millis in (1_000, 1_500, 2_000))
 
 
-def put_summary(store: Store, line: str, generation: Generation, server: str) -> ImageSummary:
+def put_summary(
+    store: Store, line: str, generation: Generation, server: str, layout: Layout | None = None
+) -> ImageSummary:
     """Write a generation's summary in its directory, as ``run`` would."""
     engine, _, version = line.rpartition("-")
     prefix = f"shop/all/{line}"
     taken = {d: g for g, d in stored(store, prefix).items()}
+    values = LayoutValues(
+        spec=SpecName("shop"),
+        group=GroupName("all"),
+        engine=EngineName(engine),
+        line=version,
+        version=server,
+        generation=generation,
+    )
+    directory, file_prefix = generation_names(layout or Layout(), values, taken)
     summary = ImageSummary(
         identity=ImageIdentity(
             spec=SpecName("shop"),
@@ -263,7 +278,8 @@ def put_summary(store: Store, line: str, generation: Generation, server: str) ->
             engine=EngineName(engine),
             engine_version=version,
             generation=generation,
-            directory=generation_directory(generation, server, taken),
+            directory=directory,
+            file_prefix=file_prefix,
         ),
         built_at=dt.datetime(2026, 12, 4, tzinfo=dt.UTC),
         archives=(),
@@ -276,6 +292,17 @@ def put_summary(store: Store, line: str, generation: Generation, server: str) ->
     return summary
 
 
+def values(generation: str, version: str = "8.4.11") -> LayoutValues:
+    return LayoutValues(
+        spec=SpecName("shop-qa"),
+        group=GroupName("omnibus"),
+        engine=EngineName("mysql"),
+        line="8.4",
+        version=version,
+        generation=Generation(generation),
+    )
+
+
 def test_generation_directories() -> None:
     generation = Generation("019aea7d0e4f9c2b")
     assert generation_time(generation) == dt.datetime(
@@ -283,16 +310,68 @@ def test_generation_directories() -> None:
     )
     assert generation_time(Generation("nope")) is None
     name = "20251204T175055Z-8.4.11"
-    assert generation_directory(generation, "8.4.11", {}) == name
-    assert generation_directory(generation, "8.4.11", {name: generation}) == name
+
+    def directory(version: str, taken: dict[str, Generation]) -> str:
+        found, prefix = generation_names(Layout(), values(generation, version), taken)
+        assert prefix == ""
+        return found
+
+    assert directory("8.4.11", {}) == name
+    assert directory("8.4.11", {name: generation}) == name
     other = Generation("019aea7d0e4f0001")
     taken = {name: other}
-    assert generation_directory(generation, "8.4.11", taken) == f"{name}-9c2b"
+    assert directory("8.4.11", taken) == f"{name}-9c2b"
     taken[f"{name}-9c2b"] = Generation("019aea7d0e009c2b")
-    assert generation_directory(generation, "8.4.11", taken) == f"{name}-{generation}"
-    assert generation_directory(generation, "16.0 (CU28)", {}) == "20251204T175055Z-16.0__CU28_"
+    assert directory("8.4.11", taken) == f"{name}-{generation}"
+    assert directory("16.0 (CU28)", {}) == "20251204T175055Z-16.0__CU28_"
     with pytest.raises(ImageError, match="'g1' is not a generation ID"):
-        generation_directory(Generation("g1"), "1", {})
+        generation_names(Layout(), values("g1"), {})
+
+
+# 2026-12-05T19:01:34.250Z
+SHOP_QA = Generation(f"{1_796_497_294_250:012x}9c2b")
+
+
+def test_layout_templates_name_the_directory_and_files() -> None:
+    layout = Layout(directory="%{spec}-%{time}-%{version}", file="%{directory}-%{file}")
+    directory, prefix = generation_names(layout, values(SHOP_QA), {})
+    assert directory == "shop-qa-20261205T190134Z-8.4.11"
+    assert prefix == "shop-qa-20261205T190134Z-8.4.11-"
+    identity = ImageIdentity(
+        spec=SpecName("shop-qa"),
+        group=GroupName("omnibus"),
+        engine=EngineName("mysql"),
+        engine_version="8.4",
+        generation=SHOP_QA,
+        directory=directory,
+        file_prefix=prefix,
+    )
+    assert identity.archive_key(ImageFormat.LOGICAL) == (
+        "shop-qa/omnibus/mysql-8.4/shop-qa-20261205T190134Z-8.4.11/"
+        "shop-qa-20261205T190134Z-8.4.11-logical.tar.gz"
+    )
+    assert identity.summary_key().endswith("/shop-qa-20261205T190134Z-8.4.11-summary.json")
+    assert identity.report_key().endswith("-8.4.11-verify.json")
+    assert identity.bundle_key().endswith("-8.4.11-sigstore.json")
+    every = Layout(
+        directory="%{spec}.%{group}.%{engine}.%{line}.%{version}.%{time}.%{id}",
+        file="%{id}_%{time}_%{directory}_%{file}",
+    )
+    directory, prefix = generation_names(every, values(SHOP_QA, "16.0 (CU28)"), {})
+    assert directory == f"shop-qa.omnibus.mysql.8.4.16.0__CU28_.20261205T190134Z.{SHOP_QA}"
+    assert prefix == f"{SHOP_QA}_20261205T190134Z_{directory}_"
+
+
+def test_collisions_suffix_a_templated_directory_and_its_files() -> None:
+    layout = Layout(directory="%{spec}-%{time}", file="%{directory}-%{file}")
+    name = "shop-qa-20261205T190134Z"
+    others = {name: Generation("0000000000010001")}
+    directory, prefix = generation_names(layout, values(SHOP_QA), others)
+    assert (directory, prefix) == (f"{name}-9c2b", f"{name}-9c2b-")
+    others[directory] = Generation("0000000000029c2b")
+    directory, prefix = generation_names(layout, values(SHOP_QA), others)
+    assert directory == f"{name}-{SHOP_QA}"
+    assert prefix == f"{directory}-"
 
 
 def test_a_generation_is_named_by_its_id_or_directory() -> None:
@@ -328,10 +407,12 @@ def test_stores_that_cannot_list_read_the_index(tmp_path: Path) -> None:
     assert read_summary(unlisted, "shop/all/fake-18", G1) is None
     index = write_index(store, "shop", "all")
     assert index.lines == {
-        "fake-9": (IndexedGeneration(generation=G2, directory="19700101T000001Z-9.1"),),
+        "fake-9": (
+            IndexedGeneration(generation=G2, directory="19700101T000001Z-9.1", file_prefix=""),
+        ),
         "fake-18": (
-            IndexedGeneration(generation=G1, directory="19700101T000001Z-18.1"),
-            IndexedGeneration(generation=G3, directory="19700101T000002Z-18.1"),
+            IndexedGeneration(generation=G1, directory="19700101T000001Z-18.1", file_prefix=""),
+            IndexedGeneration(generation=G3, directory="19700101T000002Z-18.1", file_prefix=""),
         ),
     }
     assert read_index(unlisted, "shop", "all") == index
@@ -364,6 +445,54 @@ def test_stores_that_cannot_list_read_the_index(tmp_path: Path) -> None:
         image_lines(unlisted, "shop", "all")
 
 
+def test_generations_written_under_other_layouts_stay_readable(tmp_path: Path) -> None:
+    store = FilesystemStore(tmp_path)
+    old = put_summary(store, "fake-18", G1, "18.1")
+    custom = Layout(directory="%{spec}-%{id}", file="%{directory}-%{file}")
+    new = put_summary(store, "fake-18", G2, "18.1", custom)
+    bare = put_summary(store, "fake-18", G3, "18.1", Layout(directory="g%{time}", file="x%{file}"))
+    assert new.identity.summary_key() == f"shop/all/fake-18/shop-{G2}/shop-{G2}-summary.json"
+    assert bare.identity.summary_key() == "shop/all/fake-18/g19700101T000002Z/xsummary.json"
+    prefix = "shop/all/fake-18"
+    assert stored(store, prefix) == {
+        G1: old.identity.directory,
+        G2: f"shop-{G2}",
+        G3: "g19700101T000002Z",
+    }
+    assert image_lines(store, "shop", "all") == [prefix]
+    for summary in (old, new, bare):
+        assert read_summary(store, prefix, summary.identity.generation) == summary
+    index = write_index(store, "shop", "all")
+    assert index.lines[prefix.rsplit("/", 1)[1]][1] == IndexedGeneration(
+        generation=G2, directory=f"shop-{G2}", file_prefix=f"shop-{G2}-"
+    )
+    unlisted = Unlisted(tmp_path)
+    for summary in (old, new, bare):
+        assert read_summary(unlisted, prefix, summary.identity.generation) == summary
+    everything = {G1: old, G2: new, G3: bare}
+    assert summaries(store, prefix) == everything
+    assert summaries(unlisted, prefix) == everything
+    # An index entry pointing at another generation's summary finds nothing.
+    lying = ImageIndex(
+        lines={
+            "fake-18": (
+                IndexedGeneration(generation=G1, directory=f"shop-{G2}", file_prefix=f"shop-{G2}-"),
+            )
+        }
+    )
+    store.put_bytes(index_key("shop", "all"), lying.model_dump_json().encode())
+    assert summaries(unlisted, prefix) == {}
+
+
+def test_a_summary_names_its_own_signature(tmp_path: Path) -> None:
+    summary = put_summary(FilesystemStore(tmp_path), "fake-18", G1, "18.1")
+    signed = summary.model_copy(update={"signature": summary.identity.bundle_key()})
+    assert ImageSummary.model_validate_json(signed.model_dump_json()) == signed
+    elsewhere = summary.model_copy(update={"signature": "shop/all/fake-18/x/sigstore.json"})
+    with pytest.raises(ValidationError, match="is not shop/all/fake-18/"):
+        ImageSummary.model_validate_json(elsewhere.model_dump_json())
+
+
 def test_an_unreadable_summary_is_skipped(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -378,10 +507,16 @@ def test_an_unreadable_summary_is_skipped(
     )
 
 
-@pytest.mark.parametrize("directory", ["..", ".", "../fake-9/x", "a/b", ""])
-def test_index_directories_stay_in_their_line(tmp_path: Path, directory: str) -> None:
+@pytest.mark.parametrize(
+    ("directory", "file_prefix"),
+    [("..", ""), (".", ""), ("../fake-9/x", ""), ("a/b", ""), ("", ""), ("a", "../"), ("a", "b/")],
+)
+def test_index_directories_stay_in_their_line(
+    tmp_path: Path, directory: str, file_prefix: str
+) -> None:
     store = FilesystemStore(tmp_path)
-    index = {"lines": {"fake-18": [{"generation": G1, "directory": directory}]}}
+    entry = {"generation": G1, "directory": directory, "file_prefix": file_prefix}
+    index = {"index_format": 3, "lines": {"fake-18": [entry]}}
     store.put_bytes(index_key("shop", "all"), json.dumps(index).encode())
     with pytest.raises(ImageError, match="is not a valid image index"):
         read_index(Unlisted(tmp_path), "shop", "all")
