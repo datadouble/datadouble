@@ -33,7 +33,7 @@ from test_mssql_conformance import MssqlScratch, admin, scratch
 
 pytestmark = pytest.mark.integration
 
-VERSION = "16.0.4325.4-CU28"
+VERSION = "16.0.4295.3-CU27"
 
 SCHEMA = [
     "CREATE SCHEMA extra",
