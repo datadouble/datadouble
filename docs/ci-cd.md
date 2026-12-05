@@ -195,12 +195,21 @@ and the last four hex digits of its ID, such as `20241208T193216Z-18.1-9f30`,
 and in the unlikely case that is taken too, a dash and its whole ID. The
 build chooses the name when it packages the image, from the generations
 already in the spec's stores, and the summary records it, so the name never
-changes as the image is promoted, fetched or pruned.
+changes as the image is promoted, fetched or pruned. `store` checks again
+just before writing, and fails without writing anything if another
+generation's summary has appeared in that directory meanwhile, as when a
+build on another machine started in the same second. A resumed generation
+that is already stored is refused if its working server now reports a
+different version, since it would need a second directory; start a new
+generation instead. A summary that can't be read, such as one an older
+version of Datadouble wrote, is skipped with a warning.
 
 The generation ID is still the image's identity. The summary, the channels,
 the index, copies and the labels on persistent volumes name it, and
 `promote --generation` and `activate` accept either the ID or the
-directory's name. The `index.json` file is explained under
+directory's name. With `files`, give the database line's directory (or the
+ID): it names the generation on both lines, and a generation missing from
+either line is refused. The `index.json` file is explained under
 [export stores](#the-index).
 
 ### Channels {#channels}

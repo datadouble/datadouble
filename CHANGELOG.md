@@ -35,18 +35,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   directory's name. `promote`, `fetch` and `prune` print the directory with
   the ID. Decision 175.
 
-  **Upgrading:** Datadouble no longer reads the flat layout, so images
-  stored by 0.0.7 or earlier are not found. Build again to fill the build
-  stores, then promote and fetch to refill the export stores and staging.
-  Until then `promote`, `fetch` and `prune` see no images, and summaries in
-  the old format fail to load. Once the new images are in place, remove the
-  old flat files from each line: in a filesystem store or staging, the files
-  and directories directly under `<spec>/<group>/<engine>-<line>/` whose
-  names start with a 16-hex-digit ID (for example
-  `find <root> -mindepth 4 -maxdepth 4 -regextype egrep -regex '.*/[0-9a-f]{16}([.].*)?' -exec rm -rf {} +`),
-  and in S3 the keys matching `<spec>/<group>/<engine>-<line>/<16 hex>.*`.
-  Copies already made keep working and can be released as before, but
-  `replicate` and `activate` use only generations staged in the new layout.
+  **Upgrading:** nothing reads the flat layout, so after upgrading:
+
+  - **Build stores.** The old `<id>.*` files are invisible. `promote` says
+    there are no images until a build stores one in the new layout, and
+    `prune` never removes the old files.
+  - **Export stores.** `fetch` fails until the first new `promote`: from a
+    store it can list, it finds no image lines; through `http`, the old
+    `index.json` is rejected as not a valid image index. `promote` writes a
+    new index and moves the channel, and `fetch` works again.
+  - **Staging.** Each old `<line>/<id>/` directory is skipped with a warning
+    on standard error by every staging command. Until `fetch` stages a new
+    generation, `replicate` and `activate` fail, saying the active generation
+    is not staged. Copies already made are independent of the staged image
+    and keep working; `release` and `prune` remove them as before.
+
+  So build, then promote, then fetch. After that, delete the old files by
+  hand, since `prune` no longer sees them: in each build store and export
+  store, the files directly under `<spec>/<group>/<engine>-<line>/` named
+  `<16 hex digits>.*`; in staging, the directories there named by a 16-hex
+  ID (and any `<id>.partial-*` or `<id>.deleting-*` left behind). With GNU
+  find, for a filesystem store or staging root:
+  `find ROOT -mindepth 4 -maxdepth 4 -regextype egrep -regex '.*/[0-9a-f]{16}([.].*)?' -exec rm -rf {} +`.
+  In S3, delete the keys matching `<spec>/<group>/<engine>-<line>/<16 hex>.*`.
 
 ## [0.0.7] - 2026-12-04
 
