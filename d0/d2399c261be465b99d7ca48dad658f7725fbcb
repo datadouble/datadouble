@@ -1,0 +1,31 @@
+skills/datadouble-spec/SKILL.md
+  s_41bda92defa539::t_c697d74e274e66 408-411
+  s_41bda92defa539::t_ddf8285b94d7ff 405-407
+CHANGELOG.md
+  s_41bda92defa539::t_6ab09f8c3fe5ce 10-18
+docs/architecture.md
+  s_41bda92defa539::t_aef7e32fafad6f 1047-1049
+  s_41bda92defa539::t_a7cb30f4d35a3c 1050
+adapters/mssql/src/datadouble_mssql/__init__.py
+  s_41bda92defa539::t_307150fd29bdcd 20
+adapters/mssql/tests/test_mssql.py
+  s_41bda92defa539::t_2277614ed742f9 36
+dev/mssql/Dockerfile
+  s_41bda92defa539::t_a4d760337abee4 10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "d0d2399c261be465b99d7ca48dad658f7725fbcb",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
