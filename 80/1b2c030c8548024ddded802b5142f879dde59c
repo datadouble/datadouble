@@ -1,0 +1,59 @@
+CHANGELOG.md
+  s_41bda92defa539::t_98f1358e8d01ee 10-39
+adapters/postgres/tests/test_postgres.py
+  s_41bda92defa539::t_4077bc4402c07f 212-213,230,263-265
+core/src/datadouble/anonymize.py
+  s_41bda92defa539::t_6c9848abc6c241 24-26,33,49,71,180-183,234,236-240,247-248,254,257-258,263-278,392-393,405-406,453-466,472,474
+core/src/datadouble/discover.py
+  s_41bda92defa539::t_b25d74e5a49500 950-951,1022-1023
+core/src/datadouble/locales/__init__.py
+  s_41bda92defa539::t_fb20682c8b76ab 27,30-31,33,56,59-60,62
+core/src/datadouble/locales/base.py
+  s_41bda92defa539::t_143d8c32fdc2dd 14,41-53,85-103,304-308,314-326,340-341,343,359-364
+core/src/datadouble/locales/gb.py
+  s_41bda92defa539::t_3af2e62af3cf53 18,26,29,141-143,158-159,166,169,173,175,214-215
+core/src/datadouble/locales/us.py
+  s_41bda92defa539::t_81958b860f1127 14,22,25,61-71,109-110
+core/src/datadouble/pii.py
+  s_41bda92defa539::t_704482464fc704 22,28,138,163,166-168,176-179
+core/src/datadouble/planner.py
+  s_41bda92defa539::t_0252f64aa80976 35,64,502,995-996,1008-1037
+core/src/datadouble/spec.py
+  s_41bda92defa539::t_c9a09940e807f0 297,571-572,576,578-580,584-589
+core/tests/test_discover.py
+  s_41bda92defa539::t_3025a37cb2a23f 842-849,873
+core/tests/test_locales.py
+  s_41bda92defa539::t_14a833e2faee37 13,16,244-377
+core/tests/test_run.py
+  s_41bda92defa539::t_4331b4993ff5f9 9,516-551
+docs/anonymization.md
+  s_41bda92defa539::t_05495adb879c05 38,130,145-148,173,185-186,386,390-392,395-396,402,405-406,408-424,430,442-463,467-473,889,961-965,973-974
+docs/decisions.md
+  s_41bda92defa539::t_e36c451a8b1f3c 2249-2250,2334-2335,2411-2412,2542-2556
+docs/using/discover.md
+  s_41bda92defa539::t_122e3368bcf28e 283-284
+docs/using/spec-reference.md
+  s_41bda92defa539::t_b4825c9da32add 165,520,524,526,530
+skills/datadouble-discover/SKILL.md
+  s_41bda92defa539::t_f839e7c54ca8b7 109-113
+skills/datadouble-spec/SKILL.md
+  s_41bda92defa539::t_8d9d764705b7d1 179-195,453-454
+skills/datadouble-verify/SKILL.md
+  s_41bda92defa539::t_a138f90637b184 89-90
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "801b2c030c8548024ddded802b5142f879dde59c",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
