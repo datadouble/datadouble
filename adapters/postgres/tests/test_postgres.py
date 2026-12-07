@@ -19,6 +19,7 @@ import pytest
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
+from datadouble.anonymize import AnonymizeError
 from datadouble.catalog import (
     CatalogLock,
     ColumnKind,
@@ -1238,3 +1239,72 @@ def test_extension_configuration_tables_are_copied(
     image, _ = unpack(tmp_path / "excluding" / "store" / archive.key, tmp_path / "excl")
     with working.restore(image, ImageFormat.LOGICAL, tmp_path / "check" / "excl") as restored:
         assert set(restored.text_values(command)) == {"VACUUM"}
+
+
+LIMITED_SPEC = """
+name: limited
+sources:
+  app:
+    engine: postgres
+    connection: CONNECTION
+exclude: ["items"]
+subset:
+  unselected: all
+store:
+  - filesystem:
+      path: STORE
+anonymize:
+  messages:
+    note:
+      scrub: [email]
+    handle:
+      faker: email
+"""
+
+DOCUMENT_RULE = """    doc:
+      paths:
+        $.e:
+          faker: email
+"""
+
+
+def test_replacements_are_cut_to_fit_their_column(source: PostgresScratch, tmp_path: Path) -> None:
+    """A fake longer than what it replaces is cut to fit a full varchar column."""
+    # doc holds no personal data, so the first build verifies without a rule
+    # on it; the paths rule's email fake then outgrows its 16 characters.
+    source.execute(
+        trusted(
+            "CREATE TABLE public.messages (id integer PRIMARY KEY, note varchar(12),"
+            " handle varchar(8), doc varchar(16));"
+            "INSERT INTO public.messages VALUES"
+            """ (1, 'mail a@b.co!', 'a@b.co', '{"e": "x"}')"""
+        )
+    )
+    result = build(source, tmp_path / "cut", spec=LIMITED_SPEC)
+    assert not result.failed(), result.verification
+    messages = TableName.of(source.database, "public", "messages")
+    assert [w.split(" did not fit")[0] for w in result.warnings if "cut them short" in w] == [
+        f"{messages}.note: 1 replacement(s)",
+        f"{messages}.handle: 1 replacement(s)",
+    ]
+    (summary,) = result.images
+    archive = next(a for a in summary.archives if a.format is ImageFormat.LOGICAL)
+    image, _ = unpack(tmp_path / "cut" / "store" / archive.key, tmp_path / "unpacked")
+    working = working_databases(tmp_path / "check")
+    with working.restore(image, ImageFormat.LOGICAL, tmp_path / "check-db") as restored:
+        (note,) = restored.text_values(ColumnRef(table=messages, column=ColumnName("note")))
+        assert isinstance(note, str)
+        assert len(note) == 12
+        assert note.startswith("mail ")
+        assert "a@b.co" not in note
+        (handle,) = restored.text_values(ColumnRef(table=messages, column=ColumnName("handle")))
+        assert isinstance(handle, str)
+        assert len(handle) == 8
+    # A JSON document cut short would not be JSON, so one that outgrows its column fails.
+    stages = (Stage.PLAN, Stage.EXTRACT, Stage.LOAD, Stage.TRANSFORM)
+    outgrown = (
+        rf"{re.escape(str(messages))}\.doc: a rewritten JSON document is \d+ characters"
+        r" long, more than the 16 characters the column holds"
+    )
+    with pytest.raises(AnonymizeError, match=outgrown):
+        build(source, tmp_path / "paths", spec=LIMITED_SPEC + DOCUMENT_RULE, stages=stages)

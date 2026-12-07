@@ -25,6 +25,8 @@ from datadouble.catalog import (
     Column,
     ColumnKind,
     ForeignKey,
+    Limit,
+    LimitUnit,
     ObjectRef,
     Requirement,
     Table,
@@ -135,6 +137,28 @@ class AccountNames(BaseModel):
         return found
 
 
+class TypeLimit(BaseModel):
+    """The limit of the text column types one pattern matches.
+
+    ``pattern`` must match the whole type, as the catalog spells it, ignoring
+    case. Its first group is the size, unless ``size`` gives one.
+    """
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+
+    pattern: str
+    unit: LimitUnit
+    size: int | None = None
+
+    def limit(self, column_type: str) -> Limit | None:
+        """The limit of ``column_type``, if this pattern matches it."""
+        found = re.fullmatch(self.pattern, column_type.strip(), re.IGNORECASE)
+        if found is None:
+            return None
+        size = self.size if self.size is not None else int(found[1])
+        return Limit(size=size, unit=self.unit)
+
+
 class Capabilities(BaseModel):
     """What an engine adapter can do, as far as planning is concerned."""
 
@@ -171,6 +195,17 @@ class Capabilities(BaseModel):
     """Whether value rules read a JSON column's values as JSON text, as SQL
     engines do, so ``paths`` rules can apply to it. A document store's object
     fields are not text; rules address their nested fields by field path."""
+    limits: tuple[TypeLimit, ...] = ()
+    """The text column types whose values have a most they can hold; the
+    first that matches a type gives its limit. A type none matches holds any
+    length."""
+
+    def limit(self, column: Column) -> Limit | None:
+        """The most a value of ``column`` can hold, for a text column whose type has a limit."""
+        if column.kind is not ColumnKind.TEXT:
+            return None
+        found = (limit.limit(column.type) for limit in self.limits)
+        return next((limit for limit in found if limit is not None), None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,6 +247,9 @@ class PlannedRule(_Model):
     type: str
     """The column's type as the engine spells it."""
     rule: Rule
+    limit: Limit | None = Field(default=None, exclude_if=lambda value: value is None)
+    """The most a value of the column can hold, for a text column whose type has
+    a limit; value rules cut their replacements to fit it."""
 
 
 class Fixup(_Model):
@@ -960,8 +998,11 @@ class _Planner:
                     continue
                 ref = ColumnRef(table=table.name, column=column.name)
                 self.check_rule(ref, column, rule, key_columns)
+                limit = self.capabilities.limit(column)
                 planned.append(
-                    PlannedRule(column=ref, kind=column.kind, type=column.type, rule=rule)
+                    PlannedRule(
+                        column=ref, kind=column.kind, type=column.type, rule=rule, limit=limit
+                    )
                 )
         return tuple(planned)
 

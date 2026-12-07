@@ -193,6 +193,17 @@ strategy. Points people miss:
   hold those. `scrub` runs in the Datadouble process, not as SQL, so engine
   regex limits (MySQL's `regexp_time_limit`) don't apply. It also works as
   the rule at a JSON path.
+- **Replacements are cut to fit their column.** A fake can be longer than
+  what it replaces, so on MySQL, PostgreSQL, SQL Server and Oracle a
+  `faker`, `hash`, `format_preserving` or `scrub` replacement longer than
+  its column holds (`VARCHAR(n)`, `TEXT`'s 65,535 bytes, `nvarchar(n)`) is
+  cut to its longest start that fits, on a whole character; the cut never
+  brings back any of the original. The run warns how many it cut per
+  column: when the person asks about that warning, say the tail of those
+  values is gone and suggest widening the column at the source if it
+  matters. A `paths` document that outgrows its column fails the run
+  instead, naming the column, limit and length, since a cut document is
+  not JSON: suggest `null` on the column, or widening it.
 
 ## When strict mode fails
 

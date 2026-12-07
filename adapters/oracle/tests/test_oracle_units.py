@@ -433,3 +433,25 @@ def test_tables_need_their_object_types_and_the_sequences_their_defaults_draw_fr
     assert needs == {
         T: (Dependency(object=address), Dependency(object=sequence, inferred=True)),
     }
+
+
+def limit_of(column_type: str) -> str | None:
+    """The limit the adapter gives a text column of ``column_type``, as text."""
+    column = Column(name=ColumnName("c"), type=column_type, kind=ColumnKind.TEXT, nullable=True)
+    limit = OracleEngine().capabilities().limit(column)
+    return None if limit is None else str(limit)
+
+
+@pytest.mark.parametrize(
+    ("column_type", "expected"),
+    [
+        ("VARCHAR2(45 CHAR)", "45 characters"),
+        ("CHAR(2 BYTE)", "2 bytes"),
+        ("VARCHAR2(4000 BYTE)", "4000 bytes"),
+        ("NVARCHAR2(30)", "30 UTF-16 code units"),
+        ("NCHAR(1)", "1 UTF-16 code units"),
+        ("CLOB", None),
+    ],
+)
+def test_text_columns_have_the_engines_limits(column_type: str, expected: str | None) -> None:
+    assert limit_of(column_type) == expected

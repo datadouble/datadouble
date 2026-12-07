@@ -112,7 +112,13 @@ Change the spec with `datadouble-spec` first if it uses Docker. Without
   from the number. A transform error names the table and the columns whose
   rules ran: when it is about a generated or computed column, change the
   spec to anonymize the columns that column is computed from
-  (`datadouble-spec`). When a build fails with `<tool> exited with status
+  (`datadouble-spec`). A warning that a column's replacements `did not fit
+  the column's <limit>, so the transform cut them short` means fakes longer
+  than the originals were cut to the column's size; the image is fine, and
+  only the ends of those values are lost. A transform error that `a
+  rewritten JSON document is N ... long, more than the <limit> the column
+  holds` comes from a `paths` rule: null the column or widen it at the
+  source (`datadouble-spec`). When a build fails with `<tool> exited with status
   N: ...` and N is 125, 126 or 127, the message is the container runtime's
   own and is shown whole: 125 means `docker run` failed before the tool
   started (an image that is not published or could not be pulled, a

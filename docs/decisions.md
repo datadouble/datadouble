@@ -2560,6 +2560,17 @@ Amends [decisions 152](#decision-152), [160](#decision-160) and [167](#decision-
 
 **Why:** The release pull request's code is `main`'s, which passed every group when it merged, and no test reads the changelog or the plugin's version. Waiting for them only delayed the release. GitHub counts a skipped required check as passed, so the ruleset needs no change. A pull request that adds anything else to a release, such as a last fix, runs the whole suite, because its file list no longer matches. The release workflow checks the changelog and the plugin against the tag again when it runs.
 
+### 179. Value rules cut replacements to fit their column {#decision-179}
+
+**Decided:** Each SQL adapter's capabilities list the text column types that have a limit, as patterns over the type the catalog records, and the unit the engine counts in: characters, UTF-8 bytes or UTF-16 code units. The plan gives each rule on a text column its limit, and the transform keeps every value rule's replacement within it.
+
+- MySQL counts `VARCHAR(n)` and `CHAR(n)` in characters and `TINYTEXT`, `TEXT` and `MEDIUMTEXT` in bytes. PostgreSQL counts `varchar(n)` and `char(n)` in characters. SQL Server counts `varchar(n)` and `char(n)` in bytes, and `nvarchar(n)` and `nchar(n)` in UTF-16 code units. Oracle counts `VARCHAR2` and `CHAR` in the semantics their type names, and `NVARCHAR2` and `NCHAR` in UTF-16 code units. `LONGTEXT`, `text`, `(max)` and `CLOB` have no limit. Bytes are counted in UTF-8, which a single-byte character set never exceeds.
+- A `faker`, `hash`, `format_preserving` or `scrub` replacement that doesn't fit is cut to its longest start that does, on a whole character. A value its rule leaves unchanged is never cut. A `unique` faker checks uniqueness after the cut, and a `hash` is checked for text the scan would flag after the cut.
+- A `paths` document that doesn't fit fails the run, naming the column, its limit and the document's length.
+- The transform stage's manifest records how many replacements it cut in each column, and the run reports each count as a warning, also when it reuses the stage.
+
+**Why:** A fake can be longer than what it replaces, so a column the real values only just fit can't hold the anonymized ones, and the engine refuses the update. The plan can't catch this, since it depends on the data. Cutting the end off free text that already fills its column loses little, and a cut keeps only replaced text, so it never brings back any of the original. A JSON document cut short is not JSON, so there failing is the only safe answer. Patterns in the capabilities keep engine knowledge in the adapters and the cutting in the core, and the limit in the plan shows which rules have one. The same value still gets the same fake wherever it isn't cut, so joins keep matching.
+
 ## Open
 
 No questions are open at present.

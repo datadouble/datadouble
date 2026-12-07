@@ -24,6 +24,11 @@ Phone numbers, national identifiers, IBANs and street suffixes come from a
 locale pack: the first one the spec names, unless a rule names another. Card
 numbers start with a brand's prefix and fail the Luhn check, which no issued
 card does.
+
+A replacement longer than its column's limit, which the engine adapter gives
+through the plan, is cut to fit: :meth:`Anonymizer.replacements` keeps its
+longest start that fits, and counts the values it cut. A ``paths`` document
+cut short would not be JSON, so one that does not fit fails instead.
 """
 
 import hashlib
@@ -32,11 +37,11 @@ import re
 import secrets
 from collections.abc import Callable, Iterable, Iterator
 from functools import partial
-from typing import TYPE_CHECKING, assert_never
+from typing import TYPE_CHECKING, NamedTuple, assert_never
 
 from faker import Faker
 
-from datadouble.catalog import ColumnKind
+from datadouble.catalog import ColumnKind, Limit
 from datadouble.jsonpath import (
     DuplicateMemberError,
     Json,
@@ -99,6 +104,13 @@ class AnonymizeError(Exception):
 
 type ValueRule = FakerRule | HashRule | FormatPreservingRule | ScrubRule | PathsRule
 """Rules whose replacements are computed here, value by value."""
+
+
+class Replacements(NamedTuple):
+    """Each distinct value's replacement, and how many were cut to fit the column."""
+
+    values: dict[str, str]
+    cut: int
 
 
 def new_key() -> bytes:
@@ -355,14 +367,35 @@ class Anonymizer:
         self, rule: ValueRule, kind: ColumnKind, values: Iterable[str], *, unique: bool
     ) -> dict[str, str]:
         """Replacements for distinct ``values``; with ``unique``, no two share one."""
+        return self.replacements(rule, kind, values, unique=unique, limit=None).values
+
+    def replacements(
+        self,
+        rule: ValueRule,
+        kind: ColumnKind,
+        values: Iterable[str],
+        *,
+        unique: bool,
+        limit: Limit | None,
+    ) -> Replacements:
+        """Replacements for distinct ``values`` that fit ``limit``; with ``unique``, all distinct.
+
+        A replacement longer than ``limit`` is cut to its longest start that
+        fits, so the cut keeps only replaced text, never any of the original.
+        A ``paths`` rule's document cannot be cut and still be JSON, so one
+        that does not fit fails. A value its rule leaves as it was fits
+        already, since the column holds it.
+        """
         result: dict[str, str] = {}
         taken: set[str] = set()
+        cut = 0
         for value in sorted(set(values)):
             for attempt in range(_MAX_ATTEMPTS):
                 replacement = self.replacement(rule, kind, value, attempt)
-                if isinstance(rule, HashRule) and self._unsafe_hash(replacement):
+                fitted = _fitted(rule, value, replacement, limit)
+                if isinstance(rule, HashRule) and self._unsafe_hash(fitted):
                     continue
-                if not unique or replacement not in taken:
+                if not unique or fitted not in taken:
                     break
             else:
                 message = (
@@ -370,9 +403,24 @@ class Anonymizer:
                     "the rule produces too few distinct values for this column"
                 )
                 raise AnonymizeError(message)
-            taken.add(replacement)
-            result[value] = replacement
-        return result
+            cut += fitted != replacement
+            taken.add(fitted)
+            result[value] = fitted
+        return Replacements(result, cut)
+
+
+def _fitted(rule: ValueRule, value: str, replacement: str, limit: Limit | None) -> str:
+    """``replacement`` cut to fit ``limit``; a ``paths`` document that does not fit fails."""
+    if limit is None or replacement == value or limit.fits(replacement):
+        return replacement
+    if isinstance(rule, PathsRule):
+        message = (
+            f"a rewritten JSON document is {limit.length(replacement)} {limit.unit} long, more"
+            f" than the {limit} the column holds, and a document cut short is not JSON;"
+            " widen the column, or use null on it"
+        )
+        raise AnonymizeError(message)
+    return limit.cut(replacement)
 
 
 def normalized(kind: FakerKind, value: str, pack: Pack) -> str:

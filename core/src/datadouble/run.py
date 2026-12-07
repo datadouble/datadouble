@@ -71,7 +71,15 @@ from datadouble.images import (
     unpack,
     version_line,
 )
-from datadouble.names import ColumnName, EngineName, Generation, GroupName, SourceName, TableName
+from datadouble.names import (
+    ColumnName,
+    ColumnRef,
+    EngineName,
+    Generation,
+    GroupName,
+    SourceName,
+    TableName,
+)
 from datadouble.planner import (
     Plan,
     PlannedGroup,
@@ -258,8 +266,12 @@ def chunk_keys(catalog: Catalog, rules: tuple[PlannedRule, ...]) -> dict[TableNa
     return keys
 
 
-def value_mapper(anonymizer: Anonymizer) -> Mapper:
-    """Replacements for value rules; other rules are applied by the engine."""
+def value_mapper(anonymizer: Anonymizer, cut: dict[ColumnRef, int] | None = None) -> Mapper:
+    """Replacements for value rules; other rules are applied by the engine.
+
+    Replacements are cut to fit their column's limit, and ``cut`` counts, by
+    column, the values that were.
+    """
 
     def mapper(rule: PlannedRule, values: Iterable[str]) -> dict[str, str]:
         value_rule = rule.rule
@@ -268,10 +280,15 @@ def value_mapper(anonymizer: Anonymizer) -> Mapper:
             raise RunError(message)
         unique = isinstance(value_rule, FakerRule) and value_rule.unique
         try:
-            return anonymizer.mapping(value_rule, rule.kind, values, unique=unique)
+            found = anonymizer.replacements(
+                value_rule, rule.kind, values, unique=unique, limit=rule.limit
+            )
         except AnonymizeError as error:
             message = f"{rule.column}: {error}"
             raise AnonymizeError(message) from None
+        if found.cut and cut is not None:
+            cut[rule.column] = cut.get(rule.column, 0) + found.cut
+        return found.values
 
     return mapper
 
@@ -815,9 +832,10 @@ class Run:
             "key": key_id,
             "locales": planned.locales,
         }
+        cut: dict[ColumnRef, int] = {}
         transformation = Transformation(
             rules,
-            value_mapper(anonymizer),
+            value_mapper(anonymizer, cut),
             self.spec.hooks.after_transform,
             keys=chunk_keys(planned.catalog, rules),
             chunk_rows=self.spec.transform.chunk_rows,
@@ -834,9 +852,17 @@ class Run:
                 "counts": _counts(counts),
                 "rules": {str(r.column): fingerprint(r.rule) for r in rules},
                 "rewrites": [str(c) for c in planned.rewrites if c.table in members],
+                "cut": {str(column): count for column, count in cut.items()},
             }
 
-        self._stage(Stage.TRANSFORM, group.name, inputs, work)
+        manifest = self._stage(Stage.TRANSFORM, group.name, inputs, work)
+        limits = {str(rule.column): rule.limit for rule in rules}
+        self.warnings.extend(
+            f"{column}: {count} replacement(s) did not fit the column's {limits[column]},"
+            " so the transform cut them short; widen the column at the source to keep"
+            " them whole"
+            for column, count in _load(dict[str, int], manifest.outputs.get("cut", {})).items()
+        )
 
     def identity(self, group: PlannedGroup, line: str, server_version: str) -> ImageIdentity:
         """The identity of the group's image in this generation.

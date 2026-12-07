@@ -19,6 +19,7 @@ import pymysql
 import pytest
 from pymysql.connections import Connection
 
+from datadouble.anonymize import AnonymizeError
 from datadouble.catalog import CatalogLock, ColumnKind
 from datadouble.engine import (
     Account,
@@ -1127,3 +1128,72 @@ def test_physical_images_hold_no_replaced_value_and_keep_the_schema(tmp_path: Pa
                 (f"{PERSISTED} 'wait_timeout'", 0),
             ):
                 assert restored.failing_rows(query) == rows, query
+
+
+LIMITED_SPEC = """
+name: limited
+sources:
+  app:
+    engine: mysql
+    connection: CONNECTION
+subset:
+  unselected: all
+store:
+  - filesystem:
+      path: STORE
+anonymize:
+  messages:
+    body:
+      scrub: [email]
+    handle:
+      faker: email
+"""
+
+DOCUMENT_RULE = """    doc:
+      paths:
+        $.e:
+          faker: email
+"""
+
+
+def test_replacements_are_cut_to_fit_their_column(tmp_path: Path) -> None:
+    """A fake longer than what it replaces is cut to fit a full TEXT or VARCHAR column."""
+    full = "x" * (65_535 - len(" a@b.co")) + " a@b.co"
+    with scratch() as made:
+        assert isinstance(made, MysqlScratch)
+        # doc holds no personal data, so the first build verifies without a rule
+        # on it; the paths rule's email fake then outgrows its 16 characters.
+        made.execute(
+            "CREATE TABLE messages (id INT PRIMARY KEY, body TEXT, handle VARCHAR(8),"
+            " doc VARCHAR(16)) CHARACTER SET utf8mb4"
+        )
+        made.execute("INSERT INTO messages VALUES (1, %s, 'a@b.co', '{\"e\": \"x\"}')", [full])
+        result = build(made, tmp_path / "cut", spec=LIMITED_SPEC)
+        assert not result.failed(), result.verification
+        messages = table(made, "messages")
+        assert [w.split(" did not fit")[0] for w in result.warnings if "cut them short" in w] == [
+            f"{messages}.body: 1 replacement(s)",
+            f"{messages}.handle: 1 replacement(s)",
+        ]
+        (summary,) = result.images
+        archive = next(a for a in summary.archives if a.format is ImageFormat.LOGICAL)
+        image, _ = unpack(tmp_path / "cut" / "store" / archive.key, tmp_path / "unpacked")
+        working = working_databases(tmp_path / "check")
+        with working.restore(image, ImageFormat.LOGICAL, tmp_path / "check-db") as restored:
+            (body,) = restored.text_values(ColumnRef(table=messages, column=ColumnName("body")))
+            assert isinstance(body, str)
+            assert len(body.encode()) == 65_535
+            assert body.startswith(full[:-6])
+            assert "a@b.co" not in body
+            (handle,) = restored.text_values(ColumnRef(table=messages, column=ColumnName("handle")))
+            assert isinstance(handle, str)
+            assert len(handle) == 8
+        # A JSON document cut short would not be JSON, so one that outgrows its column fails.
+        spec = LIMITED_SPEC + DOCUMENT_RULE
+        stages = (Stage.PLAN, Stage.EXTRACT, Stage.LOAD, Stage.TRANSFORM)
+        outgrown = (
+            rf"{re.escape(str(messages))}\.doc: a rewritten JSON document is \d+ characters"
+            r" long, more than the 16 characters the column holds"
+        )
+        with pytest.raises(AnonymizeError, match=outgrown):
+            build(made, tmp_path / "paths", spec=spec, stages=stages)

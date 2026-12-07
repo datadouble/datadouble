@@ -22,6 +22,7 @@ from datadouble.subset import (
     SelectedBy,
     ValuesIn,
 )
+from datadouble_postgres import PostgresEngine
 from datadouble_postgres.errors import redact, tool_error
 from datadouble_postgres.introspect import kind_of
 from datadouble_postgres.render import Renderer, native
@@ -358,3 +359,23 @@ def test_placeholders() -> None:
 )
 def test_kinds(base: str, category: str, kind: ColumnKind) -> None:
     assert kind_of(base, category) is kind
+
+
+def limit_of(column_type: str) -> str | None:
+    """The limit the adapter gives a text column of ``column_type``, as text."""
+    column = Column(name=ColumnName("c"), type=column_type, kind=ColumnKind.TEXT, nullable=True)
+    limit = PostgresEngine().capabilities().limit(column)
+    return None if limit is None else str(limit)
+
+
+@pytest.mark.parametrize(
+    ("column_type", "expected"),
+    [
+        ("character varying(64)", "64 characters"),
+        ("character(3)", "3 characters"),
+        ("character varying", None),
+        ("text", None),
+    ],
+)
+def test_text_columns_have_the_engines_limits(column_type: str, expected: str | None) -> None:
+    assert limit_of(column_type) == expected

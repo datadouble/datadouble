@@ -439,7 +439,7 @@ For example, `path: "documents/{customer_id}/{file_name}"` builds a path from tw
 
 Rewrite values inside a JSON document, each path with its own rule.
 
-Only values that exist change. A value that is not valid JSON stays as it is.
+Only values that exist change. A value that is not valid JSON stays as it is. A rewritten document longer than its column holds fails the run, since a document cut short is not JSON.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -523,7 +523,7 @@ One of `email` or `phone_number` or `credit_card` or `national_id`.
 
 Replace the emails, phone numbers, card numbers and national IDs found inside text.
 
-The rest of the text stays. Each value found gets the fake its faker kind gives the same value in a column of its own, from the locale pack whose format it has.
+The rest of the text stays. Each value found gets the fake its faker kind gives the same value in a column of its own, from the locale pack whose format it has. Text that comes out longer than its column holds is cut to fit, keeping its start.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
