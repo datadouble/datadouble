@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **New logo: a big database and its small copy, as a line drawing.** It
+  replaces the rendered app-icon logo in the README, the docs header, the
+  favicon and the Apple touch icon. `docs/assets/logo.svg` is the source.
+
 ## [0.0.9] - 2026-12-05
 
 ### Added
