@@ -2,5 +2,5 @@
 <!-- Copyright (c) 2026 Tight Line LLC -->
 <!-- SPDX-License-Identifier: MIT -->
 <rect width="256" height="256" rx="56" fill="#0f4a51"/>
-<g transform="translate(36 32) scale(0.92)" fill="none" stroke="#ffffff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="68" cy="40" rx="50" ry="15"/><path d="M18 40v117c0 8.3 22.4 15 50 15s50-6.7 50-15V40"/><path d="M18 79c0 8.3 22.4 15 50 15s50-6.7 50-15M18 118c0 8.3 22.4 15 50 15s50-6.7 50-15"/><ellipse cx="160" cy="128" rx="28" ry="9"/><path d="M132 128v35c0 5 12.5 9 28 9s28-4 28-9v-35"/><path d="M132 147c0 5 12.5 9 28 9s28-4 28-9"/><path d="M126 54c20 4 34 22 34 50" stroke-dasharray="1 13"/><path d="m151 98 9 11 9-11" stroke-width="6"/></g>
+<g transform="translate(36 32) scale(0.92)" fill="none" stroke="#ffffff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="62" cy="40" rx="50" ry="15"/><path d="M12 40v117c0 8.3 22.4 15 50 15s50-6.7 50-15V40"/><path d="M12 79c0 8.3 22.4 15 50 15s50-6.7 50-15M12 118c0 8.3 22.4 15 50 15s50-6.7 50-15"/><ellipse cx="162" cy="128" rx="28" ry="9"/><path d="M134 128v35c0 5 12.5 9 28 9s28-4 28-9v-35"/><path d="M134 147c0 5 12.5 9 28 9s28-4 28-9"/></g>
 </svg>
