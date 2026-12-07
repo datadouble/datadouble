@@ -1,0 +1,21 @@
+CHANGELOG.md
+  s_a25bbc7702e015::t_dae8608c1b213e 34-38,44
+docs/assets/logo.svg
+  s_a25bbc7702e015::t_bd6731dba2c3fc 1-6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "9dc25cbee69a2c89c3a8c61faab21317de27864f",
+  "prompts": {},
+  "sessions": {
+    "s_a25bbc7702e015": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a9fa8f18-04e3-4dce-8263-b205177340c1",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nmarden@avvo.com>"
+    }
+  }
+}
