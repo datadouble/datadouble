@@ -2246,6 +2246,8 @@ Amends [decisions 61](#decision-61) and [97](#decision-97).
 
 ### 152. Scrubbing free text in Datadouble, with the deterministic fakes {#decision-152}
 
+*Amended by [decision 177](#decision-177).*
+
 **Decided:** A `scrub` rule lists `email`, `phone_number` or both. It finds emails with `(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}` and North American ten-digit phone numbers, with an optional `1` or `+1` in front, with `(?<![0-9])(?:[+]?1[-. ]?)?[(]?[2-9][0-9]{2}[)]?[-. ]?[0-9]{3}[-. ]?[0-9]{4}(?![0-9])`, and replaces each match with the `faker` value of the same kind, normalized and shaped as for a whole column. The rest of the text stays. It runs value by value in the Datadouble process, like `faker`, and can be the rule at a JSON path.
 
 **Why:** Free text is worth keeping in copies, but holds whatever people typed. Running the patterns in each engine's SQL with constant replacements would avoid reading every distinct text through Datadouble. It would also lose consistency, since an address in a note would no longer match the same customer's fake email, and regular expression support differs: MySQL before 8.0 has no `REGEXP_REPLACE`, and SQL Server only gained it in 2025. Reading distinct values is what `faker` already does. The patterns are narrow on purpose: requiring that a phone number not touch other digits leaves order numbers and dates alone. Other countries' formats and other kinds of personal data are not attempted. A strategy that claimed to find names in text would invite trust it cannot earn.
@@ -2329,6 +2331,8 @@ Amends [decisions 54](#decision-54) and [139](#decision-139).
 
 ### 160. `discover` gathers evidence; the spec stays the person's {#decision-160}
 
+*Amended by [decision 177](#decision-177).*
+
 **Decided:** `datadouble discover --spec SPEC --output DIR` (the `discover` request) profiles a spec's sources and writes evidence for writing the spec. It never edits the spec.
 
 - It writes `bundle.json`, the whole result, which is also the response's `bundle`; `summary.md`, the same for people; `suggested.yml`, an overlay of suggested `exclude`, `virtual_fks` and `anonymize` entries; and `sizes/<window>.yml`, the seeds behind each size estimate.
@@ -2403,6 +2407,8 @@ Refines [decision 38](#decision-38).
 **Why:** Personal data in documents was invisible. An Office or OpenDocument file's text is deflated, and UTF-16 text has a zero byte between ASCII characters, so no run of printable bytes held it. Zip is what most document formats are built on, and Python reads zip and tar without new dependencies. Word processors split text across elements, often inside a word, so the tags must go. A run per paragraph keeps an allow pattern from excusing a whole document because it matches one address in it. A PDF's page text is compressed and drawn through font encodings, so unpacking its streams still would not give text reliably. Failing every image with a PDF in it would make the files section unusable for most upload trees. So files the scan can't read warn, naming the column, and the person decides whether to clean, convert or exclude them. Recognizing every format is impossible, so formats the scan doesn't know pass as before, and the documentation lists the common ones. The size and depth limits bound what one hostile archive can make the scan unpack.
 
 ### 167. Locale packs hold what depends on the country {#decision-167}
+
+*Amended by [decision 177](#decision-177).*
 
 **Decided:** Everything about personal data that depends on the country moves into named locale packs (`datadouble.locales`). A pack holds a phone numbering plan (country code, trunk prefix, national number length, valid and fictional ranges, the formats found in text and scrubbed, and the fake), finders for national identifiers and account numbers, the card brands and lengths counted, the words field names use, the Faker locale, and the `national_id` and `iban` fakes. `us` holds what the scan and fakers did before, unchanged. `gb` adds UK numbers with Ofcom's drama ranges, National Insurance numbers (`gb-nino`), IBANs of every country (`iban`) and fakes in ranges those detectors accept: `+44 7700 900NNN`, the never-issued prefix `QQ`, and UK IBANs with wrong check digits.
 
@@ -2532,6 +2538,21 @@ Amends [decisions 50](#decision-50), [58](#decision-58) and [122](#decision-122)
 **Why:** A file downloaded from an export store loses the path that said which spec and build it came from, and two specs' `logical.tar.gz` collide in one downloads folder. Templates let a team put the context into the names without Datadouble guessing a naming scheme for everyone. The section is top-level, beside `store`, because it names keys in every store and export store rather than configuring one stage. Keeping a fixed tail on every file means a store can still be listed for summaries whatever the layout, and recording the rendered names in the signed identity, rather than the templates, means no reader needs the spec that built an image or a clock that agrees with it.
 
 Amends [decision 175](#decision-175).
+
+### 177. `scrub` finds card numbers and national IDs with the scan's own detectors {#decision-177}
+
+**Decided:** `scrub` takes two more kinds, `credit_card` and `national_id`, beside `email` and `phone_number`. They are found with the PII scan's detectors for the packs in `verify.pii_scan.locales`, not with patterns of `scrub`'s own.
+
+- A pack's finders return where each value is in the text, not only whether there is one. The scan asks whether any is found, and `scrub` replaces each one. A pack's national identifier is one `NationalId`: the kind the report names, its finder and its fake. A pack may have none.
+- A new faker kind, `credit_card`, makes the card fakes. A fake starts with a brand's prefix and has the input's length when a brand issues that length, and its Luhn check digit is always wrong. It keeps the input's groups when only spaces and dashes sit between the digits. Inputs are normalized to their digits.
+- Each national identifier gets the `national_id` fake of the pack whose finder found it.
+- `scrub` replaces emails first, as before, so the digits inside an address go with it. It then finds phone numbers, card numbers and national IDs in one pass. Where those overlap, the one that starts first wins, then the longer.
+- The plan fails when a rule lists `credit_card` or `national_id` and no listed pack has a detector for it.
+- `discover` suggests `scrub` for free text whose only matches are emails, phone numbers, card numbers and Social Security numbers.
+
+**Why:** Free text holds card numbers and Social Security numbers that people type, and the scan already looks for both, so a scrubbed column could still fail verification on them. With the scan's own detectors, what `scrub` replaces is exactly what the scan would flag, and the two can't drift apart. A test card number such as `4111 1111 1111 1111` passes the Luhn check and starts with a brand's prefix, so the scan flags it. A wrong check digit is the only thing that tells a fake card from a real one, as wrong check digits do for IBANs ([decision 167](#decision-167)). An `expression` with nested regular expressions could do the same job only by copying the scan's patterns by hand, without deterministic fakes, and within the engine's regular expression limits.
+
+Amends [decisions 152](#decision-152), [160](#decision-160) and [167](#decision-167).
 
 ## Open
 

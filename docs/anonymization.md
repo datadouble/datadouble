@@ -35,7 +35,7 @@ Each rule picks one strategy:
 | null | Set to `NULL` | Free-text notes |
 | format-preserving | Replace with a value of the same shape | Card numbers, national IDs |
 | expression | Replace with an engine-native expression over the row, optionally only where a condition holds | `CONCAT('user-', id, '@example.com')` |
-| scrub | Replace the emails and phone numbers found inside text, and keep the rest | Support notes, survey answers |
+| scrub | Replace the emails, phone numbers, card numbers and national IDs found inside text, and keep the rest | Support notes, survey answers |
 | paths | Apply a rule to each value a JSON path finds inside a JSON document | `$.Email`, `$.Contacts[*].Phone` |
 
 Here are rules for the shop's `customers` table:
@@ -127,6 +127,7 @@ Inputs that normalize to the same text get the same fake:
 | `email` | Trim surrounding whitespace and case-fold |
 | `phone_number` | Keep only the digits, and drop the country code or trunk prefix of the pack's numbering plan, such as the leading `1` of an 11-digit North American number |
 | `national_id`, `iban` | Remove spaces and dashes, and case-fold |
+| `credit_card` | Keep only the digits |
 | `first_name`, `last_name`, `name`, `user_name`, `street_address`, `city`, `postcode`, `company` | Trim, collapse runs of whitespace, and case-fold |
 | `url`, `ipv4`, `text`, `date_of_birth` | None: the exact value |
 
@@ -141,6 +142,10 @@ The fake then takes the input's shape, so it fits where the input was:
   keeps the generated fake's case.
 - A national identifier or IBAN written without spaces or dashes gets a fake
   without them too.
+- A card number keeps its layout when nothing but spaces and dashes sits
+  between its digits. The fake has as many digits as the input when a brand
+  issues that length, so `4111-1111-1111-1111` becomes something like
+  `4532-0918-2214-7765`. Any other value gets a fake's bare digits.
 - A phone number keeps its layout when it is a number of the pack's
   numbering plan and nothing but `+`, parentheses, `-`, `.` and spaces sits
   between the digits. With the `us` pack, that is ten digits, or eleven
@@ -165,7 +170,7 @@ The faker kinds are:
 - `street_address`, `city`, `postcode`;
 - `company`, `ipv4`, `url`;
 - `text`, `date_of_birth`;
-- `national_id`, `iban`.
+- `national_id`, `iban`, `credit_card`.
 
 Generated values stay out of real ranges, so verification's personal data scan
 does not mistake them for real data:
@@ -177,6 +182,8 @@ does not mistake them for real data:
 - national identifiers use a prefix the country never issues, such as area
   number `000` for a US Social Security number;
 - IBANs have wrong check digits, so no bank account has them;
+- card numbers start with a brand's prefix but have a wrong Luhn check
+  digit, so no issued card has them;
 - IP addresses use the `192.0.2.0/24` documentation range;
 - names, user names and street names come from a
   [fictional vocabulary](#fictional-vocabulary).
@@ -376,42 +383,51 @@ Which columns take `paths` depends on how the engine holds JSON:
 | MongoDB, Elasticsearch, OpenSearch, Redis, Salesforce | Text fields holding JSON. A field holding an object is not JSON text: give its nested fields their own rules by field path, such as `address.city`. |
 | Files (`files:`) | None |
 
-### Emails and phone numbers in free text {#scrub}
+### Personal data in free text {#scrub}
 
 Free-text columns are worth keeping in copies. Support notes, survey answers
 and email bodies are what developers test search, layout and reports
-against. They also hold whatever people typed, including email addresses
-and phone numbers: "call me at (217) 555-1234 or alice@example.net".
+against. They also hold whatever people typed: "call me at (217) 555-1234
+or alice@example.net". Sometimes that includes a card number quoted in a
+support email, or a Social Security number on a benefits form.
 
 A `null` rule throws the text away, and `faker: text` replaces it with
-nonsense. The `scrub` strategy replaces only the emails and phone numbers it
-finds, and keeps the rest of the text:
+nonsense. The `scrub` strategy replaces only the values it finds, and keeps
+the rest of the text:
 
 ```yaml
 anonymize:
   support_tickets:
     body:
-      scrub: [email, phone_number]
+      scrub: [email, phone_number, credit_card, national_id]
 ```
 
-A rule lists one or both kinds, named after the faker kinds that replace
-them. Each match gets the fake that the same value would get in a column of
-its own whose rule names the pack the match's format comes from, with the
-same [normalization](#normalization). With one pack, that is the column's
-fake. So
-`Alice@Example.com` in a note gets the same fake as `alice@example.com` in
-`customers.email`, and `(217) 555-1234` keeps its layout with fictional
-`555-01xx` digits. The replacements pass verification's
-[personal data scan](#values-kept-on-purpose).
+A rule lists one or more kinds, named after the faker kinds that replace
+them:
 
-The patterns are deliberately plain:
+| Kind | Finds | Fake |
+|---|---|---|
+| `email` | Email addresses | An address in a reserved domain |
+| `phone_number` | Phone numbers in the formats of the listed packs | A number in the pack's fictional range |
+| `credit_card` | Card numbers the PII scan counts | A number with a brand's prefix and a wrong check digit |
+| `national_id` | National identifiers the PII scan counts, for each listed pack | The pack's `national_id` fake, such as area `000` for `us` or prefix `QQ` for `gb` |
+
+Each match gets the fake that the same value would get in a column of its
+own whose rule names the pack the match's format comes from, with the same
+[normalization](#normalization). With one pack, that is the column's fake.
+So `Alice@Example.com` in a note gets the same fake as `alice@example.com`
+in `customers.email`. `(217) 555-1234` keeps its layout with fictional
+`555-01xx` digits, and `4111 1111 1111 1111` keeps its groups of four. The
+replacements pass verification's [personal data scan](#values-kept-on-purpose).
+
+Emails and phone numbers are found with patterns of `scrub`'s own, which are
+deliberately plain:
 
 - An email is `[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}`, starting
   where a run of those local-part characters starts.
 - A phone number is one in the format of a [locale pack](#locale-packs) in
   `verify.pii_scan.locales`. Each match gets a fake from the pack whose
-  format it has. Where two packs' formats match overlapping text, the match
-  that starts first wins, then the longer one.
+  format it has.
 - The `us` pack's format is a North American ten-digit number, with an
   optional `1` or `+1` in front, optional parentheses around the area code
   and an optional `-`, `.` or space between the groups:
@@ -423,17 +439,38 @@ The patterns are deliberately plain:
   optional spaces, dashes and parentheses between them, such as
   `07911 123456` or `+44 20 7123 4567`.
 
-Phone numbers in the formats of countries no listed pack covers are not
-found. Neither are names, addresses or anything else a person might type.
+Card numbers and national identifiers are found with the PII scan's own
+detectors for the listed packs, described under
+[values kept on purpose](#values-kept-on-purpose) and
+[what each pack covers](#what-each-pack-covers). So `scrub` replaces
+exactly what the scan would flag, and the scan doesn't flag what `scrub`
+leaves. A card number with a wrong check digit, a Social Security number in
+area `000`, or a National Insurance number in lower case stays as written.
+Each national identifier gets a fake from the pack whose detector found it.
+
+The plan fails when a rule lists `credit_card` or `national_id` and no pack
+in `verify.pii_scan.locales` has a detector for it.
+
+Emails are replaced first, so digits inside an address go with it. Where
+other matches overlap, the one that starts first wins, then the longer one.
+
+Some personal data in text is not found:
+
+- names and street addresses;
+- phone numbers in the formats of countries no listed pack covers;
+- national identifiers of countries without a pack;
+- account numbers such as IBANs.
+
 Use `null` for text that may hold those, or check it with verification's
 assertions.
 
-Emails are replaced first, so digits inside an address go with it. Like the
-other value-by-value strategies, `scrub` reads each distinct value through
-the Datadouble process, so a large free-text column takes time and memory in
-proportion to its distinct text. It works on the text columns of every
-engine with value rules, and on text values inside JSON as the rule at a
-path. On Oracle, the 4,000-byte limit of value rules applies.
+Like the other value-by-value strategies, `scrub` reads each distinct value
+through the Datadouble process, not as SQL in the engine. So no engine's
+limits on regular expressions apply, such as MySQL's `regexp_time_limit`. A
+large free-text column takes time and memory in proportion to its distinct
+text. `scrub` works on the text columns of every engine with value rules,
+and on text values inside JSON as the rule at a path. On Oracle, the
+4,000-byte limit of value rules applies.
 
 ## Expressions
 
@@ -849,6 +886,7 @@ A pass means the image passed those countries' checks, and no others.
 | Cities, postcodes, companies | Faker's `en_US` data | Faker's `en_GB` data |
 | `national_id` fakes | Area number `000`, which is never issued | Prefix `QQ`, which is never issued |
 | `iban` fakes | None: the plan refuses them | UK IBANs with wrong check digits |
+| `credit_card` fakes | A brand's prefix and a wrong Luhn check digit | The same |
 | `phone_number` fakes | `+1-NXX-555-01NN` | `+44 7700 900NNN` |
 
 A Social Security number counts in its issued ranges: not area `000`,
@@ -920,8 +958,11 @@ else from the pack:
 - its numbering plan (`Phones`): country code, trunk prefix, the length of
   a national number, which numbers are valid and which fictional, the
   formats found in text, and the fake;
-- its finders: one function per national identifier or account number,
-  each with the kind the report names, which also goes in the `Detector`
+- its national identifier (`NationalId`), if the country has one: the kind
+  the report names, a finder that returns where the text holds one, and the
+  fake. The PII scan, `scrub` and the `national_id` faker all use it;
+- its other finders: one function per account number, such as IBANs, each
+  with the kind the report names. Every kind also goes in the `Detector`
   enum;
 - its card brands (`CardBrand`): prefixes, lengths and printed layouts.
   A region where 19-digit UnionPay or Maestro cards are common lists them
@@ -929,8 +970,8 @@ else from the pack:
   ((4, 4, 4, 4, 3),))`;
 - its field-name words (`Hints`), in the country's language as well as
   English;
-- its Faker locale and its `national_id` and `iban` fakes, drawn from
-  ranges its own detectors accept;
+- its Faker locale and its `iban` fake, drawn from a range its own
+  detectors accept;
 - its titles and connectors for names, and its street suffixes and unit
   words for addresses, and the vocabulary its fakes come from. The `us` and
   `gb` packs share one, which is English-sounding. A pack for a country

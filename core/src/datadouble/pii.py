@@ -19,13 +19,13 @@ import ipaddress
 import json
 import re
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from functools import reduce
 
 from pydantic import JsonValue
 
 from datadouble.jsonpath import Element, Member, Path, Step, parse_path
-from datadouble.locales import CardBrand, Detector, Finder, Hints, Pack, Phones, luhn
+from datadouble.locales import CardBrand, Detector, Finder, Hints, Pack, Phones, Span, luhn
 from datadouble.locales.vocabulary import Words
 
 WARNINGS = frozenset({Detector.POSTCODE, Detector.DATE_OF_BIRTH, Detector.POSSIBLE_PHONE})
@@ -135,7 +135,7 @@ class Detectors:
         self.phones = tuple(pack.phones for pack in chosen)
         finders: dict[Detector, list[Finder]] = {}
         for pack in chosen:
-            for kind, finder in pack.finders:
+            for kind, finder in pack.identifiers:
                 finders.setdefault(kind, []).append(finder)
         self._finders = finders
         self._name_words = frozenset(
@@ -160,16 +160,22 @@ class Detectors:
         found: list[Detector] = []
         if any(not _reserved_domain(m[1]) for m in _EMAIL.finditer(value)):
             found.append(Detector.EMAIL)
-        if any(self._is_card(m[0]) for m in self._card.finditer(value)):
+        if any(True for _ in self.card_numbers(value)):
             found.append(Detector.PAYMENT_CARD)
         found.extend(
-            kind for kind, finders in self._finders.items() if any(f(value) for f in finders)
+            kind
+            for kind, finders in self._finders.items()
+            if any(True for f in finders for _ in f(value))
         )
         if self._e164(value) or self._formatted_phone(value):
             found.append(Detector.PHONE)
         if any(_public_ip(m[0]) for m in (*_IPV4.finditer(value), *_IPV6.finditer(value))):
             found.append(Detector.IP_ADDRESS)
         return tuple(found)
+
+    def card_numbers(self, value: str) -> Iterator[Span]:
+        """Where ``value`` holds card numbers with an issued prefix, length and check digit."""
+        return (m.span() for m in self._card.finditer(value) if self._is_card(m[0]))
 
     def _is_card(self, match: str) -> bool:
         digits = re.sub(r"[ -]", "", match)

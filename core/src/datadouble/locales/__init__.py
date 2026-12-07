@@ -24,9 +24,13 @@ from datadouble.locales.base import (
     Detector,
     Finder,
     Hints,
+    NationalId,
     Pack,
     Phones,
+    Span,
+    fake_card,
     luhn,
+    luhn_check_digit,
 )
 from datadouble.locales.gb import GB
 from datadouble.locales.us import US
@@ -49,8 +53,12 @@ __all__ = [
     "Finder",
     "Hints",
     "Locale",
+    "NationalId",
     "Pack",
     "Phones",
+    "Span",
+    "fake_card",
     "luhn",
+    "luhn_check_digit",
     "packs",
 ]

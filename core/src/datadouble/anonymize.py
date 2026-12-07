@@ -21,14 +21,16 @@ addresses use reserved example domains, fictional ranges and documentation
 ranges, so the PII scan does not mistake them for real data. Names and
 street addresses come from a fictional vocabulary, for the same reason.
 Phone numbers, national identifiers, IBANs and street suffixes come from a
-locale pack: the first one the spec names, unless a rule names another.
+locale pack: the first one the spec names, unless a rule names another. Card
+numbers start with a brand's prefix and fail the Luhn check, which no issued
+card does.
 """
 
 import hashlib
 import hmac
 import re
 import secrets
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from functools import partial
 from typing import TYPE_CHECKING, assert_never
 
@@ -44,7 +46,7 @@ from datadouble.jsonpath import (
     parse_path,
     rewrite,
 )
-from datadouble.locales import PACKS, Pack, Phones, packs
+from datadouble.locales import PACKS, Pack, Phones, Span, fake_card, luhn_check_digit, packs
 from datadouble.locales.vocabulary import Words
 from datadouble.pii import Detectors
 from datadouble.spec import (
@@ -65,8 +67,8 @@ if TYPE_CHECKING:
 
 _MAX_ATTEMPTS = 100
 _INT32_MAX = 2**31 - 1
-_LUHN_CARRY = 9
 _PHONE_PUNCTUATION = frozenset("+()-. ")
+_CARD_SEPARATORS = frozenset(" -")
 _WHITESPACE = re.compile(r"\s+")
 _CASEFOLDED = frozenset(
     {
@@ -174,8 +176,11 @@ class Anonymizer:
             FakerKind.DATE_OF_BIRTH: lambda: fake.date_of_birth(
                 minimum_age=18, maximum_age=90
             ).isoformat(),
-            FakerKind.NATIONAL_ID: lambda: pack.national_id(rng),
         }
+        if pack.national_id is not None:
+            generators[FakerKind.NATIONAL_ID] = partial(pack.national_id.fake, rng)
+        if pack.cards:
+            generators[FakerKind.CREDIT_CARD] = partial(fake_card, rng, pack.cards, len(key))
         if pack.iban is not None:
             generators[FakerKind.IBAN] = partial(pack.iban, rng)
         generator = generators.get(kind)
@@ -226,38 +231,50 @@ class Anonymizer:
                 assert_never(rule)
 
     def scrub(self, kinds: Iterable[ScrubKind], value: str) -> str:
-        """``value`` with each email or phone number of ``kinds`` replaced by its fake.
+        """``value`` with each email, phone number, card or national ID of ``kinds`` replaced.
 
-        Emails go first, so the digits of an address are replaced with it.
-        Phone numbers are found in every pack's formats; where two packs'
-        matches overlap, the one that starts first wins, then the longer, and
-        it gets a fake from its own pack.
+        Each value found gets its fake. Emails go first, so the digits of an
+        address go with it. Phone numbers and national IDs are found with
+        every pack's patterns, and each gets a fake from the pack that found
+        it. Card numbers are found as the PII scan finds them. Where two of
+        those matches overlap, the one that starts first wins, then the longer.
         """
         wanted = frozenset(kinds)
         if ScrubKind.EMAIL in wanted:
             value = _EMAIL_IN_TEXT.sub(lambda found: self.fake(FakerKind.EMAIL, found[0]), value)
-        if ScrubKind.PHONE_NUMBER in wanted:
-            value = self._scrub_phones(value)
-        return value
-
-    def _scrub_phones(self, value: str) -> str:
         found = sorted(
             (
-                (match.start(), -match.end(), match[0], locale)
-                for locale in self._locales
-                for match in PACKS[locale].phones.scrub.finditer(value)
+                (span[0], -span[1], kind, locale)
+                for kind, locale, span in self._found(wanted, value)
             ),
             key=lambda item: item[:2],
         )
         out: list[str] = []
         done = 0
-        for start, end, text, locale in found:
+        for start, end, kind, locale in found:
             if start < done:
                 continue
-            out.extend((value[done:start], self.fake(FakerKind.PHONE_NUMBER, text, locale=locale)))
+            text = value[start:-end]
+            out.extend((value[done:start], self.fake(kind, text, locale=locale)))
             done = -end
         out.append(value[done:])
         return "".join(out)
+
+    def _found(
+        self, wanted: frozenset[ScrubKind], value: str
+    ) -> Iterator[tuple[FakerKind, Locale | None, Span]]:
+        """Each number of the ``wanted`` kinds in ``value``: its faker kind, pack and place."""
+        if ScrubKind.CREDIT_CARD in wanted:
+            for span in self._detectors.card_numbers(value):
+                yield FakerKind.CREDIT_CARD, None, span
+        for locale in self._locales:
+            pack = PACKS[locale]
+            if ScrubKind.PHONE_NUMBER in wanted:
+                for match in pack.phones.scrub.finditer(value):
+                    yield FakerKind.PHONE_NUMBER, locale, match.span()
+            if ScrubKind.NATIONAL_ID in wanted and pack.national_id is not None:
+                for span in pack.national_id.find(value):
+                    yield FakerKind.NATIONAL_ID, locale, span
 
     def rewrite_json(self, rule: PathsRule, value: str) -> str:
         """``value`` with each path's values replaced; text that is not JSON stays as it is.
@@ -372,6 +389,8 @@ def normalized(kind: FakerKind, value: str, pack: Pack) -> str:
     if kind is FakerKind.PHONE_NUMBER:
         digits = _digits(value)
         return pack.phones.national(digits) or digits or value.strip().casefold()
+    if kind is FakerKind.CREDIT_CARD:
+        return _digits(value) or value.strip().casefold()
     if kind in _CODES:
         return _CODE_SEPARATORS.sub("", value).casefold()
     if kind in _CASEFOLDED:
@@ -383,6 +402,8 @@ def shaped(kind: FakerKind, value: str, fake: str, pack: Pack) -> str:
     """``fake`` in the shape of ``value``: its case, a phone number's layout, a code's spacing."""
     if kind is FakerKind.PHONE_NUMBER:
         return _phone_layout(value, fake, pack.phones)
+    if kind is FakerKind.CREDIT_CARD:
+        return _card_layout(value, fake)
     if kind in _CODES and not _CODE_SEPARATORS.search(value.strip()):
         fake = _CODE_SEPARATORS.sub("", fake)
     if kind in _CASED:
@@ -429,17 +450,26 @@ def _phone_layout(value: str, fake: str, phones: Phones) -> str:
     return "".join(out)
 
 
+def _card_layout(value: str, fake: str) -> str:
+    """The fake's digits in the input's places, when the input is only a card number.
+
+    The input must have as many digits as the fake, with nothing but spaces
+    and dashes between them. Anything else gets the fake's bare digits.
+    """
+    if len(_digits(value)) != len(fake) or any(
+        not (char.isascii() and char.isdigit()) and char not in _CARD_SEPARATORS for char in value
+    ):
+        return fake
+    digits = iter(fake)
+    return "".join(next(digits) if char.isdigit() else char for char in value)
+
+
 def _with_luhn_check(digits_and_more: str) -> str:
     """Set the last digit so the digits pass the Luhn check, as card numbers do."""
     positions = [i for i, c in enumerate(digits_and_more) if c.isascii() and c.isdigit()]
     if not positions:
         return digits_and_more
-    digits = [int(digits_and_more[i]) for i in positions[:-1]]
-    total = 0
-    for index, digit in enumerate(reversed(digits)):
-        doubled = digit * 2 if index % 2 == 0 else digit
-        total += doubled - _LUHN_CARRY if doubled > _LUHN_CARRY else doubled
-    check = (10 - total % 10) % 10
+    payload = "".join(digits_and_more[i] for i in positions[:-1])
     chars = list(digits_and_more)
-    chars[positions[-1]] = str(check)
+    chars[positions[-1]] = str(luhn_check_digit(payload))
     return "".join(chars)

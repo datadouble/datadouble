@@ -106,11 +106,11 @@ in block style (rule 7), keeping the person's comments and order:
   suggestions name only paths the bundle shows; for a path under `*` or
   `<email>`, ask the person to name it, or to confirm a wildcard, before you
   write it. Null the whole column only if nothing reads it.
-- **Free text** (`notes`, `comments`): use `scrub: [email, phone_number]`
-  for emails and phone numbers; it keeps the rest of the text. It finds
-  nothing else, so text that may hold card numbers, names or addresses needs
-  `null`, `faker: text` or an expression, unless the person says it holds no
-  personal data.
+- **Free text** (`notes`, `comments`): use `scrub` with the kinds the text
+  holds, from `email`, `phone_number`, `credit_card` and `national_id`; it
+  keeps the rest of the text. It doesn't find names, addresses or IBANs, so
+  text that may hold those needs `null`, `faker: text` or an expression,
+  unless the person says it holds no personal data.
 - **Generated columns** take no rule; the plan refuses one (decision 153).
   Put the rule on the source columns the lock's `generated_from` names; the
   copy recomputes the generated column. The gap names them.

@@ -209,7 +209,8 @@ CREATE TABLE public.leads (id integer PRIMARY KEY, payload jsonb, raw text, note
 INSERT INTO public.leads VALUES
     (1, '{"Email": "Alice@Example.NET", "Phone": "(217) 555-1234", "Pad": "PAD"}',
         '{"Contact":{"Email":"alice@example.net"}}',
-        'Call 2175551234 or mail ALICE@EXAMPLE.NET about order 123456789012.'),
+        'Call 2175551234 or mail ALICE@EXAMPLE.NET about order 123456789012.'
+        ' Card 4111 1111 1111 1111, SSN 123-45-6789.'),
     (2, NULL, 'not json', NULL);
 """
 
@@ -226,7 +227,7 @@ LEADS_RULES = """anonymize:
         $.Contact.Email:
           faker: email
     notes:
-      scrub: [email, phone_number]
+      scrub: [email, phone_number, credit_card, national_id]
 """
 
 
@@ -259,9 +260,9 @@ def test_paths_and_scrub_rewrite_values_inside_documents(
         # Free text keeps its words, and the same person gets the same fakes.
         (notes,) = restored.text_values(ColumnRef(table=leads, column=ColumnName("notes")))
         digits = re.sub(r"\D", "", document["Phone"])
-        assert (
-            notes == f"Call {digits} or mail {document['Email'].upper()} about order 123456789012."
-        )
+        start = f"Call {digits} or mail {document['Email'].upper()} about order 123456789012."
+        rest = str(notes).removeprefix(start)
+        assert re.fullmatch(r" Card \d{4} \d{4} \d{4} \d{4}, SSN 000-\d\d-\d{4}\.", rest), notes
 
 
 def test_images_go_to_s3(source: PostgresScratch, tmp_path: Path) -> None:

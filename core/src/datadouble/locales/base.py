@@ -11,7 +11,7 @@ names use, and the vocabulary its fakes are drawn from.
 
 import random
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -36,6 +36,19 @@ class Detector(StrEnum):
 
 
 _LUHN_CARRY = 9
+
+
+def luhn_check_digit(payload: str) -> int:
+    """The digit that, after ``payload``, passes the Luhn check."""
+    total = 0
+    for index, char in enumerate(reversed(payload)):
+        digit = int(char)
+        if index % 2 == 0:
+            digit *= 2
+            if digit > _LUHN_CARRY:
+                digit -= _LUHN_CARRY
+        total += digit
+    return (10 - total % 10) % 10
 
 
 def luhn(digits: str) -> bool:
@@ -67,6 +80,25 @@ class CardBrand:
         return len(digits) in self.lengths and any(
             low <= digits[: len(low)] <= high for low, high in self.prefixes
         )
+
+
+def fake_card(rng: random.Random, brands: Iterable[CardBrand], length: int) -> str:
+    """A card number that starts with a brand's prefix and fails the Luhn check.
+
+    It has ``length`` digits when a brand issues that length, and a brand's
+    own length otherwise. No issued card has a wrong check digit, and the
+    scan counts a number as a card only when its check digit is right.
+    """
+    brands = tuple(brands)
+    fitting = [brand for brand in brands if length in brand.lengths]
+    brand = rng.choice(fitting or brands)
+    if not fitting:
+        length = min(brand.lengths)
+    low, high = rng.choice(brand.prefixes)
+    payload = str(rng.randint(int(low), int(high))).zfill(len(low))
+    payload += "".join(str(rng.randrange(10)) for _ in range(length - 1 - len(payload)))
+    wrong = (luhn_check_digit(payload) + rng.randrange(1, 10)) % 10
+    return payload + str(wrong)
 
 
 _SIXTEEN = frozenset({16})
@@ -269,11 +301,27 @@ ENGLISH_UNIT_WORDS = frozenset(
 """Words for a unit or flat within a building, in English."""
 
 
-type Finder = Callable[[str], bool]
-"""Whether text holds one value of a kind, outside the fictional ranges."""
+type Span = tuple[int, int]
+"""Where a value starts and ends in text, as ``re.Match.span`` gives it."""
+
+type Finder = Callable[[str], Iterator[Span]]
+"""Where text holds values of one kind, outside the fictional ranges."""
 
 type Generator = Callable[[random.Random], str]
 """A fictional value, drawn with the random source given."""
+
+
+@dataclass(frozen=True)
+class NationalId:
+    """A country's national identifier: how the scan finds it, and its fakes."""
+
+    kind: Detector
+    """The kind the scan reports it as, such as ``us-ssn``."""
+    find: Finder
+    """Where text holds an identifier in the ranges the country issues."""
+    fake: Generator
+    """An identifier in a range the country never issues, for the
+    ``national_id`` faker and ``scrub``."""
 
 
 @dataclass(frozen=True)
@@ -289,11 +337,11 @@ class Pack:
     phones: Phones
     cards: tuple[CardBrand, ...]
     """The card brands and lengths the scan counts."""
+    national_id: NationalId | None
+    """The country's national identifier, if it has one."""
     finders: tuple[tuple[Detector, Finder], ...]
-    """National identifiers and account numbers the scan looks for in text."""
+    """Account numbers and other identifiers the scan looks for in text."""
     hints: Hints
-    national_id: Generator
-    """A fictional national identifier, for the ``national_id`` faker."""
     name_words: frozenset[str]
     """Titles, suffixes and connectors a fake name may sit beside, such as
     ``Dr`` or ``Jr``, lower case."""
@@ -308,3 +356,9 @@ class Pack:
     """The fictional words fake names and street names come from."""
     iban: Generator | None = None
     """A fictional IBAN, for the ``iban`` faker, where the country has them."""
+
+    @property
+    def identifiers(self) -> tuple[tuple[Detector, Finder], ...]:
+        """Every identifier the scan looks for in text: the national one, then the finders'."""
+        own = () if self.national_id is None else ((self.national_id.kind, self.national_id.find),)
+        return (*own, *self.finders)

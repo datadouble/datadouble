@@ -6,6 +6,7 @@ import errno
 import fcntl
 import json
 import os
+import re
 import time
 import uuid
 from collections.abc import Callable
@@ -510,6 +511,42 @@ verify:
         False,
         "1 location(s) with possible personal data, 2 to review (locale packs: us)",
     )
+
+
+TICKET = (
+    "From ann@realmail.net, call 617-222-3344 or 07911 123456. Card 4111 1111 1111 1111"
+    " and 3782-822463-10005 were declined; SSN 123-45-6789, NINO AB 12 34 56 C."
+)
+"""Free text with each kind ``scrub`` replaces, in the us and gb packs' real formats."""
+
+
+def test_scrubbed_text_passes_verification(
+    tmp_path: Path, registry: Registry, engine: FakeEngine
+) -> None:
+    comments = engine.source.rows[T("public", "comments")]
+    comments[:] = [{**c, "body": TICKET} if c["id"] == 101 else c for c in comments]
+    locales = "verify:\n  pii_scan:\n    locales: [us, gb]\n"
+    redacted = "      expression: \"'redacted'\"\n"
+    unscrubbed = SPEC.replace("  comments:\n    body:\n" + redacted, "") + locales
+    (report,) = run(tmp_path / "raw", registry, spec=unscrubbed).verification
+    failed = {c.name: c.detail for c in report.checks() if not c.passed}
+    assert failed["public.comments.body"] == ", ".join(
+        f"1 value(s) look like {kind}"
+        for kind in ("email", "gb-nino", "payment-card", "phone", "us-ssn")
+    )
+    scrub = "      scrub: [email, phone_number, credit_card, national_id]\n"
+    result = run(tmp_path, registry, spec=SPEC.replace(redacted, scrub) + locales)
+    assert not result.failed(), result.verification
+    (body,) = [
+        c["body"] for c in stored_rows(tmp_path, result)["public.comments"] if c["id"] == 101
+    ]
+    assert isinstance(body, str)
+    assert re.fullmatch(
+        r"From [a-z.]+@example\.(com|net|org), call \d{3}-555-01\d\d or 07700 900\d{3}\."
+        r" Card \d{4} \d{4} \d{4} \d{4} and \d{4}-\d{6}-\d{5} were declined;"
+        r" SSN 000-\d\d-\d{4}, NINO QQ \d\d \d\d \d\d [A-D]\.",
+        body,
+    ), body
 
 
 def test_hooks_and_row_counts(tmp_path: Path, registry: Registry, engine: FakeEngine) -> None:

@@ -294,6 +294,7 @@ class FakerKind(StrEnum):
     DATE_OF_BIRTH = "date_of_birth"
     NATIONAL_ID = "national_id"
     IBAN = "iban"
+    CREDIT_CARD = "credit_card"
 
 
 class Locale(StrEnum):
@@ -567,20 +568,25 @@ class ScrubKind(StrEnum):
 
     EMAIL = "email"
     PHONE_NUMBER = "phone_number"
+    CREDIT_CARD = "credit_card"
+    NATIONAL_ID = "national_id"
 
 
 class ScrubRule(_Model):
-    """Replace the emails and phone numbers found inside text, and keep the rest.
+    """Replace the emails, phone numbers, card numbers and national IDs found inside text.
 
-    Each one found gets the fake its faker kind gives the same value in a
-    column of its own, from the locale pack whose format it has.
+    The rest of the text stays. Each value found gets the fake its faker kind
+    gives the same value in a column of its own, from the locale pack whose
+    format it has.
     """
 
     scrub: tuple[ScrubKind, ...] = Field(min_length=1)
-    """What to find and replace: ``email``, ``phone_number`` or both. Phone
-    numbers are found in the formats of every pack in
-    ``verify.pii_scan.locales``, and each gets a fake from the pack whose
-    format it has."""
+    """What to find and replace: any of ``email``, ``phone_number``,
+    ``credit_card`` and ``national_id``. Phone numbers are found in the
+    formats of every pack in ``verify.pii_scan.locales``. Card numbers and
+    national IDs are found with the PII scan's own detectors for those packs.
+    Each value found gets a fake from the pack whose format it has. Names and
+    addresses are not found."""
 
 
 class PathsRule(_Model):

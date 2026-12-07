@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`scrub` replaces card numbers and national IDs in free text**
+  ([#198](https://github.com/datadouble/datadouble/issues/198)). A rule can
+  now list `credit_card` and `national_id` beside `email` and
+  `phone_number`, as in `scrub: [email, phone_number, credit_card,
+  national_id]`. Both are found with the PII scan's own detectors for the
+  packs in `verify.pii_scan.locales`, so `scrub` replaces what the scan would
+  flag and leaves what it wouldn't: a US Social Security number or a UK
+  National Insurance number is replaced with its pack's `national_id` fake,
+  and a card number with a fake that fails the Luhn check. A text column
+  that held them no longer needs `null` or an `expression` of nested
+  regular expressions to pass verification. `scrub` still doesn't find
+  names or addresses in prose. The plan fails when a rule lists a kind no
+  listed pack has a detector for. Decision 177.
+- **A `credit_card` faker kind**
+  ([#198](https://github.com/datadouble/datadouble/issues/198)). Its fakes
+  start with a card brand's prefix and, for a card number written with
+  only spaces or dashes between its digits, keep its length and groups. Their
+  check digit is always wrong, so no issued card has them and
+  verification passes them.
+
+### Changed
+
+- **`discover` suggests `scrub` for free text holding card or Social
+  Security numbers**
+  ([#198](https://github.com/datadouble/datadouble/issues/198)), listing
+  `credit_card` and `national_id` beside any emails and phone numbers it
+  found, where it used to suggest `null` or an expression.
+
 ## [0.0.9] - 2026-12-05
 
 ### Added
