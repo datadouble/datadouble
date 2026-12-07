@@ -176,15 +176,23 @@ strategy. Points people miss:
   Oracle, value rules take values up to 4,000 bytes, so not `CLOB` or
   `JSON` columns.
 - **Free text takes `scrub`.** For notes, survey answers and email bodies
-  worth keeping, suggest `scrub: [email, phone_number]` rather than `null`
-  or a hand-written `REGEXP_REPLACE`. It replaces each email, and each phone
-  number in the format of a pack in `verify.pii_scan.locales`, with the
-  fake that pack gives the value (a UK number gets a `gb` fake, so it
-  matches a `phone_number` column only if that rule uses `gb` too), and keeps
-  the rest of the text. It finds nothing else: phone numbers of countries
-  with no listed pack, names and addresses stay, so tell the person and
-  suggest `null` when the text may hold those. It also works as the rule at
-  a JSON path.
+  worth keeping, suggest `scrub: [email, phone_number, credit_card,
+  national_id]` (or the kinds the text holds) rather than `null` or a
+  hand-written `REGEXP_REPLACE`. It replaces each email, each phone number
+  in the format of a pack in `verify.pii_scan.locales`, and each card
+  number and national ID the PII scan would flag, with the fake that pack
+  gives the value (a UK number gets a `gb` fake, so it matches a
+  `phone_number` column only if that rule uses `gb` too), and keeps the rest
+  of the text. Cards and national IDs use the scan's own detectors, so what
+  `scrub` leaves (a card with a wrong check digit, an SSN in area `000`, a
+  lower-case NINO) the scan doesn't flag either; card fakes keep the
+  input's groups and fail the Luhn check. The plan fails if no listed pack
+  has a detector for a kind. It finds nothing else: names and addresses in
+  prose, IBANs, and phone numbers or national IDs of countries with no
+  listed pack stay, so tell the person and suggest `null` when the text may
+  hold those. `scrub` runs in the Datadouble process, not as SQL, so engine
+  regex limits (MySQL's `regexp_time_limit`) don't apply. It also works as
+  the rule at a JSON path.
 
 ## When strict mode fails
 
@@ -442,7 +450,8 @@ fails with `requirement_unmet` when the working image lacks one.
   all `.*`; that is expected, not a bug.
 - **Fix by rule first.** A column the rules missed gets a rule under
   `anonymize`. For a key inside a JSON column, give that path its own rule
-  with a `paths` rule; for emails and phone numbers in free text, `scrub`.
+  with a `paths` rule; for emails, phone numbers, card numbers and
+  national IDs in free text, `scrub`.
 - **Allow only what is kept on purpose**, such as the company's own
   addresses: `verify.pii_scan.allow`, keyed by the column, or by the column
   and the path as the report names it (`events.payload$.user.email`,

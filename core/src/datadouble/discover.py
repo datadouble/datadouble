@@ -947,6 +947,8 @@ _PATH_RULES: Mapping[ValueClass, PathRule] = {
 _SCRUBBED: Mapping[Signal, ScrubKind] = {
     Signal.EMAIL: ScrubKind.EMAIL,
     Signal.PHONE: ScrubKind.PHONE_NUMBER,
+    Signal.PAYMENT_CARD: ScrubKind.CREDIT_CARD,
+    Signal.US_SSN: ScrubKind.NATIONAL_ID,
 }
 
 
@@ -1017,8 +1019,8 @@ def _scrub_advice(found: Column, column: ColumnProfile, *, json_text: bool) -> A
     return Advice(
         column.column,
         None,
-        "free text with personal data that scrub doesn't find, such as card or national ID"
-        " numbers: null it, or rewrite it with an expression",
+        "free text with personal data that scrub doesn't find, such as IP addresses:"
+        " null it, or rewrite it with an expression",
     )
 
 

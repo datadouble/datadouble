@@ -839,8 +839,14 @@ def test_free_text_gets_a_scrub_rule() -> None:
     advice = discover.advise(table, prose, json_text=False)
     assert advice.rule == ScrubRule(scrub=(ScrubKind.EMAIL, ScrubKind.PHONE_NUMBER))
     assert advice.recommendation == "add a scrub `email, phone_number` rule"
-    cards = profiled("notes", TEXT, prose=8, signals={"email": 3, "payment-card": 1})
-    assert discover.advise(table, cards, json_text=False).rule is None
+    cards = profiled("notes", TEXT, prose=8, signals={"payment-card": 1, "us-ssn": 2})
+    assert discover.advise(table, cards, json_text=False).rule == ScrubRule(
+        scrub=(ScrubKind.CREDIT_CARD, ScrubKind.NATIONAL_ID)
+    )
+    addresses = profiled("notes", TEXT, prose=8, signals={"email": 3, "ipv4": 1})
+    unscrubbed = discover.advise(table, addresses, json_text=False)
+    assert unscrubbed.rule is None
+    assert unscrubbed.recommendation.startswith("free text with personal data that scrub")
     json_notes = Column(name=ColumnName("notes"), type="json", kind=ColumnKind.JSON, nullable=False)
     json_table = Table(name=name("docs"), columns=(json_notes,))
     as_json = profiled("notes", ColumnKind.JSON, prose=8, signals={"email": 3})
@@ -864,7 +870,7 @@ def test_generated_columns_point_at_their_sources(spec_file: Path, registry: Reg
         "a generated column takes no rule (decision 153): anonymize `id` instead"
     )
     assert gaps["body"].recommendation == "add a scrub `email, phone_number` rule"
-    assert gaps["memo"].recommendation.startswith("free text with personal data that scrub")
+    assert gaps["memo"].recommendation == "add a scrub `credit_card` rule"
     notes: dict[str, Rule] = {
         str(k): v for k, v in bundle.suggestions.anonymize["crm.notes"].items()
     }

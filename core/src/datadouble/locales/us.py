@@ -11,6 +11,7 @@ issued with area number ``000``.
 
 import random
 import re
+from collections.abc import Iterator
 
 from datadouble.locales.base import (
     CARDS,
@@ -18,8 +19,10 @@ from datadouble.locales.base import (
     ENGLISH_NAME_WORDS,
     ENGLISH_UNIT_WORDS,
     Detector,
+    NationalId,
     Pack,
     Phones,
+    Span,
 )
 from datadouble.locales.vocabulary import ENGLISH_VOCABULARY
 
@@ -55,13 +58,17 @@ def _fake_phone(rng: random.Random) -> str:
     return f"+1-{rng.randrange(200, 1000)}-555-01{rng.randrange(0, 100):02d}"
 
 
-def _ssn(value: str) -> bool:
-    """Whether ``value`` holds an SSN in the ranges the SSA issues."""
-    return any(
-        area not in _SSN_INVALID_AREA and not area.startswith("9") and group != "00"
-        for area, group, serial in (m.groups() for m in _SSN.finditer(value))
-        if serial != "0000"
-    )
+def _ssn(value: str) -> Iterator[Span]:
+    """Where ``value`` holds an SSN in the ranges the SSA issues."""
+    for found in _SSN.finditer(value):
+        area, group, serial = found.groups()
+        if (
+            area not in _SSN_INVALID_AREA
+            and not area.startswith("9")
+            and group != "00"
+            and serial != "0000"
+        ):
+            yield found.span()
 
 
 def _fake_ssn(rng: random.Random) -> str:
@@ -99,9 +106,9 @@ US = Pack(
         fake=_fake_phone,
     ),
     cards=CARDS,
-    finders=((Detector.US_SSN, _ssn),),
+    national_id=NationalId(Detector.US_SSN, _ssn, _fake_ssn),
+    finders=(),
     hints=ENGLISH,
-    national_id=_fake_ssn,
     name_words=ENGLISH_NAME_WORDS,
     street_suffixes=tuple(_SUFFIXES),
     street_words=frozenset(w.lower() for pair in _SUFFIXES.items() for w in pair)

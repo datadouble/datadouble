@@ -280,7 +280,8 @@ Each kind of suggestion comes from one rule:
       are left out, since a wildcard there would rewrite every member;
     - a [`scrub` rule](../anonymization.md#scrub) for free text, when most
       sampled values read as prose (over 32 characters, with spaces) and its
-      only detector matches are emails and phone numbers.
+      only detector matches are emails, phone numbers, card numbers and
+      Social Security numbers.
 
     Key columns get none (see below). A generated column gets none either,
     since the plan refuses rules on it (decision 153): when it is computed

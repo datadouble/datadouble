@@ -10,9 +10,10 @@ from dataclasses import replace
 import pytest
 from test_planner import planned, problems
 
+from datadouble import anonymize, planner
 from datadouble.anonymize import AnonymizeError, Anonymizer
 from datadouble.catalog import ColumnKind
-from datadouble.locales import CARDS, PACKS, CardBrand, Detector, Locale, packs
+from datadouble.locales import CARDS, PACKS, CardBrand, Detector, Locale, luhn, packs
 from datadouble.locales.gb import iban_check
 from datadouble.locales.vocabulary import ENGLISH_VOCABULARY, Words
 from datadouble.pii import REPEATS, WARNINGS, ColumnScan, Detectors
@@ -238,6 +239,140 @@ def test_scrub_finds_every_packs_numbers() -> None:
     assert BOTH.detect(out) == ()
     us_only = Anonymizer(KEY).scrub((ScrubKind.PHONE_NUMBER,), note)
     assert "07911 123456" in us_only
+
+
+CARD_NUMBERS = (
+    "4111 1111 1111 1111",
+    "5555-5555-5555-4444",
+    "378282246310005",
+    "3782 822463 10005",
+    "6011111111111117",
+    "3530 1113 3330 0000",
+)
+"""Test card numbers in the brands' printed and bare forms."""
+NATIONAL_IDS = {
+    Locale.US: ("123-45-6789", "219-09-9999"),
+    Locale.GB: ("AB 12 34 56 C", "CE987654B"),
+}
+"""National identifiers in each pack's issued ranges."""
+NATIONAL_KINDS = {Locale.US: Detector.US_SSN, Locale.GB: Detector.GB_NINO}
+
+
+@pytest.mark.parametrize("locales", [(Locale.US,), (Locale.GB,), (Locale.US, Locale.GB)])
+def test_scrub_replaces_cards_and_national_ids_so_the_scan_passes(
+    locales: tuple[Locale, ...],
+) -> None:
+    detectors = Detectors(packs(locales))
+    ids = [(locale, value) for locale in locales for value in NATIONAL_IDS[locale]]
+    values = ["ann@realmail.net", "617-222-3344", *CARD_NUMBERS, *(value for _, value in ids)]
+    if Locale.GB in locales:
+        values.append("07911 123456")
+    text = "Ticket: " + "; ".join(f"item {value}" for value in values) + "."
+    kinds = {Detector.EMAIL, Detector.PHONE, Detector.PAYMENT_CARD}
+    assert set(detectors.detect(text)) == kinds | {NATIONAL_KINDS[locale] for locale in locales}
+    a = Anonymizer(KEY, locales)
+    out = a.scrub(tuple(ScrubKind), text)
+    assert detectors.detect(out) == (), out
+    assert out.startswith("Ticket: item ")
+    assert out.count("; item ") == len(values) - 1
+    for card in CARD_NUMBERS:
+        assert card not in out
+        assert a.fake(FakerKind.CREDIT_CARD, card) in out
+    for locale, value in ids:
+        assert value not in out
+        assert a.fake(FakerKind.NATIONAL_ID, value, locale=locale) in out
+
+
+def test_scrub_replaces_only_the_kinds_it_lists() -> None:
+    a = Anonymizer(KEY, (Locale.US, Locale.GB))
+    text = "card 4111 1111 1111 1111, ssn 123-45-6789, nino AB 12 34 56 C"
+    cards = a.scrub((ScrubKind.CREDIT_CARD,), text)
+    assert "4111 1111 1111 1111" not in cards
+    assert cards.endswith("ssn 123-45-6789, nino AB 12 34 56 C")
+    ids = a.scrub((ScrubKind.NATIONAL_ID,), text)
+    assert ids.startswith("card 4111 1111 1111 1111, ssn 000-")
+    assert "nino QQ " in ids
+    # Numbers the scan doesn't count are left alone: a wrong check digit, a
+    # never-issued area, a lower-case NINO.
+    kept = "4111 1111 1111 1112, 000-12-3456, ab 12 34 56 c"
+    assert a.scrub(tuple(ScrubKind), kept) == kept
+
+
+def test_scrub_replaces_emails_before_the_numbers_beside_them() -> None:
+    a = Anonymizer(KEY, (Locale.US, Locale.GB))
+    for text in ("(212) 555-0123john@gmail.com", "020 7946 0958bob@gmail.com"):
+        out = a.scrub(tuple(ScrubKind), text)
+        assert "gmail" not in out
+        assert BOTH.detect(out) == (), out
+
+
+def test_scrubbed_cards_and_national_ids_are_deterministic() -> None:
+    kinds = tuple(ScrubKind)
+    a = Anonymizer(KEY, (Locale.US, Locale.GB))
+    text = "card 4111 1111 1111 1111, ssn 123-45-6789, nino AB 12 34 56 C"
+    out = a.scrub(kinds, text)
+    assert Anonymizer(KEY, (Locale.US, Locale.GB)).scrub(kinds, text) == out
+    assert Anonymizer(b"j" * 32, (Locale.US, Locale.GB)).scrub(kinds, text) != out
+    # The same values written another way get the same digits.
+    other = a.scrub(kinds, "4111-1111-1111-1111 / 123-45-6789 / AB123456C")
+    assert re.sub(r"\D", "", other) == re.sub(r"\D", "", out)
+    # A value in text gets the fake it gets in a column of its own.
+    rule = FakerRule(faker=FakerKind.CREDIT_CARD)
+    column = a.mapping(rule, ColumnKind.TEXT, ["4111111111111111"], unique=True)
+    assert a.scrub(kinds, "card 4111111111111111.") == f"card {column['4111111111111111']}."
+    assert column["4111111111111111"] == re.sub(r"\D", "", other)[:16]
+
+
+def test_credit_card_fakes_fail_the_luhn_check_and_keep_their_layout() -> None:
+    a = Anonymizer(KEY)
+    for card in CARD_NUMBERS:
+        fake = a.fake(FakerKind.CREDIT_CARD, card)
+        assert re.sub(r"\d", "0", fake) == re.sub(r"\d", "0", card)
+        digits = re.sub(r"\D", "", fake)
+        assert not luhn(digits)
+        assert any(brand.issues(digits) for brand in CARDS)
+        assert US.detect(fake) == ()
+    for index in range(200):
+        digits = a.fake(FakerKind.CREDIT_CARD, str(4000_0000_0000_0000 + index))
+        assert len(digits) == 16
+        assert not luhn(digits)
+    loose = a.fake(FakerKind.CREDIT_CARD, "card ending 1111")
+    assert loose.isdigit()
+    assert len(loose) in {15, 16}
+
+
+def test_a_pack_without_national_ids_or_cards_has_no_such_fakes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bare = replace(PACKS[Locale.US], national_id=None, cards=())
+    monkeypatch.setattr(anonymize, "PACKS", {**PACKS, Locale.US: bare})
+    a = Anonymizer(KEY)
+    for kind in (FakerKind.NATIONAL_ID, FakerKind.CREDIT_CARD):
+        with pytest.raises(AnonymizeError, match=f"the us locale pack has no {kind} fakes"):
+            a.fake(kind, "123-45-6789")
+    text = "ssn 123-45-6789"
+    assert a.scrub((ScrubKind.NATIONAL_ID,), text) == text
+
+
+def test_scrub_needs_a_pack_that_finds_each_kind(monkeypatch: pytest.MonkeyPatch) -> None:
+    bare = replace(PACKS[Locale.US], national_id=None, cards=())
+    monkeypatch.setattr(planner, "PACKS", {**PACKS, Locale.US: bare})
+    body = "anonymize:\n  users:\n    note:\n      scrub: [email, credit_card, national_id]\n"
+    assert problems(body) == tuple(
+        f"public.users.note: scrub cannot find {kind}: no locale pack in"
+        f" verify.pii_scan.locales (us) has a detector for it; list one that has, such as gb"
+        for kind in ("credit_card", "national_id")
+    )
+    listed = body + "verify:\n  pii_scan:\n    locales: [us, gb]\n"
+    assert len(planned(listed).anonymization) == 1
+    fakers = (
+        "anonymize:\n  users:\n    note:\n      faker: credit_card\n"
+        "    name:\n      faker: national_id\n"
+    )
+    assert problems(fakers) == (
+        "public.users.note: the us locale pack has no card brands; name one that has, such as gb",
+        "public.users.name: the us locale pack has no national IDs; name one that has, such as gb",
+    )
 
 
 def test_hashes_avoid_every_packs_detectors() -> None:

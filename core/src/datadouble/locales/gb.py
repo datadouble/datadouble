@@ -15,6 +15,7 @@ since UK data holds European accounts too.
 import random
 import re
 import string
+from collections.abc import Iterator
 
 from datadouble.locales.base import (
     CARDS,
@@ -22,8 +23,10 @@ from datadouble.locales.base import (
     ENGLISH_NAME_WORDS,
     ENGLISH_UNIT_WORDS,
     Detector,
+    NationalId,
     Pack,
     Phones,
+    Span,
 )
 from datadouble.locales.vocabulary import ENGLISH_VOCABULARY
 
@@ -135,9 +138,9 @@ PHONES = Phones(
 )
 
 
-def _nino(value: str) -> bool:
-    """Whether ``value`` holds a NINO with a prefix HMRC issues."""
-    return any(m[1].upper() not in _NINO_UNUSED for m in _NINO.finditer(value))
+def _nino(value: str) -> Iterator[Span]:
+    """Where ``value`` holds a NINO with a prefix HMRC issues."""
+    return (m.span() for m in _NINO.finditer(value) if m[1].upper() not in _NINO_UNUSED)
 
 
 def _fake_nino(rng: random.Random) -> str:
@@ -152,22 +155,24 @@ def iban_check(country: str, bban: str) -> int:
     return _IBAN_REMAINDER + 1 - number % _IBAN_REMAINDER
 
 
-def _iban(value: str) -> bool:
-    """Whether ``value`` holds an IBAN of a country's length and with valid check digits.
+def _iban(value: str) -> Iterator[Span]:
+    """Where ``value`` holds an IBAN of a country's length and with valid check digits.
 
     In grouped form the IBAN ends where a group does, so words after it,
     such as ``EUR``, don't hide it.
     """
     for found in _IBAN.finditer(value):
         compact = ""
+        end = found.start(1)
         for group in re.split(r"[ -]", found[1]):
             compact += group.upper()
+            end += len(group)
             country = compact[:2]
             if _IBAN_LENGTHS.get(country) == len(compact):
                 if iban_check(country, compact[4:]) == int(compact[2:4]):
-                    return True
+                    yield found.start(1), end
                 break
-    return False
+            end += 1
 
 
 def _fake_iban(rng: random.Random) -> str:
@@ -206,9 +211,9 @@ GB = Pack(
     faker_locale="en_GB",
     phones=PHONES,
     cards=CARDS,
-    finders=((Detector.GB_NINO, _nino), (Detector.IBAN, _iban)),
+    national_id=NationalId(Detector.GB_NINO, _nino, _fake_nino),
+    finders=((Detector.IBAN, _iban),),
     hints=ENGLISH,
-    national_id=_fake_nino,
     name_words=ENGLISH_NAME_WORDS,
     street_suffixes=_SUFFIXES,
     street_words=frozenset(s.lower() for s in _SUFFIXES) | _ABBREVIATED | ENGLISH_UNIT_WORDS,

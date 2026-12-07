@@ -32,7 +32,7 @@ from datadouble.catalog import (
 from datadouble.closure import Closure, GroupInput, Packaging, Pulled, RowsRule, close
 from datadouble.images import version_line
 from datadouble.jsonpath import PathError, parse_path
-from datadouble.locales import PACKS, Detector
+from datadouble.locales import PACKS, Detector, Pack
 from datadouble.names import (
     ColumnName,
     ColumnRef,
@@ -61,6 +61,7 @@ from datadouble.spec import (
     PathsRule,
     PulledRows,
     Rule,
+    ScrubKind,
     ScrubRule,
     Spec,
     SpecLayer,
@@ -498,7 +499,7 @@ class _Planner:
                 (
                     locale
                     for locale, pack in PACKS.items()
-                    if any(kind == name for kind, _ in pack.finders)
+                    if any(kind == name for kind, _ in pack.identifiers)
                 ),
                 None,
             )
@@ -991,6 +992,8 @@ class _Planner:
         """Why the locale packs cannot give the fakes a rule, or a rule inside it, asks for."""
         if isinstance(rule, PathsRule):
             return [problem for inner in rule.paths.values() for problem in self.fakes(inner)]
+        if isinstance(rule, ScrubRule):
+            return self.scrubbed(rule)
         if not isinstance(rule, FakerRule):
             return []
         named = self.spec.verify.pii_scan.locales
@@ -1002,10 +1005,36 @@ class _Planner:
                 "add it there, so the scan knows its fakes"
             )
             return [message]
-        if rule.faker is FakerKind.IBAN and PACKS[locale].iban is None:
-            having = ", ".join(sorted(p for p, pack in PACKS.items() if pack.iban is not None))
-            return [f"the {locale} locale pack has no IBANs; name one that has, such as {having}"]
-        return []
+        offers: dict[FakerKind, tuple[str, Callable[[Pack], bool]]] = {
+            FakerKind.IBAN: ("IBANs", lambda pack: pack.iban is not None),
+            FakerKind.NATIONAL_ID: ("national IDs", lambda pack: pack.national_id is not None),
+            FakerKind.CREDIT_CARD: ("card brands", lambda pack: bool(pack.cards)),
+        }
+        what, offered = offers.get(rule.faker, ("", lambda _pack: True))
+        if offered(PACKS[locale]):
+            return []
+        having = ", ".join(sorted(p for p, pack in PACKS.items() if offered(pack)))
+        return [f"the {locale} locale pack has no {what}; name one that has, such as {having}"]
+
+    def scrubbed(self, rule: ScrubRule) -> list[str]:
+        """Why the listed locale packs cannot find a kind a scrub rule names."""
+        named = self.spec.verify.pii_scan.locales
+        finds: dict[ScrubKind, Callable[[Pack], bool]] = {
+            ScrubKind.CREDIT_CARD: lambda pack: bool(pack.cards),
+            ScrubKind.NATIONAL_ID: lambda pack: pack.national_id is not None,
+        }
+        problems: list[str] = []
+        for kind in rule.scrub:
+            found = finds.get(kind)
+            if found is None or any(found(PACKS[locale]) for locale in named):
+                continue
+            listed = ", ".join(named)
+            having = ", ".join(sorted(p for p, pack in PACKS.items() if found(pack)))
+            problems.append(
+                f"scrub cannot find {kind}: no locale pack in verify.pii_scan.locales"
+                f" ({listed}) has a detector for it; list one that has, such as {having}"
+            )
+        return problems
 
     # The whole plan
 
