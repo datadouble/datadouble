@@ -33,6 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **New logo: a big database and its small copy, as a line drawing.** It
+  replaces the rendered app-icon logo in the README, the docs header, the
+  favicon and the Apple touch icon. `docs/assets/logo.svg` is the source.
 - **`discover` suggests `scrub` for free text holding card or Social
   Security numbers**
   ([#198](https://github.com/datadouble/datadouble/issues/198)), listing
