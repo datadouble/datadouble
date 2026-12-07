@@ -111,6 +111,9 @@ A release takes two steps, because `main` only accepts pull requests:
    the release pull request. The plugin is the one place the version is
    written down, because Claude Code reads the plugin from the repository
    rather than from a release.
+   CI skips the integration jobs on it, since it changes nothing a test
+   reads, so it is ready to merge in a few minutes. Anything else added to
+   it brings the whole suite back.
 2. When that pull request merges, run `uv run scripts/make_tag.py tag 1.2.3`
    on `main`. It checks the dated section and the plugin's version, then
    pushes the `v1.2.3` tag.

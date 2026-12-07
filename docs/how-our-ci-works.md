@@ -32,6 +32,11 @@ page is the tour.
   does not run the tests again.
 - You can merge only when every required check is green, including Sonar's
   quality gate.
+- A release pull request, which changes only `CHANGELOG.md` and
+  `.claude-plugin/plugin.json`, skips the integration, CI/CD conformance and
+  privileged jobs, Integration coverage and sonar. GitHub counts a skipped
+  required check as passed, so it can merge after the quick jobs
+  (decision 178).
 
 ### What runs on a pull request
 
