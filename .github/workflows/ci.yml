@@ -157,11 +157,17 @@ jobs:
   integration-jobs:
     # CI's integration jobs, one per shard of each group, from
     # tests/integration-groups.txt, which sets how many shards each has.
+    # A release pull request changes only the changelog and the plugin's
+    # version, which no test reads, and the code it releases passed every
+    # group when it merged. On one, the integration jobs, CI/CD conformance
+    # and privileged jobs are skipped, and so are Integration coverage and
+    # sonar; GitHub counts a skipped required check as passed.
     name: Integration jobs
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.jobs.outputs.matrix }}
+      release: ${{ steps.release.outputs.release }}
     steps:
       - name: Harden the runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -179,6 +185,20 @@ jobs:
         id: jobs
         run: echo "matrix=$(scripts/integration.sh jobs)" >> "$GITHUB_OUTPUT"
 
+      # The files `scripts/make_tag.py prepare` changes. Only a pull request
+      # can be a release: a push to main always runs everything.
+      - name: Is this a release pull request?
+        id: release
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          others=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename' |
+            grep -vxF -e CHANGELOG.md -e .claude-plugin/plugin.json || true)
+          if [ -z "$others" ]; then release=true; else release=false; fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+
   integration-group:
     # One job per shard of each integration group, in parallel, each starting
     # only the Compose services its tests need and running them as the user
@@ -187,6 +207,7 @@ jobs:
     # daemon means one copy of each engine's image.
     name: Integration (${{ matrix.name }})
     needs: integration-jobs
+    if: ${{ needs.integration-jobs.outputs.release != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -283,6 +304,8 @@ jobs:
     # with Docker, and with Kubernetes agents on kind as its own job) with the
     # Datadouble image built here.
     name: CI/CD conformance (${{ matrix.system }})
+    needs: integration-jobs
+    if: ${{ needs.integration-jobs.outputs.release != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -391,8 +414,8 @@ jobs:
     # The required check: every group passed, and their combined coverage
     # reaches 100%. The combined report goes to Codecov and to the sonar job.
     name: Integration coverage
-    needs: [integration-group, ci-conformance]
-    if: ${{ !cancelled() }}
+    needs: [integration-jobs, integration-group, ci-conformance]
+    if: ${{ !cancelled() && needs.integration-jobs.outputs.release != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -583,6 +606,8 @@ jobs:
     # The opt-in Compose groups that need privileged containers: k3s for the
     # Kubernetes adapters, and a loop-mounted btrfs filesystem.
     name: ${{ matrix.group }} adapters (privileged)
+    needs: integration-jobs
+    if: ${{ needs.integration-jobs.outputs.release != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:

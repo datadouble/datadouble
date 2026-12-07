@@ -2554,6 +2554,12 @@ Amends [decision 175](#decision-175).
 
 Amends [decisions 152](#decision-152), [160](#decision-160) and [167](#decision-167).
 
+### 178. A release pull request skips the integration jobs {#decision-178}
+
+**Decided:** On a pull request whose only changed files are `CHANGELOG.md` and `.claude-plugin/plugin.json`, the files `scripts/make_tag.py prepare` writes, CI skips the integration shards, the CI/CD conformance jobs, the privileged adapter jobs, Integration coverage and sonar. Every other check runs. A push to `main` always runs everything.
+
+**Why:** The release pull request's code is `main`'s, which passed every group when it merged, and no test reads the changelog or the plugin's version. Waiting for them only delayed the release. GitHub counts a skipped required check as passed, so the ruleset needs no change. A pull request that adds anything else to a release, such as a last fix, runs the whole suite, because its file list no longer matches. The release workflow checks the changelog and the plugin against the tag again when it runs.
+
 ## Open
 
 No questions are open at present.
