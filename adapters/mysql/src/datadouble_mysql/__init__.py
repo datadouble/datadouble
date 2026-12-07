@@ -31,6 +31,7 @@ import pymysql
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from pymysql.connections import Connection
 
+from datadouble.catalog import LimitUnit
 from datadouble.engine import (
     EngineError,
     ServerPlan,
@@ -40,7 +41,7 @@ from datadouble.engine import (
     choose_databases,
 )
 from datadouble.names import EngineName
-from datadouble.planner import AccountNames, Capabilities
+from datadouble.planner import AccountNames, Capabilities, TypeLimit
 from datadouble.secrets import resolve_secret
 from datadouble.settings import NoSettings, parse_settings
 from datadouble.spec import ImageFormat, SecretRef
@@ -54,6 +55,18 @@ MOUNT = "/var/lib/datadouble"
 """Where container servers mount a copy."""
 COPY_USER = "datadouble"
 """The user an instance copy's server gets, with the copy's password."""
+
+
+LIMITS = (
+    TypeLimit(pattern=r"(?:var)?char\((\d+)\)", unit=LimitUnit.CHARACTERS),
+    TypeLimit(pattern="tinytext", unit=LimitUnit.BYTES, size=255),
+    TypeLimit(pattern="text", unit=LimitUnit.BYTES, size=65_535),
+    TypeLimit(pattern="mediumtext", unit=LimitUnit.BYTES, size=16_777_215),
+)
+"""Text column limits: ``CHAR`` and ``VARCHAR`` count characters, the ``TEXT``
+types bytes. Bytes are counted in UTF-8, as ``utf8mb4`` stores them, which is
+never fewer than a single-byte character set takes. ``LONGTEXT`` holds 4 GiB,
+more than a server sends in one packet, so it has no limit here."""
 
 
 class MysqlConnection(BaseModel):
@@ -128,6 +141,7 @@ class MysqlEngine:
             accounts=AccountNames(max_characters=32, reserved=(USER, COPY_USER)),
             standalone=True,
             several_sources=True,
+            limits=LIMITS,
         )
 
     @contextmanager

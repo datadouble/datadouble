@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from datadouble.anonymize import AnonymizeError, Anonymizer, ValueRule, new_key, normalized
-from datadouble.catalog import ColumnKind
+from datadouble.catalog import ColumnKind, Limit, LimitUnit
 from datadouble.locales import PACKS, Detector, packs
 from datadouble.pii import (
     REPEATS,
@@ -544,3 +544,77 @@ def test_scrub_through_the_mapping_and_inside_json() -> None:
     assert rewritten == json.dumps(
         {"note": f"mail {a.fake(FakerKind.EMAIL, 'bob@example.net')} today"}
     )
+
+
+def test_limits_measure_and_cut_on_whole_characters() -> None:
+    text = "a\u00e9\U0001f600b"
+    characters = Limit(size=2, unit=LimitUnit.CHARACTERS)
+    utf8 = Limit(size=4, unit=LimitUnit.BYTES)
+    utf16 = Limit(size=3, unit=LimitUnit.UTF16_UNITS)
+    assert [limit.length(text) for limit in (characters, utf8, utf16)] == [4, 8, 5]
+    assert str(utf8) == "4 bytes"
+    assert characters.cut(text) == "a\u00e9"
+    # Neither cut splits the emoji: its four UTF-8 bytes or its two UTF-16 units.
+    assert utf8.cut(text) == "a\u00e9"
+    assert utf16.cut(text) == "a\u00e9"
+    assert utf8.cut("ab") == "ab"
+    assert utf16.fits("ab")
+    assert not utf8.fits(text)
+
+
+def test_replacements_are_cut_to_fit_their_column() -> None:
+    a = Anonymizer(KEY)
+    scrub = ScrubRule(scrub=(ScrubKind.EMAIL,))
+    full = "x" * 20 + " a@b.co"
+    limit = Limit(size=len(full), unit=LimitUnit.BYTES)
+    found = a.replacements(scrub, ColumnKind.TEXT, [full, "short"], unique=False, limit=limit)
+    whole = a.scrub(scrub.scrub, full)
+    assert len(whole) > len(full)
+    # The cut keeps the start of the scrubbed text, never the original address.
+    assert found.values == {full: whole[: len(full)], "short": "short"}
+    assert "a@b.co" not in found.values[full]
+    assert found.cut == 1
+    # A value no rule changes stays whole, though it is as long as the column allows.
+    untouched = a.replacements(scrub, ColumnKind.TEXT, [full[:20]], unique=False, limit=limit)
+    assert untouched == ({full[:20]: full[:20]}, 0)
+    # Without a limit, nothing is cut.
+    assert a.mapping(scrub, ColumnKind.TEXT, [full], unique=False) == {full: whole}
+
+
+def test_unique_fakes_stay_unique_once_cut() -> None:
+    a = Anonymizer(KEY)
+    rule = FakerRule(faker=FakerKind.EMAIL)
+    values = [f"user{i}@example.net" for i in range(20)]
+    limit = Limit(size=6, unit=LimitUnit.CHARACTERS)
+    found = a.replacements(rule, ColumnKind.TEXT, values, unique=True, limit=limit)
+    assert len(set(found.values.values())) == 20
+    assert all(len(fake) <= 6 for fake in found.values.values())
+    assert found.cut == 20
+
+
+def test_hashes_are_checked_after_their_cut() -> None:
+    class Lettered(Anonymizer):
+        def hash(self, value: str, length: int, kind: ColumnKind, attempt: int = 0) -> str:
+            return "beef1234" if attempt == 0 else f"{attempt}eefdead"
+
+    rule = HashRule(hash=HashOptions(length=8))
+    limit = Limit(size=4, unit=LimitUnit.CHARACTERS)
+    found = Lettered(KEY).replacements(rule, ColumnKind.TEXT, ["a"], unique=False, limit=limit)
+    assert found == ({"a": "1eef"}, 1)
+
+
+def test_a_json_document_that_outgrows_its_column_fails() -> None:
+    a = Anonymizer(KEY)
+    rule = PathsRule.model_validate_json('{"paths": {"$.e": {"faker": "email"}}}')
+    document = '{"e": "a@b.co"}'
+    limit = Limit(size=len(document), unit=LimitUnit.BYTES)
+    rewritten = a.rewrite_json(rule, document)
+    message = (
+        f"a rewritten JSON document is {len(rewritten)} bytes long, more than the"
+        f" {len(document)} bytes the column holds"
+    )
+    with pytest.raises(AnonymizeError, match=re.escape(message)):
+        a.replacements(rule, ColumnKind.TEXT, [document], unique=False, limit=limit)
+    roomy = Limit(size=len(rewritten), unit=LimitUnit.BYTES)
+    found = a.replacements(rule, ColumnKind.TEXT, [document], unique=False, limit=roomy)
+    assert found == ({document: rewritten}, 0)

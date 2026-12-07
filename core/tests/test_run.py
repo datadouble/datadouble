@@ -18,7 +18,14 @@ import datadouble.run as run_module
 from datadouble import images
 from datadouble.anonymize import AnonymizeError, Anonymizer
 from datadouble.boundary import BoundaryError
-from datadouble.catalog import Catalog, CatalogLock, ColumnKind, Requirement, RequirementKind
+from datadouble.catalog import (
+    Catalog,
+    CatalogLock,
+    ColumnKind,
+    LimitUnit,
+    Requirement,
+    RequirementKind,
+)
 from datadouble.engine import Account, EngineError, RequirementError, Tooling, one_extract
 from datadouble.images import Digest, ImageSummary, unpack
 from datadouble.names import (
@@ -31,7 +38,14 @@ from datadouble.names import (
     SpecName,
     TableName,
 )
-from datadouble.planner import AccountNames, Capabilities, Plan, PlannedRule, PlanOptions
+from datadouble.planner import (
+    AccountNames,
+    Capabilities,
+    Plan,
+    PlannedRule,
+    PlanOptions,
+    TypeLimit,
+)
 from datadouble.registry import Registry
 from datadouble.run import (
     Run,
@@ -667,6 +681,25 @@ def test_mapper_errors_name_the_column() -> None:
     planned_rule = PlannedRule(column=column, kind=ColumnKind.TEXT, type="text", rule=rule)
     with pytest.raises(AnonymizeError, match=r"^public.users.note: JSON path \$.a holds an array"):
         mapper(planned_rule, ['{"a": [1]}'])
+
+
+def test_cut_replacements_are_reported_by_column(
+    tmp_path: Path, registry: Registry, engine: FakeEngine
+) -> None:
+    limits = (TypeLimit(pattern="text", unit=LimitUnit.CHARACTERS, size=12),)
+    engine.capabilities_ = engine.capabilities_.model_copy(update={"limits": limits})
+    result = run(tmp_path, registry)
+    assert not result.failed()
+    rows = stored_rows(tmp_path, result)["public.users"]
+    assert all(len(str(row["email"])) <= 12 for row in rows)
+    cut = [w for w in result.warnings if "cut them short" in w]
+    assert cut[0].startswith(
+        "public.users.email: 3 replacement(s) did not fit the column's 12 characters,"
+    )
+    # A resumed run that reuses the transform still reports what it cut.
+    again = run(tmp_path, registry, resume=Generation(result.generation))
+    assert statuses(again)["transform/all"] == "reused"
+    assert [w for w in again.warnings if "cut them short" in w] == cut
 
 
 def test_fingerprint_is_canonical() -> None:

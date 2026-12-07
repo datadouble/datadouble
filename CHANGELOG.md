@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A value rule's replacement that is longer than its column allows is cut
+  to fit, instead of failing the transform**
+  ([#242](https://github.com/datadouble/datadouble/issues/242)). A fake can
+  be longer than what it replaces, so `scrub` on a MySQL `TEXT` column whose
+  notes already fill its 65,535 bytes, or a `faker` email on a `VARCHAR(n)`
+  the real values only just fit, failed with "a value is longer than the
+  column allows". The MySQL, PostgreSQL, SQL Server and Oracle adapters now
+  give each text column's limit, in characters, bytes or UTF-16 code units
+  as the engine counts, and a `faker`, `hash`, `format_preserving` or
+  `scrub` replacement that doesn't fit is cut to its longest start that
+  does. The cut keeps only replaced text, never any of the original. A
+  `paths` document can't be cut and still be JSON, so one that doesn't fit
+  fails the run, naming the column, its limit and the document's length.
+  The run warns how many replacements it cut in each column, so a column
+  too small for its fakes shows up. Decision 179.
+
 ## [0.0.10] - 2026-12-07
 
 ### Added

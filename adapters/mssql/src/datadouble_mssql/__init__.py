@@ -34,9 +34,10 @@ from urllib.parse import unquote, urlsplit
 import pymssql
 from pydantic import BaseModel, ConfigDict, JsonValue
 
+from datadouble.catalog import LimitUnit
 from datadouble.engine import EngineError, ServerPlan, SourceSession, Tooling, WorkingDatabases
 from datadouble.names import EngineName
-from datadouble.planner import Capabilities
+from datadouble.planner import Capabilities, TypeLimit
 from datadouble.secrets import resolve_secret
 from datadouble.settings import parse_settings
 from datadouble.spec import ImageFormat, SecretRef
@@ -81,6 +82,16 @@ printf '%s\\n' "@ATTACH@" | sqlcmd -S localhost -U sa -b -I > /dev/null
 touch "$instance/ready"
 wait "$server"
 """
+
+
+LIMITS = (
+    TypeLimit(pattern=r"n(?:var)?char\((\d+)\)", unit=LimitUnit.UTF16_UNITS),
+    TypeLimit(pattern=r"(?:var)?char\((\d+)\)", unit=LimitUnit.BYTES),
+)
+"""Text column limits: ``nvarchar(n)`` and ``nchar(n)`` count UTF-16 code
+units, ``varchar(n)`` and ``char(n)`` bytes. Bytes are counted in UTF-8, which
+is never fewer than a single-byte code page takes. ``(max)``, ``text`` and
+``ntext`` have no limit here."""
 
 
 class MssqlConnection(BaseModel):
@@ -160,6 +171,7 @@ class MssqlEngine:
             json_text=True,
             nested=True,
             standalone=True,
+            limits=LIMITS,
         )
 
     @contextmanager

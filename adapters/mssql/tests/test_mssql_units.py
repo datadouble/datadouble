@@ -520,3 +520,26 @@ def test_a_standalone_group_loads_its_own_extract_first(tmp_path: Path) -> None:
         (own, orders),
         (extract, lines),
     ]
+
+
+def limit_of(column_type: str) -> str | None:
+    """The limit the adapter gives a text column of ``column_type``, as text."""
+    column = Column(name=ColumnName("c"), type=column_type, kind=ColumnKind.TEXT, nullable=True)
+    limit = MssqlEngine().capabilities().limit(column)
+    return None if limit is None else str(limit)
+
+
+@pytest.mark.parametrize(
+    ("column_type", "expected"),
+    [
+        ("nvarchar(50)", "50 UTF-16 code units"),
+        ("nchar(4)", "4 UTF-16 code units"),
+        ("varchar(80)", "80 bytes"),
+        ("char(10)", "10 bytes"),
+        ("nvarchar(max)", None),
+        ("varchar(max)", None),
+        ("ntext", None),
+    ],
+)
+def test_text_columns_have_the_engines_limits(column_type: str, expected: str | None) -> None:
+    assert limit_of(column_type) == expected

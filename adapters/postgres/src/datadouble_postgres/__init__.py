@@ -31,6 +31,7 @@ import psycopg
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
+from datadouble.catalog import LimitUnit
 from datadouble.engine import (
     ServerPlan,
     SourceSession,
@@ -39,7 +40,7 @@ from datadouble.engine import (
     choose_databases,
 )
 from datadouble.names import EngineName
-from datadouble.planner import AccountNames, Capabilities
+from datadouble.planner import AccountNames, Capabilities, TypeLimit
 from datadouble.secrets import resolve_secret
 from datadouble.settings import parse_settings
 from datadouble.spec import ImageFormat, SecretRef
@@ -51,6 +52,11 @@ from datadouble_postgres.working import DatabaseInfo, PostgresWorking
 
 MOUNT = "/var/lib/datadouble"
 """Where container servers mount a copy."""
+
+
+LIMITS = (TypeLimit(pattern=r"character(?: varying)?\((\d+)\)", unit=LimitUnit.CHARACTERS),)
+"""Text column limits: ``varchar(n)`` and ``char(n)`` count characters, and
+``text`` and ``varchar`` without a length hold any length."""
 
 
 class PostgresConnection(BaseModel):
@@ -126,6 +132,7 @@ class PostgresEngine:
             standalone=True,
             joins_outermost=False,
             several_sources=True,
+            limits=LIMITS,
         )
 
     @contextmanager

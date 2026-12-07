@@ -63,6 +63,52 @@ class ColumnKind(StrEnum):
     OTHER = "other"
 
 
+class LimitUnit(StrEnum):
+    """How an engine measures the length of a text column's values."""
+
+    CHARACTERS = "characters"
+    """Unicode code points, as MySQL's ``VARCHAR(n)`` and PostgreSQL's ``varchar(n)`` count."""
+    BYTES = "bytes"
+    """Bytes of the value in UTF-8, as MySQL's ``TEXT`` counts in ``utf8mb4``."""
+    UTF16_UNITS = "UTF-16 code units"
+    """UTF-16 code units, as SQL Server's ``nvarchar(n)`` counts: two for a
+    character outside the Basic Multilingual Plane."""
+
+
+class Limit(_Model):
+    """The most a text column can hold, as its engine counts it."""
+
+    size: int = Field(ge=0)
+    unit: LimitUnit
+
+    def __str__(self) -> str:
+        """``65535 bytes``."""
+        return f"{self.size} {self.unit}"
+
+    def length(self, text: str) -> int:
+        """How long ``text`` is in this limit's unit."""
+        if self.unit is LimitUnit.CHARACTERS:
+            return len(text)
+        if self.unit is LimitUnit.BYTES:
+            return len(text.encode("utf-8", "surrogatepass"))
+        return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+    def fits(self, text: str) -> bool:
+        """Whether the column can hold ``text``."""
+        return self.length(text) <= self.size
+
+    def cut(self, text: str) -> str:
+        """The longest start of ``text`` the column can hold, ending on a whole character."""
+        if self.unit is LimitUnit.CHARACTERS:
+            return text[: self.size]
+        used = 0
+        for index, char in enumerate(text):
+            used += self.length(char)
+            if used > self.size:
+                return text[:index]
+        return text
+
+
 class Column(_Model):
     """A column, with its type as the engine spells it and its kind."""
 

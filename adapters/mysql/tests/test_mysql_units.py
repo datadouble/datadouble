@@ -534,3 +534,25 @@ def test_servers_older_than_8_0_13_are_refused() -> None:
     for row in (("5.7.44", 0), None):
         with pytest.raises(EngineError, match=r"needs MySQL 8\.0\.13 or later"):
             require_view_usage(row)
+
+
+def limit_of(column_type: str) -> str | None:
+    """The limit the adapter gives a text column of ``column_type``, as text."""
+    column = Column(name=ColumnName("c"), type=column_type, kind=ColumnKind.TEXT, nullable=True)
+    limit = MysqlEngine().capabilities().limit(column)
+    return None if limit is None else str(limit)
+
+
+@pytest.mark.parametrize(
+    ("column_type", "expected"),
+    [
+        ("varchar(255)", "255 characters"),
+        ("char(2)", "2 characters"),
+        ("tinytext", "255 bytes"),
+        ("text", "65535 bytes"),
+        ("mediumtext", "16777215 bytes"),
+        ("longtext", None),
+    ],
+)
+def test_text_columns_have_the_engines_limits(column_type: str, expected: str | None) -> None:
+    assert limit_of(column_type) == expected

@@ -10,6 +10,8 @@ from datadouble.catalog import (
     CatalogLock,
     ColumnKind,
     Dependency,
+    Limit,
+    LimitUnit,
     ObjectKind,
     ObjectRef,
     Requirement,
@@ -19,7 +21,16 @@ from datadouble.catalog import (
 )
 from datadouble.locales import Detector
 from datadouble.names import ColumnName, GroupName, SourceName, TableName
-from datadouble.planner import AccountNames, Capabilities, Plan, PlanError, PlanOptions, merge, plan
+from datadouble.planner import (
+    AccountNames,
+    Capabilities,
+    Plan,
+    PlanError,
+    PlanOptions,
+    TypeLimit,
+    merge,
+    plan,
+)
 from datadouble.spec import (
     ImageFormat,
     ObjectLevel,
@@ -651,6 +662,45 @@ def test_scrub_rules_need_text() -> None:
     with pytest.raises(PlanError) as caught:
         planned(body, live=integer, lock=integer)
     assert caught.value.problems == ("public.users.note is a integer column; this rule needs text",)
+
+
+def test_rules_on_text_columns_carry_their_limit() -> None:
+    limits = (
+        TypeLimit(pattern=r"varchar\((\d+)\)", unit=LimitUnit.CHARACTERS),
+        TypeLimit(pattern="text", unit=LimitUnit.BYTES, size=65_535),
+    )
+    caps = CAPABILITIES.model_copy(update={"limits": limits})
+    body = (
+        "anonymize:\n  users:\n    note:\n      scrub: [email]\n"
+        "    email:\n      faker: email\n    name:\n      faker: name\n"
+        "    created:\n      hash: {}\n"
+    )
+    live = _with_column("note", type=" VARCHAR(40) ")
+    live = live.model_copy(
+        update={
+            "tables": (
+                live.tables[0].model_copy(
+                    update={
+                        "columns": tuple(
+                            c.model_copy(update={"type": "varchar"}) if c.name == "name" else c
+                            for c in live.tables[0].columns
+                        )
+                    }
+                ),
+                *live.tables[1:],
+            )
+        }
+    )
+    rules = planned(body, live=live, lock=live, capabilities=caps).anonymization
+    found = {str(rule.column): rule.limit for rule in rules}
+    assert found == {
+        "public.users.note": Limit(size=40, unit=LimitUnit.CHARACTERS),
+        "public.users.email": Limit(size=65_535, unit=LimitUnit.BYTES),
+        # A type no pattern matches has no limit, and nor has a column that is not text.
+        "public.users.name": None,
+        "public.users.created": None,
+    }
+    assert "limit" not in rules[2].model_dump()
 
 
 def test_rules_on_generated_columns_are_refused() -> None:

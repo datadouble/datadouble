@@ -71,6 +71,10 @@ The plan checks that each rule fits its column:
 - `paths` needs a text column, or a JSON column on the SQL engines that
   support it (see [values inside JSON documents](#json-paths)).
 
+The plan can't check that a replacement fits the column's length, because
+that depends on the data. The transform handles it instead, as
+[replacements longer than their column](#column-limits) explains.
+
 Rules on primary key columns, or on columns a reference uses (declared or
 virtual), are refused, whatever the strategy (decision 52). Where a key
 holds personal data, the tables that hold it can be excluded or kept
@@ -285,6 +289,54 @@ value.
 Each distinct value of the column is read once and mapped in the Datadouble
 process. The engine then applies the mapping.
 
+### Replacements longer than their column {#column-limits}
+
+A replacement can be longer than the value it replaces. `scrub` turns
+`a@b.co` into a full fake address, and a `faker` email can be longer than
+the real one. When the original value already fills its column, as free text
+at the limit of a MySQL `TEXT` column often does, the longer replacement no
+longer fits, and the engine would refuse the update.
+
+So each SQL adapter tells the transform how much each text column holds,
+measured the way its engine measures it:
+
+| Engine | Counted in characters | Counted in bytes | Counted in UTF-16 code units | No limit |
+|---|---|---|---|---|
+| MySQL | `VARCHAR(n)`, `CHAR(n)` | `TINYTEXT` (255), `TEXT` (65,535), `MEDIUMTEXT` (16,777,215) | | `LONGTEXT` |
+| PostgreSQL | `varchar(n)`, `char(n)` | | | `text`, `varchar` |
+| SQL Server | | `varchar(n)`, `char(n)` | `nvarchar(n)`, `nchar(n)` | `(max)`, `text`, `ntext` |
+| Oracle | `VARCHAR2(n CHAR)`, `CHAR(n CHAR)` | `VARCHAR2(n BYTE)`, `CHAR(n BYTE)` | `NVARCHAR2(n)`, `NCHAR(n)` | `CLOB` |
+
+Bytes are counted in UTF-8, which is how `utf8mb4` and `AL32UTF8` store text.
+A single-byte character set never takes more, so a value that fits in UTF-8
+fits there too. MongoDB, Redis, Elasticsearch, OpenSearch and Salesforce
+values have no limit here.
+
+A `faker`, `hash`, `format_preserving` or `scrub` replacement that doesn't
+fit is cut to the longest start of it that does, ending on a whole
+character. The cut keeps only replaced text. It never brings back any of the
+original, since the start of a scrubbed note is the scrubbed note, not the
+real one. Free text cut at its end loses its tail, which a value at the
+column's limit has usually lost at the source already. A `unique` faker
+stays unique: when two values cut to the same text, the second gets another
+fake. A value the rule leaves as it was is never cut, because the column
+already holds it.
+
+A `paths` rule can't be cut: a JSON document missing its end is not JSON.
+So a rewritten document that doesn't fit fails the run, naming the column,
+its limit and the document's length. Widen the column, or use `null` on it.
+
+The run reports, as a warning, how many replacements it cut in each column,
+so a column too small for its fakes doesn't go unnoticed:
+
+```text
+warning: shop.notes.body: 3 replacement(s) did not fit the column's 65535 bytes, so the transform cut them short; widen the column at the source to keep them whole
+```
+
+A cut replacement is the one fake whose text depends on the column. The same
+value still gets the same fake in every column where it fits, so joins on
+values that aren't cut keep matching.
+
 ### Values inside JSON documents {#json-paths}
 
 Many tables keep personal data inside JSON documents. A `leads` table might
@@ -471,6 +523,11 @@ large free-text column takes time and memory in proportion to its distinct
 text. `scrub` works on the text columns of every engine with value rules,
 and on text values inside JSON as the rule at a path. On Oracle, the
 4,000-byte limit of value rules applies.
+
+A scrubbed value can come out longer than the original, since a fake can be
+longer than what it replaces. Where that no longer fits the column, the
+transform cuts the end off, as
+[replacements longer than their column](#column-limits) explains.
 
 ## Expressions
 

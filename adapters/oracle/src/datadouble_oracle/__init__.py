@@ -30,9 +30,10 @@ from urllib.parse import unquote, urlsplit
 
 from pydantic import BaseModel, ConfigDict, JsonValue
 
+from datadouble.catalog import LimitUnit
 from datadouble.engine import EngineError, ServerPlan, SourceSession, Tooling, WorkingDatabases
 from datadouble.names import EngineName
-from datadouble.planner import Capabilities
+from datadouble.planner import Capabilities, TypeLimit
 from datadouble.secrets import resolve_secret
 from datadouble.settings import NoSettings, parse_settings
 from datadouble.spec import ImageFormat, SecretRef
@@ -66,6 +67,17 @@ EOF
 touch @READY@
 wait
 """
+
+
+LIMITS = (
+    TypeLimit(pattern=r"(?:VARCHAR2|CHAR)\((\d+) CHAR\)", unit=LimitUnit.CHARACTERS),
+    TypeLimit(pattern=r"(?:VARCHAR2|CHAR)\((\d+) BYTE\)", unit=LimitUnit.BYTES),
+    TypeLimit(pattern=r"N(?:VAR)?CHAR2?\((\d+)\)", unit=LimitUnit.UTF16_UNITS),
+)
+"""Text column limits, by the length semantics the type names: ``CHAR``
+counts characters and ``BYTE`` bytes, counted in UTF-8 as ``AL32UTF8``
+stores them. ``NVARCHAR2`` and ``NCHAR`` count UTF-16 code units, as
+``AL16UTF16`` stores them. ``CLOB`` has no limit here."""
 
 
 class OracleConnection(BaseModel):
@@ -107,7 +119,10 @@ class OracleEngine:
     def capabilities(self) -> Capabilities:
         """Both image formats, SQL expressions, the nested strategy and hooks."""
         return Capabilities(
-            formats=(ImageFormat.PHYSICAL, ImageFormat.LOGICAL), expressions=True, nested=True
+            formats=(ImageFormat.PHYSICAL, ImageFormat.LOGICAL),
+            expressions=True,
+            nested=True,
+            limits=LIMITS,
         )
 
     @contextmanager

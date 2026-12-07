@@ -577,7 +577,8 @@ class ScrubRule(_Model):
 
     The rest of the text stays. Each value found gets the fake its faker kind
     gives the same value in a column of its own, from the locale pack whose
-    format it has.
+    format it has. Text that comes out longer than its column holds is cut
+    to fit, keeping its start.
     """
 
     scrub: tuple[ScrubKind, ...] = Field(min_length=1)
@@ -593,7 +594,8 @@ class PathsRule(_Model):
     """Rewrite values inside a JSON document, each path with its own rule.
 
     Only values that exist change. A value that is not valid JSON stays as
-    it is.
+    it is. A rewritten document longer than its column holds fails the run,
+    since a document cut short is not JSON.
     """
 
     paths: dict[str, "PathRule"] = Field(min_length=1)
