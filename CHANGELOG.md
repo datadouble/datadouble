@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.11] - 2026-12-07
+
 ### Fixed
 
 - **A value rule's replacement that is longer than its column allows is cut
