@@ -6,7 +6,8 @@
 1. Each source file starts with the copyright line and SPDX licence identifier,
    in its own comment syntax (after a shebang line, if any).
 2. Each suppression of a checker states why. Directive comments (``noqa``,
-   ``type: ignore``, ``pyright: ignore``, ``pragma: no cover``) need a reason
+   ``type: ignore``, ``pyright: ignore``, ``pragma: no cover``, ``NOSONAR``)
+   need a reason
    after `` - ``, and every use of the typing escape hatches (the "any" type
    and the cast function) needs a ``# why:`` comment on the same line.
 3. Checking the whole repository, the number of suppressions must equal the
@@ -34,7 +35,9 @@ _HASH_COMMENT_SUFFIXES = frozenset({".py", ".sh", ".toml", ".yml", ".yaml", ".pr
 _HASH_COMMENT_NAMES = ("Dockerfile", "Makefile", ".dockerignore", ".gitignore")
 _BLOCK_COMMENT_SUFFIXES = frozenset({".css", ".js"})
 
-_DIRECTIVE = re.compile(r"#\s*(noqa\b|type:\s*ignore|pyright:\s*ignore|pragma:\s*no cover)")
+_DIRECTIVE = re.compile(
+    r"#\s*(noqa\b|type:\s*ignore|pyright:\s*ignore|pragma:\s*no cover|NOSONAR\b)"
+)
 _ESCAPE_HATCHES = frozenset({"Any", "cast"})
 
 
