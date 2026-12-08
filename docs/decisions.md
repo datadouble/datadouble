@@ -2571,6 +2571,19 @@ Amends [decisions 152](#decision-152), [160](#decision-160) and [167](#decision-
 
 **Why:** A fake can be longer than what it replaces, so a column the real values only just fit can't hold the anonymized ones, and the engine refuses the update. The plan can't catch this, since it depends on the data. Cutting the end off free text that already fills its column loses little, and a cut keeps only replaced text, so it never brings back any of the original. A JSON document cut short is not JSON, so there failing is the only safe answer. Patterns in the capabilities keep engine knowledge in the adapters and the cutting in the core, and the limit in the plan shows which rules have one. The same value still gets the same fake wherever it isn't cut, so joins keep matching.
 
+### 180. `scrub` finds emails as the scan does, and a cut never splits a fake {#decision-180}
+
+**Decided:** `scrub` finds emails with the PII scan's own pattern: a local part, `@`, and any dotted domain whose labels hold letters, digits and hyphens. A cut to fit a column ([decision 179](#decision-179)) never keeps part of a fake.
+
+- `scrub` finds every kind in one pass over the original text, emails first, so a match that overlaps an email is dropped and the digits of an address go with it. It records where each fake sits in the text it returns.
+- Scrubbed text that doesn't fit is cut to its longest start that does, then back to before the fake that start would split.
+- A `faker` email that doesn't fit keeps its domain and loses the end of its name, down to one character. When even that doesn't fit, it is cut at its end like any other fake.
+- A cut `faker` fake that the scan would flag fails the run, naming the column and its limit.
+
+**Why:** `scrub` had a pattern of its own that wanted a top-level domain of two or more letters, so in `x@host.com-2` it replaced `x@host.com` and left `-2` on the fake. The scan then read the fake's domain as `example.com-2`, which isn't reserved, and failed the build. With one pattern, whatever the scan calls an email, `scrub` replaces. A cut through a fake can leave `someone@example.c`, which the scan flags for the same reason, so cutting before the fake keeps only whole fakes. Cutting the end off an email's name keeps it an email in a reserved domain, which is what an application reading the column expects. A fake no cut can make safe would fail verification anyway, and failing in the transform names the column and says what to change.
+
+Amends [decisions 177](#decision-177) and [179](#decision-179).
+
 ## Open
 
 No questions are open at present.

@@ -523,7 +523,7 @@ One of `email` or `phone_number` or `credit_card` or `national_id`.
 
 Replace the emails, phone numbers, card numbers and national IDs found inside text.
 
-The rest of the text stays. Each value found gets the fake its faker kind gives the same value in a column of its own, from the locale pack whose format it has. Text that comes out longer than its column holds is cut to fit, keeping its start.
+The rest of the text stays. Each value found gets the fake its faker kind gives the same value in a column of its own, from the locale pack whose format it has. Emails are found as the PII scan finds them. Text that comes out longer than its column holds is cut to fit, keeping its start and ending before any fake the cut would split.
 
 | Field | Type | Default | Description |
 |---|---|---|---|

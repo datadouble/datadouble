@@ -1294,9 +1294,8 @@ def test_replacements_are_cut_to_fit_their_column(source: PostgresScratch, tmp_p
     with working.restore(image, ImageFormat.LOGICAL, tmp_path / "check-db") as restored:
         (note,) = restored.text_values(ColumnRef(table=messages, column=ColumnName("note")))
         assert isinstance(note, str)
-        assert len(note) == 12
-        assert note.startswith("mail ")
-        assert "a@b.co" not in note
+        # The fake email would not fit whole, so the cut ends before it.
+        assert note == "mail "
         (handle,) = restored.text_values(ColumnRef(table=messages, column=ColumnName("handle")))
         assert isinstance(handle, str)
         assert len(handle) == 8

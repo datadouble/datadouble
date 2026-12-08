@@ -317,7 +317,17 @@ fit is cut to the longest start of it that does, ending on a whole
 character. The cut keeps only replaced text. It never brings back any of the
 original, since the start of a scrubbed note is the scrubbed note, not the
 real one. Free text cut at its end loses its tail, which a value at the
-column's limit has usually lost at the source already. A `unique` faker
+column's limit has usually lost at the source already.
+
+The cut never keeps part of a fake, since part of one can look real:
+`someone@example.c` is not in a reserved domain, and the scan would flag
+it. Scrubbed text is cut before the fake the cut would split, so a note
+ends with whole fakes or none. A whole fake email keeps its domain and
+loses the end of its name, so `jordan.lee@example.org` fits fourteen
+characters as `jo@example.org`. Another fake, or an email whose domain alone
+doesn't fit, is cut at its end, and if the scan would flag what's left, the
+run fails, naming the column and its limit: widen the column, or use
+another rule on it. A `unique` faker
 stays unique: when two values cut to the same text, the second gets another
 fake. A value the rule leaves as it was is never cut, because the column
 already holds it.
@@ -472,11 +482,14 @@ in `customers.email`. `(217) 555-1234` keeps its layout with fictional
 `555-01xx` digits, and `4111 1111 1111 1111` keeps its groups of four. The
 replacements pass verification's [personal data scan](#values-kept-on-purpose).
 
-Emails and phone numbers are found with patterns of `scrub`'s own, which are
-deliberately plain:
+Emails are found as the personal data scan finds them, so `scrub` replaces
+every address the scan would flag. Phone numbers are found with patterns of
+`scrub`'s own, which are deliberately plain:
 
-- An email is `[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}`, starting
-  where a run of those local-part characters starts.
+- An email is `[A-Za-z0-9._%+-]+@` followed by a dotted domain whose labels
+  hold letters, digits and hyphens, starting where a run of those local-part
+  characters starts. So `x@host.com-2`, `x@host.c` and `x@10.0.0.1` are
+  emails, and each is replaced whole.
 - A phone number is one in the format of a [locale pack](#locale-packs) in
   `verify.pii_scan.locales`. Each match gets a fake from the pack whose
   format it has.

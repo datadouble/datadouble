@@ -27,7 +27,7 @@ card does.
 
 A replacement longer than its column's limit, which the engine adapter gives
 through the plan, is cut to fit: :meth:`Anonymizer.replacements` keeps its
-longest start that fits, and counts the values it cut. A ``paths`` document
+longest start that fits, never part of a fake, and counts the values it cut. A ``paths`` document
 cut short would not be JSON, so one that does not fit fails instead.
 """
 
@@ -53,7 +53,7 @@ from datadouble.jsonpath import (
 )
 from datadouble.locales import PACKS, Pack, Phones, Span, fake_card, luhn_check_digit, packs
 from datadouble.locales.vocabulary import Words
-from datadouble.pii import Detectors
+from datadouble.pii import EMAIL, Detectors
 from datadouble.spec import (
     FakerKind,
     FakerRule,
@@ -93,9 +93,6 @@ _CODES = frozenset({FakerKind.NATIONAL_ID, FakerKind.IBAN})
 _CODE_SEPARATORS = re.compile(r"[\s-]+")
 _CASED = _CASEFOLDED | _CODES | {FakerKind.EMAIL}
 """Kinds whose fakes follow the input's case."""
-_EMAIL_IN_TEXT = re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}")
-"""An email. The lookbehind starts a match only where a local part starts,
-which keeps long runs of text without an ``@`` from taking quadratic time."""
 
 
 class AnonymizeError(Exception):
@@ -243,34 +240,49 @@ class Anonymizer:
                 assert_never(rule)
 
     def scrub(self, kinds: Iterable[ScrubKind], value: str) -> str:
-        """``value`` with each email, phone number, card or national ID of ``kinds`` replaced.
+        """``value`` with each email, phone number, card or national ID of ``kinds`` replaced."""
+        return self.scrubbed(kinds, value)[0]
 
-        Each value found gets its fake. Emails go first, so the digits of an
-        address go with it. Phone numbers and national IDs are found with
-        every pack's patterns, and each gets a fake from the pack that found
-        it. Card numbers are found as the PII scan finds them. Where two of
-        those matches overlap, the one that starts first wins, then the longer.
+    def scrubbed(self, kinds: Iterable[ScrubKind], value: str) -> tuple[str, tuple[Span, ...]]:
+        """``value`` scrubbed, with where each fake sits in it.
+
+        Each value found gets its fake. Emails are found as the PII scan finds
+        them, and go first, so the digits of an address go with it. Phone
+        numbers and national IDs are found with every pack's patterns, and
+        each gets a fake from the pack that found it. Card numbers are found
+        as the PII scan finds them. Where two of those matches overlap, the
+        one that starts first wins, then the longer.
         """
         wanted = frozenset(kinds)
-        if ScrubKind.EMAIL in wanted:
-            value = _EMAIL_IN_TEXT.sub(lambda found: self.fake(FakerKind.EMAIL, found[0]), value)
+        emails = (
+            [(m.start(), m.end()) for m in EMAIL.finditer(value)]
+            if ScrubKind.EMAIL in wanted
+            else []
+        )
         found = sorted(
-            (
-                (span[0], -span[1], kind, locale)
+            [(start, end, FakerKind.EMAIL, None) for start, end in emails]
+            + [
+                (span[0], span[1], kind, locale)
                 for kind, locale, span in self._found(wanted, value)
-            ),
-            key=lambda item: item[:2],
+                if not any(span[0] < end and start < span[1] for start, end in emails)
+            ],
+            key=lambda item: (item[0], -item[1]),
         )
         out: list[str] = []
+        spans: list[Span] = []
         done = 0
+        length = 0
         for start, end, kind, locale in found:
             if start < done:
                 continue
-            text = value[start:-end]
-            out.extend((value[done:start], self.fake(kind, text, locale=locale)))
-            done = -end
+            fake = self.fake(kind, value[start:end], locale=locale)
+            length += start - done
+            spans.append((length, length + len(fake)))
+            length += len(fake)
+            out.extend((value[done:start], fake))
+            done = end
         out.append(value[done:])
-        return "".join(out)
+        return "".join(out), tuple(spans)
 
     def _found(
         self, wanted: frozenset[ScrubKind], value: str
@@ -391,8 +403,12 @@ class Anonymizer:
         cut = 0
         for value in sorted(set(values)):
             for attempt in range(_MAX_ATTEMPTS):
-                replacement = self.replacement(rule, kind, value, attempt)
-                fitted = _fitted(rule, value, replacement, limit)
+                fakes: tuple[Span, ...] = ()
+                if isinstance(rule, ScrubRule):
+                    replacement, fakes = self.scrubbed(rule.scrub, value)
+                else:
+                    replacement = self.replacement(rule, kind, value, attempt)
+                fitted = self._fitted(rule, value, replacement, fakes, limit)
                 if isinstance(rule, HashRule) and self._unsafe_hash(fitted):
                     continue
                 if not unique or fitted not in taken:
@@ -408,19 +424,56 @@ class Anonymizer:
             result[value] = fitted
         return Replacements(result, cut)
 
+    def _fitted(
+        self,
+        rule: ValueRule,
+        value: str,
+        replacement: str,
+        fakes: tuple[Span, ...],
+        limit: Limit | None,
+    ) -> str:
+        """``replacement`` cut to fit ``limit``, never through a fake.
 
-def _fitted(rule: ValueRule, value: str, replacement: str, limit: Limit | None) -> str:
-    """``replacement`` cut to fit ``limit``; a ``paths`` document that does not fit fails."""
-    if limit is None or replacement == value or limit.fits(replacement):
-        return replacement
-    if isinstance(rule, PathsRule):
-        message = (
-            f"a rewritten JSON document is {limit.length(replacement)} {limit.unit} long, more"
-            f" than the {limit} the column holds, and a document cut short is not JSON;"
-            " widen the column, or use null on it"
-        )
-        raise AnonymizeError(message)
-    return limit.cut(replacement)
+        Part of a fake can look like real data, such as ``someone@example.c``,
+        so a cut never keeps one. Scrubbed text is cut before the fake the cut
+        would split. A fake email keeps its reserved domain and loses the end
+        of its name. Another whole fake is cut, and if the PII scan would
+        flag what is left, the run fails. A ``paths`` document cut short would
+        not be JSON, so one that does not fit fails too.
+        """
+        if limit is None or replacement == value or limit.fits(replacement):
+            return replacement
+        if isinstance(rule, PathsRule):
+            message = (
+                f"a rewritten JSON document is {limit.length(replacement)} {limit.unit} long,"
+                f" more than the {limit} the column holds, and a document cut short is not"
+                " JSON; widen the column, or use null on it"
+            )
+            raise AnonymizeError(message)
+        fitted = limit.cut(replacement)
+        for start, end in fakes:
+            if start < len(fitted) < end:
+                return fitted[:start]
+        if isinstance(rule, FakerRule):
+            if rule.faker is FakerKind.EMAIL:
+                fitted = _shortened_email(replacement, limit) or fitted
+            if self._detectors.detect(fitted):
+                message = (
+                    f"a fake {rule.faker} cut to the {limit} the column holds would look like"
+                    " real data to the PII scan; widen the column, or use another rule on it"
+                )
+                raise AnonymizeError(message)
+        return fitted
+
+
+def _shortened_email(email: str, limit: Limit) -> str | None:
+    """``email`` with the end of its name cut to fit ``limit``; None if its domain cannot fit."""
+    name, at, domain = email.rpartition("@")
+    for keep in range(len(name) - 1, 0, -1):
+        shortened = name[:keep] + at + domain
+        if limit.fits(shortened):
+            return shortened
+    return None
 
 
 def normalized(kind: FakerKind, value: str, pack: Pack) -> str:

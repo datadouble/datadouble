@@ -1182,9 +1182,8 @@ def test_replacements_are_cut_to_fit_their_column(tmp_path: Path) -> None:
         with working.restore(image, ImageFormat.LOGICAL, tmp_path / "check-db") as restored:
             (body,) = restored.text_values(ColumnRef(table=messages, column=ColumnName("body")))
             assert isinstance(body, str)
-            assert len(body.encode()) == 65_535
-            assert body.startswith(full[:-6])
-            assert "a@b.co" not in body
+            # The fake email would not fit whole, so the cut ends before it.
+            assert body == full[: -len("a@b.co")]
             (handle,) = restored.text_values(ColumnRef(table=messages, column=ColumnName("handle")))
             assert isinstance(handle, str)
             assert len(handle) == 8

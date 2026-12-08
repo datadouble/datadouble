@@ -115,7 +115,8 @@ Change the spec with `datadouble-spec` first if it uses Docker. Without
   (`datadouble-spec`). A warning that a column's replacements `did not fit
   the column's <limit>, so the transform cut them short` means fakes longer
   than the originals were cut to the column's size; the image is fine, and
-  only the ends of those values are lost. A transform error that `a
+  only the ends of those values are lost (scrubbed text loses whole fakes,
+  never part of one). A transform error that `a
   rewritten JSON document is N ... long, more than the <limit> the column
   holds` comes from a `paths` rule: null the column or widen it at the
   source (`datadouble-spec`). When a build fails with `<tool> exited with status

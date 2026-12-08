@@ -198,7 +198,11 @@ strategy. Points people miss:
   `faker`, `hash`, `format_preserving` or `scrub` replacement longer than
   its column holds (`VARCHAR(n)`, `TEXT`'s 65,535 bytes, `nvarchar(n)`) is
   cut to its longest start that fits, on a whole character; the cut never
-  brings back any of the original. The run warns how many it cut per
+  brings back any of the original, and never keeps part of a fake (scrubbed
+  text ends before the fake it would split, a fake email keeps its domain
+  and loses the end of its name). A run that fails with `a fake <kind> cut
+  to the <limit> the column holds would look like real data` means the
+  column is too small for even a cut fake: suggest widening it or `null`. The run warns how many it cut per
   column: when the person asks about that warning, say the tail of those
   values is gone and suggest widening the column at the source if it
   matters. A `paths` document that outgrows its column fails the run
