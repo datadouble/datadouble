@@ -56,6 +56,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bars. The model also reports places as `location`, which never make a gap
   alone, and short, repeated values such as state names are reviewed at
   most.
+- **The `kubernetes` runtime takes `node_selector` and `tolerations`, and
+  every pod Datadouble defines carries them**
+  ([#258](https://github.com/datadouble/datadouble/issues/258)). Clusters
+  that keep workloads on tainted node pools, or let only some pools reach a
+  source or a model server, needed hand-edited Jenkinsfiles before. Now the
+  runtime's engine pods, every Jenkins Kubernetes agent pod and every Argo
+  CD chart pod run on the nodes `node`, `node_selector` and `tolerations`
+  allow. Tolerations take Kubernetes' own form, and `ci init` refuses one
+  Kubernetes would reject or misread. Agent pods for jobs that start no
+  engines, such as `fetch`, and the Argo CD chart's pods now also follow
+  `node`, so regenerate your jobs with `ci init` after upgrading. Read
+  [Which nodes pods run
+  on](https://github.com/datadouble/datadouble/tree/main/adapters/kubernetes#which-nodes-pods-run-on).
+  Decision 186.
 
 ### Changed
 

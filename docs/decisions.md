@@ -821,7 +821,7 @@ This supersedes [decision 49](#decision-49)'s requirement that the build machine
 
 ### 73. Container runtimes are adapters {#decision-73}
 
-*(Amended by [decisions 86](#decision-86), [124](#decision-124), [126](#decision-126) and [133](#decision-133).)*
+*(Amended by [decisions 86](#decision-86), [124](#decision-124), [126](#decision-126), [133](#decision-133) and [186](#decision-186).)*
 
 **Decided:** Container runtimes are adapters (`datadouble.runtimes`). The spec's `runtime:` chooses one:
 
@@ -1262,7 +1262,7 @@ An unstable build is a warning: its image is built and verified, so it must stil
 
 ### 103. Argo CD on Kubernetes {#decision-103}
 
-*(Amended by [decisions 133](#decision-133), [143](#decision-143), [144](#decision-144), [145](#decision-145) and [147](#decision-147).)*
+*(Amended by [decisions 133](#decision-133), [143](#decision-143), [144](#decision-144), [145](#decision-145), [147](#decision-147) and [186](#decision-186).)*
 
 **Decided:** On Kubernetes, `ci init --system argocd` writes an Argo CD Application per side. The Application installs this repository's Helm chart (`ci/kubernetes/chart`) at the release's tag, with the jobs, the spec and its catalog lock as values. `--runner` sets the namespace.
 
@@ -1664,7 +1664,7 @@ Amends [decisions 73](#decision-73) and [100](#decision-100).
 
 ### 127. Jenkins jobs on Kubernetes agents {#decision-127}
 
-*(Amended by [decisions 133](#decision-133), [144](#decision-144), [145](#decision-145) and [172](#decision-172). Refined by [decision 140](#decision-140).)*
+*(Amended by [decisions 133](#decision-133), [144](#decision-144), [145](#decision-145), [172](#decision-172) and [186](#decision-186). Refined by [decision 140](#decision-140).)*
 
 **Decided:** `ci init --agent kubernetes` runs a system's jobs as Kubernetes pods, instead of `docker run` on an agent with Docker. Docker stays the default.
 
@@ -2662,6 +2662,20 @@ Amends [decision 160](#decision-160): the skill writes the spec or a diff of it,
 **Why:** A model that sees a column's name, its neighbours and many of its values can tell a law firm from a person and a county from a surname, which a span model reading one value at a time can't. One call per table also costs far less than one per batch of values. The biggest risk to that judgement is a sample that misses what the table holds: the newest thousand rows miss a column that held emails until last year, and a column that is empty in 99 rows of 100 shows nothing at all. Spreading the reads and topping up sparse columns fixes both cheaply, with index seeks rather than scans. Rare values a sample can't find, such as one email in a million notes, are `verify`'s to catch, since it scans every row of the image (decision 183), and an audit's when they appear later. A best-effort run says so, so nobody mistakes guesses for a judgement.
 
 Amends [decision 181](#decision-181).
+
+### 186. Every pod Datadouble defines runs where the `kubernetes` runtime places pods {#decision-186}
+
+**Decided:** The `kubernetes` runtime takes `node_selector` and `tolerations` beside `node`, and every pod Datadouble defines carries all three: the runtime's engine pods, Jenkins' Kubernetes agent pods, and the Argo CD chart's CronJob and request hook pods.
+
+- `node_selector` maps node labels to values. `node` stays as shorthand for `kubernetes.io/hostname: <node>`, and if both name a host it must be the same one.
+- `tolerations` take Kubernetes' own form: `key`, `operator` (`Equal` or `Exists`), `value`, `effect` (`NoSchedule`, `PreferNoSchedule` or `NoExecute`) and `tolerationSeconds`. Datadouble refuses unknown fields, operators and effects, a toleration without a key that doesn't use `Exists`, a value with `Exists`, and `tolerationSeconds` without `NoExecute`. A field left out of a toleration is left out of the pods, so Kubernetes' defaults apply.
+- `ci init` adds no options for them. Jobs' pods take the runtime's settings whether or not the job starts engines, so `fetch`'s pod runs on the same nodes as `provision`'s. The chart takes them as its `nodeSelector` and `tolerations` values.
+- The work claim may be ReadWriteOnce when the pods all run on one named node, through `node` or `kubernetes.io/hostname` in `node_selector`. Jenkins' `instructions` then say ReadWriteOnce is enough.
+- Node selectors and tolerations never become secrets or host paths, so a label named `env` is not read as a secret reference.
+
+**Why:** Many clusters keep workloads apart with tainted node pools, and network rules often differ by pool: a source database or a model server may accept connections only from some pools. A pod that tolerates no taint never starts there, and one on the wrong pool can't reach what it needs. That holds for Datadouble's own pod as much as for engine pods, since it connects to stores and model servers itself, and for jobs that start no engines, such as `fetch`. One setting in the spec places every pod of a side the same way, so nobody has to edit a generated Jenkinsfile by hand. Kubernetes' own form needs no translation, and checking it when `ci init` runs catches a mistake before a pod sits unscheduled.
+
+Amends [decisions 73](#decision-73), [103](#decision-103) and [127](#decision-127).
 
 ## Open
 

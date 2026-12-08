@@ -54,6 +54,7 @@ from datadouble.ci import (
     other_claim_steps,
     other_claims,
     pipeline,
+    placement,
     runtime_namespace,
     secret_names,
     sections,
@@ -61,6 +62,7 @@ from datadouble.ci import (
     spec_path,
 )
 from datadouble.outcome import ExitCode, Outcome
+from datadouble.placement import Placement
 from datadouble.registry import Registry
 from datadouble.replicate import filesystem_replicator
 from datadouble.runtime import identity
@@ -1030,6 +1032,36 @@ def test_runtime_namespace(tmp_path: Path) -> None:
     unnamed = {"kubernetes": {"claim": "work", "mount": str(tmp_path)}}
     spec = spec.model_copy(update={"runtime": unnamed})
     runtime_namespace(pipeline(spec, options(JobKind.PROVISION, runner=None)), "shop")
+
+
+def test_placement(tmp_path: Path) -> None:
+    spec = make_spec(tmp_path)
+    assert placement(pipeline(spec, options(JobKind.FETCH, runner=None))) == Placement()
+    docker: dict[str, JsonValue] = {"docker": {"network": "host"}}
+    planned = pipeline(spec.model_copy(update={"runtime": docker}), options(JobKind.FETCH))
+    assert placement(planned) == Placement()
+    toleration: dict[str, JsonValue] = {"key": "pool", "operator": "Exists", "effect": "NoSchedule"}
+    settings: dict[str, JsonValue] = {
+        "claim": "work",
+        "mount": str(tmp_path),
+        "namespace": "shop",
+        "node": "worker-3",
+        "node_selector": {"env": "production"},
+        "tolerations": [toleration],
+    }
+    kubernetes = spec.model_copy(update={"runtime": {"kubernetes": settings}})
+    for kind in (JobKind.FETCH, JobKind.PROVISION):
+        planned = pipeline(kubernetes, options(kind, runner=None))
+        assert placement(planned).pod_fields() == {
+            "nodeSelector": {"kubernetes.io/hostname": "worker-3", "env": "production"},
+            "tolerations": [toleration],
+        }
+        # A node label named env is a label, not a secret the job reads.
+        assert "production" not in secret_names(kubernetes, kind, Side.NON_PRODUCTION)
+    clashing = {**settings, "node_selector": {"kubernetes.io/hostname": "worker-4"}}
+    wrong = spec.model_copy(update={"runtime": {"kubernetes": clashing}})
+    with pytest.raises(CiError, match=r"runtime\.kubernetes settings are invalid: \(settings\)"):
+        placement(pipeline(wrong, options(JobKind.FETCH, runner=None)))
 
 
 def test_jobs_must_be_known() -> None:

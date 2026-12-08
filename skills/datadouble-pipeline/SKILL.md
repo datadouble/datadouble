@@ -38,6 +38,12 @@ Inspect first (rule 3), then ask in one round for what is missing:
   (the CI/CD design doc lists them). Leave the runtime's `namespace` out, so
   one spec serves both sides: engine pods start in the namespace of the
   job's own pod. A namespace that is set must be the side's `--runner`.
+  Ask whether the cluster's nodes are tainted or split into pools with
+  different network access; if so, the runtime's `node_selector` and
+  `tolerations` place every job's pod and every engine pod there (Jenkins
+  agents and the Argo CD chart alike, `fetch` included), with no `ci init`
+  option. `ci init` refuses a toleration Kubernetes would reject, and a
+  `node` that disagrees with `node_selector`'s `kubernetes.io/hostname`.
 - The build's work directory in production scratch space.
 - For Jenkins or Argo CD, whether the controller can reach github.com. If it
   can't, it loads the library or chart from a mirror of Datadouble's

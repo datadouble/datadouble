@@ -64,6 +64,9 @@ and every path on the job's machine the spec names
 mounts that claim there as the engine pods do; `ci init` refuses otherwise.
 Settings that name places elsewhere are never mounted and need not be under
 it: an `s3` store's `prefix`, a Redis source's `patterns`.
+The job's pod and the engine pods run on the nodes the runtime's `node`,
+`node_selector` and `tolerations` allow, so a tainted pool or a pool chosen
+to reach the source is set in the spec, never by editing the Jenkinsfile.
 Change the spec with `datadouble-spec` first if it uses Docker. Without
 `--agent`, Jenkins jobs use agents with Docker.
 
@@ -77,7 +80,8 @@ Change the spec with `datadouble-spec` first if it uses Docker. Without
   the `instructions` also list separate namespaces per side, the Kubernetes
   plugin's cloud with the Role its credentials need (pods, `pods/exec`,
   `pods/log`, events), the `datadouble` claim (`ReadWriteMany`, or
-  `ReadWriteOnce` with the runtime's `node`) and the RBAC its service
+  `ReadWriteOnce` with one node named by the runtime's `node` or by
+  `kubernetes.io/hostname` in its `node_selector`) and the RBAC its service
   account needs to run engine pods. That account is
   `datadouble-<spec>-<side>` unless `--service-account` names an existing
   one, for clusters where an administrator manages accounts and RBAC.

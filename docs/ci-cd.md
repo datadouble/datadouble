@@ -1777,6 +1777,18 @@ which is each side's own, so one spec serves both sides. A runtime that does
 name a namespace must name the side's own, for every job that starts engines,
 with Jenkins and Argo CD alike (decision 133). Otherwise `ci init` refuses.
 
+**Which nodes the pods run on.** Many clusters keep workloads on separate
+node pools, each pool's nodes tainted, and let only some pools reach a
+source, a store or a model server. The runtime's `node`, `node_selector` and
+`tolerations` say which nodes pods run on, and every pod a job defines
+carries them, not only the engine pods (decision 186). That includes jobs
+that start no engines, such as `fetch`, and the Argo CD chart's pods. The
+work PVC may be ReadWriteOnce only when every pod runs on one node, named by
+`node` or by `kubernetes.io/hostname` in `node_selector`. The [Kubernetes
+adapter's
+README](https://github.com/datadouble/datadouble/tree/main/adapters/kubernetes#which-nodes-pods-run-on)
+explains the settings.
+
 **Containers and users.** The pinned image runs as a container of the pod, as
 the engine's user, and the step runs `datadouble` in it. The plugin's own
 agent container keeps its image's user. It starts with a umask that lets both

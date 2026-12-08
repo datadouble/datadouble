@@ -125,6 +125,14 @@ spec:
     # Only when the claim's root does not already have the group: a recursive
     # change on every start would walk a terabyte-scale work directory.
     fsGroupChangePolicy: OnRootMismatch
+  {{- with $root.Values.nodeSelector }}
+  nodeSelector:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with $root.Values.tolerations }}
+  tolerations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   {{- if gt $count 1 }}
   initContainers:
     {{- range $index, $step := $job.steps }}

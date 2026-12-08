@@ -11,6 +11,13 @@ Spec settings::
         claim: datadouble-work        # the PersistentVolumeClaim holding the work directory
         mount: /work                  # where that claim is mounted in Datadouble's own pod
         node: worker-3                # optional: run pods on this node (ReadWriteOnce claims)
+        node_selector:                # optional: node labels and values pods run on
+          pool: batch
+        tolerations:                  # optional: taints pods tolerate, in Kubernetes' form
+          - key: pool
+            operator: Equal
+            value: batch
+            effect: NoSchedule
         access: pod-ip                # or port-forward, when Datadouble runs outside the cluster
         image_pull_secrets: [registry]
         kubeconfig:                          # optional: another cluster's kubeconfig
@@ -37,6 +44,10 @@ Kubernetes agent mounts each one as well as ``claim``, so a directory the
 engines never touch, such as ``promote``'s export, can live on a claim of its
 own. Engine pods mount only ``claim``.
 
+``node``, ``node_selector`` and ``tolerations`` (:mod:`datadouble.placement`)
+say which nodes pods run on, such as a tainted pool that can reach a source.
+Engine pods carry them, and so does every pod ``ci init`` writes for the jobs.
+
 Without ``namespace``, pods start where ``kubectl`` itself would put them:
 inside a cluster (no kubeconfig in the settings or ``KUBECONFIG``, and a
 service account's namespace file), the namespace of Datadouble's own pod, so
@@ -56,6 +67,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 
+from datadouble.placement import Placement
 from datadouble.runtime import (
     Completed,
     Container,
@@ -98,14 +110,13 @@ class OtherClaim(BaseModel):
     mount: Path
 
 
-class KubernetesRuntimeSettings(ClusterSettings):
-    """Settings for the ``kubernetes`` container runtime."""
+class KubernetesRuntimeSettings(ClusterSettings, Placement):
+    """Settings for the ``kubernetes`` container runtime, with where its pods run."""
 
     namespace: str | None = None
     """Where pods start; Datadouble's own namespace (or kubectl's) when left out."""
     claim: str
     mount: Path
-    node: str | None = None
     access: Access = Access.POD_IP
     image_pull_secrets: tuple[str, ...] = ()
     ready_seconds: int = Field(default=300, ge=1)
@@ -218,8 +229,7 @@ class KubernetesRuntime:
             "containers": [main],
             "imagePullSecrets": [{"name": s} for s in self.settings.image_pull_secrets],
         }
-        if self.settings.node:
-            spec["nodeSelector"] = {"kubernetes.io/hostname": self.settings.node}
+        spec |= self.settings.pod_fields()
         return {
             "apiVersion": "v1",
             "kind": "Pod",
