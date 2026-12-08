@@ -217,6 +217,11 @@ class MysqlProfile:
         for start in self._starts(table, key, _RUNS):
             for row in self.fetch(later, (start, per), action):
                 found.setdefault(str(row[0]), row[1:])
+        if len(found) < rows:
+            # Runs that overlap, or start near the key's end, find fewer rows. The
+            # newest ``rows`` rows are enough on their own, so the sample is full.
+            for row in self.fetch(newest, (rows,), action):
+                found.setdefault(str(row[0]), row[1:])
         return _text(list(found.values())[:rows])
 
     def present(
