@@ -1235,9 +1235,9 @@ class _Discovery:
                 found.append(table)
                 continue
             found.append(self._with_verdicts(table, verdicts))
-            progress.note(
-                f"discover: judged {table.table} in {progress.duration(time.monotonic() - started)}"
-            )
+            took = progress.duration(time.monotonic() - started)
+            order = [c.name for c in kept[0].columns]
+            progress.note(f"discover: judged {table.table} in {took}: {findings(verdicts, order)}")
         progress.note(
             f"discover: judged {self.judged} tables in {self.calls} calls with model"
             f" {self._name()}, in {progress.duration(time.monotonic() - began)}"
@@ -1518,6 +1518,32 @@ _JUDGED_PATH_RULES: Mapping[Judged, PathRule] = {
     Judged.IP_ADDRESS: HashRule(hash=HashOptions()),
     Judged.CREDENTIAL: HashRule(hash=HashOptions()),
 }
+
+
+def findings(verdicts: Mapping[tuple[str, str | None], ColumnVerdict], order: Sequence[str]) -> str:
+    """What the model found in a table, for its progress line: names, kinds and confidences.
+
+    Never a value, since the line goes to CI logs. Columns judged ``none`` are counted.
+    """
+    rank = {name: index for index, name in enumerate(order)}
+    found: list[str] = []
+    personal: set[str] = set()
+    for (name, path), verdict in sorted(
+        verdicts.items(), key=lambda i: (rank.get(i[0][0], len(rank)), i[0][0], i[0][1] or "")
+    ):
+        if verdict.kind is Judged.NONE:
+            continue
+        personal.add(name)
+        where = name if path is None else f"{name} {path}"
+        calls = (
+            ""
+            if verdict.agreed == verdict.calls
+            else f", {verdict.agreed} of {verdict.calls} calls"
+        )
+        found.append(f"{where} looks like {verdict.kind.value} ({verdict.confidence:.2f}{calls})")
+    rest = len([name for name in order if name not in personal])
+    plain = f"{rest} column{'' if rest == 1 else 's'} nothing personal"
+    return "; ".join([*found, plain]) if rest or not found else "; ".join(found)
 
 
 def _judged(column: ColumnProfile) -> tuple[ColumnVerdict, ...]:

@@ -29,6 +29,12 @@ column and JSON path, never text. The person then checks a judged list
 instead of reading every column, and the model catches what they'd skim
 past. Read `docs/using/ai-assisted-discovery.md` for the whole picture.
 
+- While discover judges, it prints a line per table naming each column
+  the model found personal, with its kind and confidence, and counting
+  the rest: `discover: judged crm.contacts in 12s: email_address looks
+  like email (0.95); 14 columns nothing personal`. Use these lines to tell
+  the person how a long run is going; they hold names and kinds, never
+  values.
 - After a run, compare `classifier.judged` with the number of copied
   tables. Equal means the model judged them all: say so, and lead with its
   verdicts when you go through gaps. Fewer means it stopped partway: a
