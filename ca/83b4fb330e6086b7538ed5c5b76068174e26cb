@@ -1,0 +1,27 @@
+adapters/mysql/tests/test_mysql_profile.py
+  s_41bda92defa539::t_02e8fc5c3c810d 136-138,147
+core/src/datadouble/classify.py
+  s_41bda92defa539::t_21a06165a37499 502-504
+pyproject.toml
+  s_41bda92defa539::t_384f650d37588c 19
+scripts/check_source.py
+  s_41bda92defa539::t_2b51ab45564258 9-10,38-40
+tests/scripts/test_check_source.py
+  s_41bda92defa539::t_30a58f88d125e3 74-75,82-83
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "ca83b4fb330e6086b7538ed5c5b76068174e26cb",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nmarden@avvo.com>"
+    }
+  }
+}
