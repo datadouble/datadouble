@@ -1,0 +1,31 @@
+CHANGELOG.md
+  s_41bda92defa539::t_3b24aff8707994 111-112
+adapters/docker/src/datadouble_docker/runtime.py
+  s_41bda92defa539::t_6025eddbe0827f 24-28,177-178,181-189,191
+adapters/docker/tests/test_docker_runtime.py
+  s_41bda92defa539::t_cefd0b7b491284 153-157,161,175-180,182-183
+adapters/kubernetes/src/datadouble_kubernetes/runtime.py
+  s_41bda92defa539::t_7aeb60dd44d570 46-47,286-292,294-307
+adapters/kubernetes/tests/test_kubernetes_runtime.py
+  s_41bda92defa539::t_4424be3be14e73 464,476-479,481-482
+docs/architecture.md
+  s_41bda92defa539::t_0ba116879d83c7 1159-1162
+docs/decisions.md
+  s_41bda92defa539::t_267eeb6158db18 2684,2688
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "4092b0cbb5a16d349ea1313bba867d9b19672a44",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nmarden@avvo.com>"
+    }
+  }
+}
