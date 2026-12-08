@@ -2331,7 +2331,7 @@ Amends [decisions 54](#decision-54) and [139](#decision-139).
 
 ### 160. `discover` gathers evidence; the spec stays the person's {#decision-160}
 
-*Amended by [decision 177](#decision-177).*
+*Amended by [decisions 177](#decision-177) and [182](#decision-182).*
 
 **Decided:** `datadouble discover --spec SPEC --output DIR` (the `discover` request) profiles a spec's sources and writes evidence for writing the spec. It never edits the spec.
 
@@ -2354,6 +2354,8 @@ Amends [decisions 54](#decision-54) and [139](#decision-139).
 **Why:** Some decisions need only aggregates, which decision 55 already says are safe to report. Others, such as what a free-text or JSON column holds, need someone to read values. Putting the gate in Datadouble, not in an agent's instructions, makes it hold for every caller. The acknowledgment can't check that a destination is allowed, but it makes sending values a deliberate, recorded act, per run. Keeping values in their own file leaves the profile shareable, and the bundle carries no values even at the `sample` level.
 
 ### 162. AI assistance is a skill, not a client {#decision-162}
+
+*Amended by [decision 181](#decision-181).*
 
 **Decided:** Datadouble supports AI-assisted spec writing through the `datadouble-discover` agent skill, not an embedded model client.
 
@@ -2466,7 +2468,7 @@ Amends [decision 127](#decision-127).
 
 ### 173. Skills read real values only on an approved model endpoint, and trials leave nothing behind {#decision-173}
 
-*(Amended by [decision 174](#decision-174).)*
+*(Amended by [decision 174](#decision-174). Its rule on reading values is superseded by [decision 181](#decision-181).)*
 
 **Decided:** Before a skill reads any real value, whether from discover's `samples.json`, an image's values that a PII scan flagged, or a column's contents, it follows `datadouble-sensitive-data`. That skill names what the values may hold (personal data, health data, data under GDPR, CCPA or similar laws), finds which provider, endpoint and region the conversation runs on without printing a credential, and asks the person whether their organization approved that endpoint for the data. It lists what such an approval usually rests on (no training, limited retention, a HIPAA business associate agreement, a data processing agreement and region, localization) but never rules on it. Without a yes, the skill reads no values: it works from the plan, the lock, discover's bundle and the verification report, and writes scripts the person runs and reads inside the boundary. With a yes, it reads the minimum, aggregates next to the data, and never copies a value into anything that leaves the conversation. `RULES.md` rule 6 points its production-data carve-out at this skill.
 
@@ -2583,6 +2585,63 @@ Amends [decisions 152](#decision-152), [160](#decision-160) and [167](#decision-
 **Why:** `scrub` had a pattern of its own that wanted a top-level domain of two or more letters, so in `x@host.com-2` it replaced `x@host.com` and left `-2` on the fake. The scan then read the fake's domain as `example.com-2`, which isn't reserved, and failed the build. With one pattern, whatever the scan calls an email, `scrub` replaces. A cut through a fake can leave `someone@example.c`, which the scan flags for the same reason, so cutting before the fake keeps only whole fakes. Cutting the end off an email's name keeps it an email in a reserved domain, which is what an application reading the column expects. A fake no cut can make safe would fail verification anyway, and failing in the transform names the column and says what to change.
 
 Amends [decisions 177](#decision-177) and [179](#decision-179).
+
+### 181. Real values go only to models the machine lists, and only labels come back {#decision-181}
+
+*Not built yet: [#248](https://github.com/datadouble/datadouble/issues/248).*
+
+**Decided:** Finding personal data with a model happens in two lanes, and Datadouble enforces the line between them.
+
+- **The outer lane is an agent skill, on any model.** It sees the schema, discover's profile, application code, query digests and labels, never a value. It works out what tables are for and how they relate, and writes the spec.
+- **The inner lane is the `datadouble` binary, inside the boundary.** It reads candidate values and sends them only to a model the machine lists. What comes back, and what leaves the binary, is labels: the column or JSON path, the kind, a confidence and a suggested treatment.
+- `DATADOUBLE_MODELS` names a file listing the models the machine may send values to, whether they classify values or write replacement text. It sits beside the boundary mark (decision 98), never in the spec: whoever configures the laptop, runner or namespace sets both, and on Kubernetes the namespace's `datadouble-boundary` ConfigMap supplies them.
+- Classifiers are plugins, through an entry point. `builtin` is a span model in a container that Datadouble starts with its runtime adapters, on a CPU by default, and pulls on first use. The model is [`knowledgator/gliner-pii-base-v1.0`](https://huggingface.co/knowledgator/gliner-pii-base-v1.0), with only its weights and tokenizer pulled (about 680 MB). Its weights are Apache-2.0, but its training data isn't disclosed, so the docs and the governance report say so. [`urchade/gliner_multi_pii-v1`](https://huggingface.co/urchade/gliner_multi_pii-v1), trained on documented Apache-2.0 synthetic data, is the alternative for anyone who needs that lineage. Knowledgator's model reads English only. urchade's reads English, French, German, Spanish, Portuguese and Italian, and [`E3-JSI/gliner-multi-pii-domains-v1`](https://huggingface.co/E3-JSI/gliner-multi-pii-domains-v1), built on it, adds Dutch, Slovenian and Greek. A machine whose free text is in those languages lists one of them. `openai` is an OpenAI-compatible endpoint the operator runs inside the boundary. The regex and locale detectors (decision 167) always run underneath.
+- Inside the boundary with no list, the built-in model classifies. If it can't start, the detectors run alone and the run warns that free text wasn't classified. A list with no entries means the detectors alone. Outside the boundary nothing classifies, and `discover` only profiles. A remote endpoint is never a default.
+- Each entry in the list has a `name`, a `kind`, the `model` it runs (for `builtin`, a Hugging Face model; the default is the one above) and the `languages` it reads. Specs and reports refer to models only by these names, and the machine decides what each name means. With no list, there is one entry, `builtin`, running the default model.
+- `discover`, its audits and `verify` classify with the first entry that classifies, unless the spec's `discover.model` names another. A `scrub` rule that lists a model kind, and every `rewrite` rule, can name its own entry with `model:`. A name the machine doesn't list fails the run. Datadouble never falls back to another model, so a spec can't send values anywhere the machine's operator didn't list.
+- The docs explain choosing and overriding models for people, with worked examples: the default on a laptop, free text in another language, an organization's own endpoint, and how to see which model labelled a column.
+- A generative model's answer must match a JSON schema whose kinds are an enum. The binary validates every answer and drops anything outside the vocabulary, so a label can't carry a value out. Each label records the model that made it.
+
+**Why:** A rule that lives in the binary holds whatever the skill or its model does, so the conversation can run on any model, public ones included. The spec is checked in and copied everywhere, and a model URL in it would follow it to machines that must never send production values. Knowledgator's model was the most accurate on names and addresses in synthetic tests, and the undisclosed training data is a question of provenance, not of leaks: the model only marks spans in the text it is given, so nothing it learned can come out through Datadouble. The list doesn't make a laptop safe: if it can reach production, the values already reach it. It decides only whether they go further, and with the built-in model they don't. Datadouble can't tell whether a listed endpoint is really inside the boundary, so listing one is a deliberate act, and the labels show where values went.
+
+Amends [decision 162](#decision-162) and supersedes [decision 173](#decision-173)'s rule that a skill reads values only on an approved endpoint. Decision 161's `sample` level stays for people who want to read values themselves.
+
+### 182. `discover` proposes a spec, or audits one, and a compliance pack decides each treatment {#decision-182}
+
+*Not built yet: [#248](https://github.com/datadouble/datadouble/issues/248) and later issues.*
+
+**Decided:** `discover` stays one command whose work depends on the spec it is given.
+
+- Given a spec with no rules, it gathers what's needed for a proposed spec: meaning, usage and labels. The skill writes the spec from them, and the person approves it.
+- Given a spec with rules, it reports what has changed since: new tables and columns nobody has decided on, unruled columns a classifier labels as personal, rules whose column is gone, and drift such as a JSON key that has started holding emails. An audit is a scheduled job that runs `discover` against the current spec and fails when new unruled personal data appears.
+- Compliance packs, such as `hipaa`, `gdpr`, `ccpa` and `pci`, map each kind to the treatments that satisfy it, as locale packs (decision 167) map detectors to countries. A spec lists the packs that apply, beside its locale packs. When packs disagree, the stricter treatment wins.
+- Locale packs find values and make their fakes, compliance packs decide treatments, and the model's languages decide what free text it can read. They meet at one vocabulary of kinds, such as `national_id`, `phone_number`, `person` and `date_of_birth`. `discover` warns when sampled text is in a language the configured model doesn't list.
+- Each run writes a governance report beside the spec: for each column, the label, the evidence, the model that made it, the treatment and the clause of the pack it satisfies. A reviewer signs it off.
+
+**Why:** A spec written once falls behind its database, and one code path for writing and checking keeps the two from disagreeing. The law follows the people and the company while formats follow the country, so the two kinds of pack have to be separate lists. A compliance team reads the report, not the spec.
+
+Amends [decision 160](#decision-160): the skill writes the spec or a diff of it, and the person approves it.
+
+### 183. `verify` checks a sample with the model that found the personal data {#decision-183}
+
+*Not built yet: a later issue after [#248](https://github.com/datadouble/datadouble/issues/248).*
+
+**Decided:** After the build anonymizes, `verify` runs the classifier that `discover` used over a sample of each free-text column in the image, as well as its usual PII scan over everything. Anything the classifier still finds fails the build. Columns a `rewrite` or `synthesize` rule writes, and columns whose `scrub` rule lists a model kind, are checked in full. The verification report records which classifier ran and how much it read.
+
+**Why:** Then a clean image means the model that found the personal data can no longer find it, not only that each column has a rule. A rule can miss values its patterns never matched, and `rewrite` (decision 184) can copy a real name into its output. A span model reads about 6,000 characters a second in a Linux container, so reading every value of every column would add hours to a build. A sample catches a rule that misses a kind, and the columns a model wrote or scrubbed are worth the full cost.
+
+### 184. Free text is scrubbed, and model kinds and rewrites are opt-in {#decision-184}
+
+*Not built yet: `person` and `address` in [#248](https://github.com/datadouble/datadouble/issues/248); `rewrite` and `synthesize` in later issues.*
+
+**Decided:** Free text takes one of four treatments, from cheapest to most thorough.
+
+- `drop` or `blank` keeps nothing.
+- `scrub` is the usual treatment, and grows by adding kinds, not new treatments. Patterns find emails, phone numbers, card numbers and national IDs (decision 177). The span model finds kinds patterns can't, such as `person` and `address`, and runs only when a rule lists one of them. Each span gets a fake of its kind from the locale pack that found it, with fictional names and streets (decision 168), and the same real value gets the same fake everywhere.
+- `rewrite` sends each value to a generative model from the machine's list, with a prompt from the spec. The prompt is one of three forms, each adding to the one before: a prompt alone, the same for every row; a prompt whose placeholders are filled from the row's own columns; or a prompt whose placeholders are filled from a `context` query. The query takes the row's columns as parameters and returns one row, whose columns may hold lists such as a JSON array. No rows gives empty values, and more than one fails the build. The query runs on the working database after every other rule, so it reads values that are already anonymized.
+- `synthesize` asks a generative model once per column for a pool of texts and assigns them to rows.
+
+**Why:** Span replacement keeps the text's structure, length and meaning, runs on a CPU, and catches names that regular expressions can't. It is also slow: about 6,000 characters a second in a Linux container, or some 20 hours for 100,000 rows of 2 KB in one process. So the model kinds are opt-in, and `discover` suggests them only for columns where its labels found names or addresses. It misses identifying context that isn't a span, such as "the only orthodontist in a town of 1,200 people", which only a rewrite fixes, at one model call per row. Three prompt forms cover a fixed instruction, the row's own facts and facts from related rows. A query that returns one row of lists is the most general of them, and it can pass the row's own columns through. Reading after the other rules means the model never sees a real value from a related row, so it can't copy one into the rewrite.
 
 ## Open
 
