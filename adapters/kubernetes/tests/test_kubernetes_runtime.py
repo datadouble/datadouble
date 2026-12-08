@@ -283,6 +283,33 @@ def test_manifests(tmp_path: Path) -> None:
     }
 
 
+def test_placement(tmp_path: Path) -> None:
+    tolerations: JsonValue = [
+        {"key": "pool", "operator": "Equal", "value": "batch", "effect": "NoSchedule"},
+        {"key": "node.kubernetes.io/unreachable", "effect": "NoExecute", "tolerationSeconds": 30},
+    ]
+    made = runtime(
+        tmp_path,
+        namespace="dd",
+        node="worker-3",
+        node_selector={"pool": "batch"},
+        tolerations=tolerations,
+    )
+    container = Container(image="postgres:18", command=("true",), owner=tmp_path)
+    spec = made.manifest("p", container, ["run"])["spec"]
+    assert isinstance(spec, dict)
+    assert spec["nodeSelector"] == {"kubernetes.io/hostname": "worker-3", "pool": "batch"}
+    assert spec["tolerations"] == tolerations
+    bare = runtime(tmp_path, namespace="dd").manifest("p", container, ["run"])["spec"]
+    assert isinstance(bare, dict)
+    assert "nodeSelector" not in bare
+    assert "tolerations" not in bare
+    with pytest.raises(SettingsError, match="node is worker-3, but node_selector's"):
+        runtime(tmp_path, node="worker-3", node_selector={"kubernetes.io/hostname": "worker-4"})
+    with pytest.raises(SettingsError, match=r"tolerations\.0\.effect: Input should be"):
+        runtime(tmp_path, tolerations=[{"key": "pool", "effect": "Sometimes"}])
+
+
 def test_other_claims_are_only_for_ci_init(tmp_path: Path) -> None:
     claims: JsonValue = [{"claim": "shop-export", "mount": "/export"}]
     made = runtime(tmp_path, namespace="dd", claims=claims)
@@ -473,6 +500,11 @@ def test_against_k3s(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
             "mount": "/work",
             "access": "port-forward",
             "node": "k3s",
+            # Placement as the API server takes it: k3s's node is Linux and untainted.
+            "node_selector": {"kubernetes.io/os": "linux"},
+            "tolerations": [
+                {"key": "datadouble.dev/test", "operator": "Exists", "effect": "NoSchedule"}
+            ],
             "kubeconfig": {"env": "K3S_KUBECONFIG"},
             "context": context,
         }

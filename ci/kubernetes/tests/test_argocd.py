@@ -131,6 +131,22 @@ EXPORT_CLAIM = SPEC.replace(
     "    mount: /srv/datadouble\n",
     "    mount: /srv/datadouble\n    claims: [{claim: shop-export, mount: /export}]\n",
 ).replace("        path: /srv/datadouble/export\n", "        path: /export/shop\n", 1)
+PLACED = SPEC.replace(
+    "    mount: /srv/datadouble\n",
+    """    mount: /srv/datadouble
+    node: worker-3
+    node_selector:
+      pool: batch
+    tolerations:
+      - key: pool
+        operator: Equal
+        value: batch
+        effect: NoSchedule
+      - key: node.kubernetes.io/unreachable
+        effect: NoExecute
+        tolerationSeconds: 30
+""",
+)
 CONFIG_MAP = MountedSource(
     mounted=MountedSettings(path=PurePosixPath("/etc/datadouble-spec"), config_map="shop-spec")
 )
@@ -146,6 +162,7 @@ SCENARIOS = {
     ),
     "export-claim-non-production": planned(*ON_DEMAND, spec=EXPORT_CLAIM),
     "service-account": planned(*ON_DEMAND, service_account="datadouble-staging"),
+    "placement": planned(*ON_DEMAND, spec=PLACED),
 }
 
 
@@ -266,6 +283,22 @@ def test_the_export_on_a_claim_of_its_own() -> None:
     )
     with pytest.raises(CiError, match=r"build starts engine pods.*/export/store \(shop-export\)"):
         ArgoCd().generate(planned(JobKind.BUILD, spec=stored))
+
+
+def test_placement() -> None:
+    """Every pod the chart makes runs where the runtime places its pods."""
+    placed = _YAML.validate_python(values("placement"))
+    assert placed["nodeSelector"] == {"kubernetes.io/hostname": "worker-3", "pool": "batch"}
+    assert placed["tolerations"] == [
+        {"key": "pool", "operator": "Equal", "value": "batch", "effect": "NoSchedule"},
+        {"key": "node.kubernetes.io/unreachable", "effect": "NoExecute", "tolerationSeconds": 30},
+    ]
+    production = _YAML.validate_python(values("production"))
+    assert "nodeSelector" not in production
+    assert "tolerations" not in production
+    clashing = PLACED.replace("      pool: batch\n", "      kubernetes.io/hostname: worker-4\n")
+    with pytest.raises(CiError, match="node is worker-3, but node_selector's"):
+        ArgoCd().generate(planned(JobKind.FETCH, spec=clashing))
 
 
 def test_manual_applications_stand_beside_the_real_ones() -> None:

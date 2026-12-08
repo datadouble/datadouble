@@ -42,6 +42,19 @@ Follow `../RULES.md` throughout.
   and the releasing identity may delete Secrets in each of those
   namespaces. `ci init` refuses a runtime namespace that is not the side's
   `--runner`.
+- **Ask which nodes pods may run on, if the cluster has node pools.** When
+  its nodes carry taints (such as `pool=batch:NoSchedule`) or only some
+  pools can reach the source, a store or a model server, set the
+  `kubernetes` runtime's `node_selector` (node labels and values) and
+  `tolerations` (Kubernetes' own form: `key`, `operator` `Equal` or
+  `Exists`, `value`, `effect`, and `tolerationSeconds` only with
+  `NoExecute`). `node` is shorthand for one host, needed with a
+  ReadWriteOnce work claim, and must agree with any
+  `kubernetes.io/hostname` in `node_selector`. Every pod Datadouble defines
+  carries them: engine pods and the CI jobs' own pods, even jobs that start
+  no engines such as `fetch`. Never tell the person to edit a generated
+  Jenkinsfile or chart values for placement; change the spec and generate
+  again.
 
 - **Leave `subset.as_of` out.** A seed on the last ten days then counts
   back from the generation's start time, so the window moves forward with

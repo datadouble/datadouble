@@ -30,7 +30,8 @@ from pydantic import BaseModel, ConfigDict, Discriminator, Field, JsonValue, Tag
 
 from datadouble.names import SpecName
 from datadouble.outcome import ExitCode, Outcome
-from datadouble.settings import SettingKey
+from datadouble.placement import PLACEMENT_FIELDS, Placement
+from datadouble.settings import SettingKey, SettingsError, parse_settings
 from datadouble.spec import FILES, AdapterSettings, Notify, ReplicateMode, Spec
 
 
@@ -689,6 +690,10 @@ def _sections(
         # The kubernetes runtime's other claims say where the job's pod mounts
         # them (other_claims), not paths a job opens.
         _leave_out(dumped, ("runtime", "kubernetes", "claims"))
+    # Node labels and taints say where pods run, never secrets or paths: a node
+    # selector `env: production` is a label, not a secret reference.
+    for name in PLACEMENT_FIELDS:
+        _leave_out(dumped, ("runtime", "kubernetes", name))
     return [dumped[name] for name in _SECTIONS[kind, side] if name in dumped]
 
 
@@ -1432,6 +1437,24 @@ def other_claims(pipeline: Pipeline) -> tuple[Claim, ...]:
 def _holder(claims: tuple[Claim, ...], path: str) -> Claim | None:
     """The other claim ``path`` is on, if it is on one."""
     return next((c for c in claims if PurePosixPath(path).is_relative_to(c.mount)), None)
+
+
+def placement(pipeline: Pipeline) -> Placement:
+    """Which nodes the side's pods run on: the ``kubernetes`` runtime's placement, checked.
+
+    Every pod a Kubernetes system's jobs define carries it, as the runtime's
+    engine pods do, whether or not the job starts engines: a node pool's taint
+    or network access holds for Datadouble's own pod too. Without a
+    ``kubernetes`` runtime, pods run wherever the cluster puts them.
+    """
+    settings = (pipeline.runtime or {}).get("kubernetes")
+    if not isinstance(settings, dict):
+        return Placement()
+    chosen = {name: settings[name] for name in PLACEMENT_FIELDS if name in settings}
+    try:
+        return parse_settings(Placement, chosen, "the spec's runtime.kubernetes")
+    except SettingsError as error:
+        raise CiError(str(error)) from None
 
 
 def runtime_namespace(pipeline: Pipeline, namespace: str) -> None:

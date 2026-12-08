@@ -196,8 +196,15 @@ agent {
   in the spec (stores, staging, the work directory) under its `mount`,
   which is where the pod mounts the claim, the same path the engine pods
   use. Other jobs mount the claim at their paths' common directory, as Argo
-  CD does. `ci init` refuses anything else. The pod keeps to the runtime's
-  `node` when one is set, and uses its `image_pull_secrets`.
+  CD does. `ci init` refuses anything else. The pod uses the runtime's
+  `image_pull_secrets`.
+- **The pod runs where the runtime places its pods.** The runtime's `node`,
+  `node_selector` and `tolerations` become the pod's `nodeSelector` and
+  `tolerations`, for every job, including jobs that start no engines such as
+  `fetch` (decision 186). Set them when the side's nodes carry a taint, such
+  as a pool's `pool=batch:NoSchedule`, or when only some nodes can reach the
+  source, a store or a model server. The Kubernetes adapter's README
+  explains the settings.
 - **Other claims the runtime lists in `claims`** are the exception. A job's
   pod mounts each one its paths are on, at its own `mount`, and engine pods
   never do, so only jobs that start no engines may name paths on them. A job
@@ -249,7 +256,8 @@ The response's `instructions` list what to set up:
   on `pods/log`, and `watch` on events. `CLOUD_RULES` in the package holds
   them, and `ACCOUNT_RULES` the service account's below.
 - The `datadouble` claim: `ReadWriteMany`, or `ReadWriteOnce` with the
-  runtime's `node` set so every pod runs on that node, owned by the engine's
+  runtime's `node` set, or `kubernetes.io/hostname` in its `node_selector`,
+  so every pod runs on that node, owned by the engine's
   user, on storage with file locks (on NFS, without `nolock`), since a build
   locks its generation's work directory against `prune`.
 - Each other claim the runtime's `claims` lists, owned by the engine's user.

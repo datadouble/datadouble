@@ -38,6 +38,13 @@ up:
   both jobs' claims. Engine pods never mount them, so only paths no
   engine touches belong there, such as `promote`'s export directory. A path
   on one of them need not be under the `datadouble` claim's directory.
+- **Which nodes the pods run on,** when the side's nodes carry a taint or
+  only some of them can reach the source, a store or a model server. The
+  runtime's `node`, `node_selector` and `tolerations` become every pod's
+  `nodeSelector` and `tolerations`, CronJobs' and request hooks' alike, as
+  they do for the engine pods (decision 186). The values carry them as
+  `nodeSelector` and `tolerations`. The Kubernetes adapter's README explains
+  the settings.
 - **A Secret,** `datadouble-<spec>`, holding the environment variables the
   jobs read secrets from, one key each. Each job reads only its own.
 - **The boundary mark,** in production namespaces only: a ConfigMap named
