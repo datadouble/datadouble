@@ -17,9 +17,13 @@ with a shared volume for a remote one. Containers run as Datadouble's own user
 and group. Everything is done with the ``docker`` command, so ``DOCKER_HOST``
 and contexts apply; secrets reach containers through the command's own
 environment, never its arguments.
+
+A server's container is named with :func:`~datadouble.runtime.server_name`,
+the same in every attempt of a run. Starting one first removes any container
+already under that name, which only a killed attempt's late ``docker run`` can
+have made, and starts again if such a container appears in between.
 """
 
-import secrets
 import time
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
@@ -29,6 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from datadouble.programs import locate, run_program
 from datadouble.runtime import (
+    LOG_LINES,
     Completed,
     Container,
     ContainerError,
@@ -37,10 +42,20 @@ from datadouble.runtime import (
     absolute,
     check,
     identity,
+    log_reason,
+    server_name,
 )
 from datadouble.settings import parse_settings
 
 _OWNER = "datadouble.owner"
+_TAKEN = "is already in use"
+"""What ``docker run`` and ``podman run`` say when a container already has the name."""
+LATE_SECONDS = 60
+"""How long a killed attempt's late container may keep a server's name.
+
+Docker reserves the name when ``docker run`` asks for it, before the container
+exists, so for a while ``docker rm`` finds nothing to remove and the name is
+still taken. A container that holds it longer was started by someone else."""
 
 
 class DockerRuntimeSettings(BaseModel):
@@ -135,34 +150,49 @@ class DockerRuntime:
         if container.port is None:
             message = "a server container needs a port"
             raise ContainerError(message)
-        name = f"datadouble-{secrets.token_hex(6)}"
-        check(
-            _docker(
-                [
-                    "run",
-                    "--detach",
-                    "--name",
-                    name,
-                    *_options(container, self.settings.network),
-                    "--publish",
-                    f"{self.settings.publish}::{container.port}",
-                    "--stop-timeout",
-                    str(self.settings.stop_seconds),
-                    "--entrypoint",
-                    container.command[0],
-                    container.image,
-                    *container.command[1:],
-                ],
-                container.secrets,
-            ),
-            f"starting {container.image}",
-        )
-        try:
-            self._wait(name, container)
-            yield DockerServer(name, self._endpoint(name, container.port))
-            self._stop(name)
-        finally:
+        with server_name(container) as name:
+            try:
+                self._start(name, container)
+                self._wait(name, container)
+                yield DockerServer(name, self._endpoint(name, container.port))
+                self._stop(name)
+            finally:
+                _docker(["rm", "--force", name])
+
+    def _start(self, name: str, container: Container) -> None:
+        """``docker run --detach`` under ``name``, replacing a killed attempt's late container."""
+        arguments = [
+            "run",
+            "--detach",
+            "--name",
+            name,
+            *_options(container, self.settings.network),
+            "--publish",
+            f"{self.settings.publish}::{container.port}",
+            "--stop-timeout",
+            str(self.settings.stop_seconds),
+            "--entrypoint",
+            container.command[0],
+            container.image,
+            *container.command[1:],
+        ]
+        deadline = time.monotonic() + LATE_SECONDS
+        _docker(["rm", "--force", name])
+        started = _docker(arguments, container.secrets)
+        while _TAKEN in started.stderr:
+            # A killed attempt's docker run outlived it and holds the name. Its
+            # container can't be removed until Docker has made it, so remove
+            # and try again until it has gone.
+            if time.monotonic() > deadline:
+                message = (
+                    f"starting {container.image} failed: the name {name} was still in use "
+                    f"after {LATE_SECONDS} seconds"
+                )
+                raise ContainerError(message)
+            time.sleep(1)
             _docker(["rm", "--force", name])
+            started = _docker(arguments, container.secrets)
+        check(started, f"starting {container.image}")
 
     def _endpoint(self, name: str, port: int) -> Endpoint:
         published = check(_docker(["port", name, f"{port}/tcp"]), "reading the published port")
@@ -195,9 +225,8 @@ class DockerRuntime:
 
     @staticmethod
     def _stopped(name: str, what: str) -> str:
-        logs = _docker(["logs", "--tail", "5", name])
-        lines = (logs.stdout + logs.stderr).strip().splitlines()
-        return f"the server {what}: {lines[-1] if lines else 'no output'}"
+        logs = _docker(["logs", "--tail", str(LOG_LINES), name])
+        return f"the server {what}: {log_reason(logs.stdout + logs.stderr)}"
 
     def release(self, owner: Path) -> None:
         """Remove containers labelled with ``owner`` or a directory under it."""
