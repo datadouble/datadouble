@@ -570,15 +570,67 @@ def test_replacements_are_cut_to_fit_their_column() -> None:
     found = a.replacements(scrub, ColumnKind.TEXT, [full, "short"], unique=False, limit=limit)
     whole = a.scrub(scrub.scrub, full)
     assert len(whole) > len(full)
-    # The cut keeps the start of the scrubbed text, never the original address.
-    assert found.values == {full: whole[: len(full)], "short": "short"}
-    assert "a@b.co" not in found.values[full]
+    # The cut would split the fake email, so it ends before it: neither the
+    # original address nor part of its fake is left.
+    assert found.values == {full: "x" * 20 + " ", "short": "short"}
+    assert not US.detect(found.values[full])
     assert found.cut == 1
     # A value no rule changes stays whole, though it is as long as the column allows.
     untouched = a.replacements(scrub, ColumnKind.TEXT, [full[:20]], unique=False, limit=limit)
     assert untouched == ({full[:20]: full[:20]}, 0)
     # Without a limit, nothing is cut.
     assert a.mapping(scrub, ColumnKind.TEXT, [full], unique=False) == {full: whole}
+
+
+def test_a_cut_keeps_whole_fakes_before_the_one_it_would_split() -> None:
+    a = Anonymizer(KEY)
+    kinds = (ScrubKind.EMAIL,)
+    text = "to a@b.co and c@d.co"
+    whole, fakes = a.scrubbed(kinds, text)
+    first, second = fakes
+    assert whole[second[0] : second[1]] == a.fake(FakerKind.EMAIL, "c@d.co")
+    scrub = ScrubRule(scrub=kinds)
+    for size in range(second[0] + 1, second[1]):
+        limit = Limit(size=size, unit=LimitUnit.CHARACTERS)
+        found = a.replacements(scrub, ColumnKind.TEXT, [text], unique=False, limit=limit)
+        assert found.values[text] == whole[: second[0]]
+        assert whole[first[0] : first[1]] in found.values[text]
+        assert not US.detect(found.values[text])
+
+
+@pytest.mark.parametrize("email", ["x@host.com-2", "x@host.c0m", "x@host.c", "x@10.0.0.1"])
+def test_scrub_replaces_every_email_the_scan_finds(email: str) -> None:
+    text = f"write to {email} today"
+    assert US.detect(text) == (Detector.EMAIL,)
+    scrubbed = Anonymizer(KEY).scrub((ScrubKind.EMAIL,), text)
+    assert email not in scrubbed
+    assert not US.detect(scrubbed)
+
+
+def test_a_fake_email_cut_to_fit_keeps_its_domain() -> None:
+    a = Anonymizer(KEY)
+    rule = FakerRule(faker=FakerKind.EMAIL)
+    whole = a.fake(FakerKind.EMAIL, "someone@example.net")
+    name, _, domain = whole.partition("@")
+    limit = Limit(size=len(domain) + 3, unit=LimitUnit.CHARACTERS)
+    found = a.replacements(
+        rule, ColumnKind.TEXT, ["someone@example.net"], unique=False, limit=limit
+    )
+    assert found == ({"someone@example.net": f"{name[:2]}@{domain}"}, 1)
+
+
+def test_a_cut_fake_the_scan_would_flag_fails() -> None:
+    class Short(Anonymizer):
+        def fake(
+            self, kind: FakerKind, value: str, attempt: int = 0, locale: Locale | None = None
+        ) -> str:
+            return "x@example.com"
+
+    rule = FakerRule(faker=FakerKind.EMAIL)
+    limit = Limit(size=11, unit=LimitUnit.CHARACTERS)
+    message = "a fake email cut to the 11 characters the column holds would look like real data"
+    with pytest.raises(AnonymizeError, match=re.escape(message)):
+        Short(KEY).replacements(rule, ColumnKind.TEXT, ["a@b.co"], unique=False, limit=limit)
 
 
 def test_unique_fakes_stay_unique_once_cut() -> None:

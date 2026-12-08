@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`scrub` replaces every email the PII scan finds, and a cut to fit a
+  column never keeps part of a fake**
+  ([#246](https://github.com/datadouble/datadouble/issues/246)). `scrub`
+  wanted a top-level domain of two or more letters, so in `x@host.com-2` it
+  left `-2` on the fake, and the scan read the fake's domain as
+  `example.com-2` and failed verification. It now finds emails with the
+  scan's own pattern. A replacement cut to fit its column could also end in
+  part of a fake, such as `someone@example.c`, which the scan flags too.
+  Scrubbed text is now cut before the fake the cut would split, a fake email
+  keeps its domain and loses the end of its name, and any other cut fake
+  the scan would flag fails the run, naming the column. Decision 180.
+
 ## [0.0.11] - 2026-12-07
 
 ### Fixed

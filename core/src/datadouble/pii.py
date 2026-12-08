@@ -35,7 +35,11 @@ look the same. A possible phone is bare digits in a field not named for a
 phone, which is as often an identifier."""
 
 
-_EMAIL = re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")
+EMAIL = re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")
+"""An email, its domain the first group: any dotted domain, so the scan and the
+``scrub`` rule that replaces emails in text agree on what one is. The
+lookbehind starts a match only where a local part starts, which keeps long
+runs of text without an ``@`` from taking quadratic time."""
 _RESERVED_DOMAINS = ("example.com", "example.net", "example.org")
 _RESERVED_SUFFIXES = (".example", ".test", ".invalid", ".localhost")
 _E164 = re.compile(r"\+[1-9]\d{9,14}")
@@ -58,7 +62,7 @@ _URL = re.compile(r"https?://([^/\s:?#]+)\S*")
 
 def _reserved(value: str) -> bool:
     """Whether the whole of ``value`` is an email or URL in a reserved domain."""
-    found = _EMAIL.fullmatch(value) or _URL.fullmatch(value)
+    found = EMAIL.fullmatch(value) or _URL.fullmatch(value)
     return found is not None and _reserved_domain(found[1])
 
 
@@ -158,7 +162,7 @@ class Detectors:
     def detect(self, value: str) -> tuple[Detector, ...]:
         """Every kind of personal data ``value`` appears to contain."""
         found: list[Detector] = []
-        if any(not _reserved_domain(m[1]) for m in _EMAIL.finditer(value)):
+        if any(not _reserved_domain(m[1]) for m in EMAIL.finditer(value)):
             found.append(Detector.EMAIL)
         if any(True for _ in self.card_numbers(value)):
             found.append(Detector.PAYMENT_CARD)

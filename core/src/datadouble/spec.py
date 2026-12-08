@@ -577,8 +577,9 @@ class ScrubRule(_Model):
 
     The rest of the text stays. Each value found gets the fake its faker kind
     gives the same value in a column of its own, from the locale pack whose
-    format it has. Text that comes out longer than its column holds is cut
-    to fit, keeping its start.
+    format it has. Emails are found as the PII scan finds them. Text that
+    comes out longer than its column holds is cut to fit, keeping its start
+    and ending before any fake the cut would split.
     """
 
     scrub: tuple[ScrubKind, ...] = Field(min_length=1)
