@@ -151,6 +151,7 @@ class ValueClass(StrEnum):
     PAYMENT_CARD = "payment-card"
     US_SSN = "us-ssn"
     IPV4 = "ipv4"
+    IP_ADDRESS = "ip-address"
     URL = "url"
     DATE = "date"
     NUMBER = "number"
@@ -178,6 +179,7 @@ _PERSONAL_CLASSES = frozenset(
         ValueClass.PAYMENT_CARD,
         ValueClass.US_SSN,
         ValueClass.IPV4,
+        ValueClass.IP_ADDRESS,
     }
 )
 
@@ -943,6 +945,7 @@ _PATH_RULES: Mapping[ValueClass, PathRule] = {
     ValueClass.EMAIL: FakerRule(faker=FakerKind.EMAIL),
     ValueClass.PHONE: FakerRule(faker=FakerKind.PHONE_NUMBER),
     ValueClass.IPV4: FakerRule(faker=FakerKind.IPV4),
+    ValueClass.IP_ADDRESS: HashRule(hash=HashOptions()),
     ValueClass.PAYMENT_CARD: FormatPreservingRule(
         format_preserving=FormatPreservingOptions(luhn=True)
     ),

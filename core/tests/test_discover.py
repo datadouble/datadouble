@@ -805,6 +805,21 @@ def test_keys_that_need_quoting_are_quoted() -> None:
     assert paths == {'$["home phone"]', """$['say "hi"']""", "$.*"}
 
 
+def test_ip_addresses_in_json_get_a_class_and_a_rule() -> None:
+    v4 = discover.json_paths([json.dumps({"seen_from": "8.8.8.8"})] * 10)
+    v6 = discover.json_paths([json.dumps({"seen_from": "2606:4700:4700::1111"})] * 10)
+    assert v4[0].classes == {ValueClass.IPV4: 10}
+    assert v6[0].classes == {ValueClass.IP_ADDRESS: 10}
+    doc = Column(name=ColumnName("doc"), type="text", kind=TEXT, nullable=True)
+    found = profiled(
+        "doc",
+        TEXT,
+        json_paths=[{"path": "$.seen_from", "seen": 10, "classes": {"ip-address": 10}}],
+    )
+    advice = discover.advise(Table(name=name("docs"), columns=(doc,)), found, json_text=False)
+    assert advice.rule == PathsRule(paths={"$.seen_from": HashRule(hash=HashOptions())})
+
+
 def test_named_json_paths_get_a_paths_rule() -> None:
     doc = Column(name=ColumnName("doc"), type="text", kind=TEXT, nullable=True)
     found = profiled(

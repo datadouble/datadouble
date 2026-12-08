@@ -429,7 +429,7 @@ Each entry of `tables` has:
 
 Each JSON path has its `path`, the number of sampled documents it was `seen`
 in, and the count of each value class: `email`, `phone`, `payment-card`,
-`us-ssn`, `ipv4`, `ip-address` (a public IPv6 address), `url`, `date`, `number`, `boolean`, `null`, `short-text` (32
+`us-ssn`, `ipv4`, `ip-address` (a public IPv6 address, given a `hash` rule), `url`, `date`, `number`, `boolean`, `null`, `short-text` (32
 characters or fewer) or `long-text`. At most 200 paths are kept per column,
 the most often seen first, and paths stop eight levels deep. Keys are shown
 or hidden as [described above](#levels).
