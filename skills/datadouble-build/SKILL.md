@@ -119,7 +119,14 @@ Change the spec with `datadouble-spec` first if it uses Docker. Without
   never part of one). A transform error that `a
   rewritten JSON document is N ... long, more than the <limit> the column
   holds` comes from a `paths` rule: null the column or widen it at the
-  source (`datadouble-spec`). When a build fails with `<tool> exited with status
+  source (`datadouble-spec`). A `scrub` rule listing `person` or `address`
+  runs the span model in the transform stage, which can take hours on a
+  large column; progress lines count the values it has read, never show
+  them. A transform error `scrub needs model '<name>', which didn't
+  start` or `model '<name>' failed after reading ...` means the model's
+  server failed: the build stops rather than leave names in the copy. Point
+  the person to `docs/using/choosing-models.md`, and never change the
+  machine's model list yourself. When a build fails with `<tool> exited with status
   N: ...` and N is 125, 126 or 127, the message is the container runtime's
   own and is shown whole: 125 means `docker run` failed before the tool
   started (an image that is not published or could not be pulled, a

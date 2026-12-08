@@ -189,12 +189,28 @@ strategy. Points people miss:
   `scrub` leaves (a card with a wrong check digit, an SSN in area `000`, a
   lower-case NINO) the scan doesn't flag either; card fakes keep the
   input's groups and fail the Luhn check. The plan fails if no listed pack
-  has a detector for a kind. It finds nothing else: names and addresses in
-  prose, IBANs, and phone numbers or national IDs of countries with no
-  listed pack stay, so tell the person and suggest `null` when the text may
-  hold those. `scrub` runs in the Datadouble process, not as SQL, so engine
-  regex limits (MySQL's `regexp_time_limit`) don't apply. It also works as
-  the rule at a JSON path.
+  has a detector for a kind. IBANs, and phone numbers or national IDs of
+  countries with no listed pack, stay, so tell the person and suggest `null`
+  when the text may hold those. `scrub` runs in the Datadouble process, not
+  as SQL, so engine regex limits (MySQL's `regexp_time_limit`) don't apply.
+  It also works as the rule at a JSON path.
+- **Names and addresses in free text: `person` and `address`.** Adding them
+  to a `scrub` list has a span model mark names and street addresses, which
+  get `name` and `street_address` fakes (the same fake a `faker: name` rule
+  gives the same name). The model reads about 6,000 characters a second on a
+  CPU, so suggest them only for columns that hold names or addresses, such
+  as ones discover labelled `person` or `address`, and tell the person the
+  build will take longer. The model comes from the machine's model list
+  (`DATADOUBLE_MODELS`), never the spec: by default the entry
+  `discover.model` names, or the list's first. A rule may name another
+  listed entry with `model: <name>`, and only a rule listing `person` or
+  `address` may. Never invent a name or add an entry to the list; if the
+  text isn't English, or the plan fails with `this machine's model list
+  doesn't hold` or `has no entries`, point the person to
+  `docs/using/choosing-models.md`. The plan also refuses an `openai` entry,
+  which can't mark spans. A model that won't start fails the build, never
+  skips the column. The model misses some addresses, so it lowers the risk
+  rather than removing it.
 - **Replacements are cut to fit their column.** A fake can be longer than
   what it replaces, so on MySQL, PostgreSQL, SQL Server and Oracle a
   `faker`, `hash`, `format_preserving` or `scrub` replacement longer than
@@ -468,7 +484,8 @@ fails with `requirement_unmet` when the working image lacks one.
 - **Fix by rule first.** A column the rules missed gets a rule under
   `anonymize`. For a key inside a JSON column, give that path its own rule
   with a `paths` rule; for emails, phone numbers, card numbers and
-  national IDs in free text, `scrub`.
+  national IDs in free text, `scrub`, adding `person` and `address` for
+  names and street addresses.
 - **Allow only what is kept on purpose**, such as the company's own
   addresses: `verify.pii_scan.allow`, keyed by the column, or by the column
   and the path as the report names it (`events.payload$.user.email`,

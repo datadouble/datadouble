@@ -31,6 +31,7 @@ from datadouble.catalog import (
     Requirement,
     Table,
 )
+from datadouble.classify import JUDGES, VARIABLE, ClassifyError, ModelEntry, load_models
 from datadouble.closure import Closure, GroupInput, Packaging, Pulled, RowsRule, close
 from datadouble.images import version_line
 from datadouble.jsonpath import PathError, parse_path
@@ -387,6 +388,9 @@ class Plan(_Model):
     locales: tuple[Locale, ...] = (Locale.US,)
     """The locale packs the PII scan runs and fakes come from, first pack
     first. Plans written without them come from versions that had only ``us``."""
+    models: tuple[ModelEntry, ...] = ()
+    """The entries of the machine's model list that ``scrub`` rules use to
+    find ``person`` and ``address``; each such rule names its entry."""
     assertions: tuple[Assertion, ...]
     catalog: Catalog
     """The live catalog minus excluded tables and omitted requirements."""
@@ -485,6 +489,10 @@ class _Planner:
         options: PlanOptions,
     ) -> None:
         self.spec = spec
+        self.listed: tuple[ModelEntry, ...] | None = None
+        """The machine's model list, read when a rule first needs it."""
+        self.models: dict[str, ModelEntry] = {}
+        """The entries the rules use, by name."""
         self.catalog = catalog
         self.lock = lock
         self.capabilities = capabilities
@@ -997,11 +1005,12 @@ class _Planner:
                 if column is None:
                     continue
                 ref = ColumnRef(table=table.name, column=column.name)
-                self.check_rule(ref, column, rule, key_columns)
+                modelled = self.with_model(ref, rule)
+                self.check_rule(ref, column, modelled, key_columns)
                 limit = self.capabilities.limit(column)
                 planned.append(
                     PlannedRule(
-                        column=ref, kind=column.kind, type=column.type, rule=rule, limit=limit
+                        column=ref, kind=column.kind, type=column.type, rule=modelled, limit=limit
                     )
                 )
         return tuple(planned)
@@ -1056,6 +1065,60 @@ class _Planner:
             return []
         having = ", ".join(sorted(p for p, pack in PACKS.items() if offered(pack)))
         return [f"the {locale} locale pack has no {what}; name one that has, such as {having}"]
+
+    def with_model(self, ref: ColumnRef, rule: Rule) -> Rule:
+        """``rule`` with each scrub rule that lists a model kind naming the entry it uses."""
+        if isinstance(rule, PathsRule):
+            paths = {path: self.with_model(ref, inner) for path, inner in rule.paths.items()}
+            return rule.model_copy(update={"paths": paths})
+        if not isinstance(rule, ScrubRule) or not rule.model_kinds():
+            return rule
+        entry = self.model_entry(ref, rule)
+        if entry is None:
+            return rule
+        self.models.setdefault(entry.name, entry)
+        return rule.model_copy(update={"model": entry.name})
+
+    def model_entry(self, ref: ColumnRef, rule: ScrubRule) -> ModelEntry | None:
+        """The listed entry that finds ``rule``'s model kinds; a problem if there is none."""
+        kinds = " and ".join(sorted(rule.model_kinds()))
+        try:
+            if self.listed is None:
+                self.listed = load_models()
+        except ClassifyError as error:
+            self.problems.append(f"{ref}: scrub lists {kinds}, so it needs a model: {error}")
+            return None
+        named = rule.model or self.spec.discover.model
+        where = "its model" if rule.model is not None else "the spec's discover.model"
+        entry: ModelEntry | None
+        if named is None:
+            if not self.listed:
+                self.problems.append(
+                    f"{ref}: scrub lists {kinds}, which only a span model finds, and this"
+                    f" machine's model list (the file {VARIABLE} names) has no entries; list a"
+                    f" span model there, or remove {kinds} from the rule"
+                )
+                return None
+            entry = self.listed[0]
+        else:
+            entry = next((e for e in self.listed if e.name == named), None)
+            if entry is None:
+                listed = ", ".join(e.name for e in self.listed) or "none"
+                self.problems.append(
+                    f"{ref}: scrub lists {kinds}, and {where} names {named!r}, which this"
+                    f" machine's model list doesn't hold (listed: {listed}); add it to the file"
+                    f" {VARIABLE} names, or name a listed one. Datadouble never falls back to"
+                    " another model"
+                )
+                return None
+        if entry.kind in JUDGES:
+            self.problems.append(
+                f"{ref}: scrub lists {kinds}, and model {entry.name!r} is a generative model"
+                f" (kind {entry.kind}) that judges whole tables and cannot mark names in"
+                " text; give the rule a model of a span model, such as one of kind builtin"
+            )
+            return None
+        return entry
 
     def scrubbed(self, rule: ScrubRule) -> list[str]:
         """Why the listed locale packs cannot find a kind a scrub rule names."""
@@ -1347,6 +1410,7 @@ class _Planner:
             rewrites=rewrites,
             pii_allow=pii_allow,
             locales=self.spec.verify.pii_scan.locales,
+            models=tuple(self.models.values()),
             assertions=self.spec.source_verify.assertions,
             catalog=self.catalog.without(excluded).model_copy(
                 update={
@@ -1659,7 +1723,9 @@ def plan(
 
     ``sources`` are the spec's sources' live catalogs, in the spec's order;
     they are planned as one catalog. A subset from Jailer is translated
-    against it first; its excluded tables join the spec's.
+    against it first; its excluded tables join the spec's. When a ``scrub``
+    rule lists ``person`` or ``address``, the machine's model list is read
+    from ``DATADOUBLE_MODELS``.
     """
     planned_sources, omitted, problems = _planned_sources(spec, sources, capabilities)
     if not planned_sources:

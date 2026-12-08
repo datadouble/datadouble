@@ -2588,9 +2588,9 @@ Amends [decisions 177](#decision-177) and [179](#decision-179).
 
 ### 181. Real values go only to models the machine lists, and only labels come back {#decision-181}
 
-*Not built yet: [#248](https://github.com/datadouble/datadouble/issues/248).*
+*Built in [#248](https://github.com/datadouble/datadouble/issues/248), except `verify`'s use of a model ([decision 183](#decision-183)).*
 
-*Amended by [decision 185](#decision-185).*
+*Amended by [decisions 185](#decision-185) and [188](#decision-188).*
 
 **Decided:** Finding personal data with a model happens in two lanes, and Datadouble enforces the line between them.
 
@@ -2610,7 +2610,7 @@ Amends [decision 162](#decision-162) and supersedes [decision 173](#decision-173
 
 ### 182. `discover` proposes a spec, or audits one, and a compliance pack decides each treatment {#decision-182}
 
-*Not built yet: [#248](https://github.com/datadouble/datadouble/issues/248) and later issues.*
+*Not built yet: audits, compliance packs and the governance report, in later issues. `discover` gathers what a proposed spec needs ([#248](https://github.com/datadouble/datadouble/issues/248)).*
 
 **Decided:** `discover` stays one command whose work depends on the spec it is given.
 
@@ -2634,7 +2634,9 @@ Amends [decision 160](#decision-160): the skill writes the spec or a diff of it,
 
 ### 184. Free text is scrubbed, and model kinds and rewrites are opt-in {#decision-184}
 
-*Not built yet: `person` and `address` in [#248](https://github.com/datadouble/datadouble/issues/248); `rewrite` and `synthesize` in later issues.*
+*Not built yet: `rewrite` and `synthesize`, in later issues. `scrub`'s `person` and `address` kinds are built ([#248](https://github.com/datadouble/datadouble/issues/248)).*
+
+*Amended by [decision 188](#decision-188).*
 
 **Decided:** Free text takes one of four treatments, from cheapest to most thorough.
 
@@ -2646,8 +2648,6 @@ Amends [decision 160](#decision-160): the skill writes the spec or a diff of it,
 **Why:** Span replacement keeps the text's structure, length and meaning, runs on a CPU, and catches names that regular expressions can't. It is also slow: about 6,000 characters a second in a Linux container, or some 20 hours for 100,000 rows of 2 KB in one process. So the model kinds are opt-in, and `discover` suggests them only for columns where its labels found names or addresses. It misses identifying context that isn't a span, such as "the only orthodontist in a town of 1,200 people", which only a rewrite fixes, at one model call per row. Three prompt forms cover a fixed instruction, the row's own facts and facts from related rows. A query that returns one row of lists is the most general of them, and it can pass the row's own columns through. Reading after the other rules means the model never sees a real value from a related row, so it can't copy one into the rewrite.
 
 ### 185. With a generative model, `discover` judges whole tables from a spread sample {#decision-185}
-
-*Not built yet: [#248](https://github.com/datadouble/datadouble/issues/248).*
 
 **Decided:** `discover` works in one of two ways, depending on the model the machine lists and the spec chooses.
 
@@ -2662,6 +2662,21 @@ Amends [decision 160](#decision-160): the skill writes the spec or a diff of it,
 **Why:** A model that sees a column's name, its neighbours and many of its values can tell a law firm from a person and a county from a surname, which a span model reading one value at a time can't. One call per table also costs far less than one per batch of values. The biggest risk to that judgement is a sample that misses what the table holds: the newest thousand rows miss a column that held emails until last year, and a column that is empty in 99 rows of 100 shows nothing at all. Spreading the reads and topping up sparse columns fixes both cheaply, with index seeks rather than scans. Rare values a sample can't find, such as one email in a million notes, are `verify`'s to catch, since it scans every row of the image (decision 183), and an audit's when they appear later. A best-effort run says so, so nobody mistakes guesses for a judgement.
 
 Amends [decision 181](#decision-181).
+
+### 188. `scrub` finds names with the model the spec chose, and a model that fails fails the build {#decision-188}
+
+**Decided:** A `scrub` rule that lists `person` or `address` uses one entry of the machine's model list, chosen by the plan.
+
+- The entry is the one the rule names with `model`, or else the one `discover.model` names, or else the list's first. The plan writes the chosen name into the rule and lists the chosen entries in `plan.json`, and the transform's inputs include each entry's name, kind and model, so a changed model transforms again.
+- The plan fails when the list has no entries, when the chosen name isn't listed, and when the entry is of a kind that judges whole tables (`openai`). `model` is refused on a rule that lists neither kind.
+- The transform starts each entry's server once per build, on first use, through the spec's runtime, and stops it after the last image group. It sends every distinct value of a column, in batches of about 50,000 characters or 256 values, asking for `person`, `address` and `location` as `discover` does, and uses only the kinds the rule lists. Progress lines and the heartbeat count values and characters, never show them.
+- A model that won't start, fails partway, or gives an answer outside its text fails the build. `discover`'s rule of warning and going on (decision 181) doesn't apply.
+- A `person` span gets the `name` fake of its text and an `address` span the `street_address` fake, from the first locale pack, after the spaces at its ends are trimmed. Model spans join the pattern finds of decision 180: emails first, then the one that starts first, then the longer.
+- `discover` suggests `person` or `address` in a `scrub` rule only for free text where its span model's labels found them.
+
+**Why:** The model that labelled a column should be the one that scrubs it, so a spec that chose a multilingual model for `discover` doesn't scrub with an English one by default; a rule can still choose. A generative model can't say where in a value a name sits, and finding that out after hours of extract would waste the run, so the plan refuses it. Discover can go on without its model because a person reviews its output; a build that went on would ship the names its rule listed. Starting the server once and batching keeps the cost to the model's own reading time. Using the `name` and `street_address` fakes gives a name in a note the same fake as the same name in its own column, which keeps a copy consistent. The street fake replaces a whole address span, city and postcode included, since the model marks them as one.
+
+Amends [decisions 181](#decision-181) and [184](#decision-184).
 
 ## Open
 

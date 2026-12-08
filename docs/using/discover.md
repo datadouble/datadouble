@@ -233,8 +233,10 @@ is personal, it is, and `agreed` says how many calls gave that kind.
   confidence is at least 0.8 and every call agreed, and a `review` gap
   otherwise. Its recommendation follows from the kind, as a name's would:
   `person` suggests `faker: name`, `credential` a `hash` rule, and so on.
-  `free_text` suggests `scrub` for the patterns found in it, or nulling or
-  rewriting it when the patterns found nothing.
+  `free_text` suggests `scrub` for the patterns found in it, and for
+  `person` and `address` when the span model found names or addresses in
+  it. When neither found anything, it suggests scrubbing names and addresses
+  only if that is what the text holds, and otherwise nulling or rewriting it.
 - A `none` verdict with confidence of at least 0.8 that every call agreed on
   clears a column flagged only by its name. Values the detectors matched
   still make a column a gap, whatever the model says.
@@ -333,7 +335,9 @@ Each kind of suggestion comes from one rule:
     - a [`scrub` rule](../anonymization.md#scrub) for free text, when most
       sampled values read as prose (over 32 characters, with spaces) and its
       only detector matches are emails, phone numbers, card numbers and
-      Social Security numbers.
+      Social Security numbers. It lists `person` and `address` only when the
+      span model labelled names or addresses in the column, since those
+      kinds make every build run the model over the whole column.
 
     Key columns get none (see below). A generated column gets none either,
     since the plan refuses rules on it (decision 153): when it is computed
@@ -353,10 +357,12 @@ Some gaps need more than the suggested rule:
 - **Key columns.** A rule on a primary key or a column a reference uses is
   refused (decision 52). Exclude the table, keep it structure-only, or
   rewrite the key in a hook.
-- **Free text.** `scrub` finds emails and North American phone numbers only.
-  Free text that also holds card or national ID numbers, or names and
-  addresses a detector can't see, needs `null`, `faker: text` or an
-  expression, unless the person decides the column holds nothing personal.
+- **Free text.** `scrub` finds emails, phone numbers, card numbers and
+  national IDs by their patterns, and names and addresses with the span
+  model when the rule lists `person` and `address`. Free text that holds
+  anything else, such as IP addresses or account numbers, needs `null`,
+  `faker: text` or an expression, unless the person decides the column holds
+  nothing personal.
 
 Whatever you choose, keep the fake values consistent across tables. Faker
 rules are deterministic per input value (see [faker values are

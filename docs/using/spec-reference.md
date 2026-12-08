@@ -119,7 +119,7 @@ How `discover` labels personal data with a model (decision 181).
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `model` | string |  | The name of the model, in the machine's model list, that labels sampled values. The list is the file `DATADOUBLE_MODELS` names, never the spec, so the spec only names an entry and the machine decides what it is. By default `discover` uses the list's first entry, and without a list the built-in model. A name the machine doesn't list fails the run; Datadouble never falls back to another model. |
+| `model` | string |  | The name of the model, in the machine's model list, that labels sampled values. `scrub` rules that list `person` or `address` use it too, unless they name their own `model`. The list is the file `DATADOUBLE_MODELS` names, never the spec, so the spec only names an entry and the machine decides what it is. By default `discover` uses the list's first entry, and without a list the built-in model. A name the machine doesn't list fails the run; Datadouble never falls back to another model. |
 
 ### EdgePolicy
 
@@ -526,17 +526,18 @@ One column's anonymization rule. It names exactly one strategy: `faker`, `hash`,
 
 The kinds of personal data the `scrub` strategy finds in text.
 
-One of `email` or `phone_number` or `credit_card` or `national_id`.
+One of `email` or `phone_number` or `credit_card` or `national_id` or `person` or `address`.
 
 ### ScrubRule
 
-Replace the emails, phone numbers, card numbers and national IDs found inside text.
+Replace the personal data found inside text, and keep the rest of it.
 
-The rest of the text stays. Each value found gets the fake its faker kind gives the same value in a column of its own, from the locale pack whose format it has. Emails are found as the PII scan finds them. Text that comes out longer than its column holds is cut to fit, keeping its start and ending before any fake the cut would split.
+Patterns find emails, phone numbers, card numbers and national IDs. A span model, from the machine's model list, finds people's names and addresses, and runs only when the rule lists `person` or `address`. Each value found gets the fake its faker kind gives the same value in a column of its own, from the locale pack whose format it has. Emails are found as the PII scan finds them. Text that comes out longer than its column holds is cut to fit, keeping its start and ending before any fake the cut would split.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `scrub` (required) | list of [ScrubKind](#scrubkind) |  | What to find and replace: any of `email`, `phone_number`, `credit_card` and `national_id`. Phone numbers are found in the formats of every pack in `verify.pii_scan.locales`. Card numbers and national IDs are found with the PII scan's own detectors for those packs. Each value found gets a fake from the pack whose format it has. Names and addresses are not found. |
+| `scrub` (required) | list of [ScrubKind](#scrubkind) |  | What to find and replace: any of `email`, `phone_number`, `credit_card`, `national_id`, `person` and `address`. Phone numbers are found in the formats of every pack in `verify.pii_scan.locales`. Card numbers and national IDs are found with the PII scan's own detectors for those packs. Each of those gets a fake from the pack whose format it has. `person` and `address` are found by a span model and get fictional names and street addresses from the first pack. The model reads about 6,000 characters a second on a CPU, so list them only for columns that hold names or addresses. |
+| `model` | string |  | The name of the model, in the machine's model list, that finds `person` and `address`. By default the one `discover.model` names, or else the list's first entry. It must be a span model, such as one of kind `builtin`. A name the machine doesn't list fails the plan; Datadouble never falls back to another model. Only a rule that lists `person` or `address` can name one. |
 
 ### SecretRef
 

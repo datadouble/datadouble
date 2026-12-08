@@ -1434,6 +1434,10 @@ _SCRUBBED: Mapping[Signal, ScrubKind] = {
     Signal.PAYMENT_CARD: ScrubKind.CREDIT_CARD,
     Signal.US_SSN: ScrubKind.NATIONAL_ID,
 }
+_LABELLED: Mapping[Kind, ScrubKind] = {
+    Kind.PERSON: ScrubKind.PERSON,
+    Kind.ADDRESS: ScrubKind.ADDRESS,
+}
 
 
 def _personal(column: ColumnProfile) -> set[ValueClass]:
@@ -1477,20 +1481,20 @@ def advise(table: Table, column: ColumnProfile, *, json_text: bool) -> Advice:
         return _verdict_advice(found, column, json_text=json_text)
     if _personal(column):
         return _json_advice(found, column, json_text=json_text)
-    if _free_text(column) and column.signals:
-        return _with_labels(_scrub_advice(found, column, json_text=json_text), column)
-    rule = _suggested(found, column, json_text=json_text)
-    labelled = _notable(column) and not (column.signals or column.hints)
+    # Free text with patterns, or values only the span model labelled, take scrub.
+    scrubbed = _free_text(column) and bool(column.signals)
+    rule = None if scrubbed else _suggested(found, column, json_text=json_text)
+    if scrubbed or (rule is None and _notable(column) and not (column.signals or column.hints)):
+        return _scrub_advice(found, column, json_text=json_text)
     otherwise = "write an expression rule for it, or exclude the table"
     if rule is not None:
         otherwise = f"add a {describe_rule(rule)} rule"
-    return Advice(column.column, rule, _LABELLED if labelled and rule is None else otherwise)
+    return Advice(column.column, rule, otherwise)
 
 
-_LABELLED = (
-    "the model found names or addresses, which scrub can't replace yet (its person and"
-    " address kinds aren't built): null or blank the column, fake it whole, or exclude"
-    " the table"
+_SLOW = (
+    "; the build then runs the span model over every value, at about 6,000 characters a"
+    " second on a CPU"
 )
 
 
@@ -1547,13 +1551,14 @@ def _verdict_advice(found: Column, column: ColumnProfile, *, json_text: bool) ->
     if whole:
         best = max(whole, key=lambda v: v.confidence)
         if best.kind is Judged.FREE_TEXT:
-            if column.signals:
+            if column.signals or _notable(column):
                 return _scrub_advice(found, column, json_text=json_text)
             return Advice(
                 column.column,
                 None,
-                "free text with personal data the patterns don't find, such as names: null it,"
-                " rewrite it with an expression, or exclude the table",
+                "free text with personal data the patterns don't find: if it is names or"
+                " addresses, scrub it with person and address, which the span model finds;"
+                " otherwise null it, rewrite it with an expression, or exclude the table",
             )
         rule = suggest_rule(found, [_JUDGED_HINTS[best.kind]], json_text=json_text)
         if rule is None:
@@ -1607,20 +1612,6 @@ def _short_and_repeated(column: ColumnProfile) -> bool:
     return column.short >= SHORT_SHARE * sampled and column.distinct <= DISTINCT_SHARE * sampled
 
 
-def _with_labels(advice: Advice, column: ColumnProfile) -> Advice:
-    """``advice``, noting the names or addresses the model found that it doesn't cover."""
-    notable = _notable(column)
-    if not notable:
-        return advice
-    kinds = ", ".join(sorted({str(label.kind) for label in notable}))
-    return Advice(
-        advice.column,
-        advice.rule,
-        f"{advice.recommendation}; the model also found {kinds}, which scrub can't replace"
-        " yet, so check what's left",
-    )
-
-
 def _json_advice(found: Column, column: ColumnProfile, *, json_text: bool) -> Advice:
     paths = _paths_rule(column)
     if paths is not None and misfit(found, paths, json_text=json_text) is None:
@@ -1634,10 +1625,17 @@ def _json_advice(found: Column, column: ColumnProfile, *, json_text: bool) -> Ad
 
 
 def _scrub_advice(found: Column, column: ColumnProfile, *, json_text: bool) -> Advice:
+    """A ``scrub`` rule for the patterns found in a column, and the names and addresses.
+
+    ``person`` and ``address`` are suggested only where the span model found
+    them (decision 184), since they make the build run the model on every value.
+    """
     if set(column.signals) <= set(_SCRUBBED):
-        scrub = ScrubRule(scrub=tuple(_SCRUBBED[s] for s in column.signals))
+        labelled = sorted({_LABELLED[label.kind] for label in _notable(column)})
+        scrub = ScrubRule(scrub=(*(_SCRUBBED[s] for s in column.signals), *labelled))
         if misfit(found, scrub, json_text=json_text) is None:
-            return Advice(column.column, scrub, f"add a {describe_rule(scrub)} rule")
+            slow = _SLOW if labelled else ""
+            return Advice(column.column, scrub, f"add a {describe_rule(scrub)} rule{slow}")
     return Advice(
         column.column,
         None,

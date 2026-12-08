@@ -89,8 +89,13 @@ all on `contact`. With it, `name` is cleared and `contact` is a `high` gap.
 Discover turns each personal kind into a suggested rule, as it does for a
 name hint. `person` suggests `faker: name`, so the same person gets the same
 fake name in every table. `credential` suggests a `hash` rule, and
-`free_text` suggests `scrub` for the patterns found in it, or nulling the
-column when nothing in it has a pattern. `location` and `none` suggest no
+`free_text` suggests `scrub` for the patterns found in it, adding `person`
+and `address` when the span model also labelled names or addresses there.
+When nothing in it has a pattern or a label, the gap says to scrub names
+and addresses if that is what the text holds, and otherwise to null it.
+Scrubbing names and addresses runs the span model during every build
+([scrubbing names and addresses](choosing-models.md#scrub)), since a
+generative model judges tables and can't mark where in a value a name sits. `location` and `none` suggest no
 rule: a county or a city on its own rarely identifies anyone, so
 `location` is reported but never makes a gap. A personal column the spec
 has no rule for becomes a gap in `summary.md`.
