@@ -14,7 +14,8 @@ an Application whose ``owner`` value names a request (one an ApplicationSet
 makes per pull request) makes the request's copies before it syncs and
 releases them when it is deleted.
 
-Pods run the Datadouble image itself, as the engine's user, with every path
+Pods run the Datadouble image itself, as the engine's user, on the nodes the
+runtime's ``node``, ``node_selector`` and ``tolerations`` allow, with every path
 the spec names on one PersistentVolumeClaim, mounted at the same path, as
 the ``kubernetes`` runtime needs. Paths on the other claims the runtime
 lists (``claims``) are the exception, since only the jobs' own pods mount
@@ -64,6 +65,7 @@ from datadouble.ci import (
     job_claims,
     manual_note,
     other_claim_steps,
+    placement,
     runtime_namespace,
     side_claims,
 )
@@ -235,6 +237,7 @@ def values(pipeline: Pipeline) -> dict[str, JsonValue]:
             if pipeline.service_account is not None
             else {}
         ),
+        **placement(pipeline).pod_fields(),
         "jobs": _jobs(pipeline),
     }
 

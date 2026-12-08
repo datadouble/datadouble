@@ -189,6 +189,16 @@ SCENARIOS = {
     "kubernetes-on-demand": planned(
         *ON_DEMAND, runner="shop-staging", agent=Agent.KUBERNETES, runtime=", node: worker-3"
     ),
+    "kubernetes-placement": planned(
+        *ON_DEMAND,
+        runner="shop-staging",
+        agent=Agent.KUBERNETES,
+        runtime=(
+            ", node_selector: {kubernetes.io/hostname: worker-3, pool: batch}, tolerations:"
+            " [{key: pool, operator: Equal, value: batch, effect: NoSchedule},"
+            " {key: node.kubernetes.io/unreachable, effect: NoExecute, tolerationSeconds: 30}]"
+        ),
+    ),
     "mounted": planned(JobKind.FETCH, mode="pool", runner="staging", source=MOUNTED),
     "git": planned(JobKind.BUILD, JobKind.PROMOTE, source=GIT),
     "kubernetes-mounted": planned(
@@ -509,8 +519,8 @@ def test_kubernetes_instructions() -> None:
     )
     assert production[2] == (
         "in shop-production, create the PersistentVolumeClaim datadouble (ReadWriteMany, or"
-        " ReadWriteOnce with the runtime's node set so every pod runs on one node), holding"
-        " /srv/datadouble, owned by 999:999"
+        " ReadWriteOnce with one node named by the runtime's node or node_selector, so every"
+        " pod runs on it), holding /srv/datadouble, owned by 999:999"
     )
     assert "service account datadouble-shop-production" in production[3]
     assert production[3] == (
@@ -575,6 +585,43 @@ def test_kubernetes_without_engines_needs_no_runtime() -> None:
     manifest = json.dumps(pod(fetching, fetching.jobs[0]))
     assert '"mountPath": "/srv/datadouble/staging"' in manifest
     assert "nodeSelector" not in manifest
+
+
+PLACED = (
+    ", node: worker-3, node_selector: {pool: batch},"
+    " tolerations: [{key: pool, operator: Exists, effect: NoSchedule}]}}\n"
+)
+
+
+def test_kubernetes_placement() -> None:
+    """Every agent pod runs where the runtime places its pods, engines or not."""
+    placed = SCENARIOS["kubernetes-placement"]
+    selector = {"kubernetes.io/hostname": "worker-3", "pool": "batch"}
+    tolerations: list[JsonValue] = [
+        {"key": "pool", "operator": "Equal", "value": "batch", "effect": "NoSchedule"},
+        {"key": "node.kubernetes.io/unreachable", "effect": "NoExecute", "tolerationSeconds": 30},
+    ]
+    for job in placed.jobs:
+        spec = pod(placed, job)["spec"]
+        assert isinstance(spec, dict)
+        assert spec["nodeSelector"] == selector
+        assert spec["tolerations"] == tolerations
+    assert "ReadWriteOnce is enough" in Jenkins().instructions(placed)[2]
+    # fetch and activate start no engines, so nothing else reads the runtime.
+    fetching = kubernetes(JobKind.FETCH, JobKind.ACTIVATE, spec=KUBERNETES + PLACED)
+    spec = pod(fetching, fetching.jobs[0])["spec"]
+    assert isinstance(spec, dict)
+    assert spec["nodeSelector"] == {"kubernetes.io/hostname": "worker-3", "pool": "batch"}
+    assert spec["tolerations"] == [{"key": "pool", "operator": "Exists", "effect": "NoSchedule"}]
+    assert "ReadWriteOnce is enough" in Jenkins().instructions(fetching)[2]
+    pooled = kubernetes(JobKind.FETCH, spec=KUBERNETES + ", node_selector: {pool: batch}}}\n")
+    assert "ReadWriteMany" in Jenkins().instructions(pooled)[2]
+    clashing = kubernetes(
+        JobKind.FETCH,
+        spec=KUBERNETES + ", node: a, node_selector: {kubernetes.io/hostname: b}}}\n",
+    )
+    with pytest.raises(CiError, match="node is a, but node_selector"):
+        Jenkins().generate(clashing)
 
 
 def test_kubernetes_engines_need_the_kubernetes_runtime() -> None:

@@ -38,6 +38,11 @@ claim:
 # export directory. A job's pod mounts those its `claims` names; engine pods
 # mount only `claim`.
 claims: []
+# Which nodes every pod runs on, CronJobs' and request hooks' alike (the
+# `kubernetes` runtime's `node`, `node_selector` and `tolerations`): the
+# pod spec's own nodeSelector and tolerations, copied as they are.
+nodeSelector: {}
+tolerations: []
 # A Secret holding the environment variables the jobs read secrets from.
 secret: ""
 # Who on-demand copies are for; an ApplicationSet sets it per request. An

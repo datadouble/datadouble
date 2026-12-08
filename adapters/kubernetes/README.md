@@ -164,6 +164,66 @@ promote:
   `/home/jenkins`, the Argo CD chart's `/workspace`, and a mounted spec
   directory. `claims` can't list the work claim.
 
+## Which nodes pods run on
+
+Many clusters keep workloads apart on separate pools of nodes. Each pool's
+nodes carry a taint, such as `pool=batch:NoSchedule`, and Kubernetes
+schedules a pod there only if the pod tolerates the taint. Network rules
+often differ by pool too: a source database or a model server may accept
+connections only from some pools. A pod that tolerates no taint never
+starts on such a pool, and a pod on the wrong pool can't reach what it
+needs.
+
+Three optional settings of the runtime say which nodes pods run on:
+
+```yaml
+runtime:
+  kubernetes:
+    claim: datadouble
+    mount: /srv/datadouble
+    node: worker-3             # one host
+    node_selector:             # node labels and the values a node must have
+      pool: batch
+    tolerations:               # taints the pods tolerate
+      - key: pool
+        operator: Equal
+        value: batch
+        effect: NoSchedule
+      - key: node.kubernetes.io/unreachable
+        effect: NoExecute
+        tolerationSeconds: 30
+```
+
+- `node_selector` picks nodes by their labels. Use it to choose a pool, such
+  as the one pool that can reach the source.
+- `tolerations` lists the taints the pods tolerate, in Kubernetes' own
+  form: `key`, `operator` (`Equal`, Kubernetes' default, or `Exists`),
+  `value`, `effect` (`NoSchedule`, `PreferNoSchedule` or `NoExecute`) and
+  `tolerationSeconds`. A field you leave out stays out of the pods, so
+  Kubernetes' defaults apply.
+- `node` is shorthand for one host, the node selector
+  `kubernetes.io/hostname: <node>`. Name one node when the work claim is
+  ReadWriteOnce, so that every pod can mount it. If `node_selector` also
+  names `kubernetes.io/hostname`, both must name the same host.
+
+Every pod Datadouble defines carries these settings: the runtime's engine
+pods, and the pods `ci init` writes for the jobs themselves, on Jenkins'
+Kubernetes agents and in the Argo CD chart (decision 186). That includes
+jobs that start no engines, such as `fetch`, since Datadouble's own pod
+connects to stores and model servers itself, and has to tolerate the same
+taints.
+The settings are the spec's, so both sides' pods use the same ones.
+
+Datadouble checks the settings before any pod starts, and `ci init` checks
+them when it writes the jobs. It refuses:
+
+- a field, operator or effect Kubernetes doesn't have;
+- a toleration without a `key` that doesn't use `Exists`, since only that
+  form tolerates every taint;
+- a `value` with `Exists`, which matches any value;
+- `tolerationSeconds` with an effect other than `NoExecute`;
+- a label key or value Kubernetes would reject.
+
 ## Reaching the cluster
 
 Without settings, `kubectl` uses the pod's service account when Datadouble

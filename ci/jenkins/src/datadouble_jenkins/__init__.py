@@ -34,7 +34,9 @@ with any other claims the runtime lists for the pod alone (``claims``),
 and the engine pods start there too when the runtime names no namespace;
 the pinned image is one of its containers, running as the engine's user, and
 the step runs ``datadouble`` in it. The pod runs as the service account
-``datadouble-<spec>-<side>``, or the existing one ``--service-account`` names.
+``datadouble-<spec>-<side>``, or the existing one ``--service-account`` names,
+on the nodes the runtime's ``node``, ``node_selector`` and ``tolerations``
+allow, whether or not its job starts engines.
 The production boundary mark is only the namespace's ``datadouble-boundary``
 ConfigMap there, mounted as a file, and
 ``--cloud`` names the plugin's cloud. The agent container mounts the
@@ -77,6 +79,7 @@ from datadouble.ci import (
     job_claims,
     manual_note,
     other_claim_steps,
+    placement,
     runtime_namespace,
     sections,
 )
@@ -199,17 +202,15 @@ class _Runtime(BaseModel):
 
     claim: str
     mount: PurePosixPath
-    node: str | None = None
     image_pull_secrets: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
-class _Placement:
+class _Site:
     """Where a side's pods run: its namespace, and its claim's mount."""
 
     namespace: str
     mount: str
-    node: str | None = None
     image_pull_secrets: tuple[str, ...] = ()
 
 
@@ -243,7 +244,7 @@ def _runtime(pipeline: Pipeline, namespace: str) -> _Runtime:
     return runtime
 
 
-def _placement(pipeline: Pipeline) -> _Placement:
+def _site(pipeline: Pipeline) -> _Site:
     """The side's namespace, and its claim's mount, holding every path the spec names.
 
     As for Argo CD (decision 103), ``--runner`` names the side's namespace, whose
@@ -258,10 +259,10 @@ def _placement(pipeline: Pipeline) -> _Placement:
         raise CiError(message)
     namespace = pipeline.runner
     if not any("runtime" in sections(job.kind, pipeline.side) for job in pipeline.jobs):
-        return _Placement(namespace, claim_mount(pipeline))
+        return _Site(namespace, claim_mount(pipeline))
     runtime = _runtime(pipeline, namespace)
     mount = claim_mount(pipeline, str(runtime.mount))
-    return _Placement(namespace, mount, runtime.node, runtime.image_pull_secrets)
+    return _Site(namespace, mount, runtime.image_pull_secrets)
 
 
 def _account(pipeline: Pipeline) -> str:
@@ -272,7 +273,9 @@ def _account(pipeline: Pipeline) -> str:
 def pod(pipeline: Pipeline, job: Job) -> dict[str, JsonValue]:
     """A Kubernetes agent's pod for ``job``: the Datadouble image, as the engine's user.
 
-    The pod also mounts each other claim the job has paths on (:func:`job_claims`).
+    The pod also mounts each other claim the job has paths on (:func:`job_claims`),
+    and runs on the nodes the spec's ``kubernetes`` runtime places its pods on
+    (:func:`~datadouble.ci.placement`), even for a job that starts no engines.
 
     Only the Datadouble container runs as the engine's user: the plugin's agent
     container keeps its image's user, whose account and home SCM checkouts over
@@ -280,9 +283,9 @@ def pod(pipeline: Pipeline, job: Job) -> dict[str, JsonValue]:
     umask that leaves what it creates, such as each ``sh`` step's control
     directory, writable by Datadouble's.
     """
-    placement = _placement(pipeline)
+    site = _site(pipeline)
     uid, _, gid = pipeline.user.partition(":")
-    mounts: list[JsonValue] = [{"name": "work", "mountPath": placement.mount}]
+    mounts: list[JsonValue] = [{"name": "work", "mountPath": site.mount}]
     volumes: list[JsonValue] = [{"name": "work", "persistentVolumeClaim": {"claimName": CLAIM}}]
     for index, claim in enumerate(job_claims(pipeline, job), start=1):
         mounts.append({"name": f"claim-{index}", "mountPath": claim.mount})
@@ -322,10 +325,9 @@ def pod(pipeline: Pipeline, job: Job) -> dict[str, JsonValue]:
         "containers": [agent, container],
         "volumes": volumes,
     }
-    if placement.image_pull_secrets:
-        spec["imagePullSecrets"] = [{"name": name} for name in placement.image_pull_secrets]
-    if placement.node is not None:
-        spec["nodeSelector"] = {"kubernetes.io/hostname": placement.node}
+    if site.image_pull_secrets:
+        spec["imagePullSecrets"] = [{"name": name} for name in site.image_pull_secrets]
+    spec |= placement(pipeline).pod_fields()
     return {"apiVersion": "v1", "kind": "Pod", "spec": spec}
 
 
@@ -340,10 +342,10 @@ def _agent(pipeline: Pipeline, job: Job) -> list[str]:
         case Agent.DOCKER:
             return [f"agent {{ label {_quote(_label(pipeline))} }}"]
         case Agent.KUBERNETES:
-            placement = _placement(pipeline)
+            site = _site(pipeline)
             manifest = yaml.safe_dump(pod(pipeline, job), sort_keys=False, width=100)
             lines = [f"cloud {_quote(pipeline.cloud)}"] if pipeline.cloud else []
-            lines.append(f"namespace {_quote(placement.namespace)}")
+            lines.append(f"namespace {_quote(site.namespace)}")
             text = _multiline(manifest)
             lines.extend([f"yaml {text[0]}", *(f"    {line}" for line in text[1:])])
             return _block("agent", _block("kubernetes", lines))
@@ -533,14 +535,14 @@ def render(pipeline: Pipeline, job: Job) -> str:
 
 def _kubernetes(pipeline: Pipeline) -> list[str]:
     """What Kubernetes agents need: the plugin's cloud, the claim, RBAC and the boundary mark."""
-    placement = _placement(pipeline)
-    namespace = placement.namespace
+    site = _site(pipeline)
+    namespace = site.namespace
     cloud = f"the cloud {pipeline.cloud}" if pipeline.cloud else "its default cloud"
     access = (
         "ReadWriteOnce is enough, since every pod runs on the runtime's node"
-        if placement.node
-        else "ReadWriteMany, or ReadWriteOnce with the runtime's node set so every pod runs on"
-        " one node"
+        if placement(pipeline).one_node()
+        else "ReadWriteMany, or ReadWriteOnce with one node named by the runtime's node or"
+        " node_selector, so every pod runs on it"
     )
     account = _account(pipeline)
     steps = [
@@ -554,7 +556,7 @@ def _kubernetes(pipeline: Pipeline) -> list[str]:
         ),
         (
             f"in {namespace}, create the PersistentVolumeClaim {CLAIM} ({access}),"
-            f" holding {placement.mount}, owned by {pipeline.user}"
+            f" holding {site.mount}, owned by {pipeline.user}"
         ),
         *other_claim_steps(pipeline, namespace),
         (
