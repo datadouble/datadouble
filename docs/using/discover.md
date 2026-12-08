@@ -322,8 +322,9 @@ Each kind of suggestion comes from one rule:
   (see [references the schema doesn't
   declare](../subsetting.md#references-the-schema-doesnt-declare)).
 - **`anonymize`** has a rule for each gap where one fits the column:
-    - a faker kind for an email, phone, name or address, `format_preserving`
-      for card and national ID numbers, `hash` for passwords and tokens, and
+    - a faker kind for an email, phone, name, address, card number or
+      national ID, `format_preserving` for a card or national ID number
+      stored in an integer column, `hash` for passwords and tokens, and
       `null` as the last resort for a nullable column;
     - a [`paths` rule](../anonymization.md#json-paths) for a JSON column, or
       a text column holding JSON, with each named path whose values are
