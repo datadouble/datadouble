@@ -32,6 +32,13 @@ each call, or else in-cluster or ambient configuration. A kubeconfig that
 cannot be resolved fails ``run``, ``serve`` and ``release`` with
 :class:`~datadouble.secrets.SecretError` before any pod starts.
 
+A server's pod and its Secret are named with
+:func:`~datadouble.runtime.server_name`, from the claim, owner and mounts, the
+same in every attempt of a run. Starting a server first deletes any pod and
+Secret already under that name, which only a killed attempt's late ``kubectl
+create`` can have made, waiting until the pod has gone, and starts again if
+such a pod appears in between.
+
 ``claims`` are for ``ci init``, not for this runtime: the job's own pod on a
 Kubernetes agent mounts each one as well as ``claim``, so a directory the
 engines never touch, such as ``promote``'s export, can live on a claim of its
@@ -57,12 +64,15 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 
 from datadouble.runtime import (
+    LOG_LINES,
     Completed,
     Container,
     ContainerError,
     ContainerRuntime,
     Endpoint,
     absolute,
+    log_reason,
+    server_name,
 )
 from datadouble.settings import parse_settings
 from datadouble_kubernetes import ClusterSettings, KubectlError, current_namespace
@@ -72,6 +82,8 @@ _RUNTIME_LABEL = "datadouble.dev/runtime"
 _STUCK = ("ErrImagePull", "ImagePullBackOff", "InvalidImageName", "CreateContainerConfigError")
 _FORWARDING = re.compile(r"Forwarding from 127\.0\.0\.1:(\d+)")
 _MAIN = "main"
+_TAKEN = "AlreadyExists"
+"""The reason the API server gives when an object already has the name."""
 _OBJECT: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 
 
@@ -113,6 +125,10 @@ class KubernetesRuntimeSettings(ClusterSettings):
     claims: tuple[OtherClaim, ...] = ()
     """More claims the CI job's own pod mounts, for ``ci init``; engine pods mount only
     ``claim``, so nothing an engine reads or writes may be on them."""
+
+
+class _NameTakenError(ContainerError):
+    """An object of that name already exists."""
 
 
 class KubernetesServer:
@@ -165,16 +181,16 @@ class KubernetesRuntime:
                 raise ContainerError(str(error)) from None
         return self._namespace
 
-    def invoke(self, arguments: Sequence[str]) -> Completed:
+    def invoke(self, arguments: Sequence[str], stdin: str | None = None) -> Completed:
         """Run ``kubectl`` and return what it did, whether or not it succeeded."""
         try:
-            return self.kubectl.run(arguments)
+            return self.kubectl.run(arguments, stdin=stdin)
         except KubectlError as error:
             raise ContainerError(str(error)) from None
 
-    def _kubectl(self, arguments: list[str], action: str, *, stdin: str | None = None) -> str:
+    def _kubectl(self, arguments: list[str], action: str) -> str:
         try:
-            return self.kubectl(arguments, stdin=stdin)
+            return self.kubectl(arguments)
         except KubectlError as error:
             message = f"{action}: {error}"
             raise ContainerError(message) from None
@@ -234,9 +250,8 @@ class KubernetesRuntime:
 
     def create(self, name: str, container: Container, command: Sequence[str]) -> None:
         """Create the pod, and its Secret when it has secrets."""
-        namespace = f"--namespace={self.namespace}"
         if container.secrets:
-            secret = {
+            secret: dict[str, JsonValue] = {
                 "apiVersion": "v1",
                 "kind": "Secret",
                 "metadata": {
@@ -246,11 +261,27 @@ class KubernetesRuntime:
                 },
                 "stringData": dict(container.secrets),
             }
-            self._kubectl(
-                ["create", namespace, "-f", "-"], "creating the secret", stdin=json.dumps(secret)
-            )
-        pod = json.dumps(self.manifest(name, container, command))
-        self._kubectl(["create", namespace, "-f", "-"], f"starting {container.image}", stdin=pod)
+            self._create(secret, "creating the secret")
+        self._create(self.manifest(name, container, command), f"starting {container.image}")
+
+    def _create(self, item: Mapping[str, JsonValue], action: str) -> None:
+        arguments = ["create", f"--namespace={self.namespace}", "-f", "-"]
+        done = self.invoke(arguments, json.dumps(item))
+        if done.status != 0:
+            error = _NameTakenError if _TAKEN in done.stderr else ContainerError
+            message = f"{action}: kubectl create failed: {done.last_error()}"
+            raise error(message)
+
+    def _replace(self, name: str, container: Container) -> None:
+        """Create the server's pod under ``name``, replacing a killed attempt's late one."""
+        self.delete(name, wait=True)
+        try:
+            self.create(name, container, container.command)
+        except _NameTakenError:
+            # The late pod appeared after the deletion. A killed attempt ran
+            # one kubectl create at most, so one more try is enough.
+            self.delete(name, wait=True)
+            self.create(name, container, container.command)
 
     def _status(self, name: str) -> dict[str, JsonValue]:
         output = self._kubectl(
@@ -275,16 +306,24 @@ class KubernetesRuntime:
             main.get("ready") is True,
         )
 
-    def delete(self, name: str) -> None:
-        """Delete a pod and its Secret, if they exist."""
+    def delete(self, name: str, *, wait: bool = False) -> None:
+        """Delete a pod and its Secret, if they exist.
+
+        With ``wait``, the pod gets one second to stop, and the call returns
+        once it has gone.
+        """
         namespace = f"--namespace={self.namespace}"
+        how = (
+            ["--grace-period=1", "--wait=true", f"--timeout={self.settings.stop_seconds}s"]
+            if wait
+            else ["--wait=false"]
+        )
         for kind in ("pod", "secret"):
-            self.invoke(["delete", namespace, kind, name, "--ignore-not-found", "--wait=false"])
+            self.invoke(["delete", namespace, kind, name, "--ignore-not-found", *how])
 
     def _logs(self, name: str) -> str:
-        result = self.invoke(["logs", f"--namespace={self.namespace}", name, "--tail=5"])
-        lines = (result.stdout + result.stderr).strip().splitlines()
-        return lines[-1] if lines else "no output"
+        result = self.invoke(["logs", f"--namespace={self.namespace}", name, f"--tail={LOG_LINES}"])
+        return log_reason(result.stdout + result.stderr)
 
     # The runtime
 
@@ -328,15 +367,15 @@ class KubernetesRuntime:
         if container.port is None:
             message = "a server container needs a port"
             raise ContainerError(message)
-        name = f"datadouble-{secrets.token_hex(6)}"
-        try:
-            self.create(name, container, container.command)
-            status = self._wait(name, container)
-            with self._endpoint(name, container.port, status) as endpoint:
-                yield KubernetesServer(self, name, endpoint)
-            self._stop(name)
-        finally:
-            self.delete(name)
+        with server_name(container, self.settings.claim) as name:
+            try:
+                self._replace(name, container)
+                status = self._wait(name, container)
+                with self._endpoint(name, container.port, status) as endpoint:
+                    yield KubernetesServer(self, name, endpoint)
+                self._stop(name)
+            finally:
+                self.delete(name)
 
     def _wait(self, name: str, container: Container) -> dict[str, JsonValue]:
         deadline = time.monotonic() + self.settings.ready_seconds

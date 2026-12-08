@@ -52,6 +52,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   alone, and short, repeated values such as state names are reviewed at
   most.
 
+### Fixed
+
+- **A resumed run no longer fails because a killed run's server started
+  late on the same data** ([#239](https://github.com/datadouble/datadouble/issues/239),
+  decision 186). A run killed while it started a server left its `docker
+  run` or `kubectl create` behind, and the server could start after the
+  resumed run had remade the stage, sharing its data path. The resumed
+  server then failed with `the server stopped while starting`. Servers'
+  containers and pods are now named `datadouble-<hash>-<n>` from the stage
+  directory and the paths they mount, the same in every attempt, and
+  starting one removes anything already under its name.
+- **A server that stops while starting says why.** The error quotes the
+  first line of the server's log that names an exception, or else its last
+  line, rather than always the last. Elasticsearch's last line,
+  `died while starting up`, hid the reason; its JSON record of the failure
+  is shortened to the message and error, such as `fatal exception while
+  booting Elasticsearch: java.lang.IllegalStateException: failed to obtain
+  node locks`.
+
 ## [0.0.12] - 2026-12-08
 
 ### Fixed

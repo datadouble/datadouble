@@ -124,7 +124,11 @@ Change the spec with `datadouble-spec` first if it uses Docker. Without
   own and is shown whole: 125 means `docker run` failed before the tool
   started (an image that is not published or could not be pulled, a
   registry's rate limit, an option the daemon refused), 126 and 127 that the
-  command could not run or was not found in the image.
+  command could not run or was not found in the image. `the server stopped
+  while starting: ...` or `the server exited with status N: ...` quotes one
+  line of the engine's log: the first that names an exception, or else its
+  last line. A resumed run replaces any server a killed run started late,
+  so retrying after a kill is safe.
 - While `build` runs, its log shows progress lines on standard error,
   `[datadouble HH:MM:SS] <stage> [<group>]: <what it is doing>`: each stage
   starting and finishing with its time (the last line adds the run's

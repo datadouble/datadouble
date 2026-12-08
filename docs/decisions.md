@@ -850,6 +850,8 @@ Amends [decision 49](#decision-49): PostgreSQL's working clusters listen on the 
 
 ### 75. Cleaning up leftover containers {#decision-75}
 
+*(Amended by [decision 186](#decision-186).)*
+
 **Decided:** Containers are labelled with the stage directory they serve. Before a stage runs again, the core removes labelled leftovers through the runtime.
 
 **Why:** With servers in containers, cleaning up after an interruption no longer depends on the engine.
@@ -2662,6 +2664,16 @@ Amends [decision 160](#decision-160): the skill writes the spec or a diff of it,
 **Why:** A model that sees a column's name, its neighbours and many of its values can tell a law firm from a person and a county from a surname, which a span model reading one value at a time can't. One call per table also costs far less than one per batch of values. The biggest risk to that judgement is a sample that misses what the table holds: the newest thousand rows miss a column that held emails until last year, and a column that is empty in 99 rows of 100 shows nothing at all. Spreading the reads and topping up sparse columns fixes both cheaply, with index seeks rather than scans. Rare values a sample can't find, such as one email in a million notes, are `verify`'s to catch, since it scans every row of the image (decision 183), and an audit's when they appear later. A best-effort run says so, so nobody mistakes guesses for a judgement.
 
 Amends [decision 181](#decision-181).
+
+### 186. A server has the same name in every attempt {#decision-186}
+
+**Decided:** The container runtimes name each server's container (Docker) or pod and Secret (Kubernetes) from the stage directory it serves and the paths it mounts, with the claim on Kubernetes: `datadouble-<16 hex digits>-<n>`. Every attempt of a run gives a server the same name. `n` is 0 unless the same process runs more than one server on those paths at once. Starting a server first removes anything already under its name, waiting on Kubernetes until the pod has gone, and tries once more if something appears in between. Jobs, which run to completion, keep random names.
+
+When a server stops while starting, or exits with an error status, the error quotes the first of its last 50 log lines that names an exception (a word ending in `Exception` or `Error`), or else the last line. A record in Elastic Common Schema, which Elasticsearch writes, is shortened to its `message`, `error.type` and `error.message`. The line is cut to 300 characters.
+
+**Why:** A run killed while it starts a server leaves its `docker run` or `kubectl create` behind, and that command starts the server a moment later. If the resumed run has cleared and remade the stage directory by then, the late server mounts the new directory, and two servers share one data path. The second can't take the engine's lock and exits, the likely cause of the Elasticsearch resume test's occasional failures ([#239](https://github.com/datadouble/datadouble/issues/239)). Removing leftovers before a stage runs can't catch a container that doesn't exist yet. With one name per server, the late server and the resumed run's can't both exist: whichever comes second either fails on the name or removes the first. Checking for other servers after starting would leave a window after the check. The name leaves out the command and environment, because some engines put values made for each start there, such as a private directory's name. Elasticsearch's last line, `died while starting up`, hid the lock failure that explained it, and its record of the failure is a JSON line whose stack trace would fill the cut, so the error looks for the exception and keeps the record's message and error. One line, as before, is all it shows, since the runtime can't tell a data value from other text.
+
+Amends [decision 75](#decision-75).
 
 ## Open
 
