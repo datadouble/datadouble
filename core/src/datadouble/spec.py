@@ -996,6 +996,18 @@ class Assertion(_Model):
     verification."""
 
 
+class Discover(_Model):
+    """How ``discover`` labels personal data with a model (decision 181)."""
+
+    model: str | None = Field(default=None, min_length=1)
+    """The name of the model, in the machine's model list, that labels sampled
+    values. The list is the file ``DATADOUBLE_MODELS`` names, never the spec,
+    so the spec only names an entry and the machine decides what it is. By
+    default ``discover`` uses the list's first entry, and without a list the
+    built-in model. A name the machine doesn't list fails the run; Datadouble
+    never falls back to another model."""
+
+
 class Verify(_Model):
     """Verification settings, beyond the checks that always run."""
 
@@ -1503,6 +1515,8 @@ class Spec(_Model):
     scan's allowed values and the assertions. Allowed values under ``files.``
     and assertions with ``files: true`` apply to the spec's ``files``, and
     the rest to its sources."""
+    discover: Discover = Discover()
+    """How ``discover`` labels personal data with a model. Only ``discover`` reads it."""
     runtime: AdapterSettings | None = None
     """Where engine software runs, from extract on: ``{docker: {...}}`` or
     ``{kubernetes: {...}}``. Extract and the stages after it need it. The

@@ -19,6 +19,9 @@ own machine and introduces the ideas the other pages assume.
 - [Discovering what to copy](discover.md): evidence for a first spec on a
   large database, from `datadouble discover`: sizes, clutter, and personal
   data the spec doesn't cover.
+- [AI-assisted discovery](ai-assisted-discovery.md): a generative model
+  inside your boundary judges every table for personal data, so reviewers
+  check a list instead of reading every column.
 - [Spec sizes](spec-sizes.md): a micro, a QA and a staging copy from one
   spec, with `extends`, and the lock each size uses.
 - [Extensions, plugins and modules](source-requirements.md): sources that

@@ -1,0 +1,5 @@
+# The span-model server's Python packages; torch comes from PyTorch's CPU index.
+gliner==0.2.30
+huggingface-hub==2.6.0
+sentencepiece==0.2.3
+protobuf==7.36.2

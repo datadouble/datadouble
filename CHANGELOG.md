@@ -7,6 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **AI-assisted discovery: `discover` has a generative model inside the
+  boundary judge each table for personal data** (decision 185). List a
+  model your organization runs behind an OpenAI-compatible API with kind
+  `openai`, its `url`, `model` and a `key` reference (`{env: ...}` or
+  `{file: ...}`). Discover sends it each copied table's schema and sampled
+  rows, each value cut to 500 characters, and the model answers with a kind
+  and a confidence per column and JSON path, through a JSON schema whose only
+  free field, a JSON path, must be one discover found. Personal verdicts become gaps with suggested rules: `high` at
+  confidence 0.8 or more with every call agreeing, `review` otherwise. A
+  sure `none` clears a column flagged only by its name. Without a
+  generative model, `summary.md` opens with a "Best effort" note. The
+  bundle gains `classifier.judged` and `calls`, and per-column `verdicts`.
+  Read [AI-assisted discovery](docs/using/ai-assisted-discovery.md).
+- **`discover` samples across each table.** MySQL reads a table whole when
+  it is no bigger than the sample, and a bigger one with a single-column integer key
+  as the newest rows plus eight runs from random points of the key. Text
+  and JSON columns with fewer than 20 non-empty values in the sample get up
+  to 50 more. Each table's `sampling` says how it was read, and
+  `summary.md` lists tables sampled from one end.
+- **`discover` labels names and street addresses in free text with a model
+  inside the boundary**
+  ([#248](https://github.com/datadouble/datadouble/issues/248), first pass).
+  Sampled text and JSON strings go to a span model that runs on the machine,
+  by default `knowledgator/gliner-pii-base-v1.0` in the new `span-model`
+  image, and only positions, kinds and scores come back. The bundle gains
+  `classifier` and per-column `labels`, `summary.md` a "Labelled by the
+  model" section, and labelled columns without a rule become gaps. A
+  machine lists the models it allows in the file `DATADOUBLE_MODELS` names,
+  and a spec picks one with `discover.model`. A name the machine doesn't
+  list fails the run, as does a server running another model than its entry
+  names; a model that won't start leaves the detectors working alone. Read
+  [Choosing the models discover and verify use](docs/using/choosing-models.md).
+  The model reads after every source query is done, at most 200 values per
+  table, each cut to 2,000 characters, and discover prints a line per table
+  it labelled with how long it took. A MySQL or PostgreSQL profiling query
+  that finds its connection dropped reconnects and runs once more, with a
+  warning; `discover --quiet` turns progress lines off. A `person` or
+  `address` label makes a high gap only with a best score of at least 0.8
+  in at least 20% of the values read, and a review gap over one of those
+  bars. The model also reports places as `location`, which never make a gap
+  alone, and short, repeated values such as state names are reviewed at
+  most.
+
 ## [0.0.12] - 2026-12-08
 
 ### Fixed

@@ -33,6 +33,8 @@ nav = [
     "using/index.md",
     { "Quickstart" = "using/quickstart.md" },
     { "Discovering what to copy" = "using/discover.md" },
+    { "AI-assisted discovery" = "using/ai-assisted-discovery.md" },
+    { "Choosing the models discover and verify use" = "using/choosing-models.md" },
     { "Spec sizes" = "using/spec-sizes.md" },
     { "Spec reference" = "using/spec-reference.md" },
     { "CLI reference" = "using/cli-reference.md" },

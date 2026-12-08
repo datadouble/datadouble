@@ -41,6 +41,7 @@ A complete spec, which describes one pipeline.
 | `objects` | list of [ObjectRoot](#objectroot) |  | Objects that code outside Datadouble expects in every image, such as `{view: reporting.daily}`. They join each image's closure. |
 | `package` | [Package](#package) | see type | The image formats to produce, and the database accounts built into physical images. |
 | `verify` | [Verify](#verify) | see type | Checks every image must pass. Each format of each image must restore, and its row counts and references must match. The PII scan, which runs on the first format that restores, must find nothing it doesn't allow, and every assertion must return no rows. This section sets the PII scan's allowed values and the assertions. Allowed values under `files.` and assertions with `files: true` apply to the spec's `files`, and the rest to its sources. |
+| `discover` | [Discover](#discover) | see type | How `discover` labels personal data with a model. Only `discover` reads it. |
 | `runtime` | [AdapterSettings](#adaptersettings) |  | Where engine software runs, from extract on: `{docker: {...}}` or `{kubernetes: {...}}`. Extract and the stages after it need it. The `kubernetes` runtime reaches another cluster through `kubeconfig`, a secret reference. It starts pods in the namespace given by `namespace`. Without it, pods start where `kubectl` would put them: inside a cluster, the namespace of Datadouble's own pod, and otherwise the kubeconfig context's namespace. |
 | `store` | list of map of map of JSON |  | Where the build stores images, one adapter each: `{filesystem: ...}` or `{s3: ...}`. The filesystem store takes `path`, a directory, and `mode`, an octal string that defaults to `"0640"`. Every file it writes gets `mode`, whatever the umask. Directories it creates get `mode` plus the search bit wherever it has the read bit (`0750` for `0640`). Modes that let anyone but the owner write, or that don't let the owner read and write, are refused. |
 | `layout` | [Layout](#layout) | see type | How each generation's directory and files are named in the stores, as `directory` and `file` templates. By default a generation's directory is named for its start time and server version, such as `20261205T190134Z-8.4.11`, and its files have their fixed names, such as `summary.json`. |
@@ -111,6 +112,14 @@ Give either `public_key`, for key-pair signatures, or both `identity` and `issue
 | `identity` | string |  | For keyless signatures: the signer's certificate identity, matched exactly. Give `issuer` with it. |
 | `issuer` | string |  | For keyless signatures: the OpenID Connect (OIDC) issuer, matched exactly. Give `identity` with it. |
 | `transparency_log` | boolean | `true` | Whether to require a transparency log entry. Turn it off only for signatures made without one. |
+
+### Discover
+
+How `discover` labels personal data with a model (decision 181).
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `model` | string |  | The name of the model, in the machine's model list, that labels sampled values. The list is the file `DATADOUBLE_MODELS` names, never the spec, so the spec only names an entry and the machine decides what it is. By default `discover` uses the list's first entry, and without a list the built-in model. A name the machine doesn't list fails the run; Datadouble never falls back to another model. |
 
 ### EdgePolicy
 

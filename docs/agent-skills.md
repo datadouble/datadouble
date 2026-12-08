@@ -162,8 +162,11 @@ A skill must not:
   output, which names tables and columns but never values.
 - `datadouble-discover` works the same way. Discover's `profile` level writes
   counts, classes and shapes, never values, so the person can share its
-  bundle. The `sample` level writes values to `samples.json` only when the
-  person asks for it and names where the values go (decision 162).
+  bundle. With [AI-assisted discovery](using/ai-assisted-discovery.md), a
+  model inside the boundary reads the sampled rows, and the bundle still
+  holds only its verdicts. The `sample` level writes values to
+  `samples.json` only when the person asks for it and names where the
+  values go (decision 162).
 - Any real value, from `samples.json` or a value a PII scan flagged, goes
   through `datadouble-sensitive-data` before a skill reads it. Everything a
   skill reads reaches the model the conversation runs on, through its

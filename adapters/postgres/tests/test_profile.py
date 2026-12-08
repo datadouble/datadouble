@@ -16,7 +16,7 @@ from psycopg.conninfo import make_conninfo
 from test_postgres import registry
 
 from datadouble.discover import Level, Options, discover
-from datadouble.engine import EngineError, Profile, ProfileTimeoutError, Profiling
+from datadouble.engine import EngineError, Profile, ProfileTimeoutError, Profiling, SampleMethod
 from datadouble.names import ColumnName, TableName
 from datadouble.spec import parse_spec
 from datadouble_postgres import PostgresEngine
@@ -155,7 +155,17 @@ def test_profiling_is_read_only_and_time_limited(prefix: str) -> None:
         assert newest is not None
         assert newest < dt.datetime.now(dt.UTC)
         columns = (ColumnName("id"), ColumnName("email"))
-        assert len(checked.sample(contacts, columns, 10, 10**9)) <= 10
+        paged = checked.sample(contacts, columns, 10, 10**9)
+        assert len(paged.rows) <= 10
+        assert paged.method is SampleMethod.RANDOM
+        chosen = checked.sample(contacts, columns, 10, 400)
+        assert (len(chosen.rows), chosen.method) == (10, SampleMethod.RANDOM)
+        every = checked.sample(contacts, columns, 1000, 400)
+        assert (len(every.rows), every.method) == (400, SampleMethod.WHOLE)
+        email = ColumnName("email")
+        assert len(checked.present(contacts, email, 5, 400)) == 5
+        # Too few pages to find five values: read from the table's start.
+        assert len(checked.present(contacts, email, 5, 10**9)) == 5
         assert isinstance(profile, PostgresProfile)
 
 
@@ -166,3 +176,41 @@ def test_sessions_can_profile(prefix: str) -> None:
         assert isinstance(session, Profiling)
         with session.profile(5) as profile:
             assert profile.stats()
+
+
+def _terminate(conninfo: str, pid: int) -> None:
+    with psycopg.connect(conninfo, autocommit=True) as admin:
+        admin.execute("SELECT pg_catalog.pg_terminate_backend(%s)", (pid,))
+
+
+def test_a_lost_connection_reconnects_once(prefix: str) -> None:
+    crm = f"{prefix}_crm"
+    conninfo = make_conninfo(os.environ[DSN_VARIABLE], dbname=crm)
+    with PostgresEngine().connect({"dsn": {"env": DSN_VARIABLE}, "databases": [crm]}) as session:
+        assert isinstance(session, Profiling)
+        with session.profile(1) as opened:
+            assert isinstance(opened, PostgresProfile)
+            _terminate(conninfo, opened.connections[crm].info.backend_pid)
+            assert opened.fetch(crm, sql.SQL("SELECT 1"), (), "checking") == [(1,)]
+            # The new connection is set up as the first was: read-only.
+            writing = sql.SQL("CREATE TABLE public.nope (id integer)")
+            with pytest.raises(EngineError, match="writing failed"):
+                opened.fetch(crm, writing, (), "writing")
+            _terminate(conninfo, opened.connections[crm].info.backend_pid)
+            with pytest.raises(EngineError, match="writing failed"):
+                opened.fetch(crm, writing, (), "writing")
+            _terminate(conninfo, opened.connections[crm].info.backend_pid)
+            with pytest.raises(ProfileTimeoutError, match="sleeping ran past the time limit"):
+                opened.fetch(crm, sql.SQL("SELECT pg_sleep(3)"), (), "sleeping")
+            assert len(opened.opened) == 3
+        assert all(c.closed for c in opened.opened)
+
+
+def test_without_a_way_to_reconnect_a_lost_connection_fails(prefix: str) -> None:
+    crm = f"{prefix}_crm"
+    conninfo = make_conninfo(os.environ[DSN_VARIABLE], dbname=crm)
+    with psycopg.connect(conninfo, autocommit=True) as connection:
+        profile = prepare({crm: connection}, timeout=5)
+        _terminate(conninfo, connection.info.backend_pid)
+        with pytest.raises(EngineError, match="checking failed"):
+            profile.fetch(crm, sql.SQL("SELECT 1"), (), "checking")

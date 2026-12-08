@@ -18,3 +18,15 @@ def inside_the_boundary(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     monkeypatch.setenv("DATADOUBLE_BOUNDARY", "inside")
     monkeypatch.delenv("RUNNER_ENVIRONMENT", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def no_models(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An empty model list, so discover runs the detectors alone (decision 181).
+
+    Without it, discover would start the built-in span model's container. Tests
+    of model labelling give discover a list of their own.
+    """
+    listed = tmp_path_factory.mktemp("models") / "models.yml"
+    listed.write_text("[]\n", encoding="utf-8")
+    monkeypatch.setenv("DATADOUBLE_MODELS", str(listed))
