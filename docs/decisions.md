@@ -2619,33 +2619,29 @@ Amends [decision 162](#decision-162) and supersedes [decision 173](#decision-173
 
 Amends [decision 160](#decision-160): the skill writes the spec or a diff of it, and the person approves it.
 
-### 183. `verify` scans with the model that found the personal data {#decision-183}
+### 183. `verify` checks a sample with the model that found the personal data {#decision-183}
 
 *Not built yet: a later issue after [#248](https://github.com/datadouble/datadouble/issues/248).*
 
-**Decided:** After the build anonymizes, `verify` runs its PII scan with the same classifier that `discover` used, over the whole image, and anything it still finds fails the build. The verification report records which classifier ran.
+**Decided:** After the build anonymizes, `verify` runs the classifier that `discover` used over a sample of each free-text column in the image, as well as its usual PII scan over everything. Anything the classifier still finds fails the build. Columns a `rewrite` or `synthesize` rule writes, and columns whose `scrub` rule lists a model kind, are checked in full. The verification report records which classifier ran and how much it read.
 
-**Why:** Then a clean image means the model that found the personal data can no longer find it, not only that each column has a rule. A rule can miss values its patterns never matched, and `rewrite` (decision 184) can copy a real name into its output.
+**Why:** Then a clean image means the model that found the personal data can no longer find it, not only that each column has a rule. A rule can miss values its patterns never matched, and `rewrite` (decision 184) can copy a real name into its output. A span model reads about 6,000 characters a second in a Linux container, so reading every value of every column would add hours to a build. A sample catches a rule that misses a kind, and the columns a model wrote or scrubbed are worth the full cost.
 
-### 184. Free text is scrubbed by default, and rewritten only on request {#decision-184}
+### 184. Free text is scrubbed, and model kinds and rewrites are opt-in {#decision-184}
 
 *Not built yet: `person` and `address` in [#248](https://github.com/datadouble/datadouble/issues/248); `rewrite` and `synthesize` in later issues.*
 
 **Decided:** Free text takes one of four treatments, from cheapest to most thorough.
 
 - `drop` or `blank` keeps nothing.
-- `scrub` is the default, and grows by adding kinds, not new treatments. Patterns find emails, phone numbers, card numbers and national IDs (decision 177), and the span model finds kinds patterns can't, such as `person` and `address`. Each span gets a fake of its kind from the locale pack that found it, with fictional names and streets (decision 168), and the same real value gets the same fake everywhere.
+- `scrub` is the usual treatment, and grows by adding kinds, not new treatments. Patterns find emails, phone numbers, card numbers and national IDs (decision 177). The span model finds kinds patterns can't, such as `person` and `address`, and runs only when a rule lists one of them. Each span gets a fake of its kind from the locale pack that found it, with fictional names and streets (decision 168), and the same real value gets the same fake everywhere.
 - `rewrite` sends each value to a generative model from the machine's list, with a prompt from the spec. The prompt is one of three forms, each adding to the one before: a prompt alone, the same for every row; a prompt whose placeholders are filled from the row's own columns; or a prompt whose placeholders are filled from a `context` query. The query takes the row's columns as parameters and returns one row, whose columns may hold lists such as a JSON array. No rows gives empty values, and more than one fails the build. The query runs on the working database after every other rule, so it reads values that are already anonymized.
 - `synthesize` asks a generative model once per column for a pool of texts and assigns them to rows.
 
-**Why:** Span replacement keeps the text's structure, length and meaning, runs on a CPU, and catches names that regular expressions can't. It misses identifying context that isn't a span, such as "the only orthodontist in a town of 1,200 people", which only a rewrite fixes, at one model call per row. Three prompt forms cover a fixed instruction, the row's own facts and facts from related rows. A query that returns one row of lists is the most general of them, and it can pass the row's own columns through. Reading after the other rules means the model never sees a real value from a related row, so it can't copy one into the rewrite.
+**Why:** Span replacement keeps the text's structure, length and meaning, runs on a CPU, and catches names that regular expressions can't. It is also slow: about 6,000 characters a second in a Linux container, or some 20 hours for 100,000 rows of 2 KB in one process. So the model kinds are opt-in, and `discover` suggests them only for columns where its labels found names or addresses. It misses identifying context that isn't a span, such as "the only orthodontist in a town of 1,200 people", which only a rewrite fixes, at one model call per row. Three prompt forms cover a fixed instruction, the row's own facts and facts from related rows. A query that returns one row of lists is the most general of them, and it can pass the row's own columns through. Reading after the other rules means the model never sees a real value from a related row, so it can't copy one into the rewrite.
 
 ## Open
 
 ### Which span model is the default {#open-span-model}
 
 Decision 181's built-in classifier needs a span model whose weights and training data are licensed so that an Apache-2.0 tool can name it as a default users download on first use. The candidates include GLiNER's PII models and smaller token-classification models. Tracked in [#248](https://github.com/datadouble/datadouble/issues/248).
-
-### How fast `scrub` is with a span model {#open-span-throughput}
-
-The model runs on every row of the subset. Its speed, memory and accuracy on a CPU, against the regex floor, need measuring on synthetic free text from 200 bytes to 64 KB before Datadouble promises build times. Tracked in [#248](https://github.com/datadouble/datadouble/issues/248).
