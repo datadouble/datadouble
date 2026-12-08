@@ -102,9 +102,10 @@ field rather than guessing. The parts that drive decisions:
   `review` label as a question for the person. `classifier` says
   which model, from the machine's list (`DATADOUBLE_MODELS`), and is `null`
   when none ran; then a `skipped` entry says why, and names and addresses in
-  free text went unchecked. Scrub can't replace them yet, so a labelled
-  column needs `null`, `faker: text` or an expression unless the person says
-  it holds nothing personal. A spec can choose a listed model with
+  free text went unchecked. A labelled free-text column's suggestion is a
+  `scrub` rule listing `person` or `address`, which runs the same span
+  model over every value in each build (about 6,000 characters a second);
+  say so to the person. A spec can choose a listed model with
   `discover.model`, never add one: if the person's text isn't English, or
   they ask which model ran or how to change it, point them to
   `docs/using/choosing-models.md` rather than editing the list yourself.
@@ -184,10 +185,13 @@ in block style (rule 7), keeping the person's comments and order:
   `<email>`, ask the person to name it, or to confirm a wildcard, before you
   write it. Null the whole column only if nothing reads it.
 - **Free text** (`notes`, `comments`): use `scrub` with the kinds the text
-  holds, from `email`, `phone_number`, `credit_card` and `national_id`; it
-  keeps the rest of the text. It doesn't find names, addresses or IBANs, so
-  text that may hold those needs `null`, `faker: text` or an expression,
-  unless the person says it holds no personal data.
+  holds, from `email`, `phone_number`, `credit_card` and `national_id`, and
+  `person` and `address` where the model labelled names or addresses; it
+  keeps the rest of the text. `person` and `address` make every build run
+  the span model over the column, so list them only where the labels found
+  them. It doesn't find IBANs, so text that may hold those needs `null`,
+  `faker: text` or an expression, unless the person says it holds no
+  personal data.
 - **Generated columns** take no rule; the plan refuses one (decision 153).
   Put the rule on the source columns the lock's `generated_from` names; the
   copy recomputes the generated column. The gap names them.

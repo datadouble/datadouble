@@ -54,6 +54,8 @@ DEFAULT_MODEL = "knowledgator/gliner-pii-base-v1.0"
 """The built-in span model: Apache-2.0 weights, training data not disclosed (decision 181)."""
 DEFAULT_IMAGE = "ghcr.io/datadouble/span-model:latest"
 """The span-model server image a ``builtin`` entry starts when it names none."""
+JUDGES = frozenset({"openai"})
+"""Classifier kinds that judge whole tables (decision 185) and can't mark spans in text."""
 _PORT = 8080
 _TIMEOUT = 600
 

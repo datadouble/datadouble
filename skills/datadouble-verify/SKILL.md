@@ -87,7 +87,8 @@ Decide per finding, with the person:
   add a rule. Use a `faker` kind that matches, so the value stays
   consistent with the same value elsewhere; a `paths` rule for JSON; `scrub`
   for emails, phone numbers, card numbers (`credit_card`) and national IDs
-  (`national_id`) in free text. See `datadouble-spec`.
+  (`national_id`) in free text, and `person` and `address` for names and
+  street addresses. See `datadouble-spec`.
 - **A real value a rule should have covered**: find out why it didn't,
   such as rows a hook's `WHERE` skips, a JSON path spelled differently, or
   a document stored as text inside a string. Fix the rule or hook.

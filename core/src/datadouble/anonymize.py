@@ -25,6 +25,13 @@ locale pack: the first one the spec names, unless a rule names another. Card
 numbers start with a brand's prefix and fail the Luhn check, which no issued
 card does.
 
+A ``scrub`` rule that lists ``person`` or ``address`` has a span model, from
+the machine's model list, find them (decision 184). Every distinct value of
+the column goes to the model in batches before any is replaced, the model
+answers with offsets and kinds only, and each name or address it marks gets
+the ``name`` or ``street_address`` fake of the same text, so it matches a
+``faker`` rule's fake of the same value anywhere in the build.
+
 A replacement longer than its column's limit, which the engine adapter gives
 through the plan, is cut to fit: :meth:`Anonymizer.replacements` keeps its
 longest start that fits, never part of a fake, and counts the values it cut. A ``paths`` document
@@ -35,13 +42,17 @@ import hashlib
 import hmac
 import re
 import secrets
+import time
 from collections.abc import Callable, Iterable, Iterator
 from functools import partial
+from itertools import chain
 from typing import TYPE_CHECKING, NamedTuple, assert_never
 
 from faker import Faker
 
+from datadouble import progress
 from datadouble.catalog import ColumnKind, Limit
+from datadouble.classify import Classifier, ClassifyError, Kind
 from datadouble.jsonpath import (
     DuplicateMemberError,
     Json,
@@ -55,6 +66,7 @@ from datadouble.locales import PACKS, Pack, Phones, Span, fake_card, luhn_check_
 from datadouble.locales.vocabulary import Words
 from datadouble.pii import EMAIL, Detectors
 from datadouble.spec import (
+    MODEL_KINDS,
     FakerKind,
     FakerRule,
     FormatPreservingRule,
@@ -102,6 +114,19 @@ class AnonymizeError(Exception):
 type ValueRule = FakerRule | HashRule | FormatPreservingRule | ScrubRule | PathsRule
 """Rules whose replacements are computed here, value by value."""
 
+type Models = Callable[[str], Classifier]
+"""The span model a scrub rule names, started on first use and kept for the run."""
+
+_ASKED = tuple(Kind)
+"""What scrub asks the span model for: all its kinds, as discover does, so places
+it marks as locations are not taken for people."""
+_MODEL_FAKES = {Kind.PERSON: FakerKind.NAME, Kind.ADDRESS: FakerKind.STREET_ADDRESS}
+_BATCH_CHARACTERS = 50_000
+"""About how much text one call to the span model reads: some eight seconds on a CPU."""
+_BATCH_VALUES = 256
+
+type _Found = tuple[int, int, Kind]
+
 
 class Replacements(NamedTuple):
     """Each distinct value's replacement, and how many were cut to fit the column."""
@@ -118,17 +143,25 @@ def new_key() -> bytes:
 class Anonymizer:
     """Computes replacements under one anonymization key."""
 
-    def __init__(self, key: bytes, locales: Iterable[Locale] = (Locale.US,)) -> None:
+    def __init__(
+        self, key: bytes, locales: Iterable[Locale] = (Locale.US,), models: Models | None = None
+    ) -> None:
         """Use ``key`` for every replacement, and the packs for ``locales``.
 
         Fakes come from the first pack unless a rule names another. Scrubbing
         finds the phone numbers of every pack, and hashes avoid anything the
-        packs' detectors would flag.
+        packs' detectors would flag. ``models`` gives the span model a scrub
+        rule names, for ``person`` and ``address``.
         """
         self._key = key
         self._locales = tuple(locales)
         self._detectors = Detectors(packs(self._locales))
         self._fakers: dict[str, Faker] = {}
+        self._models = models
+        self._spans: dict[tuple[str, str], tuple[_Found, ...]] = {}
+        """What each model found in each text, for the values being replaced now."""
+        self._pending: set[tuple[str, str]] | None = None
+        """While collecting, the texts a model has yet to read, by model."""
 
     def _digest(self, *parts: str) -> bytes:
         message = "\x1f".join(parts).encode()
@@ -233,25 +266,28 @@ class Anonymizer:
                 luhn = rule.format_preserving.luhn
                 return self.preserve_format(value, luhn=luhn, attempt=attempt)
             case ScrubRule():
-                return self.scrub(rule.scrub, value)
+                return self.scrub(rule.scrub, value, rule.model)
             case PathsRule():
                 return self.rewrite_json(rule, value)
             case _:
                 assert_never(rule)
 
-    def scrub(self, kinds: Iterable[ScrubKind], value: str) -> str:
-        """``value`` with each email, phone number, card or national ID of ``kinds`` replaced."""
-        return self.scrubbed(kinds, value)[0]
+    def scrub(self, kinds: Iterable[ScrubKind], value: str, model: str | None = None) -> str:
+        """``value`` with each piece of personal data of ``kinds`` replaced."""
+        return self.scrubbed(kinds, value, model)[0]
 
-    def scrubbed(self, kinds: Iterable[ScrubKind], value: str) -> tuple[str, tuple[Span, ...]]:
+    def scrubbed(
+        self, kinds: Iterable[ScrubKind], value: str, model: str | None = None
+    ) -> tuple[str, tuple[Span, ...]]:
         """``value`` scrubbed, with where each fake sits in it.
 
         Each value found gets its fake. Emails are found as the PII scan finds
         them, and go first, so the digits of an address go with it. Phone
         numbers and national IDs are found with every pack's patterns, and
         each gets a fake from the pack that found it. Card numbers are found
-        as the PII scan finds them. Where two of those matches overlap, the
-        one that starts first wins, then the longer.
+        as the PII scan finds them. Names and addresses are found by the span
+        model ``model`` and get fakes from the first pack. Where two of those
+        matches overlap, the one that starts first wins, then the longer.
         """
         wanted = frozenset(kinds)
         emails = (
@@ -263,7 +299,9 @@ class Anonymizer:
             [(start, end, FakerKind.EMAIL, None) for start, end in emails]
             + [
                 (span[0], span[1], kind, locale)
-                for kind, locale, span in self._found(wanted, value)
+                for kind, locale, span in chain(
+                    self._found(wanted, value), self._modelled(wanted, value, model)
+                )
                 if not any(span[0] < end and start < span[1] for start, end in emails)
             ],
             key=lambda item: (item[0], -item[1]),
@@ -299,6 +337,111 @@ class Anonymizer:
             if ScrubKind.NATIONAL_ID in wanted and pack.national_id is not None:
                 for span in pack.national_id.find(value):
                     yield FakerKind.NATIONAL_ID, locale, span
+
+    def _modelled(
+        self, wanted: frozenset[ScrubKind], value: str, model: str | None
+    ) -> Iterator[tuple[FakerKind, Locale | None, Span]]:
+        """Each name or address the span model finds in ``value``, if ``wanted``."""
+        asked = {Kind(kind.value) for kind in wanted & MODEL_KINDS}
+        if not asked:
+            return
+        if model is None:
+            message = (
+                "scrub lists person or address, but the rule names no model to find them;"
+                " plan the rule, so it names an entry of the machine's model list"
+            )
+            raise AnonymizeError(message)
+        for start, end, kind in self._model_spans(model, value):
+            if kind in asked:
+                trimmed = _trimmed(value, start, end)
+                if trimmed is not None:
+                    yield _MODEL_FAKES[kind], None, trimmed
+
+    def _model_spans(self, model: str, value: str) -> tuple[_Found, ...]:
+        """What ``model`` finds in ``value``: from the batch read earlier, or read now."""
+        key = (model, value)
+        found = self._spans.get(key)
+        if found is not None:
+            return found
+        if self._pending is not None:
+            self._pending.add(key)
+            return ()
+        self._read(model, [value])
+        return self._spans[key]
+
+    def _read(self, model: str, texts: list[str]) -> None:
+        """Have ``model`` read ``texts`` in batches, keeping what it finds in each.
+
+        Progress counts values and never shows one. An answer the model gets
+        wrong, such as a span outside its text, fails the run: a name it
+        meant to mark would otherwise stay.
+        """
+        if self._models is None:
+            message = f"scrub needs model {model!r}, and this run has no span models to start"
+            raise AnonymizeError(message)
+        try:
+            classifier = self._models(model)
+        except ClassifyError as error:
+            message = f"scrub needs model {model!r}, which didn't start: {error}"
+            raise AnonymizeError(message) from None
+        characters = sum(len(text) for text in texts)
+        many = len(texts) > 1
+        if many:
+            progress.step(
+                f"finding names and addresses with model {model}: {len(texts)} values,"
+                f" {characters} characters"
+            )
+        done = 0
+        began = time.monotonic()
+        for batch in _batches(texts):
+            try:
+                answer = classifier.classify(batch, _ASKED)
+            except ClassifyError as error:
+                message = (
+                    f"model {model!r} failed after reading {done} of {len(texts)} values: {error}"
+                )
+                raise AnonymizeError(message) from None
+            if answer.dropped:
+                message = (
+                    f"model {model!r} gave {answer.dropped} answer(s) that aren't spans of its"
+                    " text, so scrub can't tell what it found; check the model's server"
+                )
+                raise AnonymizeError(message)
+            for text, spans in zip(batch, answer.spans, strict=True):
+                self._spans[(model, text)] = tuple((s.start, s.end, s.kind) for s in spans)
+            done += len(batch)
+            if many:
+                progress.count(done, progress.Unit.VALUES)
+        if many:
+            progress.note(
+                f"model {model} read {len(texts)} values, {characters} characters,"
+                f" in {progress.duration(time.monotonic() - began)}"
+            )
+
+    def _prefetch(self, rule: ValueRule, values: Iterable[str]) -> None:
+        """Have the span models read every text ``rule`` will scrub in ``values``, in batches.
+
+        A ``paths`` rule is run once without a model to collect the strings
+        its scrub rules reach; nothing it makes then is kept.
+        """
+        if not _uses_model(rule):
+            return
+        self._pending = set()
+        try:
+            for value in values:
+                if isinstance(rule, ScrubRule):
+                    if rule.model is not None:
+                        self._pending.add((rule.model, value))
+                else:
+                    self.replacement(rule, ColumnKind.TEXT, value, 0)
+            pending = self._pending
+        finally:
+            self._pending = None
+        by_model: dict[str, list[str]] = {}
+        for model, text in sorted(pending):
+            by_model.setdefault(model, []).append(text)
+        for model, texts in by_model.items():
+            self._read(model, texts)
 
     def rewrite_json(self, rule: PathsRule, value: str) -> str:
         """``value`` with each path's values replaced; text that is not JSON stays as it is.
@@ -401,27 +544,32 @@ class Anonymizer:
         result: dict[str, str] = {}
         taken: set[str] = set()
         cut = 0
-        for value in sorted(set(values)):
-            for attempt in range(_MAX_ATTEMPTS):
-                fakes: tuple[Span, ...] = ()
-                if isinstance(rule, ScrubRule):
-                    replacement, fakes = self.scrubbed(rule.scrub, value)
+        distinct = sorted(set(values))
+        try:
+            self._prefetch(rule, distinct)
+            for value in distinct:
+                for attempt in range(_MAX_ATTEMPTS):
+                    fakes: tuple[Span, ...] = ()
+                    if isinstance(rule, ScrubRule):
+                        replacement, fakes = self.scrubbed(rule.scrub, value, rule.model)
+                    else:
+                        replacement = self.replacement(rule, kind, value, attempt)
+                    fitted = self._fitted(rule, value, replacement, fakes, limit)
+                    if isinstance(rule, HashRule) and self._unsafe_hash(fitted):
+                        continue
+                    if not unique or fitted not in taken:
+                        break
                 else:
-                    replacement = self.replacement(rule, kind, value, attempt)
-                fitted = self._fitted(rule, value, replacement, fakes, limit)
-                if isinstance(rule, HashRule) and self._unsafe_hash(fitted):
-                    continue
-                if not unique or fitted not in taken:
-                    break
-            else:
-                message = (
-                    f"could not find a unique replacement after {_MAX_ATTEMPTS} attempts; "
-                    "the rule produces too few distinct values for this column"
-                )
-                raise AnonymizeError(message)
-            cut += fitted != replacement
-            taken.add(fitted)
-            result[value] = fitted
+                    message = (
+                        f"could not find a unique replacement after {_MAX_ATTEMPTS} attempts; "
+                        "the rule produces too few distinct values for this column"
+                    )
+                    raise AnonymizeError(message)
+                cut += fitted != replacement
+                taken.add(fitted)
+                result[value] = fitted
+        finally:
+            self._spans.clear()
         return Replacements(result, cut)
 
     def _fitted(
@@ -464,6 +612,38 @@ class Anonymizer:
                 )
                 raise AnonymizeError(message)
         return fitted
+
+
+def _uses_model(rule: ValueRule | PathRule) -> bool:
+    """Whether ``rule``, or a rule inside it, is a scrub rule that lists a model kind."""
+    if isinstance(rule, PathsRule):
+        return any(_uses_model(inner) for inner in rule.paths.values())
+    return isinstance(rule, ScrubRule) and bool(rule.model_kinds())
+
+
+def _batches(texts: list[str]) -> Iterator[list[str]]:
+    """``texts``, never empty, in batches of about :data:`_BATCH_CHARACTERS`.
+
+    Each batch holds at least one text, so a text longer than a batch goes alone.
+    """
+    batch: list[str] = []
+    size = 0
+    for text in texts:
+        if batch and (size + len(text) > _BATCH_CHARACTERS or len(batch) == _BATCH_VALUES):
+            yield batch
+            batch, size = [], 0
+        batch.append(text)
+        size += len(text)
+    yield batch
+
+
+def _trimmed(value: str, start: int, end: int) -> Span | None:
+    """A model's span without the spaces at its ends; None if nothing else is left."""
+    while start < end and value[start].isspace():
+        start += 1
+    while end > start and value[end - 1].isspace():
+        end -= 1
+    return (start, end) if start < end else None
 
 
 def _shortened_email(email: str, limit: Limit) -> str | None:

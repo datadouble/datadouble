@@ -131,10 +131,12 @@ afterwards.
 
 `datadouble discover` sends sampled values to a model too: whole sampled
 rows to a generative model the organization hosts, or free text to the span
-model. That is a different model from the one this conversation runs on, and
+model. A build whose `scrub` rules list `person` or `address` sends every
+value of those columns to the span model. That is a different model from the one this conversation runs on, and
 it runs inside the boundary: the machine's owner lists the models it allows
-in the file `DATADOUBLE_MODELS` names, and only kinds, labels and scores
-come back into the bundle. Reading the bundle is not reading real values. Don't add a hosted
+in the file `DATADOUBLE_MODELS` names, and only kinds, labels, scores and
+positions come back. Reading the bundle, the plan or the build's output is
+not reading real values. Don't add a hosted
 endpoint to that list, or tell the person to, without the approval
 described above; `docs/using/choosing-models.md` explains the list for
 people.

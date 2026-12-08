@@ -42,6 +42,7 @@ class Unit(StrEnum):
     RECORDS = "records"
     FILES = "files"
     BYTES = "bytes"
+    VALUES = "values"
 
 
 def duration(seconds: float) -> str:

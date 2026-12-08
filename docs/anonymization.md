@@ -35,7 +35,7 @@ Each rule picks one strategy:
 | null | Set to `NULL` | Free-text notes |
 | format-preserving | Replace with a value of the same shape | Card numbers, national IDs |
 | expression | Replace with an engine-native expression over the row, optionally only where a condition holds | `CONCAT('user-', id, '@example.com')` |
-| scrub | Replace the emails, phone numbers, card numbers and national IDs found inside text, and keep the rest | Support notes, survey answers |
+| scrub | Replace the emails, phone numbers, card numbers, national IDs, and on request names and addresses, found inside text, and keep the rest | Support notes, survey answers |
 | paths | Apply a rule to each value a JSON path finds inside a JSON document | `$.Email`, `$.Contacts[*].Phone` |
 
 Here are rules for the shop's `customers` table:
@@ -481,6 +481,8 @@ them:
 | `phone_number` | Phone numbers in the formats of the listed packs | A number in the pack's fictional range |
 | `credit_card` | Card numbers the PII scan counts | A number with a brand's prefix and a wrong check digit |
 | `national_id` | National identifiers the PII scan counts, for each listed pack | The pack's `national_id` fake, such as area `000` for `us` or prefix `QQ` for `gb` |
+| `person` | People's names, found by a span model ([below](#scrub-names)) | A `name` fake from the [fictional vocabulary](#fictional-vocabulary) |
+| `address` | Street addresses, found by a span model | A `street_address` fake |
 
 Each match gets the fake that the same value would get in a column of its
 own whose rule names the pack the match's format comes from, with the same
@@ -529,7 +531,7 @@ other matches overlap, the one that starts first wins, then the longer one.
 
 Some personal data in text is not found:
 
-- names and street addresses;
+- names and street addresses, unless the rule lists `person` and `address`;
 - phone numbers in the formats of countries no listed pack covers;
 - national identifiers of countries without a pack;
 - account numbers such as IBANs.
@@ -549,6 +551,61 @@ A scrubbed value can come out longer than the original, since a fake can be
 longer than what it replaces. Where that no longer fits the column, the
 transform cuts the end off, as
 [replacements longer than their column](#column-limits) explains.
+
+#### Names and addresses {#scrub-names}
+
+Names and street addresses have no pattern. "Spoke to Maria Gonzalez about
+the leak at 4410 Elm Street" holds both, and no regular expression finds
+them. A span model can: it reads the text and marks where each name and
+address sits. Listing `person` or `address` in a rule has the build run one:
+
+```yaml
+anonymize:
+  support_tickets:
+    body:
+      scrub: [email, phone_number, person, address]
+```
+
+The model is slow, so these kinds are opt-in, per column. It reads about
+6,000 characters a second on a CPU, and some 100,000 notes of 2 KB can take
+it 20 hours. List them only on columns that hold names or addresses, such
+as the ones [discover](using/discover.md) labels.
+
+Real values go only to a model the machine's owner listed, inside the
+production boundary. The list lives on the machine, in the file
+`DATADOUBLE_MODELS` names, never in the spec, and on a machine with no list
+it is the built-in model, which Datadouble runs in a container through the
+spec's `runtime`. A rule can name an entry of that list with `model`; by
+default it uses the one `discover.model` names, or else the list's first.
+[Choosing the models discover and verify use](using/choosing-models.md#scrub)
+explains the list, the order and the errors. The plan fails when:
+
+- the machine's list has no entries;
+- the rule, or `discover.model`, names an entry the list doesn't hold.
+  Datadouble never falls back to another model;
+- the entry is a generative model (kind `openai`), which can't mark where a
+  name sits in the text.
+
+The build starts each model once and sends it every distinct value of the
+column, in batches. The model answers with positions and kinds, never text.
+Each name it marks gets the `name` fake of the same text, and each address
+the `street_address` fake, from the first pack in
+`verify.pii_scan.locales`. So "Maria Gonzalez" in a note gets the same fake
+as `Maria Gonzalez` in a column whose rule is `faker: name`, and the same in
+every table of every image group. The fake follows the name's case. A place
+the model calls a location, such as a city or county, stays as it is.
+
+Model finds join the pattern finds. Emails still go first, so a name inside
+an email address goes with the address, and where other finds overlap, the
+one that starts first wins, then the longer one.
+
+If the model can't start, or fails partway through a column, the build
+fails. A copy that kept the names its rule listed would be worse than no
+copy. A model finds most names and addresses, not all of them: in tests on
+synthetic text the built-in model found every name and about nine addresses
+in ten, and missed military addresses (APO and FPO) most. Treat a scrubbed
+column as reduced risk, not none, and check it with the spec's assertions
+where it matters.
 
 ## Expressions
 
