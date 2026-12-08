@@ -71,14 +71,16 @@ def test_suppressions_need_reasons(tmp_path: Path) -> None:
         "from typing import Any\n"
         "a: Any = 1\n"
         "b: Any = 2  # why: untyped third-party value\n"
+        'u = "http://x"  # NOSONAR\n'
+        'v = "http://x"  # NOSONAR - loopback only\n'
     )
 
     problems, count = check_source.check_files(
         root=tmp_path, paths=[write(tmp_path, "module.py", code)]
     )
 
-    assert [p.line for p in problems] == [3, 5, 7]
-    assert count == 5
+    assert [p.line for p in problems] == [3, 5, 9, 7]
+    assert count == 7
 
 
 def test_paths_outside_the_root_are_not_read(tmp_path: Path) -> None:
