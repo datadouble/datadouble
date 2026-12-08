@@ -11,25 +11,44 @@ newest rows by a single-column primary key, through the key's index, or the
 first rows the server returns for a table without one. Counts and maximums on
 a time column are asked only for columns that lead a B-tree index. A reference
 is checked between any two databases, since one query can read them all.
+
+A long discover run can leave the connection idle long enough for the server,
+or something between it and Datadouble, to drop it. A query that finds the
+connection lost reconnects, sets the session up again and runs once more,
+with a warning.
 """
 
 import datetime as dt
+import secrets
 from collections.abc import Sequence
 
 import pymysql
 from pymysql.connections import Connection
 
-from datadouble.catalog import Catalog
-from datadouble.engine import ProfileTimeoutError, SampleRow, TableStats, utc
+from datadouble import progress
+from datadouble.catalog import Catalog, ColumnKind
+from datadouble.engine import (
+    ProfileTimeoutError,
+    Sample,
+    SampleMethod,
+    SampleRow,
+    TableStats,
+    utc,
+)
 from datadouble.names import ColumnName, TableName
 from datadouble_mysql.errors import database_error
 from datadouble_mysql.render import compose, qualified, quote
 
 _READ = 10
+_RUNS = 8
+"""Runs a spread sample reads from random points across the key, besides the newest."""
 """A reference check reads at most ten times as many child rows as values it wants."""
 
 _TIMEOUT_CODE = 3024
 """ER_QUERY_TIMEOUT: a statement ran past ``max_execution_time``."""
+
+_LOST_CODES = frozenset({2006, 2013})
+"""CR_SERVER_GONE_ERROR and CR_SERVER_LOST."""
 
 _STATS = """
 SELECT t.TABLE_SCHEMA, t.TABLE_NAME, t.TABLE_ROWS, t.DATA_LENGTH + t.INDEX_LENGTH, t.UPDATE_TIME
@@ -58,19 +77,48 @@ class MysqlProfile:
         self.databases = databases
         self.catalog = catalog
 
+    timeout: int = 0
+    """Seconds each ``SELECT`` may run, set again on a new connection."""
+
     def fetch(
         self, statement: str, params: Sequence[object], action: str
     ) -> list[tuple[object, ...]]:
-        """Run one query; one that ran past the limit is a :class:`ProfileTimeoutError`."""
+        """Run one query; one that ran past the limit is a :class:`ProfileTimeoutError`.
+
+        On a lost connection, reconnect and run it once more.
+        """
         try:
-            with self.connection.cursor() as cursor:
-                cursor.execute(statement, tuple(params) or None)
-                return [tuple(row) for row in cursor.fetchall()]
+            return self._run(statement, params)
         except pymysql.MySQLError as error:
-            if error.args and error.args[0] == _TIMEOUT_CODE:
-                message = f"{action} ran past the time limit"
-                raise ProfileTimeoutError(message) from None
-            raise database_error(error, action) from None
+            if not lost(error):
+                raise _failed(error, action) from None
+        progress.note(f"the source dropped the connection while {action}; reconnecting")
+        try:
+            # The same connection, opened again with the settings it was made with.
+            self.connection.connect()
+            self.settle()
+            return self._run(statement, params)
+        except pymysql.MySQLError as error:
+            raise _failed(error, action) from None
+
+    def _run(self, statement: str, params: Sequence[object]) -> list[tuple[object, ...]]:
+        with self.connection.cursor() as cursor:
+            cursor.execute(statement, tuple(params) or None)
+            return [tuple(row) for row in cursor.fetchall()]
+
+    def settings(self) -> tuple[str, ...]:
+        """What makes the session read-only, in UTC, with each ``SELECT`` time-limited."""
+        return (
+            "SET SESSION TRANSACTION READ ONLY",
+            "SET SESSION information_schema_stats_expiry = 0",
+            "SET SESSION time_zone = '+00:00'",
+            compose("SET SESSION max_execution_time = {}", str(self.timeout * 1000)),
+        )
+
+    def settle(self) -> None:
+        """Set a new connection up as :func:`prepare` set up the first."""
+        for statement in self.settings():
+            self._run(statement, ())
 
     def stats(self) -> tuple[TableStats, ...]:
         """Estimated rows and size, last write time and indexed leading columns."""
@@ -100,16 +148,114 @@ class MysqlProfile:
 
     def sample(
         self, table: TableName, columns: tuple[ColumnName, ...], rows: int, estimate: int | None
-    ) -> Sequence[SampleRow]:
-        """Up to ``rows`` rows, as text: the newest by a single-column primary key."""
-        del estimate
-        found = self.catalog.table(table)
-        key = found.primary_key if found else ()
-        order = f" ORDER BY {quote(key[0])} DESC" if len(key) == 1 else ""
+    ) -> Sample:
+        """Up to ``rows`` rows, as text, spread across a single-column integer key.
+
+        A table no bigger than the sample is read whole. Otherwise each read is a
+        short run from a random point of the key, plus the newest run, so old rows
+        count as much as new ones; every read is an index seek. Without an integer
+        key the newest rows by the key are read, and without a key the first rows.
+        """
         selected = ", ".join(f"CAST({quote(c)} AS CHAR)" for c in columns)
-        statement = compose("SELECT {} FROM {}{} LIMIT %s", selected, qualified(table), order)
-        found_rows = self.fetch(statement, (rows,), f"sampling {table}")
-        return [tuple(None if v is None else str(v) for v in row) for row in found_rows]
+        action = f"sampling {table}"
+        if estimate is not None and estimate <= rows:
+            statement = compose("SELECT {} FROM {} LIMIT %s", selected, qualified(table))
+            found = self.fetch(statement, (rows + 1,), action)
+            if len(found) <= rows:
+                return Sample(_text(found), SampleMethod.WHOLE)
+        key, integer = self._key(table)
+        if key is None:
+            statement = compose("SELECT {} FROM {} LIMIT %s", selected, qualified(table))
+            return Sample(_text(self.fetch(statement, (rows,), action)), SampleMethod.FIRST)
+        if not integer:
+            statement = compose(
+                "SELECT {} FROM {} ORDER BY {} DESC LIMIT %s",
+                selected,
+                qualified(table),
+                quote(key),
+            )
+            return Sample(_text(self.fetch(statement, (rows,), action)), SampleMethod.NEWEST)
+        return Sample(self._spread(table, key, selected, rows, action), SampleMethod.SPREAD)
+
+    def _key(self, table: TableName) -> tuple[ColumnName | None, bool]:
+        """The table's single-column primary key, if any, and whether it's an integer."""
+        found = self.catalog.table(table)
+        if found is None or len(found.primary_key) != 1:
+            return None, False
+        (key,) = found.primary_key
+        kind = next((c.kind for c in found.columns if c.name == key), None)
+        return key, kind is ColumnKind.INTEGER
+
+    def _starts(self, table: TableName, key: ColumnName, count: int) -> list[int]:
+        """``count`` random points between the key's smallest and largest values."""
+        statement = compose("SELECT MIN({0}), MAX({0}) FROM {1}", quote(key), qualified(table))
+        ((low, high),) = self.fetch(statement, (), f"reading the key range of {table}")
+        if low is None or high is None:
+            return []
+        first, last = int(str(low)), int(str(high))
+        return sorted(first + secrets.randbelow(last - first + 1) for _ in range(count))
+
+    def _spread(
+        self, table: TableName, key: ColumnName, selected: str, rows: int, action: str
+    ) -> list[SampleRow]:
+        per = -(-rows // (_RUNS + 1))
+        newest = compose(
+            "SELECT {0}, {1} FROM {2} ORDER BY {0} DESC LIMIT %s",
+            quote(key),
+            selected,
+            qualified(table),
+        )
+        later = compose(
+            "SELECT {0}, {1} FROM {2} WHERE {0} >= %s ORDER BY {0} LIMIT %s",
+            quote(key),
+            selected,
+            qualified(table),
+        )
+        found: dict[str, tuple[object, ...]] = {}
+        for row in self.fetch(newest, (per,), action):
+            found.setdefault(str(row[0]), row[1:])
+        for start in self._starts(table, key, _RUNS):
+            for row in self.fetch(later, (start, per), action):
+                found.setdefault(str(row[0]), row[1:])
+        return _text(list(found.values())[:rows])
+
+    def present(
+        self, table: TableName, column: ColumnName, rows: int, estimate: int | None
+    ) -> Sequence[str]:
+        """Up to ``rows`` non-empty values of ``column``, from a random point of the key on."""
+        del estimate
+        value = compose("CAST({} AS CHAR)", quote(column))
+        where = compose("{} IS NOT NULL AND {} <> ''", quote(column), value)
+        action = f"sampling {table}.{column}"
+        key, integer = self._key(table)
+        starts = self._starts(table, key, 1) if key is not None and integer else []
+        if key is None or not starts:
+            statement = compose(
+                "SELECT {} FROM {} WHERE {} LIMIT %s", value, qualified(table), where
+            )
+            return [str(row[0]) for row in self.fetch(statement, (rows,), action)]
+        after = compose(
+            "SELECT {} FROM {} WHERE {} >= %s AND {} ORDER BY {} LIMIT %s",
+            value,
+            qualified(table),
+            quote(key),
+            where,
+            quote(key),
+        )
+        before = compose(
+            "SELECT {} FROM {} WHERE {} < %s AND {} ORDER BY {} DESC LIMIT %s",
+            value,
+            qualified(table),
+            quote(key),
+            where,
+            quote(key),
+        )
+        found = [str(row[0]) for row in self.fetch(after, (starts[0], rows), action)]
+        if len(found) < rows:
+            found += [
+                str(row[0]) for row in self.fetch(before, (starts[0], rows - len(found)), action)
+            ]
+        return found
 
     def counts_since(
         self, table: TableName, column: ColumnName, cutoffs: tuple[dt.datetime, ...]
@@ -160,11 +306,25 @@ def prepare(
     The session's time zone is UTC, so ``TIMESTAMP`` columns compare and read in UTC.
     """
     profile = MysqlProfile(connection, databases, catalog)
-    for statement in (
-        "SET SESSION TRANSACTION READ ONLY",
-        "SET SESSION information_schema_stats_expiry = 0",
-        "SET SESSION time_zone = '+00:00'",
-        compose("SET SESSION max_execution_time = {}", str(timeout * 1000)),
-    ):
+    profile.timeout = timeout
+    for statement in profile.settings():
         profile.fetch(statement, (), "preparing the source for profiling")
     return profile
+
+
+def lost(error: pymysql.MySQLError) -> bool:
+    """Whether ``error`` means the connection is gone, including pymysql's empty ``(0, '')``."""
+    code = error.args[0] if error.args else 0
+    if code in _LOST_CODES:
+        return True
+    return isinstance(error, pymysql.err.InterfaceError) and not code
+
+
+def _failed(error: pymysql.MySQLError, action: str) -> Exception:
+    if error.args and error.args[0] == _TIMEOUT_CODE:
+        return ProfileTimeoutError(f"{action} ran past the time limit")
+    return database_error(error, action)
+
+
+def _text(rows: Sequence[tuple[object, ...]]) -> list[SampleRow]:
+    return [tuple(None if v is None else str(v) for v in row) for row in rows]

@@ -32,6 +32,8 @@ from datadouble.engine import (
     Profile,
     ProfileTimeoutError,
     Profiling,
+    Sample,
+    SampleMethod,
     SampleRow,
     SourceSession,
     TableStats,
@@ -236,6 +238,12 @@ class Script:
     slow: frozenset[TableName] = frozenset()
     """Tables whose sample times out; a slow table's newest row does too."""
     asked: list[str] = field(default_factory=list[str])
+    methods: dict[TableName, SampleMethod] = field(default_factory=dict[TableName, SampleMethod])
+    """How each table's sample was chosen; whole by default, so nothing is topped up."""
+    present: dict[tuple[TableName, ColumnName], list[str] | None] = field(
+        default_factory=dict[tuple[TableName, ColumnName], list[str] | None]
+    )
+    """A sparse column's top-up; None times out."""
 
 
 def slow(what: str) -> NoReturn:
@@ -252,11 +260,21 @@ class ScriptedProfile:
 
     def sample(
         self, table: TableName, columns: tuple[ColumnName, ...], rows: int, estimate: int | None
-    ) -> Sequence[SampleRow]:
+    ) -> Sample:
         self.script.asked.append(f"sample {table} {rows} {estimate}")
         if table in self.script.slow:
             slow(f"sampling {table}")
-        return [row[: len(columns)] for row in self.script.samples.get(table, [])][:rows]
+        found = [row[: len(columns)] for row in self.script.samples.get(table, [])][:rows]
+        return Sample(found, self.script.methods.get(table, SampleMethod.WHOLE))
+
+    def present(
+        self, table: TableName, column: ColumnName, rows: int, estimate: int | None
+    ) -> Sequence[str]:
+        self.script.asked.append(f"present {table}.{column} {rows} {estimate}")
+        found = self.script.present.get((table, column), [])
+        if found is None:
+            slow(f"sampling {table}.{column}")
+        return found[:rows]
 
     def counts_since(
         self, table: TableName, column: ColumnName, cutoffs: tuple[dt.datetime, ...]
@@ -293,6 +311,7 @@ class ProfilingSession(FakeSession):
         assert self.script is not None
         self.script.asked.append(f"timeout {timeout}")
         yield ScriptedProfile(self.script)
+        self.script.asked.append("profiling ended")
 
 
 @dataclass
@@ -1052,6 +1071,7 @@ def test_request_and_command_line(
         "level": "sample",
         "acknowledge_destination": "an approved endpoint",
         "sample_values": 3,
+        "progress": True,
     }
 
 

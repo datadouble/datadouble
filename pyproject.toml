@@ -16,7 +16,7 @@ package = false
 # The number of checker suppressions allowed in the repository; see
 # scripts/check_source.py. Raising it needs a reason in the pull request.
 [tool.datadouble]
-suppressions = 35
+suppressions = 36
 
 [tool.uv.workspace]
 members = [
@@ -119,6 +119,14 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "scripts/*.py" = ["INP001"]  # standalone scripts, not a package
+"images/*/*.py" = [
+    "INP001",   # a container's program, not a package
+    "T201",     # it prints to its container's log
+    "N802",     # http.server calls do_GET and do_POST
+    "A002",     # log_message keeps http.server's signature
+    "BLE001",   # a bad request gets 400 whatever went wrong, and never its text
+    "S104",     # the server listens on the container's port
+]
 "conformance/**" = [
     "PLR0913",  # test builders take many keyword arguments with defaults
     "PLR2004",  # literal values are the point of a test

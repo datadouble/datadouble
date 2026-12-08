@@ -34,7 +34,7 @@ updates:
         patterns: ["*"]
 
   - package-ecosystem: docker
-    directories: ["/", "/dev/postgres"]
+    directories: ["/", "/dev/postgres", "/images/span-model"]
     schedule:
       interval: weekly
       day: monday

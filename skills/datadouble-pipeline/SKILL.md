@@ -71,7 +71,11 @@ done.
 
 1. **Discover** with `datadouble-discover`, for a large or unfamiliar
    database: the sizes, the tables to exclude or keep structure-only, and
-   the personal data the spec misses.
+   the personal data the spec misses. If the organization runs a
+   generative model inside the boundary, AI-assisted discovery has it
+   judge every table (`docs/using/ai-assisted-discovery.md`); ask the
+   person early whether one exists, since listing it is the machine
+   owner's job.
 2. **The spec** with `datadouble-spec` (and `datadouble-files` if file
    trees come along). It must plan cleanly before anything else.
 3. **The lock.** Without a shell inside the boundary, the first lock comes

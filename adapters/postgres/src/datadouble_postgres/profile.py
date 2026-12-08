@@ -12,17 +12,24 @@ up to the row limit. Counts and maximums on a time column are asked only for
 columns that lead a valid, non-partial B-tree index. A reference is checked
 only between tables of one database, since a query cannot read across
 databases.
+
+A long discover run can leave a connection idle long enough for the server,
+or something between it and Datadouble, to drop it. A query that finds its
+connection lost opens a new one, sets it up again and runs once more, with a
+warning.
 """
 
 import datetime as dt
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 import psycopg
 from psycopg import errors, sql
 
+from datadouble import progress
 from datadouble.engine import (
     ProfileTimeoutError,
-    SampleRow,
+    Sample,
+    SampleMethod,
     TableStats,
     utc,
 )
@@ -75,6 +82,12 @@ _WHOLE = 100_000
 """Tables estimated at this many rows or fewer are sampled from every page: a few pages of
 a small table hold too few rows to say anything."""
 
+_SPARSE_OVERSAMPLE = 40
+"""A sparse column's top-up samples ten times more pages, since most rows hold nothing."""
+
+_ALL = 100.0
+"""Every page, as a ``TABLESAMPLE`` percentage."""
+
 type Connection = psycopg.Connection[tuple[object, ...]]
 
 
@@ -85,24 +98,67 @@ def _quoted(name: str) -> str:
 class PostgresProfile:
     """Implements :class:`datadouble.engine.Profile` over one connection per database."""
 
-    def __init__(self, connections: dict[str, Connection]) -> None:
-        """Profile through the source's connections, already read-only and time-limited."""
+    def __init__(
+        self,
+        connections: dict[str, Connection],
+        timeout: int = 0,
+        reopen: Callable[[str], Connection] | None = None,
+    ) -> None:
+        """Profile through the source's connections; ``reopen`` replaces a lost one."""
         self.connections = connections
+        self.timeout = timeout
+        self.reopen = reopen
+        self.opened: list[Connection] = []
 
     def fetch(
         self, database: str, statement: Statement, params: Sequence[object], action: str
     ) -> list[tuple[object, ...]]:
-        """Run one query in a database; a cancelled query is a :class:`ProfileTimeoutError`."""
+        """Run one query in a database; a cancelled query is a :class:`ProfileTimeoutError`.
+
+        On a lost connection, open a new one and run the query once more.
+        """
         try:
-            with self.connections[database].cursor() as cursor:
-                # Without parameters, a literal % in the query is not a placeholder.
-                cursor.execute(statement, params or None)
-                return cursor.fetchall() if cursor.description else []
+            return self._run(database, statement, params)
+        except errors.QueryCanceled:
+            message = f"{action} ran past the time limit"
+            raise ProfileTimeoutError(message) from None
+        except psycopg.Error as error:
+            if self.reopen is None or not self.connections[database].broken:
+                raise database_error(error, action) from None
+        progress.note(f"the source dropped the connection while {action}; reconnecting")
+        try:
+            connection = self.reopen(database)
+            self.opened.append(connection)
+            self.connections[database] = connection
+            self.settle(database)
+            return self._run(database, statement, params)
         except errors.QueryCanceled:
             message = f"{action} ran past the time limit"
             raise ProfileTimeoutError(message) from None
         except psycopg.Error as error:
             raise database_error(error, action) from None
+
+    def _run(
+        self, database: str, statement: Statement, params: Sequence[object]
+    ) -> list[tuple[object, ...]]:
+        with self.connections[database].cursor() as cursor:
+            # Without parameters, a literal % in the query is not a placeholder.
+            cursor.execute(statement, params or None)
+            return cursor.fetchall() if cursor.description else []
+
+    def settings(self) -> tuple[Statement, ...]:
+        """What makes a connection read-only, in UTC with ISO dates, each statement time-limited."""
+        return (
+            sql.SQL("SET default_transaction_read_only = on"),
+            sql.SQL("SET statement_timeout = {}").format(sql.Literal(self.timeout * 1000)),
+            sql.SQL("SET TimeZone = 'UTC'"),
+            sql.SQL("SET DateStyle = 'ISO, YMD'"),
+        )
+
+    def settle(self, database: str) -> None:
+        """Set a new connection up as :func:`prepare` set up the first."""
+        for statement in self.settings():
+            self._run(database, statement, ())
 
     def stats(self) -> tuple[TableStats, ...]:
         """Estimated rows and size, and indexed leading columns, from the catalog."""
@@ -130,10 +186,9 @@ class PostgresProfile:
 
     def sample(
         self, table: TableName, columns: tuple[ColumnName, ...], rows: int, estimate: int | None
-    ) -> Sequence[SampleRow]:
+    ) -> Sample:
         """Up to ``rows`` rows, as text, chosen at random from a sample of the table's pages."""
-        whole = estimate or 0
-        percent = 100.0 if whole <= _WHOLE else min(100.0, 100.0 * _OVERSAMPLE * rows / whole)
+        percent = self._percent(estimate, rows)
         statement = sql.SQL(
             "SELECT {} FROM {} TABLESAMPLE SYSTEM (%s) ORDER BY random() LIMIT %s"
         ).format(
@@ -141,7 +196,40 @@ class PostgresProfile:
             unqualified(table),
         )
         found = self.fetch(database_of(table), statement, (percent, rows), f"sampling {table}")
-        return [tuple(None if v is None else str(v) for v in row) for row in found]
+        whole = percent >= _ALL and len(found) < rows
+        return Sample(
+            [tuple(None if v is None else str(v) for v in row) for row in found],
+            SampleMethod.WHOLE if whole else SampleMethod.RANDOM,
+        )
+
+    @staticmethod
+    def _percent(estimate: int | None, rows: int, oversample: int = _OVERSAMPLE) -> float:
+        whole = estimate or _WHOLE
+        return _ALL if whole <= _WHOLE else min(_ALL, _ALL * oversample * rows / whole)
+
+    def present(
+        self, table: TableName, column: ColumnName, rows: int, estimate: int | None
+    ) -> Sequence[str]:
+        """Up to ``rows`` non-empty values of ``column``, from a larger sample of pages.
+
+        A column too sparse for the page sample to find enough is read from the
+        table's start, up to the per-query time limit.
+        """
+        name = sql.Identifier(column)
+        where = sql.SQL("{0} IS NOT NULL AND {0}::text <> ''").format(name)
+        percent = self._percent(estimate, rows, _SPARSE_OVERSAMPLE)
+        sampled = sql.SQL(
+            "SELECT {0}::text FROM {1} TABLESAMPLE SYSTEM (%s) WHERE {2} ORDER BY random() LIMIT %s"
+        ).format(name, unqualified(table), where)
+        action = f"sampling {table}.{column}"
+        database = database_of(table)
+        found = [str(row[0]) for row in self.fetch(database, sampled, (percent, rows), action)]
+        if len(found) < rows and percent < _ALL:
+            first = sql.SQL("SELECT {0}::text FROM {1} WHERE {2} LIMIT %s").format(
+                name, unqualified(table), where
+            )
+            found = [str(row[0]) for row in self.fetch(database, first, (rows,), action)]
+        return found
 
     def counts_since(
         self, table: TableName, column: ColumnName, cutoffs: tuple[dt.datetime, ...]
@@ -192,14 +280,14 @@ class PostgresProfile:
         return f"{_quoted(column)} >= :as_of - interval '{days} days'"
 
 
-def prepare(connections: dict[str, Connection], timeout: int) -> PostgresProfile:
+def prepare(
+    connections: dict[str, Connection],
+    timeout: int,
+    reopen: Callable[[str], Connection] | None = None,
+) -> PostgresProfile:
     """Make every connection read-only, with each statement limited to ``timeout`` seconds."""
-    profile = PostgresProfile(connections)
-    limit = sql.SQL("SET statement_timeout = {}").format(sql.Literal(timeout * 1000))
+    profile = PostgresProfile(connections, timeout, reopen)
     for database in connections:
-        action = f"preparing {database} for profiling"
-        profile.fetch(database, sql.SQL("SET default_transaction_read_only = on"), (), action)
-        profile.fetch(database, limit, (), action)
-        profile.fetch(database, sql.SQL("SET TimeZone = 'UTC'"), (), action)
-        profile.fetch(database, sql.SQL("SET DateStyle = 'ISO, YMD'"), (), action)
+        for statement in profile.settings():
+            profile.fetch(database, statement, (), f"preparing {database} for profiling")
     return profile

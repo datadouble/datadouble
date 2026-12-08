@@ -127,6 +127,18 @@ Never decide on your own that an endpoint is approved, never suggest
 wording that sounds like an approval, and never read values first and ask
 afterwards.
 
+## Models that Datadouble itself runs
+
+`datadouble discover` sends sampled values to a model too: whole sampled
+rows to a generative model the organization hosts, or free text to the span
+model. That is a different model from the one this conversation runs on, and
+it runs inside the boundary: the machine's owner lists the models it allows
+in the file `DATADOUBLE_MODELS` names, and only kinds, labels and scores
+come back into the bundle. Reading the bundle is not reading real values. Don't add a hosted
+endpoint to that list, or tell the person to, without the approval
+described above; `docs/using/choosing-models.md` explains the list for
+people.
+
 ## 5. Inside the boundary, read only
 
 When you inspect real data, read the failed generation's work directory

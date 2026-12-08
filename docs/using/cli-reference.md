@@ -86,6 +86,7 @@ Profile a spec's sources and write evidence for deciding what the spec should sa
 | `--sample-values` `N` | Rows per table written to samples.json at the sample level (default: 5). |
 | `--timeout` `SECONDS` | How long each profiling query may run before discover moves on without it (default: 30). |
 | `--windows` `DAYS` | The time windows to count rows and estimate sizes for, comma-separated (default: 7,30,90,365). |
+| `--quiet` | Write no progress lines to standard error while discover works. |
 
 ## `datadouble run`
 

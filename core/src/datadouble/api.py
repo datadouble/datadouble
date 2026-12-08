@@ -295,6 +295,9 @@ class DiscoverRequest(_Request):
     """Seconds each profiling query may run before discover moves on without it."""
     windows: tuple[Annotated[int, Field(ge=1)], ...] = Field(default=DEFAULT_WINDOWS, min_length=1)
     """The time windows, in days, to count rows and estimate sizes for."""
+    progress: bool = False
+    """Write progress lines to standard error: each table sampled, each table the model
+    labelled with how long it took, and a reconnection to a source that dropped one."""
 
     def options(self) -> discovering.Options:
         """The request as discover's options."""
@@ -895,7 +898,9 @@ def _plan(request: PlanRequest, registry: Registry) -> PlanResponse:
 
 
 def _discover(request: DiscoverRequest, registry: Registry) -> DiscoverResponse:
-    found = discovering.discover(load_spec(request.spec), registry, request.options())
+    reporter = progress.Reporter(sys.stderr) if request.progress else None
+    with progress.reporting(reporter):
+        found = discovering.discover(load_spec(request.spec), registry, request.options())
     files = tuple(str(path) for path in found.files)
     if found.bundle.skipped:
         return DiscoverResponse(outcome=Outcome.WARNING, bundle=found.bundle, files=files)

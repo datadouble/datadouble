@@ -40,6 +40,10 @@ filesystem = "datadouble.storage:filesystem_store"
 [project.entry-points."datadouble.replicators"]
 filesystem = "datadouble.replicate:filesystem_replicator"
 
+[project.entry-points."datadouble.classifiers"]
+builtin = "datadouble.classify:builtin_classifier"
+openai = "datadouble.classify_openai:openai_judge"
+
 [project.entry-points."datadouble.announcers"]
 dotenv = "datadouble.announce:dotenv_announcer"
 ci-outputs = "datadouble.announce:ci_outputs_announcer"

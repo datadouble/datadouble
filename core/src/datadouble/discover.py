@@ -23,10 +23,12 @@ here is engine-neutral heuristics over what the adapter returns.
 import datetime as dt
 import getpass
 import json
+import math
 import os
 import re
+import time
 from collections import Counter
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass
 from enum import StrEnum
@@ -36,12 +38,32 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
+from datadouble import progress
 from datadouble.boundary import require_inside
 from datadouble.catalog import Catalog, Column, ColumnKind, Table
+from datadouble.classify import (
+    PERSONAL,
+    Brief,
+    BriefColumn,
+    Classifier,
+    ClassifyError,
+    Judge,
+    Judged,
+    Judgement,
+    Kind,
+    ModelEntry,
+    ModelSettingsError,
+    Row,
+    Verdict,
+    load_models,
+    select,
+)
 from datadouble.engine import (
     EngineError,
     Profile,
     Profiling,
+    SampleMethod,
+    SampleRow,
     SourceSession,
     TableStats,
     utc,
@@ -50,7 +72,7 @@ from datadouble.locales import Detector, packs
 from datadouble.names import ColumnName, SourceName, TableName
 from datadouble.pii import Detectors
 from datadouble.planner import SourceCatalog, collisions, merge, misfit
-from datadouble.registry import Registry
+from datadouble.registry import Registry, RegistryError
 from datadouble.resolve import ResolveError, Resolver
 from datadouble.run import catalogs
 from datadouble.spec import (
@@ -83,6 +105,20 @@ _JSON_DEPTH = 8
 _TEXT_CELL = 500
 _SHORT_TEXT = 32
 _HIGH_SHARE = 0.01
+LABEL_SCORE = 0.8
+"""A model label makes a column a high gap only if its best score reaches this..."""
+
+SPARSE = 20
+"""A text or JSON column with fewer non-empty sampled values than this gets a top-up."""
+LABEL_SHARE = 0.2
+"""...and it found its kind in at least this share of the values it read."""
+SHORT_SHARE = 0.8
+"""A column is short text when at least this share of its sampled values are 32 characters
+or fewer..."""
+DISTINCT_SHARE = 0.2
+"""...and few distinct: at most this share of its sampled values. A model label alone
+makes such a column a review gap at most, since place names, such as states or counties,
+are the model's usual mistake for names."""
 _MATCHED_SHARE = 0.95
 
 
@@ -305,6 +341,56 @@ class JsonPath(_Model):
     classes: dict[ValueClass, int]
 
 
+class ModelLabel(_Model):
+    """What the model found in one column, or one JSON path of it, as counts and scores only."""
+
+    path: str | None
+    """The JSON path, as in ``json_paths``; None for the column's own values."""
+    kind: Kind
+    checked: int
+    """Sampled values the model read."""
+    hits: int
+    """Of those, values in which it found at least one ``kind``."""
+    max_score: float
+    """The highest confidence of any span it found, from 0 to 1."""
+    mean_score: float
+    """The mean of each hit value's highest confidence."""
+    cut: int = 0
+    """Of the values checked, those longer than the model reads, so cut before it read them."""
+
+
+class ColumnVerdict(_Model):
+    """A generative model's judgement of one column, or one JSON path in it (decision 185)."""
+
+    path: str | None
+    """The JSON path, as in ``json_paths``; None for the column's own values."""
+    kind: Judged
+    confidence: float
+    """The highest confidence any call gave this kind, from 0 to 1."""
+    agreed: int
+    """Calls that gave this kind."""
+    calls: int
+    """Calls that judged the table, each with different rows."""
+
+
+class ClassifierInfo(_Model):
+    """Which model labelled or judged the columns, from the machine's model list (decision 181)."""
+
+    name: str
+    kind: str
+    model: str
+    languages: tuple[str, ...]
+    checked: int
+    """Values (span model) or rows (judge) sent to the model, across every table."""
+    dropped: int
+    """Pieces of the model's answers dropped as malformed: offsets outside the text,
+    columns or paths the table doesn't have, unknown kinds or scores outside 0 to 1."""
+    judged: int = 0
+    """Tables a generative model judged whole (decision 185); zero for a span model."""
+    calls: int = 0
+    """Calls made to judge them."""
+
+
 class ColumnProfile(_Model):
     """What the sample showed about one column, as counts only."""
 
@@ -321,6 +407,17 @@ class ColumnProfile(_Model):
     """Sampled values that read as free text: longer than 32 characters, with spaces."""
     covered: bool
     """Whether the spec has an anonymization rule for the column."""
+    labels: tuple[ModelLabel, ...] = ()
+    """What the model found, when one labelled the column."""
+    short: int = 0
+    """Sampled values of 32 characters or fewer."""
+    distinct: int = 0
+    """Distinct sampled values."""
+    topped_up: int = 0
+    """Of the values sampled, those read by a second sample of the column's own non-empty
+    values, because the first found too few (decision 185)."""
+    verdicts: tuple[ColumnVerdict, ...] = ()
+    """What a generative model judged the column, or its JSON paths, to hold."""
 
 
 class TableProfile(_Model):
@@ -335,6 +432,8 @@ class TableProfile(_Model):
     """The engine's last-write time, where it keeps one."""
     sampled: int
     """Rows sampled; zero for tables the spec does not copy."""
+    sampling: SampleMethod | None = None
+    """How the engine chose the rows; None when nothing was sampled."""
     time: TimeProfile | None
     columns: tuple[ColumnProfile, ...]
     """Columns with a signal, a hint or JSON paths; others are left out."""
@@ -402,6 +501,8 @@ class Bundle(_Model):
     gaps: tuple[Gap, ...]
     sizes: tuple[SizeEstimate, ...]
     suggestions: Suggestions
+    classifier: ClassifierInfo | None = None
+    """The model that labelled values, or None when none ran."""
     skipped: tuple[str, ...]
     """Queries that failed or ran past the time limit, each with the reason; their numbers
     are estimated from the sample or missing."""
@@ -422,6 +523,24 @@ class Options:
     timeout: int = 30
     """Seconds each query may run."""
     windows: tuple[int, ...] = DEFAULT_WINDOWS
+    label_values: int = 50
+    """Sampled values per column, or per JSON path, that the model reads."""
+    label_characters: int = 2000
+    """Characters of each value the model reads; the rest is cut off."""
+    label_table_values: int = 200
+    """Values per table, across its columns and paths, that the model reads."""
+    sparse_values: int = 50
+    """Non-empty values a sparse column's top-up reads (decision 185)."""
+    sparse_columns: int = 20
+    """Sparse columns per table that get a top-up, in the table's column order."""
+    judge_characters: int = 500
+    """Characters of each value a generative model judging a table reads."""
+    judge_call_characters: int = 100_000
+    """Characters of rows in one call to judge a table, roughly 25,000 tokens."""
+    judge_calls: int = 3
+    """Calls per table at most, each with different rows."""
+    models: tuple[ModelEntry, ...] | None = None
+    """The machine's model list; None reads it from ``DATADOUBLE_MODELS``."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -579,6 +698,25 @@ def json_paths(values: Sequence[str]) -> tuple[JsonPath, ...]:
     kept, the most often seen first, and paths stop eight levels deep.
     """
     documents = _documents(values)
+    shown = _namer(documents)
+    seen: Counter[str] = Counter()
+    classes: dict[str, Counter[ValueClass]] = {}
+    for leaves in documents:
+        paths: set[str] = set()
+        for parts, leaf in leaves:
+            path = shown(parts)
+            classes.setdefault(path, Counter())[value_class(leaf)] += 1
+            paths.add(path)
+        seen.update(paths)
+    ranked = sorted(seen, key=lambda path: (-seen[path], path))[:_JSON_PATHS]
+    return tuple(
+        JsonPath(path=path, seen=seen[path], classes=dict(sorted(classes[path].items())))
+        for path in ranked
+    )
+
+
+def _namer(documents: Sequence[Sequence[tuple[_Parts, Scalar]]]) -> Callable[[_Parts], str]:
+    """How :func:`json_paths` shows a leaf's path, given every sampled document."""
     in_documents: Counter[tuple[_Parts, str]] = Counter()
     for leaves in documents:
         in_documents.update(
@@ -603,20 +741,34 @@ def json_paths(values: Sequence[str]) -> tuple[JsonPath, ...]:
             path += _step(key) if key == part else f".{key}"
         return path
 
-    seen: Counter[str] = Counter()
-    classes: dict[str, Counter[ValueClass]] = {}
+    return shown
+
+
+_LABELLED_CLASSES = frozenset({ValueClass.SHORT_TEXT, ValueClass.LONG_TEXT})
+
+
+type _Inputs = dict[str | None, tuple[list[str], int]]
+"""What the model reads of one column: per path, the values cut to size and how many were cut."""
+
+
+def _label_inputs(texts: Sequence[str]) -> dict[str | None, list[str]]:
+    """The text a model should read: each JSON path's strings, or the values themselves.
+
+    A column whose sampled values include JSON objects or arrays gives its
+    string leaves, grouped by path as :func:`json_paths` names them; any
+    other column gives its values. Either way only short and long text goes,
+    not values the detectors already class, such as emails or dates.
+    """
+    documents = _documents(texts)
+    if not documents:
+        return {None: [t for t in texts if _text_class(t) in _LABELLED_CLASSES]}
+    shown = _namer(documents)
+    groups: dict[str | None, list[str]] = {}
     for leaves in documents:
-        paths: set[str] = set()
         for parts, leaf in leaves:
-            path = shown(parts)
-            classes.setdefault(path, Counter())[value_class(leaf)] += 1
-            paths.add(path)
-        seen.update(paths)
-    ranked = sorted(seen, key=lambda path: (-seen[path], path))[:_JSON_PATHS]
-    return tuple(
-        JsonPath(path=path, seen=seen[path], classes=dict(sorted(classes[path].items())))
-        for path in ranked
-    )
+            if isinstance(leaf, str) and _text_class(leaf) in _LABELLED_CLASSES:
+                groups.setdefault(shown(parts), []).append(leaf)
+    return groups
 
 
 def time_column(table: Table, indexed: frozenset[ColumnName]) -> Column | None:
@@ -694,6 +846,61 @@ def describe_rule(rule: Rule) -> str:
             return "null"
 
 
+type _Kept = tuple[Brief, list[Row], dict[str, list[str]]]
+"""What a judge reads of one table: its schema, rows and sparse columns' top-ups."""
+
+
+def slices(rows: Sequence[Row], budget: int, calls: int) -> list[list[Row]]:
+    """``rows`` dealt into at most ``calls`` groups of about ``budget`` characters each.
+
+    Rows are dealt in turn, so each group takes rows from across the sample. As
+    few groups are made as hold every row; rows that fit in none are left out,
+    and a group holds at least one row whatever its size.
+    """
+    sizes = [len(json.dumps(row, ensure_ascii=False)) for row in rows]
+    count = max(1, min(calls, math.ceil(sum(sizes) / max(budget, 1))))
+    groups: list[list[Row]] = [[] for _ in range(count)]
+    used = [0] * count
+    for index, (row, size) in enumerate(zip(rows, sizes, strict=True)):
+        group = index % count
+        if not groups[group] or used[group] + size <= budget:
+            groups[group].append(row)
+            used[group] += size
+    return [group for group in groups if group]
+
+
+def merged(judgements: Sequence[Judgement]) -> dict[tuple[str, str | None], ColumnVerdict]:
+    """One verdict per column or path from several calls' (decision 185).
+
+    Any call saying personal makes it personal, with the kind most calls gave;
+    ``agreed`` counts them, so calls that disagree show. ``location`` counts
+    only where no call said personal, and ``none`` only where no call said
+    either.
+    """
+    calls = len(judgements)
+    seen: dict[tuple[str, str | None], list[Verdict]] = {}
+    for judgement in judgements:
+        best: dict[tuple[str, str | None], Verdict] = {}
+        for verdict in judgement.verdicts:
+            key = (verdict.column, verdict.path)
+            if key not in best or verdict.confidence > best[key].confidence:
+                best[key] = verdict
+        for key, verdict in best.items():
+            seen.setdefault(key, []).append(verdict)
+    found: dict[tuple[str, str | None], ColumnVerdict] = {}
+    for key, verdicts in seen.items():
+        personal = [v for v in verdicts if v.kind in PERSONAL]
+        places = [v for v in verdicts if v.kind is Judged.LOCATION]
+        pool = personal or places or verdicts
+        counts = Counter(v.kind for v in pool)
+        top = {k: max(v.confidence for v in pool if v.kind is k) for k in counts}
+        kind = max(counts, key=lambda k: (counts[k], top[k]))
+        found[key] = ColumnVerdict(
+            path=key[1], kind=kind, confidence=round(top[kind], 3), agreed=counts[kind], calls=calls
+        )
+    return found
+
+
 class _Discovery:
     """One discover run over every source of a spec."""
 
@@ -716,6 +923,16 @@ class _Discovery:
         self.covered = self._covered()
         self.skipped: list[str] = []
         self.samples: dict[str, list[dict[str, str | None]]] = {}
+        self.classifier: Classifier | None = None
+        self.entry: ModelEntry | None = None
+        self.checked = 0
+        self.dropped = 0
+        self.pending: dict[str, dict[ColumnName, _Inputs]] = {}
+        self.judge: Judge | None = None
+        self.kept: dict[str, _Kept] = {}
+        self.unlisted: dict[str, dict[ColumnName, ColumnProfile]] = {}
+        self.judged = 0
+        self.calls = 0
 
     def _treatments(self) -> dict[TableName, Treatment]:
         found = dict.fromkeys(self.catalog.names(), Treatment.COPIED)
@@ -750,13 +967,15 @@ class _Discovery:
         rows = stats.rows if stats else None
         indexed = frozenset(stats.indexed) if stats else frozenset[ColumnName]()
         chosen = time_column(table, indexed)
-        sampled: Sequence[tuple[str | None, ...]] = ()
+        sampled: Sequence[SampleRow] = ()
+        method: SampleMethod | None = None
         columns = tuple(c for c in table.columns if c.kind is not ColumnKind.BINARY)
         if treatment is Treatment.COPIED and columns:
             try:
-                sampled = profile.sample(
+                taken = profile.sample(
                     table.name, tuple(c.name for c in columns), self.options.sample_rows, rows
                 )
+                sampled, method = taken.rows, taken.method
             except EngineError as error:
                 self._skip(f"sampling {table.name}", error)
         if self.options.level is Level.SAMPLE and sampled:
@@ -771,6 +990,10 @@ class _Discovery:
             c.name: [v for row in sampled if (v := row[i]) is not None]
             for i, c in enumerate(columns)
         }
+        spread = method not in {None, SampleMethod.WHOLE} and (rows is None or rows > len(sampled))
+        more = self._top_up(profile, table, columns, values, rows) if spread else {}
+        for name, extra in more.items():
+            values[name] = [*values[name], *extra]
         time = None
         if chosen is not None and treatment is Treatment.COPIED:
             time = self._time(profile, table.name, chosen, stats, values[chosen.name])
@@ -786,41 +1009,294 @@ class _Discovery:
             bytes=stats.bytes if stats else None,
             written=written,
             sampled=len(sampled),
+            sampling=method,
             time=time,
-            columns=self._columns(table, columns, values),
+            columns=self._columns(table, columns, values, more, sampled),
             clutter=clutter(table.name),
             stale=stale,
         )
+
+    def _top_up(
+        self,
+        profile: Profile,
+        table: Table,
+        columns: Sequence[Column],
+        values: Mapping[ColumnName, Sequence[str]],
+        rows: int | None,
+    ) -> dict[ColumnName, list[str]]:
+        """More non-empty values of text and JSON columns the sample found few of (decision 185).
+
+        Asked only when the sample wasn't the whole table.
+        """
+        sparse = [
+            c
+            for c in columns
+            if c.kind in {ColumnKind.JSON, ColumnKind.TEXT}
+            and sum(1 for v in values[c.name] if v.strip()) < SPARSE
+        ]
+        found: dict[ColumnName, list[str]] = {}
+        for column in sparse[: self.options.sparse_columns]:
+            try:
+                extra = profile.present(table.name, column.name, self.options.sparse_values, rows)
+            except EngineError as error:
+                self._skip(f"topping up {table.name}.{column.name}", error)
+                continue
+            if extra:
+                found[column.name] = list(extra)
+        return found
 
     def _columns(
         self,
         table: Table,
         columns: Sequence[Column],
         values: Mapping[ColumnName, Sequence[str]],
+        more: Mapping[ColumnName, Sequence[str]],
+        sampled: Sequence[SampleRow],
     ) -> tuple[ColumnProfile, ...]:
         found: list[ColumnProfile] = []
+        unlisted: dict[ColumnName, ColumnProfile] = {}
+        budget = self.options.label_table_values
         for column in columns:
             texts = values[column.name]
             counted: Counter[Signal] = Counter()
             for text in texts:
                 counted.update(signals(text))
-            paths = json_paths(texts) if column.kind in {ColumnKind.JSON, ColumnKind.TEXT} else ()
+            textual = column.kind in {ColumnKind.JSON, ColumnKind.TEXT}
+            paths = json_paths(texts) if textual else ()
             named = hints(column.name, column.kind)
-            if not (counted or named or paths):
-                continue
-            found.append(
-                ColumnProfile(
-                    column=column.name,
-                    kind=column.kind,
-                    sampled=len(texts),
-                    prose=sum(1 for t in texts if len(t) > _SHORT_TEXT and " " in t.strip()),
-                    signals=dict(sorted(counted.items())),
-                    hints=named,
-                    json_paths=paths,
-                    covered=(table.name, column.name) in self.covered,
-                )
+            queued = self._queue(table.name, column.name, texts, budget) if textual else 0
+            budget -= queued
+            profiled = ColumnProfile(
+                column=column.name,
+                kind=column.kind,
+                sampled=len(texts),
+                prose=sum(1 for t in texts if len(t) > _SHORT_TEXT and " " in t.strip()),
+                short=sum(1 for t in texts if len(t) <= _SHORT_TEXT),
+                distinct=len(set(texts)),
+                signals=dict(sorted(counted.items())),
+                hints=named,
+                json_paths=paths,
+                covered=(table.name, column.name) in self.covered,
+                topped_up=len(more.get(column.name, ())),
             )
+            if counted or named or paths or queued:
+                found.append(profiled)
+            else:
+                unlisted[column.name] = profiled
+        if self.judge is not None and sampled:
+            self.unlisted[str(table.name)] = unlisted
+            self.kept[str(table.name)] = self._kept(table, columns, sampled, more, found)
         return tuple(found)
+
+    def _kept(
+        self,
+        table: Table,
+        columns: Sequence[Column],
+        sampled: Sequence[SampleRow],
+        more: Mapping[ColumnName, Sequence[str]],
+        profiled: Sequence[ColumnProfile],
+    ) -> "_Kept":
+        """What the judge will read of a table: its schema, rows and top-ups, values cut short."""
+        size = self.options.judge_characters
+        paths = {c.column: tuple(p.path for p in c.json_paths) for c in profiled}
+        brief = Brief(
+            table=str(table.name),
+            columns=tuple(
+                BriefColumn(
+                    name=str(c.name), type=c.type, nullable=c.nullable, paths=paths.get(c.name, ())
+                )
+                for c in columns
+            ),
+            primary_key=tuple(str(k) for k in table.primary_key),
+            references=tuple(
+                f"{', '.join(fk.columns)} -> {fk.target}.{', '.join(fk.target_columns)}"
+                for fk in table.foreign_keys
+            ),
+        )
+        rows: list[Row] = [
+            {
+                str(c.name): None if v is None else v[:size]
+                for c, v in zip(columns, row, strict=True)
+            }
+            for row in sampled
+        ]
+        extra = {str(name): [v[:size] for v in values] for name, values in more.items()}
+        return brief, rows, extra
+
+    def _queue(
+        self, table: TableName, column: ColumnName, texts: Sequence[str], budget: int
+    ) -> int:
+        """Keep what the model will read of a column, up to ``budget`` values; how many.
+
+        Only text the detectors would class as short or long text goes to the
+        model: emails, numbers, dates and the like have rules of their own. The
+        model reads after every query is done, so no source connection waits on it.
+        """
+        if self.classifier is None:
+            return 0
+        cap, size = self.options.label_values, self.options.label_characters
+        chosen: _Inputs = {}
+        left = budget
+        for path, values in _label_inputs(texts).items():
+            taken = values[: min(cap, left)]
+            if not taken:
+                break
+            chosen[path] = ([t[:size] for t in taken], sum(1 for t in taken if len(t) > size))
+            left -= len(taken)
+        if chosen:
+            self.pending.setdefault(str(table), {})[column] = chosen
+        return budget - left
+
+    def label(self, profiled: Sequence[TableProfile]) -> list[TableProfile]:
+        """Every table, with what the model found in the values queued for it."""
+        if not self.pending:
+            return list(profiled)
+        began, values = time.monotonic(), 0
+        found: list[TableProfile] = []
+        for table in profiled:
+            queued = self.pending.get(table.table)
+            if not queued:
+                found.append(table)
+                continue
+            started = time.monotonic()
+            columns: list[ColumnProfile] = []
+            for profiled_column in table.columns:
+                inputs = queued.get(profiled_column.column)
+                column = profiled_column
+                if inputs:
+                    labels = self.labels(table.table, column.column, inputs)
+                    column = column.model_copy(update={"labels": labels})
+                if column.signals or column.hints or column.json_paths or column.labels:
+                    columns.append(column)
+            count = sum(len(texts) for inputs in queued.values() for texts, _ in inputs.values())
+            values += count
+            progress.note(
+                f"discover: labelled {table.table}, {count} values,"
+                f" in {progress.duration(time.monotonic() - started)}"
+            )
+            found.append(table.model_copy(update={"columns": tuple(columns)}))
+        progress.note(
+            f"discover: labelled {values} values in {len(self.pending)} tables with model"
+            f" {self._name()}, in {progress.duration(time.monotonic() - began)}"
+        )
+        return found
+
+    def labels(self, table: str, column: str, chosen: "_Inputs") -> tuple[ModelLabel, ...]:
+        """What the model finds in a column's queued text, or in each JSON path's strings."""
+        if self.classifier is None:
+            return ()
+        flat = [text for texts, _ in chosen.values() for text in texts]
+        try:
+            answer = self.classifier.classify(flat, tuple(Kind))
+        except ClassifyError as error:
+            self.skipped.append(
+                f"labelling with model {self._name()} stopped at {table}.{column}: {error}"
+            )
+            self.classifier = None
+            return ()
+        self.checked += len(flat)
+        self.dropped += answer.dropped
+        found: list[ModelLabel] = []
+        offset = 0
+        for path, (values, cut) in chosen.items():
+            spans = answer.spans[offset : offset + len(values)]
+            offset += len(values)
+            for kind in Kind:
+                best = [max((s.score for s in v if s.kind is kind), default=0.0) for v in spans]
+                hit = [score for score in best if score > 0]
+                if hit:
+                    found.append(
+                        ModelLabel(
+                            path=path,
+                            kind=kind,
+                            checked=len(values),
+                            hits=len(hit),
+                            max_score=round(max(hit), 3),
+                            mean_score=round(sum(hit) / len(hit), 3),
+                            cut=cut,
+                        )
+                    )
+        return tuple(found)
+
+    def judge_tables(self, profiled: Sequence[TableProfile]) -> list[TableProfile]:
+        """Every table, with the generative model's verdicts on the ones it judged."""
+        if not self.kept:
+            return list(profiled)
+        began = time.monotonic()
+        found: list[TableProfile] = []
+        for table in profiled:
+            kept = self.kept.get(table.table)
+            if kept is None:
+                found.append(table)
+                continue
+            started = time.monotonic()
+            verdicts = self._judge(table.table, kept)
+            if verdicts is None:
+                found.append(table)
+                continue
+            found.append(self._with_verdicts(table, verdicts))
+            progress.note(
+                f"discover: judged {table.table} in {progress.duration(time.monotonic() - started)}"
+            )
+        progress.note(
+            f"discover: judged {self.judged} tables in {self.calls} calls with model"
+            f" {self._name()}, in {progress.duration(time.monotonic() - began)}"
+        )
+        return found
+
+    def _judge(
+        self, table: str, kept: "_Kept"
+    ) -> dict[tuple[str, str | None], ColumnVerdict] | None:
+        """The merged verdicts of up to ``judge_calls`` calls; None once the model has failed."""
+        brief, rows, more = kept
+        budget = self.options.judge_call_characters
+        extra = len(json.dumps(more, ensure_ascii=False))
+        judgements: list[Judgement] = []
+        for part in slices(rows, max(budget - extra, budget // 2), self.options.judge_calls):
+            if self.judge is None:
+                return None
+            try:
+                answer = self.judge.judge(brief, part, more)
+            except ClassifyError as error:
+                self.skipped.append(
+                    f"judging with model {self._name()} stopped at {table}: {error}"
+                )
+                self.judge = None
+                return None
+            self.calls += 1
+            self.checked += len(part)
+            self.dropped += answer.dropped
+            if answer.unreadable:
+                self.skipped.append(f"model {self._name()}'s answer for {table} couldn't be read")
+            else:
+                judgements.append(answer)
+        if not judgements:
+            return None
+        self.judged += 1
+        return merged(judgements)
+
+    def _with_verdicts(
+        self, table: TableProfile, verdicts: Mapping[tuple[str, str | None], ColumnVerdict]
+    ) -> TableProfile:
+        by_column: dict[str, list[ColumnVerdict]] = {}
+        for (named, _), verdict in sorted(verdicts.items(), key=lambda i: (i[0][0], i[0][1] or "")):
+            by_column.setdefault(named, []).append(verdict)
+        listed = {str(c.column): c for c in table.columns}
+        unlisted = {str(n): c for n, c in self.unlisted.get(table.table, {}).items()}
+        order = [c.name for c in self.kept[table.table][0].columns]
+        columns: list[ColumnProfile] = []
+        for name in order:
+            found = tuple(by_column.get(name, ()))
+            column = listed.get(name)
+            if column is None and any(v.kind is not Judged.NONE for v in found):
+                # A column only the model noticed; ``none`` alone doesn't list one.
+                column = unlisted.get(name)
+            if column is not None:
+                columns.append(column.model_copy(update={"verdicts": found}))
+        return table.model_copy(update={"columns": tuple(columns)})
+
+    def _name(self) -> str:
+        return repr(self.entry.name) if self.entry else "?"
 
     def _time(
         self,
@@ -997,14 +1473,152 @@ def advise(table: Table, column: ColumnProfile, *, json_text: bool) -> Advice:
             "a key column takes no rule (decision 52): exclude the table, keep it"
             " structure-only, or rewrite the key in an after_transform hook",
         )
+    if _judged(column):
+        return _verdict_advice(found, column, json_text=json_text)
     if _personal(column):
         return _json_advice(found, column, json_text=json_text)
     if _free_text(column) and column.signals:
-        return _scrub_advice(found, column, json_text=json_text)
+        return _with_labels(_scrub_advice(found, column, json_text=json_text), column)
     rule = _suggested(found, column, json_text=json_text)
+    labelled = _notable(column) and not (column.signals or column.hints)
+    otherwise = "write an expression rule for it, or exclude the table"
     if rule is not None:
+        otherwise = f"add a {describe_rule(rule)} rule"
+    return Advice(column.column, rule, _LABELLED if labelled and rule is None else otherwise)
+
+
+_LABELLED = (
+    "the model found names or addresses, which scrub can't replace yet (its person and"
+    " address kinds aren't built): null or blank the column, fake it whole, or exclude"
+    " the table"
+)
+
+
+_JUDGED_HINTS: Mapping[Judged, Signal | Hint] = {
+    Judged.PERSON: Hint.NAME,
+    Judged.EMAIL: Hint.EMAIL,
+    Judged.PHONE_NUMBER: Hint.PHONE,
+    Judged.ADDRESS: Hint.ADDRESS,
+    Judged.NATIONAL_ID: Hint.NATIONAL_ID,
+    Judged.PAYMENT_CARD: Signal.PAYMENT_CARD,
+    Judged.DATE_OF_BIRTH: Hint.BIRTH_DATE,
+    Judged.IP_ADDRESS: Hint.IP,
+    Judged.CREDENTIAL: Hint.CREDENTIAL,
+}
+"""The finding a judged kind counts as when choosing a column's rule, as a name would."""
+
+_JUDGED_PATH_RULES: Mapping[Judged, PathRule] = {
+    Judged.PERSON: FakerRule(faker=FakerKind.NAME),
+    Judged.EMAIL: FakerRule(faker=FakerKind.EMAIL),
+    Judged.PHONE_NUMBER: FakerRule(faker=FakerKind.PHONE_NUMBER),
+    Judged.ADDRESS: FakerRule(faker=FakerKind.STREET_ADDRESS),
+    Judged.NATIONAL_ID: FormatPreservingRule(format_preserving=FormatPreservingOptions()),
+    Judged.PAYMENT_CARD: FormatPreservingRule(format_preserving=FormatPreservingOptions(luhn=True)),
+    Judged.DATE_OF_BIRTH: FakerRule(faker=FakerKind.DATE_OF_BIRTH),
+    Judged.IP_ADDRESS: HashRule(hash=HashOptions()),
+    Judged.CREDENTIAL: HashRule(hash=HashOptions()),
+}
+
+
+def _judged(column: ColumnProfile) -> tuple[ColumnVerdict, ...]:
+    """Verdicts that the column, or a JSON path in it, holds personal data."""
+    return tuple(v for v in column.verdicts if v.kind in PERSONAL)
+
+
+def _cleared(column: ColumnProfile) -> bool:
+    """Whether the model is sure a column flagged only by its name holds nothing personal.
+
+    Values the detectors or the span model matched still make a column a gap.
+    """
+    flagged = column.signals or _personal(column) or _notable(column) or _judged(column)
+    return not flagged and any(
+        v.kind is Judged.NONE and v.path is None and _sure(v) for v in column.verdicts
+    )
+
+
+def _sure(verdict: ColumnVerdict) -> bool:
+    """A verdict confident enough, and agreed by every call, to make a column a high gap."""
+    return verdict.confidence >= LABEL_SCORE and verdict.agreed == verdict.calls
+
+
+def _verdict_advice(found: Column, column: ColumnProfile, *, json_text: bool) -> Advice:
+    """The rule a judged column's kind suggests: for the column, or for its JSON paths."""
+    whole = [v for v in _judged(column) if v.path is None]
+    if whole:
+        best = max(whole, key=lambda v: v.confidence)
+        if best.kind is Judged.FREE_TEXT:
+            if column.signals:
+                return _scrub_advice(found, column, json_text=json_text)
+            return Advice(
+                column.column,
+                None,
+                "free text with personal data the patterns don't find, such as names: null it,"
+                " rewrite it with an expression, or exclude the table",
+            )
+        rule = suggest_rule(found, [_JUDGED_HINTS[best.kind]], json_text=json_text)
+        if rule is None:
+            return Advice(
+                column.column, None, "write an expression rule for it, or exclude the table"
+            )
         return Advice(column.column, rule, f"add a {describe_rule(rule)} rule")
-    return Advice(column.column, None, "write an expression rule for it, or exclude the table")
+    detected = _paths_rule(column)
+    rules: dict[str, PathRule] = dict(detected.paths) if detected else {}
+    for verdict in _judged(column):
+        path = verdict.path or ""
+        if path not in rules and verdict.kind in _JUDGED_PATH_RULES and not _HIDDEN.search(path):
+            rules[path] = _JUDGED_PATH_RULES[verdict.kind]
+    paths = PathsRule(paths=rules) if rules else None
+    if paths is not None and misfit(found, paths, json_text=json_text) is None:
+        return Advice(column.column, paths, f"add a {describe_rule(paths)} rule")
+    return Advice(
+        column.column,
+        None,
+        "give the JSON paths that hold personal data a paths rule (paths with hidden keys need"
+        " a person to name them), or null the column",
+    )
+
+
+_PERSONAL_KINDS = frozenset({Kind.PERSON, Kind.ADDRESS})
+"""Kinds that make a column a gap; ``location`` never does on its own."""
+
+
+def _strong(label: ModelLabel) -> bool:
+    """A name or address label sure enough, and common enough, to make a column a high gap."""
+    return (
+        label.kind in _PERSONAL_KINDS
+        and label.max_score >= LABEL_SCORE
+        and label.hits >= LABEL_SHARE * label.checked
+    )
+
+
+def _notable(column: ColumnProfile) -> tuple[ModelLabel, ...]:
+    """Name or address labels over either bar: enough to make a column a gap to review."""
+    return tuple(
+        label
+        for label in column.labels
+        if label.kind in _PERSONAL_KINDS
+        and (label.max_score >= LABEL_SCORE or label.hits >= LABEL_SHARE * label.checked)
+    )
+
+
+def _short_and_repeated(column: ColumnProfile) -> bool:
+    """Mostly short values, few of them distinct: more often codes or places than names."""
+    sampled = max(column.sampled, 1)
+    return column.short >= SHORT_SHARE * sampled and column.distinct <= DISTINCT_SHARE * sampled
+
+
+def _with_labels(advice: Advice, column: ColumnProfile) -> Advice:
+    """``advice``, noting the names or addresses the model found that it doesn't cover."""
+    notable = _notable(column)
+    if not notable:
+        return advice
+    kinds = ", ".join(sorted({str(label.kind) for label in notable}))
+    return Advice(
+        advice.column,
+        advice.rule,
+        f"{advice.recommendation}; the model also found {kinds}, which scrub can't replace"
+        " yet, so check what's left",
+    )
 
 
 def _json_advice(found: Column, column: ColumnProfile, *, json_text: bool) -> Advice:
@@ -1060,14 +1674,25 @@ def _generated(table: Table, found: Column, column: ColumnProfile, *, json_text:
     )
 
 
-def _gaps(tables: Sequence[TableProfile], catalog: Catalog, *, json_text: bool) -> list[Gap]:
+def gaps(tables: Sequence[TableProfile], catalog: Catalog, *, json_text: bool) -> list[Gap]:
+    """Every copied column that looks personal and has no rule."""
     found: list[Gap] = []
     for profiled in tables:
         if profiled.treatment is not Treatment.COPIED:
             continue
         table = next(t for t in catalog.tables if str(t.name) == profiled.table)
         for column in profiled.columns:
-            if column.covered or not (column.signals or column.hints or _personal(column)):
+            if (
+                column.covered
+                or _cleared(column)
+                or not (
+                    column.signals
+                    or column.hints
+                    or _personal(column)
+                    or _notable(column)
+                    or _judged(column)
+                )
+            ):
                 continue
             advice = advise(table, column, json_text=json_text)
             found.append(_gap(profiled, column, advice))
@@ -1083,12 +1708,26 @@ def _gap(profiled: TableProfile, column: ColumnProfile, advice: Advice) -> Gap:
     personal = _personal(column)
     if personal:
         parts.append(f"JSON values classed as {', '.join(sorted(personal))}")
+    parts.extend(
+        f"the model found {label.kind} in {label.hits} of {label.checked} values"
+        + (f" at {label.path}" if label.path else "")
+        + f" (best score {label.max_score:.2f})"
+        for label in column.labels
+    )
+    parts.extend(
+        f"the model judged it {verdict.kind}"
+        + (f" at {verdict.path}" if verdict.path else "")
+        + f" (confidence {verdict.confidence:.2f}, {verdict.agreed} of {verdict.calls} calls)"
+        for verdict in _judged(column)
+    )
     hits = sum(column.signals.values())
     high = bool(column.signals) and (
         Signal.PAYMENT_CARD in column.signals
         or Signal.US_SSN in column.signals
         or hits >= _HIGH_SHARE * max(column.sampled, 1)
     )
+    high = high or (not _short_and_repeated(column) and any(map(_strong, column.labels)))
+    high = high or any(map(_sure, _judged(column)))
     return Gap(
         table=profiled.table,
         column=column.column,
@@ -1162,7 +1801,7 @@ def _suggestions(
             continue
         table = next(t for t in run.catalog.tables if str(t.name) == profiled.table)
         for column in profiled.columns:
-            if column.covered:
+            if column.covered or _cleared(column):
                 continue
             advice = advise(table, column, json_text=run.json_text)
             if advice.rule is None or (table.name, advice.column) in run.covered:
@@ -1209,29 +1848,36 @@ def discover(spec: Spec, registry: Registry, options: Options) -> Discovered:
         message = "acknowledge_destination applies only to the sample level"
         raise DiscoverError(message)
     require_inside("discover", registry)
-    with ExitStack() as stack:
-        sessions, profiling = _sessions(spec, registry, stack)
-        sources = catalogs(sessions)
-        problems = collisions(sources)
-        if problems:
-            raise DiscoverError("; ".join(problems))
-        json_text = registry.engine(spec.engine).capabilities().json_text
-        run = _Discovery(spec, sources, options, json_text=json_text)
-        profiled: list[TableProfile] = []
-        references: list[InferredReference] = []
-        since: dict[str, dict[int, str]] = {}
-        for source in sources:
-            profile = stack.enter_context(profiling[source.name].profile(options.timeout))
-            stats = {s.table: s for s in profile.stats()}
-            for table in source.catalog.tables:
-                found = run.table(profile, table, stats.get(table.name))
-                profiled.append(found)
-                if found.time is not None:
-                    since[found.table] = {
-                        days: profile.since(found.time.column, days) for days in options.windows
-                    }
-            references.extend(run.references(profile, source.catalog.tables))
-    gaps = _gaps(profiled, run.catalog, json_text=run.json_text)
+    with ExitStack() as models:
+        with ExitStack() as stack:
+            sessions, profiling = _sessions(spec, registry, stack)
+            sources = catalogs(sessions)
+            problems = collisions(sources)
+            if problems:
+                raise DiscoverError("; ".join(problems))
+            json_text = registry.engine(spec.engine).capabilities().json_text
+            run = _Discovery(spec, sources, options, json_text=json_text)
+            _start_model(spec, registry, options, run, models)
+            profiled: list[TableProfile] = []
+            references: list[InferredReference] = []
+            since: dict[str, dict[int, str]] = {}
+            for source in sources:
+                profile = stack.enter_context(profiling[source.name].profile(options.timeout))
+                stats = {s.table: s for s in profile.stats()}
+                tables = source.catalog.tables
+                for table in progress.each("discover: sampling table", tables, lambda t: t.name):
+                    found = run.table(profile, table, stats.get(table.name))
+                    profiled.append(found)
+                    if found.time is not None:
+                        since[found.table] = {
+                            days: profile.since(found.time.column, days) for days in options.windows
+                        }
+                references.extend(run.references(profile, source.catalog.tables))
+        # The model reads after every source connection is closed: on a CPU it can take
+        # long enough that a connection held open would be dropped as idle.
+        profiled = run.label(profiled)
+        profiled = run.judge_tables(profiled)
+    found_gaps = gaps(profiled, run.catalog, json_text=run.json_text)
     acknowledgment = None
     if options.level is Level.SAMPLE:
         acknowledgment = Acknowledgment(
@@ -1246,12 +1892,65 @@ def discover(spec: Spec, registry: Registry, options: Options) -> Discovered:
         acknowledgment=acknowledgment,
         tables=tuple(profiled),
         references=tuple(references),
-        gaps=tuple(gaps),
+        gaps=tuple(found_gaps),
         sizes=tuple(_sizes(profiled, options, since)),
         suggestions=_suggestions(profiled, references, run),
+        classifier=_classifier_info(run),
         skipped=tuple(run.skipped),
     )
     return Discovered(bundle=bundle, files=write(bundle, run.samples, options.output))
+
+
+def _start_model(
+    spec: Spec, registry: Registry, options: Options, run: _Discovery, stack: ExitStack
+) -> None:
+    """Start the model the machine's list and the spec choose; warn and go on if it won't."""
+    try:
+        entries = options.models if options.models is not None else load_models()
+        entry = select(entries, spec.discover.model)
+    except ClassifyError as error:
+        raise DiscoverError(str(error)) from error
+    if entry is None:
+        return
+    run.entry = entry
+    try:
+        factory = registry.classifier(entry.kind)
+    except RegistryError as error:
+        message = f"model {entry.name!r}: {error}"
+        raise DiscoverError(message) from error
+    runtime = None
+    if spec.runtime is not None:
+        ((kind, settings),) = spec.runtime.items()
+        runtime = registry.runtime(kind, settings)
+    owner = (options.output / ".model").resolve()
+    try:
+        started = stack.enter_context(factory(entry, runtime, owner))
+        if isinstance(started, Judge):
+            run.judge = started
+        else:
+            run.classifier = started
+    except ModelSettingsError as error:
+        raise DiscoverError(str(error)) from error
+    except ClassifyError as error:
+        run.skipped.append(
+            f"labelling with model {entry.name!r} skipped, so free text wasn't labelled"
+            f" and only the detectors ran: {error}"
+        )
+
+
+def _classifier_info(run: _Discovery) -> ClassifierInfo | None:
+    if run.entry is None or (run.checked == 0 and run.classifier is None and run.judge is None):
+        return None
+    return ClassifierInfo(
+        name=run.entry.name,
+        kind=run.entry.kind,
+        model=run.entry.model,
+        languages=run.entry.languages,
+        checked=run.checked,
+        dropped=run.dropped,
+        judged=run.judged,
+        calls=run.calls,
+    )
 
 
 def _yaml(document: Mapping[str, JsonValue]) -> str:
@@ -1346,6 +2045,23 @@ def summary(bundle: Bundle) -> str:
                 f" as acknowledged by {ack.by} at {ack.at.isoformat()}."
             ),
         ]
+    info = bundle.classifier
+    if info is None or info.judged == 0:
+        found_by = (
+            "patterns, column names and a span model's labels"
+            if info is not None and info.judged == 0 and info.calls == 0 and info.checked
+            else "patterns and column names"
+        )
+        lines += [
+            "",
+            (
+                f"**Best effort.** No generative model judged these tables, so the suggestions"
+                f" come from {found_by}, which can't tell what a column is for. Review every"
+                " one. With AI-assisted discovery, a generative model inside your boundary"
+                " judges each table whole: see `docs/using/ai-assisted-discovery.md`."
+            ),
+        ]
+    lines += _model_section(bundle)
     lines += ["", "## Personal data without a rule", ""]
     if bundle.gaps:
         lines += ["| Column | Found | Severity | Recommendation |", "|---|---|---|---|"]
@@ -1381,6 +2097,17 @@ def summary(bundle: Bundle) -> str:
             f" {column} | {newest} |"
         )
     lines += _list_section(
+        "Sampled from one end",
+        [
+            f"`{t.table}`: {t.sampling}"
+            for t in bundle.tables
+            if t.sampling in {SampleMethod.NEWEST, SampleMethod.FIRST}
+        ],
+        "These tables have no single-column integer key to spread the sample across, so it"
+        " holds their newest rows, or the first the engine returned. Older rows may hold what"
+        " the sample missed.",
+    )
+    lines += _list_section(
         "Clutter",
         [f"`{t.table}`" for t in bundle.tables if t.clutter],
         "Names that look like backups, copies, tests or temporary tables.",
@@ -1404,6 +2131,68 @@ def summary(bundle: Bundle) -> str:
         "Queries that failed or ran past the time limit; their numbers are estimated or missing.",
     )
     return "\n".join(lines) + "\n"
+
+
+def _model_section(bundle: Bundle) -> list[str]:
+    """Which model labelled or judged values, and every column it named, covered or not."""
+    info = bundle.classifier
+    if info is None:
+        return ["", "No model labelled values; only the detectors ran."]
+    if info.judged:
+        return _judged_section(bundle, info)
+    lines = [
+        "",
+        "## Labelled by the model",
+        "",
+        (
+            f"Model `{info.name}` ({info.kind}, `{info.model}`, reads"
+            f" {', '.join(info.languages)}) read {info.checked} sampled values inside the"
+            f" boundary and returned only labels. It dropped {info.dropped} malformed"
+            " pieces of its answers."
+        ),
+        "",
+    ]
+    rows = [(t, c, label) for t in bundle.tables for c in t.columns for label in c.labels]
+    if not rows:
+        lines.append("It found no names or addresses.")
+        return lines
+    lines += ["| Column | Path | Kind | Values | Mean score | Rule |", "|---|---|---|---|---|---|"]
+    lines += [
+        f"| `{t.table}.{c.column}` | {f'`{label.path}`' if label.path else ''} | {label.kind} |"
+        f" {label.hits} of {label.checked} | {label.mean_score:.2f} |"
+        f" {'yes' if c.covered else 'no'} |"
+        for t, c, label in rows
+    ]
+    return lines
+
+
+def _judged_section(bundle: Bundle, info: ClassifierInfo) -> list[str]:
+    lines = [
+        "",
+        "## Judged by the model",
+        "",
+        (
+            f"Model `{info.name}` ({info.kind}, `{info.model}`, reads"
+            f" {', '.join(info.languages)}) judged {info.judged} tables in {info.calls} calls,"
+            f" from {info.checked} sampled rows read inside the boundary, and returned only"
+            f" kinds and confidences. It dropped {info.dropped} malformed verdicts."
+        ),
+        "",
+    ]
+    rows = [(t, c, v) for t in bundle.tables for c in t.columns for v in c.verdicts]
+    if not rows:
+        lines.append("It judged no column personal.")
+        return lines
+    lines += [
+        "| Column | Path | Kind | Confidence | Calls agreeing | Rule |",
+        "|---|---|---|---|---|---|",
+    ]
+    lines += [
+        f"| `{t.table}.{c.column}` | {f'`{v.path}`' if v.path else ''} | {v.kind} |"
+        f" {v.confidence:.2f} | {v.agreed} of {v.calls} | {'yes' if c.covered else 'no'} |"
+        for t, c, v in rows
+    ]
+    return lines
 
 
 def _list_section(title: str, items: Sequence[str], intro: str) -> list[str]:

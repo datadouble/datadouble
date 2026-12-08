@@ -20,6 +20,12 @@ counts, classes and shapes, plus suggested spec changes. It never edits the
 spec. A person, or an AI agent working with one, reads the evidence, decides,
 and changes the spec.
 
+The personal-data question is the one that takes longest by hand. With
+[AI-assisted discovery](ai-assisted-discovery.md), a generative model your
+organization runs inside the production boundary judges every copied table
+and says which columns hold personal data. Use it if you have such a model.
+Without one, discover's personal-data findings are best effort.
+
 This page covers, in order:
 
 1. what discover reads, and what leaves the database at each of its two
@@ -203,6 +209,52 @@ such as `products.name`. Free text is the opposite case: a `notes` column can
 hold anything and still match nothing in a sample. Neither kind of finding
 proves anything, so a person decides.
 
+Detectors and names can't tell what a column is for: `accounts.name` may
+be a company, and `notes` may hold anything. What else discover does
+depends on the model the machine lists.
+[AI-assisted discovery](ai-assisted-discovery.md) explains why a
+generative model is worth listing, and
+[Choosing the models discover and verify use](choosing-models.md) how to
+list one.
+
+**With a generative model** (kind `openai`), discover judges each copied
+table whole. After the last query, it sends the model the table's schema
+(column names, types, keys and references), its sampled rows, with each
+value cut to 500 characters, and more values of its sparse columns (see
+[Load on the source](#load)). The model answers for each column, and each
+JSON path in one, with a kind (`person`, `email`, `phone_number`, `address`,
+`location`, `national_id`, `payment_card`, `date_of_birth`, `ip_address`,
+`credential`, `free_text` or `none`) and a confidence. A table whose rows
+run past about 100,000 characters is judged in up to three calls, each
+with different rows, and the answers are merged: if any call says a column
+is personal, it is, and `agreed` says how many calls gave that kind.
+
+- A personal verdict makes an unruled column a `high` gap when its
+  confidence is at least 0.8 and every call agreed, and a `review` gap
+  otherwise. Its recommendation follows from the kind, as a name's would:
+  `person` suggests `faker: name`, `credential` a `hash` rule, and so on.
+  `free_text` suggests `scrub` for the patterns found in it, or nulling or
+  rewriting it when the patterns found nothing.
+- A `none` verdict with confidence of at least 0.8 that every call agreed on
+  clears a column flagged only by its name. Values the detectors matched
+  still make a column a gap, whatever the model says.
+- `location` never makes a gap on its own.
+
+**Without one**, the suggestions are best effort, and `summary.md` opens
+by saying so. If the machine has the span model, discover sends it sampled
+free text and JSON strings, and it labels names and addresses inside them.
+Only positions, kinds (`person`, `address` or `location`) and scores come
+back, and the bundle keeps counts and scores, never text. A `person` or
+`address` label makes a column a `high` gap when its best score is at
+least 0.8 and it was found in at least 20% of the values the model read,
+and a `review` gap when it clears only one of those bars. A column of
+short, repeated values, such as state names, is at most `review`.
+[When a label makes a gap](choosing-models.md#gaps) has the details.
+
+Either way, the model gets values only inside the boundary and returns
+only kinds and scores. If it can't start, or fails partway, discover
+warns, lists it under `skipped`, and carries on with the detectors.
+
 ### Time columns and windows {#windows}
 
 Each table's time column is its best guess at when a row was written. An
@@ -212,8 +264,8 @@ before `updated` and `modified`.
 
 For an indexed time column, each window's rows are counted exactly. For any
 other, they are estimated from the sample, and marked `estimated`. An
-estimate is only as good as the sample. On MySQL, the sample is the newest
-rows by primary key, so an estimate from it leans towards recent rows. Times
+estimate is only as good as the sample, so a table sampled from one end
+(see [Load on the source](#load)) leans towards its newest rows. Times
 are compared in UTC: the session's time zone is set to UTC first, and a time
 without a zone is taken as UTC.
 
@@ -384,15 +436,34 @@ small, read-only and limited in time:
   estimated at over 100,000 rows is sampled by page with `TABLESAMPLE
   SYSTEM`, reading about four times as many rows as the sample needs, spread
   over the table. A smaller table is read whole. Either way, the rows are
-  picked from what was read at random. On MySQL, the sample is the newest
-  rows by a single-column primary key, read through its index, or the first
-  rows of a table without one.
+  picked from what was read at random. On MySQL, a table no bigger than the
+  sample is read whole. A bigger one with a single-column integer primary
+  key is read as the newest run of rows and eight runs from random points
+  of the key, each an index seek, so old rows are sampled as much as new
+  ones. Without an integer key the sample is the newest rows by the key,
+  and without a key the first rows the server returns. `summary.md` lists
+  those tables under "Sampled from one end", since their older rows may
+  hold what the sample missed. Each table's `sampling` in the bundle says
+  how it was read: `whole`, `random`, `spread`, `newest` or `first`.
+- A text or JSON column with fewer than 20 non-empty values in the sample
+  is topped up with up to 50 of its own non-empty values, read from a
+  random point of the key (MySQL) or a larger page sample (PostgreSQL),
+  for up to 20 such columns a table. A column that is empty in 99 rows of
+  100 then still shows what it holds. A top-up isn't read when the sample
+  was the whole table, and its values count in the column's `sampled`
+  and `topped_up`. A very sparse column's top-up can run until the time
+  limit stops it; it is then skipped like any other query.
 - Window counts and newest values are read only for time columns that lead a
   B-tree index (valid and not partial, on PostgreSQL), as index range scans.
   One query counts every window, in a single range scan from the widest.
 - Each inferred reference reads at most ten times `--sample-rows` rows of the
   child table, keeps up to `--sample-rows` non-null values of the column, and
   looks each up by the parent's primary key.
+- A query that finds its connection dropped, which a server or a firewall
+  does to a connection left idle, reconnects, sets the new connection up as
+  the first, and runs once more. Discover prints a line when it does. A
+  second failure skips the query as above. MySQL and PostgreSQL sources do
+  this.
 
 Excluded and structure-only tables are read from the statistics only.
 
@@ -411,6 +482,7 @@ the JSON response. Its top-level fields are:
 | `gaps` | Columns that look personal without a rule: `table`, `column`, `found`, `severity`, `recommendation` |
 | `sizes` | One entry per window: `days` (`null` for every row), `rows`, `bytes`, `seeds` |
 | `suggestions` | `exclude`, `virtual_fks` and `anonymize`, as in `suggested.yml` |
+| `classifier` | The model that labelled or judged values: `name`, `kind`, `model`, `languages`, `checked` (values for a span model, rows for a judge), `dropped`, `judged` (tables a generative model judged) and `calls`. `null` when no model ran |
 | `skipped` | Queries that failed or ran past the time limit, each with its reason. Their numbers are estimated from the sample or missing |
 
 Each entry of `tables` has:
@@ -422,8 +494,9 @@ Each entry of `tables` has:
 | `rows`, `bytes` | The engine's estimates; `null` when it has none, such as a PostgreSQL table never analyzed |
 | `written` | The last write time, on MySQL, which keeps one in memory since the server started |
 | `sampled` | Rows sampled |
+| `sampling` | How the rows were chosen: `whole`, `random`, `spread`, `newest` or `first`; `null` when nothing was sampled |
 | `time` | The time column: `column`, `indexed`, `newest` (to the day) and `windows`, each with `days`, `rows` and `estimated` |
-| `columns` | Columns with a finding: `column`, `kind`, `sampled`, `signals` (detector counts), `hints`, `json_paths` and `covered` |
+| `columns` | Columns with a finding: `column`, `kind`, `sampled`, `signals` (detector counts), `hints`, `json_paths`, `labels` (what the model found, per path and kind: `path`, `kind`, `checked`, `cut`, `hits`, `max_score`, `mean_score`), `short` and `distinct` (sampled values of 32 characters or fewer, and distinct sampled values), `topped_up` (values read by a sparse column's top-up), `verdicts` (what a generative model judged, per path: `path`, `kind`, `confidence`, `agreed`, `calls`) and `covered` |
 | `clutter` | Whether the name looks like a backup, copy, test or temporary table |
 | `stale` | Whether nothing is known to have been written for a year |
 

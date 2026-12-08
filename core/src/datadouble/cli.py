@@ -224,10 +224,16 @@ def _discover_parser(add: _Add) -> None:
         help="the time windows to count rows and estimate sizes for, comma-separated"
         " (default: 7,30,90,365)",
     )
+    found.add_argument(
+        "--quiet",
+        action="store_true",
+        help="write no progress lines to standard error while discover works",
+    )
 
 
 def _discover_fields(arguments: _Arguments) -> dict[str, JsonValue]:
     fields: dict[str, JsonValue] = {"spec": arguments.spec, "output": arguments.output}
+    fields["progress"] = not arguments.quiet
     if arguments.windows:
         fields["windows"] = list[JsonValue](arguments.windows)
     return _set(

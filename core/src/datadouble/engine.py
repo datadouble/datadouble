@@ -393,6 +393,29 @@ type SampleRow = tuple[str | None, ...]
 """One sampled row's values as text, in the order the columns were asked for."""
 
 
+class SampleMethod(StrEnum):
+    """How an engine chose a sample's rows, so a reader can judge how well it covers the table."""
+
+    WHOLE = "whole"
+    """Every row: the table is no bigger than the sample."""
+    RANDOM = "random"
+    """Rows chosen at random across the table, such as from a random sample of its pages."""
+    SPREAD = "spread"
+    """Short runs from random points across a single-column integer key, and the newest run."""
+    NEWEST = "newest"
+    """The newest rows by a key that can't be spread over, such as a text key."""
+    FIRST = "first"
+    """Rows in the order the engine returns them: the table has no key to order by."""
+
+
+@dataclass(frozen=True, slots=True)
+class Sample:
+    """Sampled rows, and how they were chosen."""
+
+    rows: Sequence[SampleRow]
+    method: SampleMethod
+
+
 class Profile(Protocol):
     """Read-only, bounded queries for ``discover``, under its per-query time limit.
 
@@ -406,11 +429,22 @@ class Profile(Protocol):
 
     def sample(
         self, table: TableName, columns: tuple[ColumnName, ...], rows: int, estimate: int | None
-    ) -> Sequence[SampleRow]:
-        """At most ``rows`` rows of ``columns``, read without scanning the whole table.
+    ) -> Sample:
+        """At most ``rows`` rows of ``columns``, spread across the table (decision 185).
 
         ``estimate`` is the table's estimated row count, for engines that sample a
-        fraction of its pages.
+        fraction of its pages. Reads use indexes or page samples, never a scan of
+        the whole table.
+        """
+        ...
+
+    def present(
+        self, table: TableName, column: ColumnName, rows: int, estimate: int | None
+    ) -> Sequence[str]:
+        """At most ``rows`` non-empty values of one sparse column, as text, spread as ``sample``.
+
+        Discover asks only for text and JSON columns that were mostly empty in
+        the sample. The query may run until the per-query time limit stops it.
         """
         ...
 

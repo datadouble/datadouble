@@ -398,8 +398,20 @@ class PostgresSession:
 
     @contextmanager
     def profile(self, timeout: int) -> Generator[Profile]:
-        """Profile for ``discover``: every connection read-only, each query time-limited."""
-        yield prepare(self.connections, timeout)
+        """Profile for ``discover``: every connection read-only, each query time-limited.
+
+        A connection opened to replace a lost one is closed when profiling ends.
+        """
+        profile = prepare(self.connections, timeout, self._reopen)
+        try:
+            yield profile
+        finally:
+            for connection in profile.opened:
+                connection.close()
+
+    def _reopen(self, database: str) -> Connection:
+        conninfo = make_conninfo(self.conninfo, dbname=database)
+        return psycopg.connect(conninfo, password=self.password, autocommit=True)
 
     @contextmanager
     def snapshot(self, as_of: dt.datetime) -> Generator[Snapshot]:

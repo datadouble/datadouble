@@ -7,15 +7,22 @@ import datetime as dt
 from collections.abc import Generator
 from pathlib import Path
 
+import pymysql
 import pytest
 from test_mysql import registry
 
 from datadouble.discover import Options, discover
-from datadouble.engine import EngineError, Profile, ProfileTimeoutError, Profiling
+from datadouble.engine import (
+    EngineError,
+    Profile,
+    ProfileTimeoutError,
+    Profiling,
+    SampleMethod,
+)
 from datadouble.names import ColumnName, TableName
 from datadouble.spec import parse_spec
 from datadouble_mysql import MysqlEngine
-from datadouble_mysql.profile import MysqlProfile
+from datadouble_mysql.profile import MysqlProfile, lost
 from test_mysql_conformance import MysqlScratch, scratch
 
 pytestmark = pytest.mark.integration
@@ -121,3 +128,91 @@ def test_profiling_is_read_only_and_time_limited(source: MysqlScratch) -> None:
             newest = profile.newest(contacts, ColumnName("created_at"))
             assert newest is not None
             assert newest < dt.datetime.now(dt.UTC)
+
+
+SAMPLING = [
+    "CREATE TABLE spread (id INT PRIMARY KEY, note VARCHAR(40), full_name VARCHAR(40) NOT NULL)",
+    """INSERT INTO spread
+        WITH RECURSIVE seq (g) AS (SELECT 0 UNION ALL SELECT g + 1 FROM seq WHERE g < 999)
+        SELECT n, IF(n % 500 = 0, CONCAT('note ', n), NULL), CONCAT('Name ', n)
+        FROM (SELECT a.g * 1000 + b.g + 1 AS n FROM seq a JOIN seq b WHERE a.g < 2) numbers""",
+    "CREATE TABLE coded (code VARCHAR(10) PRIMARY KEY, note VARCHAR(40))",
+    """INSERT INTO coded
+        WITH RECURSIVE seq (g) AS (SELECT 1 UNION ALL SELECT g + 1 FROM seq WHERE g < 30)
+        SELECT CONCAT('c', LPAD(g, 3, '0')), IF(g = 7, 'only one', '') FROM seq""",
+    "CREATE TABLE loose (note VARCHAR(40))",
+    """INSERT INTO loose
+        WITH RECURSIVE seq (g) AS (SELECT 1 UNION ALL SELECT g + 1 FROM seq WHERE g < 30)
+        SELECT IF(g = 3, 'the one', NULL) FROM seq""",
+    "CREATE TABLE `empty` (id INT PRIMARY KEY, note VARCHAR(40))",
+]
+
+
+def test_samples_spread_across_the_key_and_sparse_columns_are_topped_up(
+    source: MysqlScratch,
+) -> None:
+    for statement in SAMPLING:
+        source.execute(statement)
+    db = source.database
+    spread, coded = TableName.of(db, "spread"), TableName.of(db, "coded")
+    loose, empty = TableName.of(db, "loose"), TableName.of(db, "empty")
+    key, note = ColumnName("id"), ColumnName("note")
+    with MysqlEngine().connect(source.connection) as session:
+        assert isinstance(session, Profiling)
+        with session.profile(10) as profile:
+            sampled = profile.sample(spread, (key, note), 90, 2000)
+            assert sampled.method is SampleMethod.SPREAD
+            ids = sorted(int(str(row[0])) for row in sampled.rows)
+            assert len(ids) <= 90
+            assert ids[-1] == 2000
+            # Eight runs from random points: some row comes from the older half.
+            assert ids[0] <= 1000
+            # An estimate too low to trust is checked, and the spread is used.
+            assert profile.sample(spread, (key,), 100, 50).method is SampleMethod.SPREAD
+            whole = profile.sample(spread, (key,), 5000, 2000)
+            assert (len(whole.rows), whole.method) == (2000, SampleMethod.WHOLE)
+            newest = profile.sample(coded, (ColumnName("code"),), 10, 1000)
+            assert newest.method is SampleMethod.NEWEST
+            assert newest.rows[0] == ("c030",)
+            first = profile.sample(loose, (note,), 10, 1000)
+            assert (len(first.rows), first.method) == (10, SampleMethod.FIRST)
+            assert profile.sample(empty, (key, note), 10, 1000).rows == []
+
+            assert sorted(profile.present(spread, note, 10, 2000)) == [
+                "note 1000",
+                "note 1500",
+                "note 2000",
+                "note 500",
+            ]
+            assert len(profile.present(spread, ColumnName("full_name"), 1, 2000)) == 1
+            assert profile.present(coded, note, 5, 30) == ["only one"]
+            assert profile.present(loose, note, 5, 30) == ["the one"]
+            assert profile.present(empty, note, 5, 0) == []
+
+
+def test_a_lost_connection_reconnects_once(source: MysqlScratch) -> None:
+    with MysqlEngine().connect(source.connection) as session:
+        assert isinstance(session, Profiling)
+        with session.profile(5) as opened:
+            assert isinstance(opened, MysqlProfile)
+            source.execute("KILL %s", [_connection_id(opened)])
+            ((one,),) = opened.fetch("SELECT 1", (), "checking")
+            assert one == 1
+            # The new connection is set up as the first was: read-only.
+            with pytest.raises(EngineError, match="writing failed"):
+                opened.fetch("INSERT INTO accounts VALUES (99, 'x')", (), "writing")
+            source.execute("KILL %s", [_connection_id(opened)])
+            with pytest.raises(EngineError, match="writing failed"):
+                opened.fetch("INSERT INTO accounts VALUES (99, 'x')", (), "writing")
+
+
+def test_lost_connections_are_recognized() -> None:
+    assert lost(pymysql.err.OperationalError(2013, "Lost connection to MySQL server"))
+    assert lost(pymysql.err.OperationalError(2006, "MySQL server has gone away"))
+    assert lost(pymysql.err.InterfaceError(0, ""))
+    assert not lost(pymysql.err.OperationalError(1792, "read only transaction"))
+
+
+def _connection_id(profile: MysqlProfile) -> object:
+    ((found,),) = profile.fetch("SELECT CONNECTION_ID()", (), "asking for the connection")
+    return found

@@ -1,6 +1,6 @@
 ---
 name: datadouble-discover
-description: Work out what a Datadouble spec should say about a large or unfamiliar database - which tables to exclude or keep structure-only, how big each size (laptop, QA, staging) should be, which columns hold personal data the spec doesn't cover (JSON and free text included), and which undeclared references hold - by running datadouble discover and reading its value-free bundle with the person. Use for a first spec on a production database, a spec that copies far too much, or "what personal data are we missing?".
+description: Work out what a Datadouble spec should say about a large or unfamiliar database - which tables to exclude or keep structure-only, how big each size (laptop, QA, staging) should be, which columns hold personal data the spec doesn't cover (JSON and free text included, judged by a generative model inside the boundary when one is listed: AI-assisted discovery), and which undeclared references hold - by running datadouble discover and reading its value-free bundle with the person. Use for a first spec on a production database, a spec that copies far too much, "what personal data are we missing?", or questions about AI-assisted discovery.
 ---
 
 # Discovering what to copy
@@ -12,6 +12,41 @@ queries and writes evidence: counts, classes and shapes, plus suggested spec
 changes. You read the evidence, ask the person what only they know, propose
 changes, and check them. Datadouble gathers the evidence and guards the
 values; you never query the source yourself (rule 6).
+
+## AI-assisted discovery, and why it matters
+
+Finding every column that holds personal data is the slow, error-prone part
+of a first spec. Detectors and name hints find shapes (emails, card numbers)
+and suspicious names, but not a person's name in a column called `contact`,
+and they flag `products.name` as a person. Verify's PII scan, later, finds
+shapes too, so a name in a column without a rule reaches the copies.
+
+With **AI-assisted discovery**, discover shows each copied table (schema
+and a sample spread across it) to a generative model the organization runs
+inside the boundary, listed with kind `openai` in the machine's
+`DATADOUBLE_MODELS` file. The model returns a kind and a confidence per
+column and JSON path, never text. The person then checks a judged list
+instead of reading every column, and the model catches what they'd skim
+past. Read `docs/using/ai-assisted-discovery.md` for the whole picture.
+
+- After a run, compare `classifier.judged` with the number of copied
+  tables. Equal means the model judged them all: say so, and lead with its
+  verdicts when you go through gaps. Fewer means it stopped partway: a
+  `skipped` entry starting "judging with model" says where, and the
+  tables after it have patterns and names only. Tell the person which.
+- `summary.md` opening with "**Best effort.**" means no generative model
+  judged them. Tell the person, plainly: the personal-data findings come
+  from patterns and names only, so expect false alarms, and columns with
+  neutral names (`memo`, `data`, `contact`) need their own look. Then
+  mention that AI-assisted discovery exists, what it needs (a model inside
+  their boundary, listed by whoever runs the machine) and point to
+  `docs/using/ai-assisted-discovery.md`. Mention it once, not on every turn.
+- Never list a model, suggest a hosted service outside the boundary, or ask
+  for its key. The machine's owner lists models; the key stays in their
+  secret store (rule 6).
+- The model inside the boundary is not you. It reads real values where
+  they're allowed to go; you read the value-free bundle. Using it never
+  makes the sample level appropriate here.
 
 ## 1. Get a bundle, at the profile level
 
@@ -51,6 +86,42 @@ field rather than guessing. The parts that drive decisions:
   means only the name, or the classes inside a JSON column, suggest it. Treat
   `review` as a question, not a finding: `products.name` is not personal,
   `contacts.name` is.
+- **`classifier`** and **`tables[].columns[].labels`**: a model inside the
+  boundary labelled names (`person`), street addresses (`address`) and places
+  (`location`) in free text and JSON strings, as counts and scores, never
+  text. A label makes a `high` gap only with `max_score` at least 0.8 and
+  `hits` at least 20% of `checked`; over one bar it is `review`, under both
+  no gap. `location` never makes a gap, and short repeated values (state or
+  county names, the usual false `person`) are `review` at most. Treat a
+  `review` label as a question for the person. `classifier` says
+  which model, from the machine's list (`DATADOUBLE_MODELS`), and is `null`
+  when none ran; then a `skipped` entry says why, and names and addresses in
+  free text went unchecked. Scrub can't replace them yet, so a labelled
+  column needs `null`, `faker: text` or an expression unless the person says
+  it holds nothing personal. A spec can choose a listed model with
+  `discover.model`, never add one: if the person's text isn't English, or
+  they ask which model ran or how to change it, point them to
+  `docs/using/choosing-models.md` rather than editing the list yourself.
+  A `classifier.kind` of `openai` is a generative model the organization
+  hosts; its key lives in the machine's secret store, never in the list or
+  the spec, so never ask the person for it.
+- **`tables[].columns[].verdicts`** (only with an `openai` model): the
+  model read each copied table's schema and sampled rows and judged each
+  column and JSON path: `kind` (`person`, `email`, `credential`,
+  `free_text`, `none`, ...), `confidence`, and `agreed` of `calls`. A
+  personal verdict is `high` at confidence 0.8 or more with every call
+  agreeing, `review` otherwise; a sure `none` clears a column flagged only
+  by its name, never one whose values matched a detector. This is the
+  strongest evidence discover has, but still a model's guess: say which
+  findings rest on a verdict alone. When `summary.md` opens with
+  "**Best effort.**", no generative model ran; tell the person the
+  suggestions come from patterns and names only, and lean on them to
+  confirm `review` gaps.
+- **`tables[].sampling`**: `spread`, `random` and `whole` cover the table;
+  `newest` and `first` read one end only, and `summary.md` lists those
+  tables under "Sampled from one end". Their older rows may hold what the
+  sample missed, so say so before calling such a table clean.
+  `columns[].topped_up` counts extra values read for a mostly-empty column.
 - **`tables[].columns[].json_paths`**: key paths inside JSON columns with the
   classes of their values (`email`, `phone`, `ipv4`, `ip-address`, ...). A key shown as
   `<email>` or `*` looks like data, or is in fewer than 10 sampled documents

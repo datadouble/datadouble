@@ -11,7 +11,9 @@ Follow `../RULES.md` throughout.
 
 - **A first spec for a large or unfamiliar database** starts with the
   `datadouble-discover` skill: `datadouble discover` profiles the source and
-  suggests excludes, sizes and anonymization rules, without values.
+  suggests excludes, sizes and anonymization rules, without values. With
+  AI-assisted discovery, a model inside the boundary also judges which
+  columns hold personal data.
 - `datadouble schema` prints the JSON Schema every spec is checked against;
   read it rather than guessing field names.
 - A Jailer extraction model translates with `datadouble import-jailer --spec
