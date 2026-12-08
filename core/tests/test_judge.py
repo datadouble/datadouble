@@ -3,6 +3,7 @@
 
 """Judging whole tables with a generative model, and sampling for it (decision 185)."""
 
+import io
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
@@ -11,7 +12,7 @@ from pathlib import Path
 import pytest
 from test_discover import SPEC, ProfilingEngine, crm, name, script
 
-from datadouble import discover
+from datadouble import discover, progress
 from datadouble.classify import (
     Brief,
     BriefColumn,
@@ -32,6 +33,7 @@ from datadouble.discover import (
     Options,
     Severity,
     advise,
+    findings,
     merged,
     slices,
 )
@@ -357,3 +359,37 @@ def test_judged_json_paths_get_a_paths_rule(
         verdicts=verdicts,
     )
     assert advise(table, column, json_text=True).recommendation.startswith(advice)
+
+
+def _verdict(kind: Judged, confidence: float, agreed: int = 1, calls: int = 1) -> ColumnVerdict:
+    return ColumnVerdict(path=None, kind=kind, confidence=confidence, agreed=agreed, calls=calls)
+
+
+def test_findings_name_kinds_and_count_the_rest() -> None:
+    verdicts: dict[tuple[str, str | None], ColumnVerdict] = {
+        ("profile", "$.phone"): ColumnVerdict(
+            path="$.phone", kind=Judged.PHONE_NUMBER, confidence=0.88, agreed=1, calls=1
+        ),
+        ("email_address", None): _verdict(Judged.EMAIL, 0.95),
+        ("county", None): _verdict(Judged.LOCATION, 0.9, agreed=2, calls=3),
+        ("id", None): _verdict(Judged.NONE, 1.0),
+    }
+    order = ["id", "email_address", "county", "profile", "status"]
+    assert findings(verdicts, order) == (
+        "email_address looks like email (0.95); county looks like location (0.90, 2 of 3"
+        " calls); profile $.phone looks like phone_number (0.88); 2 columns nothing personal"
+    )
+    assert findings({}, ["id"]) == "1 column nothing personal"
+    assert findings({("id", None): _verdict(Judged.PERSON, 0.8)}, ["id"]) == (
+        "id looks like person (0.80)"
+    )
+
+
+def test_discover_says_what_it_found_in_each_table(tmp_path: Path) -> None:
+    stream = io.StringIO()
+    with progress.reporting(progress.Reporter(stream)):
+        run(tmp_path, FakeJudge(answers=ANSWERS))
+    lines = [line for line in stream.getvalue().splitlines() if "judged crm.contacts" in line]
+    assert len(lines) == 1
+    assert "first_name looks like person (0.90)" in lines[0]
+    assert "nothing personal" in lines[0]

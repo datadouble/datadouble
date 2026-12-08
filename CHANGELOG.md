@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   generative model, `summary.md` opens with a "Best effort" note. The
   bundle gains `classifier.judged` and `calls`, and per-column `verdicts`.
   Read [AI-assisted discovery](docs/using/ai-assisted-discovery.md).
+- **`discover` says what the model found in each table as it judges.** The
+  progress line for each judged table names every column and JSON path the
+  model found personal, with its kind and confidence, and counts the rest:
+  `judged crm.contacts in 12s: email_address looks like email (0.95); 14
+  columns nothing personal`. Names and kinds only, never values.
 - **`discover` samples across each table.** MySQL reads a table whole when
   it is no bigger than the sample, and a bigger one with a single-column integer key
   as the newest rows plus eight runs from random points of the key. Text

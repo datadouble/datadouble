@@ -248,8 +248,15 @@ lists it in its model list:
 The key stays in the machine's secret store. The entry says only where to
 read it, from an environment variable or a file. Put the entry first in the
 list, or have the spec choose it with `discover.model: corp-llm`. Then run
-discover as usual. `summary.md` gains a "Judged by the model" section, and
-`bundle.json` records each verdict.
+discover as usual. As the model judges each table, discover's progress
+says what it found, with names and kinds but never values:
+
+```text
+[datadouble 00:18:40] discover: judged crm.contacts in 12s: email_address looks like email (0.95); address1 looks like address (0.90); 14 columns nothing personal
+```
+
+`summary.md` gains a "Judged by the model" section, and `bundle.json`
+records each verdict.
 
 [Choosing the models discover and verify use](choosing-models.md) explains
 the list, every field of an entry, and the errors you can meet.
