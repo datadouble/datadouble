@@ -52,7 +52,7 @@ field rather than guessing. The parts that drive decisions:
   `review` as a question, not a finding: `products.name` is not personal,
   `contacts.name` is.
 - **`tables[].columns[].json_paths`**: key paths inside JSON columns with the
-  classes of their values (`email`, `phone`, `ipv4`, ...). A key shown as
+  classes of their values (`email`, `phone`, `ipv4`, `ip-address`, ...). A key shown as
   `<email>` or `*` looks like data, or is in fewer than 10 sampled documents
   (or 1% of them): the document may use names or IDs as keys. Don't guess
   what they are.

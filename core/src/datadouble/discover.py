@@ -112,8 +112,9 @@ class Treatment(StrEnum):
 class Signal(StrEnum):
     """Kinds of personal data found in sampled values.
 
-    The first four are the PII scan's detectors (decision 55); ``ipv4`` is
-    discover's own.
+    The first four are the PII scan's detectors (decision 55). ``ipv4`` is
+    discover's own, for any IPv4 address outside the reserved ranges, and
+    ``ip-address`` is the scan's, for a public IPv6 address.
     """
 
     EMAIL = Detector.EMAIL.value
@@ -121,6 +122,7 @@ class Signal(StrEnum):
     US_SSN = Detector.US_SSN.value
     PHONE = Detector.PHONE.value
     IPV4 = "ipv4"
+    IP_ADDRESS = Detector.IP_ADDRESS.value
 
 
 class Hint(StrEnum):
@@ -149,6 +151,7 @@ class ValueClass(StrEnum):
     PAYMENT_CARD = "payment-card"
     US_SSN = "us-ssn"
     IPV4 = "ipv4"
+    IP_ADDRESS = "ip-address"
     URL = "url"
     DATE = "date"
     NUMBER = "number"
@@ -176,6 +179,7 @@ _PERSONAL_CLASSES = frozenset(
         ValueClass.PAYMENT_CARD,
         ValueClass.US_SSN,
         ValueClass.IPV4,
+        ValueClass.IP_ADDRESS,
     }
 )
 
@@ -469,9 +473,12 @@ _US = Detectors(packs((Locale.US,)))
 
 def signals(value: str) -> tuple[Signal, ...]:
     """The personal data a sampled value appears to hold."""
-    found = [Signal(detector.value) for detector in _US.detect(value)]
+    detected = _US.detect(value)
+    found = [Signal(d.value) for d in detected if d is not Detector.IP_ADDRESS]
     if _ipv4(value):
         found.append(Signal.IPV4)
+    elif Detector.IP_ADDRESS in detected:
+        found.append(Signal.IP_ADDRESS)
     return tuple(found)
 
 
@@ -938,6 +945,7 @@ _PATH_RULES: Mapping[ValueClass, PathRule] = {
     ValueClass.EMAIL: FakerRule(faker=FakerKind.EMAIL),
     ValueClass.PHONE: FakerRule(faker=FakerKind.PHONE_NUMBER),
     ValueClass.IPV4: FakerRule(faker=FakerKind.IPV4),
+    ValueClass.IP_ADDRESS: HashRule(hash=HashOptions()),
     ValueClass.PAYMENT_CARD: FormatPreservingRule(
         format_preserving=FormatPreservingOptions(luhn=True)
     ),
