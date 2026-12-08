@@ -28,6 +28,7 @@ from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field
 from enum import StrEnum
+from functools import partial
 from pathlib import Path
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, JsonValue, TypeAdapter
@@ -36,6 +37,7 @@ from datadouble import __version__, progress
 from datadouble.anonymize import AnonymizeError, Anonymizer, new_key
 from datadouble.boundary import require_inside
 from datadouble.catalog import Catalog, CatalogLock, ColumnKind
+from datadouble.classify import Classifier, ClassifyError, Judge
 from datadouble.closure import pulled_rows
 from datadouble.engine import (
     Account,
@@ -89,7 +91,7 @@ from datadouble.planner import (
     SourceCatalog,
     plan,
 )
-from datadouble.registry import Registry
+from datadouble.registry import Registry, RegistryError
 from datadouble.secrets import resolve_secret
 from datadouble.signing import bundle_key, sign
 from datadouble.spec import (
@@ -410,6 +412,9 @@ class Run:
         self._tooling: Tooling | None = None
         self._exits = ExitStack()
         self._accounts: tuple[Account, ...] | None = None
+        self._models: dict[str, Classifier] = {}
+        self._servers = ExitStack()
+        """The span models' servers, kept from first use until the groups are built."""
 
     # The generation
 
@@ -626,6 +631,7 @@ class Run:
             "sources": [(s.name, s.catalog.fingerprint(), s.server_version) for s in sources],
             "lock": None if self.lock is None else self.lock.fingerprint,
             "options": options,
+            "models": planned.models,
         }
 
         def work(directory: Path) -> dict[str, JsonValue]:
@@ -823,7 +829,7 @@ class Run:
         """Anonymize a copy of the group's working database."""
         members = set(group.packaged())
         rules = tuple(rule for rule in planned.anonymization if rule.column.table in members)
-        anonymizer = Anonymizer(key, planned.locales)
+        anonymizer = Anonymizer(key, planned.locales, partial(self.model, planned))
         key_id = hmac.new(key, b"datadouble key id", hashlib.sha256).hexdigest()[:16]
         inputs = {
             "load": fingerprint(self.required(Stage.LOAD, group.name)),
@@ -831,6 +837,8 @@ class Run:
             "hooks": self.spec.hooks.after_transform,
             "key": key_id,
             "locales": planned.locales,
+            # The models scrub uses, by what they run, never a key.
+            "models": [(m.name, m.kind, m.model) for m in planned.models],
         }
         cut: dict[ColumnRef, int] = {}
         transformation = Transformation(
@@ -863,6 +871,42 @@ class Run:
             " them whole"
             for column, count in _load(dict[str, int], manifest.outputs.get("cut", {})).items()
         )
+
+    def model(self, planned: Plan, name: str) -> Classifier:
+        """The span model ``name`` from the plan, started on first use and kept for the run.
+
+        Its server runs in the spec's runtime, so one build starts it once
+        whatever number of groups and columns use it. A model that can't
+        start fails the run: scrub never leaves names it was asked to find.
+        """
+        found = self._models.get(name)
+        if found is not None:
+            return found
+        entry = next((m for m in planned.models if m.name == name), None)
+        if entry is None:
+            message = f"the plan lists no model {name!r}; plan again"
+            raise ClassifyError(message)
+        try:
+            factory = self.registry.classifier(entry.kind)
+        except RegistryError as error:
+            raise ClassifyError(str(error)) from None
+        progress.step(f"starting model {entry.name} ({entry.model})")
+        started = self._servers.enter_context(
+            factory(entry, self.tooling().runtime, self.root / "model")
+        )
+        if isinstance(started, Judge):
+            message = (
+                f"model {entry.name!r} judges whole tables and can't mark names in text;"
+                " give the scrub rule the model of a span model, such as one of kind builtin"
+            )
+            raise ClassifyError(message)
+        self._models[name] = started
+        return started
+
+    def stop_models(self) -> None:
+        """Stop the span models' servers this run started."""
+        self._servers.close()
+        self._models.clear()
 
     def identity(self, group: PlannedGroup, line: str, server_version: str) -> ImageIdentity:
         """The identity of the group's image in this generation.
@@ -1219,9 +1263,11 @@ class Run:
             outputs = _Outputs()
             if self._needs(Stage.EXTRACT):
                 with ExitStack() as opened:
+                    opened.callback(self.stop_models)
                     builds: list[tuple[Run, _Context]] = [(self, self.extracted(planned))]
                     opened.callback(builds[0][1].working.close)
                     if files is not None and files_planned is not None:
+                        opened.callback(files.stop_models)
                         builds.append((files, files.extracted(files_planned)))
                         opened.callback(builds[1][1].working.close)
                     for run, context in builds:

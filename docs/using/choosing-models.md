@@ -34,8 +34,9 @@ list works, then walks through the common setups:
 5. finding which model labelled a column;
 6. the errors you can meet, and what each means.
 
-Today only `discover` uses a model. `verify` still relies on the detectors
-alone, and will read the same list when it starts using one.
+`discover` and `scrub` rules that list `person` or `address` use a model
+today. `verify` still relies on the detectors alone, and will read the same
+list when it starts using one.
 
 ## What the model sees, and what comes back {#boundary}
 
@@ -393,9 +394,49 @@ A detector match still makes a gap as it always has. These bars only decide
 what a model label adds. The numbers are `LABEL_SCORE`, `LABEL_SHARE`,
 `SHORT_SHARE` and `DISTINCT_SHARE` in `datadouble.discover`.
 
-Scrub can't replace names or addresses inside text yet. For now, a labelled
-column needs `null`, `faker: text` or an expression, unless a person
-decides the column holds nothing personal.
+A labelled free-text column gets a suggested `scrub` rule that lists
+`person` or `address`, so the build replaces the names and addresses the
+same model finds ([scrubbing names and addresses](#scrub)).
+
+## Scrubbing names and addresses {#scrub}
+
+A [`scrub` rule](../anonymization.md#scrub-names) that lists `person` or
+`address` has a span model find them during the build's transform stage.
+It uses the same list, and chooses from it in this order:
+
+1. the entry the rule names with `model`;
+2. the entry the spec's `discover.model` names, so the model that labelled
+   a column is the one that scrubs it;
+3. the list's first entry, which on a machine with no list is the built-in
+   model.
+
+```yaml
+anonymize:
+  tickets:
+    body:
+      scrub: [email, phone_number, person, address]
+      model: pii-eu                  # optional: an entry of the machine's list
+```
+
+The plan names the chosen entry in each rule and lists the entries in
+`plan.json`, so the plan shows which model will read each column. The
+transform starts each model's server once, the first time a column needs
+it, and keeps it until every image group is built. It sends every distinct
+value of a column in batches of about 50,000 characters, and prints how
+many values and characters it is reading. The heartbeat counts the values
+read so far, and a last line says how long it took. Values never appear in
+any of these lines.
+
+The entry must be a span model, such as one of kind `builtin`. A
+generative model (kind `openai`) judges whole tables and can't say where a
+name sits in a value, so the plan refuses it. Unlike discover, a build
+never goes on without the model: if its server can't start, or it fails
+partway, the build fails, because the copy would keep the names the rule
+asked to replace.
+
+The span model reads about 6,000 characters a second on a CPU, in a Linux
+container, so a column of 100,000 notes of 2 KB can take some 20 hours. So
+list `person` and `address` only on columns that hold names or addresses.
 
 ## Errors {#errors}
 
@@ -412,3 +453,8 @@ decides the column holds nothing personal.
 | `url sends real values, so it must use https:// unless the server is on this machine` | The list gives a plain `http://` address on another host. Use `https://`, or run the server as a sidecar and list it on `127.0.0.1` |
 | `labelling with model '<name>' skipped, so free text wasn't labelled and only the detectors ran: ...` | The model's server didn't start or didn't answer. Discover warns and carries on |
 | `labelling with model '<name>' stopped at <table>.<column>: ...` | The model failed partway through. Discover labels nothing more and carries on with the detectors |
+| `scrub lists person, which only a span model finds, and this machine's model list ... has no entries` | A `scrub` rule needs a model, and the machine's list is empty. The plan fails |
+| `scrub lists person, and its model names '<name>', which this machine's model list doesn't hold` | The rule, or `discover.model`, names an entry the machine doesn't list. The plan fails |
+| `scrub lists person, and model '<name>' is a generative model (kind openai) ...` | The chosen entry can't mark spans. Name a span model with the rule's `model`. The plan fails |
+| `scrub needs model '<name>', which didn't start: ...` | The model's server didn't start during the transform. The build fails |
+| `model '<name>' failed after reading <n> of <total> values: ...` | The model failed partway through a column. The build fails |

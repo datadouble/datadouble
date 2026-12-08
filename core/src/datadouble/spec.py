@@ -570,25 +570,57 @@ class ScrubKind(StrEnum):
     PHONE_NUMBER = "phone_number"
     CREDIT_CARD = "credit_card"
     NATIONAL_ID = "national_id"
+    PERSON = "person"
+    ADDRESS = "address"
+
+
+MODEL_KINDS = frozenset({ScrubKind.PERSON, ScrubKind.ADDRESS})
+"""The scrub kinds only a span model finds; the model runs only for rules that list one."""
 
 
 class ScrubRule(_Model):
-    """Replace the emails, phone numbers, card numbers and national IDs found inside text.
+    """Replace the personal data found inside text, and keep the rest of it.
 
-    The rest of the text stays. Each value found gets the fake its faker kind
-    gives the same value in a column of its own, from the locale pack whose
-    format it has. Emails are found as the PII scan finds them. Text that
-    comes out longer than its column holds is cut to fit, keeping its start
-    and ending before any fake the cut would split.
+    Patterns find emails, phone numbers, card numbers and national IDs. A span
+    model, from the machine's model list, finds people's names and addresses,
+    and runs only when the rule lists ``person`` or ``address``. Each value
+    found gets the fake its faker kind gives the same value in a column of its
+    own, from the locale pack whose format it has. Emails are found as the PII
+    scan finds them. Text that comes out longer than its column holds is cut
+    to fit, keeping its start and ending before any fake the cut would split.
     """
 
     scrub: tuple[ScrubKind, ...] = Field(min_length=1)
     """What to find and replace: any of ``email``, ``phone_number``,
-    ``credit_card`` and ``national_id``. Phone numbers are found in the
-    formats of every pack in ``verify.pii_scan.locales``. Card numbers and
-    national IDs are found with the PII scan's own detectors for those packs.
-    Each value found gets a fake from the pack whose format it has. Names and
-    addresses are not found."""
+    ``credit_card``, ``national_id``, ``person`` and ``address``. Phone
+    numbers are found in the formats of every pack in
+    ``verify.pii_scan.locales``. Card numbers and national IDs are found with
+    the PII scan's own detectors for those packs. Each of those gets a fake
+    from the pack whose format it has. ``person`` and ``address`` are found by
+    a span model and get fictional names and street addresses from the first
+    pack. The model reads about 6,000 characters a second on a CPU, so list
+    them only for columns that hold names or addresses."""
+    model: str | None = Field(default=None, min_length=1)
+    """The name of the model, in the machine's model list, that finds
+    ``person`` and ``address``. By default the one ``discover.model`` names,
+    or else the list's first entry. It must be a span model, such as one of
+    kind ``builtin``. A name the machine doesn't list fails the plan;
+    Datadouble never falls back to another model. Only a rule that lists
+    ``person`` or ``address`` can name one."""
+
+    @model_validator(mode="after")
+    def _model_needs_a_model_kind(self) -> "ScrubRule":
+        if self.model is not None and not MODEL_KINDS.intersection(self.scrub):
+            message = (
+                "model names the span model that finds person and address, and this rule"
+                " lists neither; remove model, or list person or address"
+            )
+            raise ValueError(message)
+        return self
+
+    def model_kinds(self) -> frozenset[ScrubKind]:
+        """The kinds this rule lists that only a span model finds."""
+        return MODEL_KINDS.intersection(self.scrub)
 
 
 class PathsRule(_Model):
@@ -1001,8 +1033,10 @@ class Discover(_Model):
 
     model: str | None = Field(default=None, min_length=1)
     """The name of the model, in the machine's model list, that labels sampled
-    values. The list is the file ``DATADOUBLE_MODELS`` names, never the spec,
-    so the spec only names an entry and the machine decides what it is. By
+    values. ``scrub`` rules that list ``person`` or ``address`` use it too,
+    unless they name their own ``model``. The list is the file
+    ``DATADOUBLE_MODELS`` names, never the spec, so the spec only names an
+    entry and the machine decides what it is. By
     default ``discover`` uses the list's first entry, and without a list the
     built-in model. A name the machine doesn't list fails the run; Datadouble
     never falls back to another model."""

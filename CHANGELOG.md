@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`scrub` replaces names and street addresses in free text, with the
+  span model, when a rule lists `person` or `address`**
+  ([#248](https://github.com/datadouble/datadouble/issues/248), decision 184).
+  Each name gets the `name` fake of the same text, and each address the
+  `street_address` fake, from the fictional vocabulary, so a name in a note
+  gets the fake a `faker: name` rule gives it in its own column. The model
+  comes from the machine's model list: the entry a rule names with the new
+  `model` field, or else the one `discover.model` names, or else the list's
+  first. The plan names each rule's entry and lists the entries in
+  `plan.json`, and it fails when the list is empty, holds no such entry, or
+  the entry is a generative (`openai`) model. The transform starts each
+  model once per build, sends each column's distinct values in batches of
+  about 50,000 characters, and reports how many values it has read, never
+  the values. A model that can't start or fails partway fails the build.
+  The model reads about 6,000 characters a second on a CPU, so these kinds
+  are opt-in per column, and `discover` suggests them only where it
+  labelled names or addresses. Read
+  [Names and addresses](docs/anonymization.md#scrub-names).
 - **AI-assisted discovery: `discover` has a generative model inside the
   boundary judge each table for personal data** (decision 185). List a
   model your organization runs behind an OpenAI-compatible API with kind

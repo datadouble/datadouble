@@ -18,6 +18,7 @@ from datadouble.locales.gb import iban_check
 from datadouble.locales.vocabulary import ENGLISH_VOCABULARY, Words
 from datadouble.pii import REPEATS, WARNINGS, ColumnScan, Detectors
 from datadouble.spec import (
+    MODEL_KINDS,
     FakerKind,
     FakerRule,
     HashOptions,
@@ -256,6 +257,8 @@ NATIONAL_IDS = {
 }
 """National identifiers in each pack's issued ranges."""
 NATIONAL_KINDS = {Locale.US: Detector.US_SSN, Locale.GB: Detector.GB_NINO}
+PATTERN_KINDS = tuple(k for k in ScrubKind if k not in MODEL_KINDS)
+"""The kinds scrub finds without a model."""
 
 
 @pytest.mark.parametrize("locales", [(Locale.US,), (Locale.GB,), (Locale.US, Locale.GB)])
@@ -271,7 +274,7 @@ def test_scrub_replaces_cards_and_national_ids_so_the_scan_passes(
     kinds = {Detector.EMAIL, Detector.PHONE, Detector.PAYMENT_CARD}
     assert set(detectors.detect(text)) == kinds | {NATIONAL_KINDS[locale] for locale in locales}
     a = Anonymizer(KEY, locales)
-    out = a.scrub(tuple(ScrubKind), text)
+    out = a.scrub(PATTERN_KINDS, text)
     assert detectors.detect(out) == (), out
     assert out.startswith("Ticket: item ")
     assert out.count("; item ") == len(values) - 1
@@ -295,19 +298,19 @@ def test_scrub_replaces_only_the_kinds_it_lists() -> None:
     # Numbers the scan doesn't count are left alone: a wrong check digit, a
     # never-issued area, a lower-case NINO.
     kept = "4111 1111 1111 1112, 000-12-3456, ab 12 34 56 c"
-    assert a.scrub(tuple(ScrubKind), kept) == kept
+    assert a.scrub(PATTERN_KINDS, kept) == kept
 
 
 def test_scrub_replaces_emails_before_the_numbers_beside_them() -> None:
     a = Anonymizer(KEY, (Locale.US, Locale.GB))
     for text in ("(212) 555-0123john@gmail.com", "020 7946 0958bob@gmail.com"):
-        out = a.scrub(tuple(ScrubKind), text)
+        out = a.scrub(PATTERN_KINDS, text)
         assert "gmail" not in out
         assert BOTH.detect(out) == (), out
 
 
 def test_scrubbed_cards_and_national_ids_are_deterministic() -> None:
-    kinds = tuple(ScrubKind)
+    kinds = PATTERN_KINDS
     a = Anonymizer(KEY, (Locale.US, Locale.GB))
     text = "card 4111 1111 1111 1111, ssn 123-45-6789, nino AB 12 34 56 C"
     out = a.scrub(kinds, text)

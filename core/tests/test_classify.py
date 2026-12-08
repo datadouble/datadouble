@@ -436,7 +436,7 @@ def test_discover_records_labels_never_values(tmp_path: Path) -> None:
     gaps = {str(g.column): g for g in bundle.gaps}
     assert "the model found person in 1 of 1 values" in gaps["notes"].found
     assert gaps["notes"].severity is Severity.HIGH
-    assert "scrub can't replace yet" in gaps["notes"].recommendation
+    assert gaps["notes"].recommendation.startswith("add a scrub `person` rule; the build then")
 
     out = tmp_path / "out"
     summary = (out / "summary.md").read_text()
@@ -544,8 +544,8 @@ def test_scrub_advice_notes_what_the_model_found() -> None:
     column = discover.ColumnProfile.model_validate_json(json.dumps(document))
     advice = discover.advise(table, column, json_text=False)
     assert advice.recommendation == (
-        "add a scrub `email` rule; the model also found person, which scrub can't replace"
-        " yet, so check what's left"
+        "add a scrub `email, person` rule; the build then runs the span model over every"
+        " value, at about 6,000 characters a second on a CPU"
     )
 
 
