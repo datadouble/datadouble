@@ -148,6 +148,11 @@ SAMPLING = [
 ]
 
 
+def _at_the_end(*_: object) -> list[int]:
+    """Eight runs that all start at the spread table's last key."""
+    return [2000] * 8
+
+
 def test_samples_spread_across_the_key_and_sparse_columns_are_topped_up(
     source: MysqlScratch,
 ) -> None:
@@ -163,10 +168,15 @@ def test_samples_spread_across_the_key_and_sparse_columns_are_topped_up(
             sampled = profile.sample(spread, (key, note), 90, 2000)
             assert sampled.method is SampleMethod.SPREAD
             ids = sorted(int(str(row[0])) for row in sampled.rows)
-            assert len(ids) <= 90
+            assert len(ids) == 90
             assert ids[-1] == 2000
             # Eight runs from random points: some row comes from the older half.
             assert ids[0] <= 1000
+            # Runs that all start at the key's end find one row; the newest fill the rest.
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setattr(MysqlProfile, "_starts", _at_the_end)
+                full = profile.sample(spread, (key,), 90, 2000)
+            assert len({row[0] for row in full.rows}) == 90
             # An estimate too low to trust is checked, and the spread is used.
             assert profile.sample(spread, (key,), 100, 50).method is SampleMethod.SPREAD
             whole = profile.sample(spread, (key,), 5000, 2000)
