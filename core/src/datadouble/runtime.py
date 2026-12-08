@@ -14,19 +14,31 @@ either side can be read and removed by the other. Containers are labelled with
 the stage directory they serve, so the core can remove what an interrupted
 attempt left behind.
 
+A killed run can leave a server's start in flight: the ``docker`` or
+``kubectl`` command it ran outlives it and starts the server a moment later,
+possibly after the resumed run has cleared the stage and made it again. So
+runtimes name servers with :func:`server_name`, which gives the same name in
+every attempt, and replace any container already under that name before
+starting their own. The late container and the resumed run's can't both exist,
+so they never share a data path.
+
 Runtime adapters register under the ``datadouble.runtimes`` entry point group;
 the entry point names a callable that takes the adapter's settings and returns
 a :class:`ContainerRuntime`.
 """
 
+import hashlib
+import itertools
 import os
-from collections.abc import Callable, Mapping, Sequence
-from contextlib import AbstractContextManager
+import re
+import threading
+from collections.abc import Callable, Generator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from pydantic import JsonValue
+from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from datadouble.programs import Completed
 
@@ -41,7 +53,9 @@ __all__ = [
     "absolute",
     "check",
     "identity",
+    "log_reason",
     "runtime_failure",
+    "server_name",
 ]
 
 
@@ -101,8 +115,11 @@ class ContainerRuntime(Protocol):
     def serve(self, container: Container) -> AbstractContextManager[Server]:
         """Start a server, wait until ``ready`` succeeds, and stop it cleanly on exit.
 
-        Stopping sends the server its normal termination signal and waits, so
-        its files are consistent once the block ends.
+        The server is named with :func:`server_name`, and starting it first
+        removes any container of that name this process isn't running, such as
+        one a killed attempt asked for just before it died. Stopping sends the
+        server its normal termination signal and waits, so its files are
+        consistent once the block ends.
         """
         ...
 
@@ -152,3 +169,72 @@ def check(completed: Completed, what: str) -> Completed:
 def absolute(paths: Sequence[Path]) -> tuple[Path, ...]:
     """Paths made absolute, as the runtime mounts them."""
     return tuple(path.resolve() for path in paths)
+
+
+_NAMES: set[str] = set()
+_NAMING = threading.Lock()
+
+
+@contextmanager
+def server_name(container: Container, *scope: str) -> Generator[str]:
+    """A name for ``container``'s server that every attempt of a run gives it, held for the block.
+
+    The name is made from ``scope`` (anything else that says where the files
+    are, such as a Kubernetes claim), the owner and the mounts, so a server
+    that a killed attempt started late gets the resumed attempt's name. It
+    ends in a number: servers this process runs at the same time on the same
+    paths get the next free one, while the first always gets 0. Commands and
+    environments are left out, since they may hold values made for each start.
+    """
+    parts = [*scope, *(str(path) for path in absolute([container.owner, *container.mounts]))]
+    digest = hashlib.sha256("\0".join(parts).encode()).hexdigest()[:16]
+    with _NAMING:
+        name = next(
+            candidate
+            for number in itertools.count()
+            if (candidate := f"datadouble-{digest}-{number}") not in _NAMES
+        )
+        _NAMES.add(name)
+    try:
+        yield name
+    finally:
+        with _NAMING:
+            _NAMES.discard(name)
+
+
+LOG_LINES = 50
+"""How many of a stopped server's last log lines :func:`log_reason` reads."""
+_EXCEPTION = re.compile(r"\b\w*(?:Exception|Error)\b")
+_REASON_LENGTH = 300
+_STRUCTURED: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
+_ECS_FIELDS = ("message", "error.type", "error.message")
+
+
+def _readable(line: str) -> str:
+    """``line``, or for a log record in Elastic Common Schema its message and error."""
+    if not line.startswith("{"):
+        return line
+    try:
+        record = _STRUCTURED.validate_json(line)
+    except ValidationError:
+        return line
+    parts = [value for key in _ECS_FIELDS if isinstance(value := record.get(key), str)]
+    return ": ".join(parts) or line
+
+
+def log_reason(log: str) -> str:
+    """The line of a stopped server's log that best says why it stopped.
+
+    That is the first line naming an exception, such as Java's
+    ``IllegalStateException`` or Python's ``ValueError``, since a wrapper
+    script's last words usually hide it; otherwise the last line. A record
+    in Elastic Common Schema, as Elasticsearch logs, is shortened to its
+    ``message``, ``error.type`` and ``error.message``, leaving out the stack
+    trace. The result is cut to 300 characters. The runtime can't tell a data
+    value from other text, so it shows one line and no more.
+    """
+    lines = [line.strip() for line in log.strip().splitlines() if line.strip()]
+    if not lines:
+        return "no output"
+    reason = _readable(next((line for line in lines if _EXCEPTION.search(line)), lines[-1]))
+    return reason if len(reason) <= _REASON_LENGTH else reason[: _REASON_LENGTH - 1] + "…"

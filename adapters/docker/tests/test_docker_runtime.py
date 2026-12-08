@@ -8,11 +8,14 @@ the same path, as a production work directory must be shared with its daemon.
 """
 
 import os
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pytest
 
-from datadouble.runtime import Container, ContainerError, ContainerRuntime
+import datadouble_docker.runtime as docker_module
+from datadouble.programs import Completed, locate, run_program
+from datadouble.runtime import Container, ContainerError, ContainerRuntime, server_name
 from datadouble_docker.runtime import DockerRuntime, DockerRuntimeSettings, docker_runtime
 
 pytestmark = pytest.mark.integration
@@ -105,6 +108,80 @@ def test_server_failures(tmp_path: Path) -> None:
         runtime().serve(Container(image=IMAGE, command=("/nonexistent",), owner=tmp_path, port=1)),
     ):
         pass
+
+
+def test_server_logs_name_the_exception(tmp_path: Path) -> None:
+    script = "echo starting; echo 'java.lang.IllegalStateException: locked' >&2; echo died; exit 1"
+    with (
+        pytest.raises(
+            ContainerError, match=r"stopped while starting: .*IllegalStateException: locked"
+        ),
+        runtime().serve(server(tmp_path, script)),
+    ):
+        pass
+
+
+def docker(*arguments: str) -> Completed:
+    binary = locate("docker")
+    assert binary is not None
+    return run_program(binary, arguments)
+
+
+def start_late(name: str) -> str:
+    """Start what a killed attempt asked for just before it died: a container under ``name``."""
+    started = docker("run", "--detach", "--name", name, "--entrypoint", "sleep", IMAGE, "60")
+    assert started.status == 0, started.stderr
+    return started.stdout.strip()
+
+
+def test_a_killed_attempts_late_server_is_replaced(tmp_path: Path) -> None:
+    """A container a killed attempt started under the server's name is removed first."""
+    serving = server(tmp_path)
+    with server_name(serving) as name:
+        pass
+    late = start_late(name)
+    with runtime().serve(serving) as running:
+        assert running.execute(["true"]).status == 0
+        assert docker("inspect", "--format", "{{.Id}}", name).stdout.strip() != late
+        assert docker("inspect", late).status != 0
+    assert docker("inspect", name).status != 0
+
+
+def test_a_late_server_appearing_while_starting_is_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The killed attempt's container may appear between the removal and the start."""
+    serving = server(tmp_path)
+    with server_name(serving) as name:
+        pass
+    appearances = [1]
+
+    def racing(
+        binary: str, arguments: Sequence[str], *, env: Mapping[str, str] | None = None
+    ) -> Completed:
+        done = run_program(binary, arguments, env=env)
+        if list(arguments) == ["rm", "--force", name] and appearances:
+            appearances.pop()
+            start_late(name)
+        return done
+
+    monkeypatch.setattr(docker_module, "run_program", racing)
+    with runtime().serve(serving) as running:
+        assert running.execute(["true"]).status == 0
+    # Docker may still be making the late container after the first removal,
+    # so it can take the name again: the runtime keeps removing it.
+    appearances[:] = [1, 1, 1]
+    with runtime().serve(serving) as running:
+        assert running.execute(["true"]).status == 0
+    # A container that holds the name past the deadline is someone else's.
+    monkeypatch.setattr(docker_module, "LATE_SECONDS", 0)
+    appearances[:] = [1]
+    with (
+        pytest.raises(ContainerError, match="was still in use after 0 seconds"),
+        runtime().serve(serving),
+    ):
+        pass
+    assert docker("inspect", name).status != 0
 
 
 def test_release_removes_leftovers(tmp_path: Path) -> None:

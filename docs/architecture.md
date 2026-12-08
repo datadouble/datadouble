@@ -1149,9 +1149,24 @@ Both runtimes follow the same rules:
   the build are removed before an image is packaged (decision 74).
 - **Leftovers.** Containers are labelled with the stage directory they
   serve. Before a stage runs again, the core removes whatever an interrupted
-  attempt left behind (decision 75). A resumed run also removes any
-  containers left under its generation when it ends, since a killed
-  attempt's last container can start after its stage was cleared.
+  attempt left behind (decision 75). A killed attempt's last `docker run` or
+  `kubectl create` can outlive it, though, and start a server after the
+  resumed run has cleared and remade the stage directory. That server would
+  share the stage's data path with the resumed run's. So each server's
+  container or pod is named after the stage directory and the paths it
+  mounts, and every attempt gives it the same name. Starting a server first
+  removes whatever already has its name, so the late server and the resumed
+  run's never run together (decision 187). Docker reserves the name before
+  it has made the late container, so the Docker runtime keeps removing and
+  retrying for up to a minute. A resumed run also removes any
+  containers left under its generation when it ends.
+- **Why a server stopped.** When a server stops while starting, or exits
+  with an error status when stopped, the error quotes one line of its log:
+  the first line that names an exception, such as Java's
+  `IllegalStateException`, or else the last line. A wrapper script's last
+  words, such as Elasticsearch's `died while starting up`, would hide the
+  reason. A structured record in Elastic Common Schema, as Elasticsearch
+  writes, is shortened to its message, error type and error message.
 
 ### Errors never show data values {#errors}
 

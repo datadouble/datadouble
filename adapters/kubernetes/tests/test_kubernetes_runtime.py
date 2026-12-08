@@ -19,7 +19,7 @@ import pytest
 from pydantic import JsonValue
 
 import datadouble_kubernetes as kubernetes_module
-from datadouble.runtime import Container, ContainerError
+from datadouble.runtime import Container, ContainerError, server_name
 from datadouble.secrets import SecretError
 from datadouble.settings import SettingsError
 from datadouble_kubernetes import Kubectl
@@ -73,6 +73,11 @@ if verb == "config":
 elif verb == "create":
     obj = json.load(sys.stdin)
     name = obj["metadata"]["name"]
+    taken = root / ("secret-" + name + ".json") if obj["kind"] == "Secret" else root / name
+    if taken.exists():
+        kind = obj["kind"].lower() + "s"
+        sys.stderr.write(f'Error from server (AlreadyExists): {kind} "{name}" already exists\\n')
+        sys.exit(1)
     if obj["kind"] == "Secret":
         (root / ("secret-" + name + ".json")).write_text(json.dumps(obj))
     else:
@@ -125,6 +130,8 @@ elif verb == "exec":
         sys.exit(result.returncode)
 elif verb == "delete":
     kind, name = args[1], args[2]
+    with (root.parent / "deletes.jsonl").open("a") as deletes:
+        deletes.write(json.dumps(args) + "\\n")
     if kind == "secret":
         (root / ("secret-" + name + ".json")).unlink(missing_ok=True)
     else:
@@ -188,6 +195,16 @@ def manifests(cluster: Path) -> list[dict[str, dict[str, str]]]:
         for pod in cluster.iterdir()
         if (pod / "manifest.json").exists()
     ]
+
+
+def images(cluster: Path) -> list[tuple[str, str]]:
+    """Each pod's name and image."""
+    found: list[tuple[str, str]] = []
+    for pod in cluster.iterdir():
+        if (pod / "manifest.json").exists():
+            manifest = json.loads((pod / "manifest.json").read_text())
+            found.append((manifest["metadata"]["name"], manifest["spec"]["containers"][0]["image"]))
+    return found
 
 
 def test_jobs(tmp_path: Path, cluster: Path) -> None:
@@ -387,6 +404,83 @@ def test_server_failures(tmp_path: Path, cluster: Path) -> None:
         runtime(tmp_path, access="port-forward").serve(server(tmp_path)),
     ):
         pass
+
+
+@pytest.mark.usefixtures("cluster")
+def test_server_logs_name_the_exception(tmp_path: Path) -> None:
+    script = "echo starting; echo 'java.lang.IllegalStateException: locked' >&2; echo died; exit 1"
+    with (
+        pytest.raises(
+            ContainerError, match=r"stopped while starting: .*IllegalStateException: locked"
+        ),
+        runtime(tmp_path).serve(server(tmp_path, script)),
+    ):
+        pass
+
+
+def late(tmp_path: Path) -> Container:
+    """What a killed attempt asked for just before it died: the same paths, another start."""
+    return Container(
+        image="late",
+        command=("sh", "-c", "sleep 30"),
+        owner=tmp_path / "load",
+        mounts=(tmp_path / "load",),
+        secrets={"PASSWORD": "earlier"},
+        port=5432,
+    )
+
+
+def test_a_killed_attempts_late_server_is_replaced(tmp_path: Path, cluster: Path) -> None:
+    """A pod a killed attempt made under the server's name is deleted before the server starts."""
+    made = runtime(tmp_path)
+    serving = server(tmp_path)
+    with server_name(serving, "work") as name:
+        pass
+    made.create(name, late(tmp_path), late(tmp_path).command)
+    with made.serve(serving) as running:
+        assert running.execute(["true"]).status == 0
+        assert images(cluster) == [(name, "postgres:18")]
+        assert not (cluster / f"secret-{name}.json").exists()
+    assert manifests(cluster) == []
+    deletes = [json.loads(line) for line in (tmp_path / "deletes.jsonl").read_text().splitlines()]
+    assert [
+        "delete",
+        "pod",
+        name,
+        "--ignore-not-found",
+        "--grace-period=1",
+        "--wait=true",
+        "--timeout=300s",
+    ] in deletes
+
+
+def test_a_late_server_appearing_while_starting_is_replaced(
+    tmp_path: Path, cluster: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The killed attempt's pod may appear between the deletion and the creation."""
+    made = runtime(tmp_path)
+    serving = server(tmp_path)
+    delete = made.delete
+    appearances = [1]
+
+    def racing(name: str, *, wait: bool = False) -> None:
+        delete(name, wait=wait)
+        if wait and appearances:
+            appearances.pop()
+            made.create(name, late(tmp_path), late(tmp_path).command)
+
+    monkeypatch.setattr(made, "delete", racing)
+    with made.serve(serving) as running:
+        assert running.execute(["true"]).status == 0
+        assert [image for _, image in images(cluster)] == ["postgres:18"]
+    # A pod that keeps appearing is not the killed attempt's, so the server fails.
+    appearances[:] = [1, 1]
+    with (
+        pytest.raises(ContainerError, match=r"starting postgres:18: .*AlreadyExists"),
+        made.serve(serving),
+    ):
+        pass
+    assert manifests(cluster) == []
 
 
 def test_release(tmp_path: Path, cluster: Path) -> None:
