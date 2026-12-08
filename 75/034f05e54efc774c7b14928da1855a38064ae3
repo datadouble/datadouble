@@ -1,0 +1,41 @@
+CHANGELOG.md
+  s_41bda92defa539::t_5e252e41b59094 10-23
+adapters/mysql/tests/test_mysql.py
+  s_41bda92defa539::t_30270b6d3d922d 1185-1186
+adapters/postgres/tests/test_postgres.py
+  s_41bda92defa539::t_c91b9fda403abb 1297-1298
+core/src/datadouble/anonymize.py
+  s_41bda92defa539::t_5bd7550ab8b9b3 30,56,243-254,257-261,263-265,267-269,272,274,278-283,285,406-411,427-467,469-476
+core/src/datadouble/pii.py
+  s_41bda92defa539::t_f5cb6449b33c15 38-42,65,165
+core/src/datadouble/spec.py
+  s_41bda92defa539::t_a9665310cbffc7 580-582
+core/tests/test_anonymize_pii.py
+  s_41bda92defa539::t_09a58b6dafa363 573-576,585-635
+docs/anonymization.md
+  s_41bda92defa539::t_3b3e18d1ce4540 320-330,485-487,489-492
+docs/decisions.md
+  s_41bda92defa539::t_a84a49b91477f0 2574-2586
+docs/using/spec-reference.md
+  s_41bda92defa539::t_5c632e6817dbbc 526
+skills/datadouble-build/SKILL.md
+  s_41bda92defa539::t_1d207ec2c503e2 118-119
+skills/datadouble-spec/SKILL.md
+  s_41bda92defa539::t_2acb3cbdc8bd48 201-205
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "75034f05e54efc774c7b14928da1855a38064ae3",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nmarden@avvo.com>"
+    }
+  }
+}
