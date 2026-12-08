@@ -52,8 +52,7 @@ anonymize:
       hash:
         length: 40
     card_number:
-      format_preserving:
-        luhn: true
+      faker: credit_card
     notes:
       null: {}
 secrets:
@@ -220,6 +219,15 @@ from a pack whose country has no IBANs, such as `us`.
 Use `faker: iban` for IBAN columns rather than `format_preserving`. A
 format-preserving replacement has random check digits, so about one in 97
 is a valid IBAN, and verification fails on it.
+
+The same goes for card numbers and national IDs in text and JSON columns.
+Use `faker: credit_card`, whose fakes fail the Luhn check, and `faker:
+national_id`, whose fakes come from the pack's never-issued range. A
+format-preserving card number with `luhn: true` passes Luhn and keeps a real
+brand prefix, so the scan flags about one in four, and most
+format-preserving US Social Security numbers land in issued ranges. Keep
+`format_preserving` for identifiers the scan doesn't judge, such as account
+numbers, and for numbers in integer columns, which the scan doesn't read.
 
 ### A fictional vocabulary for names and streets {#fictional-vocabulary}
 

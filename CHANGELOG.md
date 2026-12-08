@@ -57,6 +57,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   alone, and short, repeated values such as state names are reviewed at
   most.
 
+### Changed
+
+- **`discover` suggests `faker: credit_card` and `faker: national_id` for
+  card and national ID columns,** in place of `format_preserving`, whose
+  fakes the PII scan often flags as real: about a quarter of Luhn-valid
+  cards, most US Social Security numbers. `format_preserving` is still
+  suggested for those numbers in integer columns, which the scan doesn't
+  read. The anonymization docs' card example uses the faker.
+
 ## [0.0.12] - 2026-12-08
 
 ### Fixed

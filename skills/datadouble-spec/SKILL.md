@@ -128,7 +128,12 @@ strategy. Points people miss:
   identifiers: tell the person, and cover those columns with rules
   regardless. `faker: iban` needs a pack with IBANs (`gb`); prefer it to
   `format_preserving` for IBANs, which makes about one in 97 valid ones that
-  fail verification.
+  fail verification. Likewise use `faker: credit_card` and `faker:
+  national_id` for card numbers and national IDs in text or JSON: their
+  fakes fail Luhn or sit in never-issued ranges, so the scan accepts them,
+  while `format_preserving` fakes often look real to it (about a quarter of
+  cards, most US SSNs). `format_preserving` is scan-safe only where the
+  scan doesn't look: identifiers it doesn't judge, and integer columns.
 
 - **Fakes are consistent across tables.** A `faker` value is seeded from the
   input and the anonymization key, so the same customer gets the same fake

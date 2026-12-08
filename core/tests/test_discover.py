@@ -570,7 +570,7 @@ def test_gaps(spec_file: Path, registry: Registry) -> None:
         gaps["contacts", "phone"].found == "phone in 1 of 1 sampled values; its name suggests phone"
     )
     assert gaps["contacts", "first_name"].severity is Severity.REVIEW
-    assert gaps["contacts", "ssn"].recommendation == "add a format_preserving rule"
+    assert gaps["contacts", "ssn"].recommendation == "add a faker `national_id` rule"
     assert gaps["contacts", "profile"].recommendation.startswith("give the JSON paths")
     assert "JSON values classed as email, phone" in gaps["contacts", "profile"].found
     assert gaps["accounts", "api_token"].recommendation == "add a hash rule"
@@ -603,7 +603,7 @@ def test_references_suggestions_and_sizes(
     assert suggestions.anonymize["crm.contacts"] == {
         "phone": FakerRule(faker=FakerKind.PHONE_NUMBER),
         "first_name": FakerRule(faker=FakerKind.FIRST_NAME),
-        "ssn": FormatPreservingRule(format_preserving=FormatPreservingOptions()),
+        "ssn": FakerRule(faker=FakerKind.NATIONAL_ID),
     }
     assert suggestions.anonymize["crm.accounts"] == {
         "name": FakerRule(faker=FakerKind.NAME),
@@ -858,9 +858,7 @@ def test_named_json_paths_get_a_paths_rule() -> None:
         paths={
             "$.contact.email": FakerRule(faker=FakerKind.EMAIL),
             '$["home phone"]': FakerRule(faker=FakerKind.PHONE_NUMBER),
-            "$.cards[*]": FormatPreservingRule(
-                format_preserving=FormatPreservingOptions(luhn=True)
-            ),
+            "$.cards[*]": FakerRule(faker=FakerKind.CREDIT_CARD),
         }
     )
     assert advice.recommendation.startswith("add a paths (`$.contact.email`")
@@ -916,7 +914,12 @@ def test_generated_columns_point_at_their_sources(spec_file: Path, registry: Reg
 def test_rules_fit_their_columns() -> None:
     text = Column(name=ColumnName("c"), type="text", kind=TEXT, nullable=True)
     number = Column(name=ColumnName("n"), type="int", kind=ColumnKind.INTEGER, nullable=False)
-    assert discover.suggest_rule(text, [Signal.PAYMENT_CARD]) == FormatPreservingRule(
+    # Fakers the PII scan accepts; format_preserving only where the scan doesn't read.
+    assert discover.suggest_rule(text, [Signal.PAYMENT_CARD]) == FakerRule(
+        faker=FakerKind.CREDIT_CARD
+    )
+    assert discover.suggest_rule(text, [Hint.NATIONAL_ID]) == FakerRule(faker=FakerKind.NATIONAL_ID)
+    assert discover.suggest_rule(number, [Signal.PAYMENT_CARD]) == FormatPreservingRule(
         format_preserving=FormatPreservingOptions(luhn=True)
     )
     assert discover.suggest_rule(number, [Hint.NATIONAL_ID]) == FormatPreservingRule(

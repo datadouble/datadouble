@@ -815,10 +815,15 @@ def suggest_rule(
         candidates: list[Rule] = []
         if item in _FAKERS:
             candidates.append(FakerRule(faker=_FAKERS[item]))
+        # The fakers make values the PII scan accepts (#238): cards that
+        # fail Luhn, national IDs from never-issued ranges. A numeric column can't hold
+        # them, and the scan reads only text and JSON, so format_preserving is safe there.
         if item is Signal.PAYMENT_CARD:
             options = FormatPreservingOptions(luhn=True)
+            candidates.append(FakerRule(faker=FakerKind.CREDIT_CARD))
             candidates.append(FormatPreservingRule(format_preserving=options))
         if item in {Signal.US_SSN, Hint.NATIONAL_ID}:
+            candidates.append(FakerRule(faker=FakerKind.NATIONAL_ID))
             candidates.append(FormatPreservingRule(format_preserving=FormatPreservingOptions()))
         if item is Hint.CREDENTIAL:
             candidates.append(HashRule(hash=HashOptions()))
@@ -1422,10 +1427,8 @@ _PATH_RULES: Mapping[ValueClass, PathRule] = {
     ValueClass.PHONE: FakerRule(faker=FakerKind.PHONE_NUMBER),
     ValueClass.IPV4: FakerRule(faker=FakerKind.IPV4),
     ValueClass.IP_ADDRESS: HashRule(hash=HashOptions()),
-    ValueClass.PAYMENT_CARD: FormatPreservingRule(
-        format_preserving=FormatPreservingOptions(luhn=True)
-    ),
-    ValueClass.US_SSN: FormatPreservingRule(format_preserving=FormatPreservingOptions()),
+    ValueClass.PAYMENT_CARD: FakerRule(faker=FakerKind.CREDIT_CARD),
+    ValueClass.US_SSN: FakerRule(faker=FakerKind.NATIONAL_ID),
 }
 
 _SCRUBBED: Mapping[Signal, ScrubKind] = {
@@ -1512,8 +1515,8 @@ _JUDGED_PATH_RULES: Mapping[Judged, PathRule] = {
     Judged.EMAIL: FakerRule(faker=FakerKind.EMAIL),
     Judged.PHONE_NUMBER: FakerRule(faker=FakerKind.PHONE_NUMBER),
     Judged.ADDRESS: FakerRule(faker=FakerKind.STREET_ADDRESS),
-    Judged.NATIONAL_ID: FormatPreservingRule(format_preserving=FormatPreservingOptions()),
-    Judged.PAYMENT_CARD: FormatPreservingRule(format_preserving=FormatPreservingOptions(luhn=True)),
+    Judged.NATIONAL_ID: FakerRule(faker=FakerKind.NATIONAL_ID),
+    Judged.PAYMENT_CARD: FakerRule(faker=FakerKind.CREDIT_CARD),
     Judged.DATE_OF_BIRTH: FakerRule(faker=FakerKind.DATE_OF_BIRTH),
     Judged.IP_ADDRESS: HashRule(hash=HashOptions()),
     Judged.CREDENTIAL: HashRule(hash=HashOptions()),
