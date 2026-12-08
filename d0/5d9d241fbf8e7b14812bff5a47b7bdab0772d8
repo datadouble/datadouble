@@ -1,0 +1,96 @@
+adapters/mysql/src/datadouble_mysql/profile.py
+  s_41bda92defa539::t_0bb059d153ba6f 220-224
+adapters/mysql/tests/test_mysql_profile.py
+  s_41bda92defa539::t_7f9fbb838a0f29 151-155,171,175-179
+CHANGELOG.md
+  s_41bda92defa539::t_8a5f3a3dbaa7d8 25-29
+  s_41bda92defa539::t_1a8ceeb680e372 74-82
+  s_41bda92defa539::t_64232b50574327 59-72
+core/src/datadouble/discover.py
+  s_41bda92defa539::t_647179b3071149 1243-1245,1526-1551
+  s_41bda92defa539::t_99d813569c574b 818-820,823,826,1430-1431,1518-1519
+core/tests/test_judge.py
+  s_41bda92defa539::t_e2963bf07901a9 6,15,36,362-395
+docs/using/ai-assisted-discovery.md
+  s_41bda92defa539::t_51065728c824f5 251-259
+skills/datadouble-discover/SKILL.md
+  s_41bda92defa539::t_c330fdba44e9c6 32-37
+core/tests/test_discover.py
+  s_41bda92defa539::t_a55e9ae48a7498 573,606,861,917-922
+docs/anonymization.md
+  s_41bda92defa539::t_5e3e35b76c013c 55,223-231
+docs/using/discover.md
+  s_41bda92defa539::t_f32bf4973b9714 325-327
+skills/datadouble-spec/SKILL.md
+  s_41bda92defa539::t_3985a2f8ac9f21 144-149
+  s_41bda92defa539::t_5ddfeb0d2c3f62 45-57
+core/tests/test_ci.py
+  s_41bda92defa539::t_6d09a622adc32d 57,65,1037-1066
+ci/jenkins/src/datadouble_jenkins/__init__.py
+  s_41bda92defa539::t_22d4d6f1be433d 37-39,82,209,247,262,265,276-278,286,288,328-330,345,348,538-539,543-545,559
+ci/jenkins/README.md
+  s_41bda92defa539::t_4deb3f05e8876a 199-207,259-260
+skills/datadouble-build/SKILL.md
+  s_41bda92defa539::t_09412825c74999 67-69,83-84
+core/tests/test_placement.py
+  s_41bda92defa539::t_ab49a8d589cd64 1-90
+core/src/datadouble/ci.py
+  s_41bda92defa539::t_66ace18707e58f 33-34,693-696,1442-1459
+docs/ci-cd.md
+  s_41bda92defa539::t_a1e7dc3c324267 1780-1791
+skills/datadouble-pipeline/SKILL.md
+  s_41bda92defa539::t_b3eb546e46e0bf 41-46
+ci/jenkins/tests/test_jenkins.py
+  s_41bda92defa539::t_858a56348abdeb 192-201,522-523,590-626
+adapters/kubernetes/tests/test_kubernetes_runtime.py
+  s_41bda92defa539::t_a8c796a4bade43 286-308,499-503
+ci/jenkins/tests/golden/kubernetes-placement/datadouble-shop-fetch.Jenkinsfile.golden
+  s_41bda92defa539::t_7f3d6de95619d6 1-131
+ci/jenkins/tests/golden/kubernetes-placement/datadouble-shop-release.Jenkinsfile.golden
+  s_41bda92defa539::t_435a9e45964c66 1-148
+adapters/kubernetes/src/datadouble_kubernetes/runtime.py
+  s_41bda92defa539::t_a13930b7e8af7c 14-20,47-50,70,113-114,232
+ci/kubernetes/chart/templates/_helpers.tpl
+  s_41bda92defa539::t_d4ffcd3abea348 128-135
+ci/kubernetes/src/datadouble_argocd/__init__.py
+  s_41bda92defa539::t_31c2c996f57ea1 17-18,68,240
+ci/kubernetes/tests/golden/placement/datadouble-shop-non-production.yaml.golden
+  s_41bda92defa539::t_6acff23dacea13 1-183
+ci/kubernetes/chart/values.yaml
+  s_41bda92defa539::t_b034f61d5bd502 41-45
+ci/jenkins/tests/golden/kubernetes-placement/datadouble-shop-provision.Jenkinsfile.golden
+  s_41bda92defa539::t_cd4c2362392890 1-131
+docs/decisions.md
+  s_41bda92defa539::t_7ab729176d2bd0 824,1265,1667,2666-2679
+ci/jenkins/tests/golden/kubernetes-placement/datadouble-shop-prune-non-production.Jenkinsfile.golden
+  s_41bda92defa539::t_7a7cbcd290f784 1-134
+core/src/datadouble/placement.py
+  s_41bda92defa539::t_b40f7724c2d4d8 1-128
+  s_41bda92defa539::t_cc584a51e226dd 130
+  s_41bda92defa539::t_031e0a1ac20ec0 129
+  s_41bda92defa539::t_3005606bd30b08 131
+ci/jenkins/tests/golden/kubernetes-placement/datadouble-shop-activate.Jenkinsfile.golden
+  s_41bda92defa539::t_1719cec7ac6597 1-131
+ci/kubernetes/tests/test_argocd.py
+  s_41bda92defa539::t_e860790357e952 134-149,165,288-303
+ci/kubernetes/README.md
+  s_41bda92defa539::t_801f495fcbdcc8 41-47
+adapters/kubernetes/README.md
+  s_41bda92defa539::t_af5baf8c7652c4 167-226
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "d05d9d241fbf8e7b14812bff5a47b7bdab0772d8",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nmarden@avvo.com>"
+    }
+  }
+}
