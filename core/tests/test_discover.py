@@ -899,6 +899,8 @@ def test_rules_fit_their_columns() -> None:
     ("value", "found"),
     [
         ("203.0.113.9", (Signal.IPV4,)),
+        ("8.8.8.8", (Signal.IPV4,)),
+        ("from 2606:4700:4700::1111", (Signal.IP_ADDRESS,)),
         ("192.0.2.1", ()),
         ("127.0.0.1", ()),
         ("0.0.0.9", ()),
