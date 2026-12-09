@@ -4,12 +4,6 @@ Datadouble makes realistic, safe copies of production data for development and
 testing: extract with subsetting, anonymize, verify, package as a golden image,
 store, and replicate. See the [README](README.md).
 
-## Status
-
-Version 1 is built to [the v1 plan](docs/v1-plan.md) and still in review.
-Releases are published as 0.0.x versions; until 1.0 one may change the spec
-format or the commands, and the changelog says how.
-
 ## Building and testing
 
 `make check` must pass before a pull request; [TESTING.md](TESTING.md) lists
