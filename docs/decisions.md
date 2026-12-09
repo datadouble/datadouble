@@ -2777,6 +2777,16 @@ Amends [decision 88](#decision-88).
 
 Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 
+### 195. CI runs the longest CI/CD conformance suite as two shards {#decision-195}
+
+**Decided:** CI runs the CI/CD conformance suite for Jenkins with Kubernetes agents as two jobs, each running half its tests (`make test-ci SHARD=K/N`, the same `--shard` as the integration groups'). The CI/CD conformance jobs record their tests' durations like the integration jobs, the **Integration coverage** job merges them into the same artifact, and committed to `tests/integration-durations.json` they balance the two shards.
+
+- Each shard starts its own kind cluster and Jenkins. The other systems' suites run whole, since each finishes before the integration jobs do.
+- Until the file lists the suite's tests, the shards take every other test in collection order.
+- The workflow doesn't order its jobs by duration: GitHub starts queued jobs in no fixed order, whatever their order in the workflow or the matrix.
+
+**Why:** On the runs after decisions 192 and 193, the conformance jobs start at once, since they don't wait for the test image, and the `jenkins-kubernetes` job ran 21 to 23 minutes, the longest in the run. **Integration coverage** waits for it, so it set the run's length, about 26 minutes, while the integration jobs ended by 17 to 22. Starting it earlier wasn't possible, so it had to get shorter. On those runs GitHub started the integration jobs in an order unrelated to the matrix's, so ordering jobs by duration would not have helped either.
+
 ## Open
 
 No questions are open at present.

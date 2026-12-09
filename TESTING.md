@@ -103,8 +103,14 @@ test does. A test that passes alone but fails beside others on a
 multi-worker group usually lacks that mark. Workers apply locally too, so
 `make test-group GROUP=mysql` runs four at once.
 
-Every integration job records its tests' durations and prints the slowest;
-the **Integration coverage** job merges them into the
+The CI/CD conformance suite for Jenkins with Kubernetes agents takes about
+20 minutes, longer than any integration job, so CI runs it as two shards
+(`make test-ci SYSTEM=jenkins-kubernetes SHARD=1/2`), balanced the same way
+(decision 195). Each shard starts its own kind cluster and Jenkins. The other
+systems' suites run whole.
+
+Every integration and CI/CD conformance job records its tests' durations and
+prints the slowest; the **Integration coverage** job merges them into the
 `integration-durations` artifact. When shards drift apart (tests added,
 renamed or slower), download that artifact from a recent run on `main` and
 commit it as `tests/integration-durations.json`. Stale durations only make

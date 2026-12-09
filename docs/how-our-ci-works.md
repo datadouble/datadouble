@@ -42,7 +42,7 @@ page is the tour.
 
 | Workflow | Jobs |
 |---|---|
-| CI | **Lint, types and unit tests** on Python 3.13; **Unit tests** on each later Python (3.14 and 3.15); **Claude Code plugin** validation; **Integration jobs**, which lists the integration shards; one **Integration** job per shard (20 today); one **CI/CD conformance** job per CI/CD system (five); **Integration coverage**; **sonar**; the **k8s** and **btrfs** privileged adapter jobs; **Documentation site** |
+| CI | **Lint, types and unit tests** on Python 3.13; **Unit tests** on each later Python (3.14 and 3.15); **Claude Code plugin** validation; **Integration jobs**, which lists the integration shards; one **Integration** job per shard (20 today); one **CI/CD conformance** job per CI/CD system, two for `jenkins-kubernetes` (six); **Integration coverage**; **sonar**; the **k8s** and **btrfs** privileged adapter jobs; **Documentation site** |
 | PR Images | One job that builds the runtime image, pushes it to GitHub Container Registry, signs it with cosign, and attests its SBOM and provenance |
 | CodeQL | Static analysis, one job for Python and one for the workflows |
 | Snyk Security | Dependency scanning |
@@ -130,7 +130,8 @@ shard all the slow ones. So the shards are balanced by how long each test
 took in earlier CI runs, which `tests/integration-durations.json` records.
 
 **Keeping the timings current.** Every **Integration coverage** job saves the
-latest timings as the `integration-durations` artifact. When the shards'
+latest timings, the CI/CD conformance jobs' included, as the
+`integration-durations` artifact. When the shards'
 times drift apart, download that artifact from a recent run on `main` and
 commit it in place of `tests/integration-durations.json`.
 
