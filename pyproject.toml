@@ -101,6 +101,7 @@ dev = [
     "ruff>=0.17.5",
     "types-pymysql>=1.2.4.20261204",
     "types-pyyaml>=6.0.12",
+    "pytest-xdist>=3.8",
 ]
 docs = ["zensical>=0.1.5"]
 
@@ -343,6 +344,7 @@ timeout = 600
 tmp_path_retention_policy = "failed"
 markers = [
     "integration: needs the Docker Compose services (run with `make test-integration`)",
+    "server_wide: changes what every test on a source server sees, so runs alone",
     "k8s: needs the k8s Compose profile (run with `make test-k8s`)",
     "btrfs: needs the btrfs Compose profile (run with `make test-btrfs`)",
     "ci_conformance: runs generated CI/CD jobs locally (run with `make test-ci SYSTEM=...`)",

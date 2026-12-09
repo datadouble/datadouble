@@ -28,6 +28,7 @@ class Group(BaseModel):
 
     user: str
     shards: int
+    workers: int
     services: list[str]
     paths: list[str]
 
@@ -53,9 +54,13 @@ def groups() -> dict[str, Group]:
     for line in table.splitlines():
         if not line.strip() or line.startswith("#"):
             continue
-        name, user, shards, services, paths = (part.strip() for part in line.split("|"))
+        name, user, shards, workers, services, paths = (part.strip() for part in line.split("|"))
         found[name] = Group(
-            user=user, shards=int(shards), services=services.split(), paths=paths.split()
+            user=user,
+            shards=int(shards),
+            workers=int(workers),
+            services=services.split(),
+            paths=paths.split(),
         )
     return found
 
@@ -73,6 +78,7 @@ def test_services_and_users_exist() -> None:
     for name, group in groups().items():
         assert _USER.fullmatch(group.user), name
         assert group.shards >= 1, name
+        assert group.workers >= 1, name
         assert set(group.services) <= set(compose.services), name
 
 

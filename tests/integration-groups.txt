@@ -3,21 +3,22 @@
 #
 # The integration suite's groups: each runs as the user an engine's copies are
 # served as (decision 86), with only the Compose services it needs, split into
-# as many CI jobs (shards) as its run time calls for, each taking every Nth
-# test (scripts/shard.py). `make test-integration` runs every group whole, one
+# as many CI jobs (shards) as its run time calls for, balanced by recorded
+# durations (scripts/shard.py), each running its tests on as many pytest-xdist
+# workers at once as the group's tests can share its servers with. `make test-integration` runs every group whole, one
 # after another; `make test-group GROUP=<name>` runs one, and
 # `GROUP=<name>/<k>` one of its shards. tests/scripts/test_integration_groups.py
 # checks that every test path in pyproject.toml belongs to exactly one group.
 #
-# group | user:group | shards | Compose services | test paths
-core | 999:999 | 1 | postgres s3 vault web | core/tests conformance/tests tests adapters/btrfs/tests adapters/docker/tests adapters/kubernetes/tests adapters/s3/tests adapters/http/tests adapters/vault/tests ci/github-actions/tests ci/gitlab/tests ci/jenkins/tests ci/kubernetes/tests
-postgres | 999:999 | 1 | postgres postgres-second s3 | adapters/postgres/tests
-mongodb | 999:999 | 1 | mongodb | adapters/mongodb/tests
-mysql | 999:999 | 2 | mysql jailer | adapters/mysql/tests
-mssql | 10001:10001 | 2 | mssql | adapters/mssql/tests
-oracle | 54321:54321 | 8 | oracle | adapters/oracle/tests
-redis | 999:999 | 1 | redis | adapters/redis/tests
-elasticsearch | 1000:0 | 2 | elasticsearch | adapters/elasticsearch/tests
-opensearch | 1000:1000 | 2 | opensearch | adapters/opensearch/tests
-files | 999:999 | 1 | postgres | adapters/files/tests
-salesforce | 999:999 | 1 |  | adapters/salesforce/tests
+# group | user:group | shards | workers | Compose services | test paths
+core | 999:999 | 1 | 1 | postgres s3 vault web | core/tests conformance/tests tests adapters/btrfs/tests adapters/docker/tests adapters/kubernetes/tests adapters/s3/tests adapters/http/tests adapters/vault/tests ci/github-actions/tests ci/gitlab/tests ci/jenkins/tests ci/kubernetes/tests
+postgres | 999:999 | 1 | 4 | postgres postgres-second s3 | adapters/postgres/tests
+mongodb | 999:999 | 1 | 1 | mongodb | adapters/mongodb/tests
+mysql | 999:999 | 2 | 4 | mysql jailer | adapters/mysql/tests
+mssql | 10001:10001 | 2 | 4 | mssql | adapters/mssql/tests
+oracle | 54321:54321 | 8 | 1 | oracle | adapters/oracle/tests
+redis | 999:999 | 1 | 1 | redis | adapters/redis/tests
+elasticsearch | 1000:0 | 2 | 1 | elasticsearch | adapters/elasticsearch/tests
+opensearch | 1000:1000 | 2 | 1 | opensearch | adapters/opensearch/tests
+files | 999:999 | 1 | 1 | postgres | adapters/files/tests
+salesforce | 999:999 | 1 | 1 |  | adapters/salesforce/tests
