@@ -10,6 +10,8 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-09
+
 ### Changed
 
 - **Oracle builds script the schema about three times faster.** The Oracle
