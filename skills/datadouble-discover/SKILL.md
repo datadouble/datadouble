@@ -22,8 +22,9 @@ and they flag `products.name` as a person. Verify's PII scan, later, finds
 shapes too, so a name in a column without a rule reaches the copies.
 
 With **AI-assisted discovery**, discover shows each copied table (schema
-and a sample spread across it) to a generative model the organization runs
-inside the boundary, listed with kind `openai` in the machine's
+and a sample spread across it) to a generative model inside the privacy
+boundary (one the organization runs, or a hosted platform its data
+agreements cover), listed with kind `openai` in the machine's
 `DATADOUBLE_MODELS` file. The model returns a kind and a confidence per
 column and JSON path, never text. The person then checks a judged list
 instead of reading every column, and the model catches what they'd skim
@@ -58,7 +59,7 @@ past. Read `docs/using/ai-assisted-discovery.md` for the whole picture.
 
 Discover needs a spec with `name` and `sources`; if there is none, write that
 much (with the `datadouble-spec` skill) first. Discover reads the source, so
-it runs only where the operator marked the machine inside the production
+it runs only where the operator marked the machine inside the privacy
 boundary (`DATADOUBLE_BOUNDARY=inside`); never set the mark yourself
 (rule 5).
 

@@ -14,7 +14,7 @@ and reduced to counts, classes and shapes there: nothing written holds a data
 value (decision 55). At the ``sample`` level, a few rows per table are also
 written to a separate file, only once the operator has named where those
 values will go. Both levels read the source, so both run only inside the
-production boundary (decision 98).
+privacy boundary (decision 98).
 
 The engine work is behind :class:`~datadouble.engine.Profiling`; everything
 here is engine-neutral heuristics over what the adapter returns.

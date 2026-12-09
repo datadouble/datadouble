@@ -1,12 +1,12 @@
 ---
 name: datadouble-build
-description: Set up Datadouble's build job, which plans, extracts, anonymizes, verifies and stores a golden image on a runner inside the production boundary, in GitHub Actions, GitLab CI, Jenkins or Argo CD. Use when adding or changing the scheduled build of a spec's images.
+description: Set up Datadouble's build job, which plans, extracts, anonymizes, verifies and stores a golden image on a runner inside the privacy boundary, in GitHub Actions, GitLab CI, Jenkins or Argo CD. Use when adding or changing the scheduled build of a spec's images.
 ---
 
 # The build job
 
 Follow `../RULES.md` throughout. `build` reads production data, so everything
-here happens inside the production boundary.
+here happens inside the privacy boundary.
 
 ## What it needs
 

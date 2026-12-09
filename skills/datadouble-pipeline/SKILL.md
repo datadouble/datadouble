@@ -1,6 +1,6 @@
 ---
 name: datadouble-pipeline
-description: Set up a whole Datadouble pipeline in a team's repositories, from discovery and the spec to the jobs on both sides of the production boundary (build, promote and lock inside it; fetch, provision, release, prune and activate outside), try a changed spec under a temporary name, and clean up what a trial leaves. Use when someone wants Datadouble set up end to end, asks where to start, or wants to test a spec change before it merges.
+description: Set up a whole Datadouble pipeline in a team's repositories, from discovery and the spec to the jobs on both sides of the privacy boundary (build, promote and lock inside it; fetch, provision, release, prune and activate outside), try a changed spec under a temporary name, and clean up what a trial leaves. Use when someone wants Datadouble set up end to end, asks where to start, or wants to test a spec change before it merges.
 ---
 
 # A whole Datadouble pipeline
@@ -16,7 +16,7 @@ Inspect first (rule 3), then ask in one round for what is missing:
   connection reads; `ci init` gives the build job every one of them.
 - The CI/CD system on each side of the boundary (they can differ): GitHub
   Actions, GitLab CI, Jenkins or Argo CD.
-- The runner (label, tags, agent label or namespace) inside the production
+- The runner (label, tags, agent label or namespace) inside the privacy
   boundary, and the one outside it. For Jenkins, whether its agents have
   Docker or are Kubernetes pods (`--agent kubernetes`): then each side's
   runner is its own namespace (never shared, ideally a separate cluster) and

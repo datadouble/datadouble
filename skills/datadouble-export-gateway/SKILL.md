@@ -8,7 +8,7 @@ description: Serve a production side's Datadouble export store to the non-produc
 Follow `../RULES.md` throughout. `promote` is the one gate between
 production and everywhere else, and the export store is what it lets out.
 When non-production can neither mount that store nor reach it as S3, a web
-server inside the production boundary serves the export directory over
+server inside the privacy boundary serves the export directory over
 HTTPS, and `fetch` reads it with the read-only `http` store. The web server
 is then the only door, so it must serve the export and nothing else, to the
 `fetch` job and nobody else.

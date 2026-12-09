@@ -6,7 +6,7 @@
 # in the Datadouble container of the job's pod (vars/datadouble.groovy). That
 # container runs as the engine's user (decision 86) with the side's work claim
 # mounted where the spec's kubernetes runtime mounts it in the engine pods, so
-# this runs datadouble directly. The production boundary mark comes only from
+# this runs datadouble directly. The privacy boundary mark comes only from
 # the namespace's datadouble-boundary ConfigMap, which the pod mounts as files:
 # Jenkins lays its own environment (global variables, withEnv) over the
 # container's, so no environment variable is trusted for it. The command's

@@ -116,7 +116,7 @@ contains names, types and versions, never values (decision 123).
   under `PATH` from the same place under `HOST`, and the job still sees the
   spec's paths. A job that starts engines on the `docker` runtime refuses it
   (see [paths that live elsewhere on the runner](https://datadouble.tightlinesoftware.com/ci-cd/#host-paths)).
-- On agents inside the production boundary, `DATADOUBLE_BOUNDARY=inside` in
+- On agents inside the privacy boundary, `DATADOUBLE_BOUNDARY=inside` in
   the agent's environment (decision 98).
 
 ### Another Docker command or socket
@@ -269,7 +269,7 @@ The response's `instructions` list what to set up:
   ClusterRole for PersistentVolumes as well, which the `k8s-pv` replicate
   adapter makes.
 - On the production side, the `datadouble-boundary` ConfigMap, inside the
-  production boundary only.
+  privacy boundary only.
 - For SSH checkouts, the `datadouble-ssh-known-hosts` ConfigMap with a
   `known_hosts` key holding the Git server's host keys.
 

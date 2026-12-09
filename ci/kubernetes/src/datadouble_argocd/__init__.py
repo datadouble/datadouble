@@ -382,7 +382,7 @@ class ArgoCd:
             )
         if pipeline.side is Side.PRODUCTION:
             steps.append(
-                f"inside the production boundary only, create the ConfigMap"
+                f"inside the privacy boundary only, create the ConfigMap"
                 f" datadouble-boundary in {namespace} with DATADOUBLE_BOUNDARY=inside"
             )
         steps.append(

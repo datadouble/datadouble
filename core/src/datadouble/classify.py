@@ -1,7 +1,7 @@
 # Copyright (c) 2026- Tight Line LLC
 # SPDX-License-Identifier: MIT
 
-"""Labelling personal data with a model, inside the production boundary.
+"""Labelling personal data with a model, inside the privacy boundary.
 
 ``discover`` sends sampled values only to a model the machine lists, and only
 labels come back (decision 181). The list is a YAML file named by

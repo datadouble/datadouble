@@ -21,8 +21,8 @@ spec. A person, or an AI agent working with one, reads the evidence, decides,
 and changes the spec.
 
 The personal-data question is the one that takes longest by hand. With
-[AI-assisted discovery](ai-assisted-discovery.md), a generative model your
-organization runs inside the production boundary judges every copied table
+[AI-assisted discovery](ai-assisted-discovery.md), a generative model inside
+your privacy boundary judges every copied table
 and says which columns hold personal data. Use it if you have such a model.
 Without one, discover's personal-data findings are best effort.
 
@@ -81,7 +81,7 @@ older run's values. The profile files stay
 value-free, so they can still be shared where the samples can't.
 
 Both levels read the source, so both run only on a machine marked as inside
-the production boundary (`DATADOUBLE_BOUNDARY=inside`, decision 98).
+the privacy boundary (`DATADOUBLE_BOUNDARY=inside`, decision 98).
 
 ### The acknowledgment {#acknowledgment}
 

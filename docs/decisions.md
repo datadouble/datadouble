@@ -1175,11 +1175,11 @@ Text runs find EXIF and similar metadata, which the plan's example cleans with e
 
 Refines [decision 35](#decision-35).
 
-### 98. The production boundary mark {#decision-98}
+### 98. The privacy boundary mark {#decision-98}
 
-*(Refined by [decision 123](#decision-123).)*
+*(Refined by [decision 123](#decision-123). Amended by [decision 190](#decision-190).)*
 
-**Decided:** Some commands run only on machines marked as inside the production boundary, by `DATADOUBLE_BOUNDARY=inside` in their environment. These are:
+**Decided:** Some commands run only on machines marked as inside the privacy boundary, by `DATADOUBLE_BOUNDARY=inside` in their environment. These are:
 
 - commands that read a spec's source: `lock`, `plan`, `import-jailer`, and `run` whenever it plans or extracts;
 - `promote`.
@@ -2351,7 +2351,7 @@ Amends [decisions 54](#decision-54) and [139](#decision-139).
 
 - **`profile`**, the default, reads a bounded sample of rows into memory and reduces it there to counts, classes and shapes. No file and no response holds a data value. A JSON key appears in a path only when it looks like a field name and appears in at least 10 sampled documents and 1% of them, the PII scan's rule for naming a key; otherwise it shows as `<kind>` for a detector match or `*`. A time column's newest value is reported to the day, and a column whose name suggests personal data is never the time column. Every file discover writes is readable by its owner only, and each run removes the `samples.json` and `sizes/` files an earlier run left.
 - **`sample`** also writes up to `sample_values` rows per table (5 by default, at most 50), each value cut to 500 characters, to `samples.json`, and only there. It needs `acknowledge_destination`, free text naming where the values will go. Datadouble records it with the operating-system user and the time in the bundle, the summary and `samples.json`. The option is refused at the `profile` level, and no setting or environment variable supplies it.
-- Both levels read the source, so both need the production boundary mark (decision 98).
+- Both levels read the source, so both need the privacy boundary mark (decision 98).
 
 **Why:** Some decisions need only aggregates, which decision 55 already says are safe to report. Others, such as what a free-text or JSON column holds, need someone to read values. Putting the gate in Datadouble, not in an agent's instructions, makes it hold for every caller. The acknowledgment can't check that a destination is allowed, but it makes sending values a deliberate, recorded act, per run. Keeping values in their own file leaves the profile shareable, and the bundle carries no values even at the `sample` level.
 
@@ -2715,6 +2715,20 @@ Amends [decisions 181](#decision-181) and [184](#decision-184).
 **Why:** A judge call spends nearly all its time waiting for the model's server, so judging one table at a time made a source of a hundred and fifty tables take most of a working day. How many calls a server can take depends on the server and its other users, not on the source, so the limit belongs in the machine's model list, beside the server's address, and not in the spec.
 
 Amends [decision 185](#decision-185).
+
+### 190. The boundary is a privacy boundary, drawn by the organization {#decision-190}
+
+**Decided:** The boundary that `DATADOUBLE_BOUNDARY=inside` marks is called the **privacy boundary**, in the docs, the skills, docstrings and every message, including the `outside_boundary` error. It was called the production boundary.
+
+- The privacy boundary is the set of machines and services an organization lets real personal data reach. Its privacy and security people decide what is in it.
+- It usually holds the production network, the CI runners that read it, model servers the organization runs, and hosted model platforms its data agreements cover. It usually leaves out laptops, shared development clusters and ordinary SaaS.
+- A model may be sent real values when it is inside the boundary, whether the organization runs it or a hosted platform its agreements cover serves it. The model list stays the record of that decision (decision 181).
+- Datadouble can't check where the line is. The mark, like a model list entry, records an operator's decision.
+- `DATADOUBLE_BOUNDARY`, its value `inside`, the `datadouble-boundary` ConfigMap and the `outside_boundary` error code keep their names.
+
+**Why:** What the mark protects is where real personal data may go, which is a privacy question. An organization's production network and its privacy boundary differ in both directions: a model platform outside production can be covered by a data agreement, and a vendor-operated production machine may be outside what personal data may touch. The old name led readers to treat any hosted model as outside it and any production machine as inside. The variable and its value still read correctly, so renaming them would break every marked runner for no gain.
+
+Amends [decision 98](#decision-98).
 
 ## Open
 

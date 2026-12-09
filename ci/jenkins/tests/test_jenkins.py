@@ -528,7 +528,7 @@ def test_kubernetes_instructions() -> None:
         " Role allowing get, list, watch, create, delete and patch on pods, pods/log, pods/exec,"
         " pods/portforward and secrets; and get and list on persistentvolumeclaims"
     )
-    assert production[4].startswith("inside the production boundary only, create the ConfigMap")
+    assert production[4].startswith("inside the privacy boundary only, create the ConfigMap")
     assert production[5].startswith(
         "if Jenkins checks the repository out over SSH, create the ConfigMap"
         " datadouble-ssh-known-hosts in shop-production"

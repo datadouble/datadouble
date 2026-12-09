@@ -12,7 +12,7 @@ own machine and introduces the ideas the other pages assume.
 - [Quickstart](quickstart.md): a golden image from a small PostgreSQL
   database on your own machine, in a few minutes.
 - [Example repository](example-repository.md): a complete pipeline, both
-  sides of the production boundary, to clone and run.
+  sides of the privacy boundary, to clone and run.
 
 ## Setting up a pipeline
 

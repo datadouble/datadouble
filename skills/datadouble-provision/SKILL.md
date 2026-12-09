@@ -5,7 +5,7 @@ description: Set up how Datadouble makes copies of the staged image for develope
 
 # The provision job
 
-Follow `../RULES.md` throughout. `provision` runs outside the production
+Follow `../RULES.md` throughout. `provision` runs outside the privacy
 boundary.
 
 ## Pool or on demand

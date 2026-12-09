@@ -2,7 +2,7 @@
 
 Setting up a Datadouble pipeline means many small decisions across several
 repositories: which CI/CD system runs which job, where each side of the
-production boundary keeps its storage, which secrets go where. A coding agent
+privacy boundary keeps its storage, which secrets go where. A coding agent
 can do that work, if it knows the questions to ask and the order to do things
 in. Datadouble's **agent skills** give it that knowledge.
 
@@ -123,7 +123,7 @@ Like the CLI and the CI/CD adapters, skills only build requests.
   writes or edits it by hand. To change it, the skill changes the spec or
   the `ci init` options and runs `ci init` again.
 - No command writes a spec, so a skill edits the spec itself. On a machine
-  inside the production boundary, it checks every change with
+  inside the privacy boundary, it checks every change with
   `datadouble plan` (decision 105). Elsewhere, the `build` job's first run
   plans the spec (see below).
 
@@ -156,7 +156,7 @@ A skill must not:
 - Generated configuration refers to secrets by name. The skill tells the user
   which secrets to create, and where.
 - A skill does not connect to production systems. Planning reads the source,
-  so it runs only on a machine the operator marked inside the production
+  so it runs only on a machine the operator marked inside the privacy
   boundary. Elsewhere, the skill generates the `build` job and lets its first
   run plan on the production runner. The person can then share the plan's
   output, which names tables and columns but never values.

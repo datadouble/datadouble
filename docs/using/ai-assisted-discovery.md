@@ -4,7 +4,7 @@
 # AI-assisted discovery {#ai-assisted-discovery}
 
 Datadouble builds a [golden image](../index.md#what-datadouble-does): a
-small, anonymized copy of a production system, built inside the production
+small, anonymized copy of a production system, built inside the privacy
 boundary and copied out for developers and tests. Before the image can
 leave, every column that holds personal data needs an anonymization rule.
 Finding those columns is the slowest part of writing a first spec. It is
@@ -12,8 +12,11 @@ also where a mistake costs the most: one column nobody noticed puts real
 people's details into every copy made from the image.
 
 AI-assisted discovery hands that search to a generative model, a large
-language model such as Llama or Qwen, that your organization runs inside
-the production boundary. `datadouble discover` shows the model each table,
+language model such as Llama or Qwen, inside your
+[privacy boundary](../ci-cd.md#drawing-the-boundary): the machines and
+services your organization lets real personal data reach. The model can be
+one your organization runs, or one on a hosted model platform that your
+data agreements cover. `datadouble discover` shows the model each table,
 and the model says which columns hold personal data and what kind. A person
 still decides every rule, but they start from the model's verdicts instead
 of a blank schema.
@@ -154,13 +157,14 @@ skims past.
 The model reads real values, so where it runs matters as much as where
 discover runs.
 
-- **The model runs inside the production boundary.** Each machine that runs
+- **The model runs inside the privacy boundary.** Each machine that runs
   discover has a model list: a YAML file that the `DATADOUBLE_MODELS`
   environment variable points to. Discover sends values only to a model on
   that list, and checks that the server serves that model before it sends
   anything. Datadouble can't check where the server is. Whoever lists it
-  vouches that it runs inside the boundary, on servers your organization
-  controls.
+  vouches that it runs inside the boundary: on servers your organization
+  controls, or on a hosted model platform your data agreements put inside
+  it ([drawing the boundary](../ci-cd.md#drawing-the-boundary)).
 - **Each call carries one table.** Discover sends the table's name, its
   columns with their types, its primary key and foreign keys, the JSON
   paths found in its JSON columns, its sampled rows with each value cut to
@@ -238,9 +242,10 @@ builds that follow.
 
 ## Turning it on {#turning-it-on}
 
-You need a generative model your organization runs inside the production
-boundary, behind an OpenAI-compatible API, such as a Llama or Qwen instruct
-model served by vLLM or behind LiteLLM. The machine that runs discover
+You need a generative model inside your privacy boundary, behind an
+OpenAI-compatible API, such as a Llama or Qwen instruct model served by vLLM
+or behind LiteLLM. A hosted model platform your data agreements cover counts
+too, through a proxy such as LiteLLM when its own API is different. The machine that runs discover
 lists it in its model list:
 
 ```yaml

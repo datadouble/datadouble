@@ -25,7 +25,10 @@ stops and tells the person why.
    for a vendor-hosted runner (GitHub's `ubuntu-*`, GitLab's `saas-*`), never
    give a non-production job a source's or production store's credentials,
    and never mark a runner inside the boundary yourself: that is the
-   operator's decision (`DATADOUBLE_BOUNDARY=inside`, decision 98).
+   operator's decision (`DATADOUBLE_BOUNDARY=inside`, decision 98). The
+   privacy boundary is the machines and services the organization lets real
+   personal data reach, as its privacy and security people decide
+   (`docs/ci-cd.md#drawing-the-boundary`); never guess where it runs.
 6. **Never handle secrets or production data.** Do not ask for, read, print
    or store passwords, keys or tokens, and do not connect to a production
    system. Specs name secrets by reference (`env: NAME`); `ci init` lists

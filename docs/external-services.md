@@ -113,7 +113,7 @@ For that name to reach GitHub Pages, and to stay yours:
 ### Example repository
 
 Create an empty public repository, `datadouble/example-pipeline`. It will
-hold the example pipeline for both sides of the production boundary.
+hold the example pipeline for both sides of the privacy boundary.
 
 ### Runner registration token
 

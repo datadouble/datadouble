@@ -355,7 +355,7 @@ truth. No page is maintained as a separate copy.
 
 | Section | Contents | Milestone |
 |---|---|---|
-| Home | The production-boundary diagram, overview and design principles | M0 |
+| Home | The privacy-boundary diagram, overview and design principles | M0 |
 | Design | Every design document, rendered as is, in reading order | M0 |
 | Using Datadouble | Quickstart, spec sizes, spec reference generated from the JSON Schema, CLI reference generated from the CLI, extensions and plugins, CI/CD libraries, agent skills, the example repository | M10 |
 | Project | Decisions, the v1 plan, external services, how our CI works, changelog, contributing | M0 |
@@ -363,7 +363,7 @@ truth. No page is maintained as a separate copy.
 - **Generator:** Zensical, at the version `uv.lock` holds (decisions 46 and
   136).
 - **Theme:** the colors, type, and light and dark modes of the design book,
-  with its production-boundary diagram as the home page figure.
+  with its privacy-boundary diagram as the home page figure.
 - **Publishing:** a workflow builds the site on every pull request, and
   broken links fail the build. Merges to `main` deploy it to GitHub Pages.
 

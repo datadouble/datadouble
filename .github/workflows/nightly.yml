@@ -4,7 +4,7 @@
 # The nightly hosted run: the jobs `ci init` writes, run on GitHub itself.
 #
 # This job starts the night's source database and a self-hosted runner on its
-# own GitHub-hosted machine, marked inside the production boundary, then runs
+# own GitHub-hosted machine, marked inside the privacy boundary, then runs
 # the generated workflows (datadouble-nightly-*.yml, from scripts/nightly.py)
 # in order on that runner: build, promote by workflow_run, fetch, provision
 # by workflow_run, and prune on both sides. The build signs its image without
