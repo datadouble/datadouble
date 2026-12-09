@@ -118,10 +118,12 @@ checking those verdicts.
   columns where the model's calls disagreed, and the choices only a person
   can make, such as whether to fake a value or null it.
 
-The model takes from a few seconds to a minute a call, and makes one call a
-table, or up to three for a table with long rows. A source with a few
-hundred tables takes from tens of minutes to a few hours, with nobody
-watching. After a schema change, run discover again and the new columns are
+The model takes from a few seconds to a minute or two a call, and makes one
+call a table, or up to three for a table with long rows. Discover judges as
+many tables at once as the model's entry allows with `concurrency`
+([Choosing models](choosing-models.md#openai)), so the time is roughly the
+number of tables divided by that. A source with a few hundred tables takes
+from tens of minutes to a few hours, with nobody watching. After a schema change, run discover again and the new columns are
 judged the same way.
 
 ## How it keeps copies safer {#safety}
@@ -159,7 +161,7 @@ discover runs.
   anything. Datadouble can't check where the server is. Whoever lists it
   vouches that it runs inside the boundary, on servers your organization
   controls.
-- **Discover sends one table at a time.** It sends the table's name, its
+- **Each call carries one table.** Discover sends the table's name, its
   columns with their types, its primary key and foreign keys, the JSON
   paths found in its JSON columns, its sampled rows with each value cut to
   500 characters, and more values of any column that was mostly empty in

@@ -122,6 +122,7 @@ Each entry has:
 | `url` | Where its server is already running, such as a sidecar. Without it, discover starts `image`. Real values go to this address, so it must be `https://`, unless the server is on the same machine or pod (`localhost`, `127.0.0.1` or `::1`) |
 | `image` | The span-model image to start when there is no `url`. Defaults to `ghcr.io/datadouble/span-model:latest` |
 | `key` | For `openai`: the server's API key, as `{env: NAME}` or `{file: PATH}`. The list names where the key is, never the key itself |
+| `concurrency` | For `openai`: how many calls its server takes at once, from 1 (the default) to 32. Discover judges that many tables together ([below](#openai)) |
 
 A spec picks an entry by name:
 
@@ -240,6 +241,7 @@ it with kind `openai`:
   languages: [en, de, fr, es, it, pt]
   key:
     env: DATADOUBLE_LLM_KEY
+  concurrency: 4
 ```
 
 - `url` is the API's base, the part before `/chat/completions`.
@@ -250,12 +252,16 @@ it with kind `openai`:
   from its CI system's secret store. With `{file: /run/secrets/llm-key}`, a
   Kubernetes Secret is mounted at that path. Discover sends it as
   `Authorization: Bearer ...`. Leave `key` out for a server that wants none.
+- `concurrency` is how many tables discover judges at once. A call spends
+  nearly all its time waiting for the server, so four at a time judges a
+  source about four times as fast. Set it to what the server can take
+  alongside its other users; without it, discover judges one table at a time.
 
 Put it first in the list, or have the spec pick it with
 `discover.model: corp-llm`.
 
 **What it is sent.** After its last query on the source, discover sends
-the model one copied table at a time: the table's name, its columns with
+the model one copied table per call: the table's name, its columns with
 their types, its primary key and foreign keys, the JSON paths discover
 found in its JSON columns, its sampled rows with each value cut to 500
 characters, and more values of any column that was mostly empty in the

@@ -2704,6 +2704,18 @@ Amends [decision 75](#decision-75).
 
 Amends [decisions 181](#decision-181) and [184](#decision-184).
 
+### 189. Discover judges as many tables at once as the model's entry allows {#decision-189}
+
+**Decided:** A model list entry may set `concurrency`, from 1 (the default) to 32, and discover judges that many tables at once.
+
+- Each table's calls still go one after another, as [decision 185](#decision-185) describes; only different tables overlap.
+- The bundle, summary and suggestions keep the order of the tables, whatever order the answers come in. Progress lines appear as each table finishes.
+- The first call that fails stops judging as before: it is recorded once, no new call starts, and the tables not yet judged keep only their profile.
+
+**Why:** A judge call spends nearly all its time waiting for the model's server, so judging one table at a time made a source of a hundred and fifty tables take most of a working day. How many calls a server can take depends on the server and its other users, not on the source, so the limit belongs in the machine's model list, beside the server's address, and not in the spec.
+
+Amends [decision 185](#decision-185).
+
 ## Open
 
 No questions are open at present.

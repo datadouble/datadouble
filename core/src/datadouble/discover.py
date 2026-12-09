@@ -20,12 +20,14 @@ The engine work is behind :class:`~datadouble.engine.Profiling`; everything
 here is engine-neutral heuristics over what the adapter returns.
 """
 
+import concurrent.futures
 import datetime as dt
 import getpass
 import json
 import math
 import os
 import re
+import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -934,6 +936,7 @@ class _Discovery:
         self.dropped = 0
         self.pending: dict[str, dict[ColumnName, _Inputs]] = {}
         self.judge: Judge | None = None
+        self._judging = threading.Lock()
         self.kept: dict[str, _Kept] = {}
         self.unlisted: dict[str, dict[ColumnName, ColumnProfile]] = {}
         self.judged = 0
@@ -1224,60 +1227,81 @@ class _Discovery:
         return tuple(found)
 
     def judge_tables(self, profiled: Sequence[TableProfile]) -> list[TableProfile]:
-        """Every table, with the generative model's verdicts on the ones it judged."""
+        """Every table, with the generative model's verdicts on the ones it judged.
+
+        Up to the model entry's ``concurrency`` tables are judged at once. The result keeps
+        the order of ``profiled``; progress lines arrive as each table finishes.
+        """
         if not self.kept:
             return list(profiled)
         began = time.monotonic()
-        found: list[TableProfile] = []
-        for table in profiled:
+        workers = self.entry.concurrency if self.entry is not None else 1
+
+        def one(table: TableProfile) -> TableProfile:
             kept = self.kept.get(table.table)
             if kept is None:
-                found.append(table)
-                continue
+                return table
             started = time.monotonic()
             verdicts = self._judge(table.table, kept)
             if verdicts is None:
-                found.append(table)
-                continue
-            found.append(self._with_verdicts(table, verdicts))
+                return table
             took = progress.duration(time.monotonic() - started)
             order = [c.name for c in kept[0].columns]
             progress.note(f"discover: judged {table.table} in {took}: {findings(verdicts, order)}")
+            return self._with_verdicts(table, verdicts)
+
+        if workers == 1:
+            found = [one(table) for table in profiled]
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                found = list(pool.map(one, profiled))
         progress.note(
             f"discover: judged {self.judged} tables in {self.calls} calls with model"
-            f" {self._name()}, in {progress.duration(time.monotonic() - began)}"
+            f" {self._name()}, {workers} at a time, in"
+            f" {progress.duration(time.monotonic() - began)}"
         )
         return found
 
     def _judge(
         self, table: str, kept: "_Kept"
     ) -> dict[tuple[str, str | None], ColumnVerdict] | None:
-        """The merged verdicts of up to ``judge_calls`` calls; None once the model has failed."""
+        """The merged verdicts of up to ``judge_calls`` calls; None once the model has failed.
+
+        Safe to call from several threads: the counters change under ``_judging``, and the
+        first failure clears ``judge`` so no thread starts another call.
+        """
         brief, rows, more = kept
         budget = self.options.judge_call_characters
         extra = len(json.dumps(more, ensure_ascii=False))
         judgements: list[Judgement] = []
         for part in slices(rows, max(budget - extra, budget // 2), self.options.judge_calls):
-            if self.judge is None:
+            judge = self.judge
+            if judge is None:
                 return None
             try:
-                answer = self.judge.judge(brief, part, more)
+                answer = judge.judge(brief, part, more)
             except ClassifyError as error:
-                self.skipped.append(
-                    f"judging with model {self._name()} stopped at {table}: {error}"
-                )
-                self.judge = None
+                with self._judging:
+                    if self.judge is not None:
+                        self.skipped.append(
+                            f"judging with model {self._name()} stopped at {table}: {error}"
+                        )
+                        self.judge = None
                 return None
-            self.calls += 1
-            self.checked += len(part)
-            self.dropped += answer.dropped
-            if answer.unreadable:
-                self.skipped.append(f"model {self._name()}'s answer for {table} couldn't be read")
-            else:
+            with self._judging:
+                self.calls += 1
+                self.checked += len(part)
+                self.dropped += answer.dropped
+                if answer.unreadable:
+                    self.skipped.append(
+                        f"model {self._name()}'s answer for {table} couldn't be read"
+                    )
+            if not answer.unreadable:
                 judgements.append(answer)
         if not judgements:
             return None
-        self.judged += 1
+        with self._judging:
+            self.judged += 1
         return merged(judgements)
 
     def _with_verdicts(

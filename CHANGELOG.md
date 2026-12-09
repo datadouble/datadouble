@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`discover` judges several tables at once** when the model's entry in the
+  machine's model list sets `concurrency`
+  ([#262](https://github.com/datadouble/datadouble/issues/262), decision 189).
+  A judge call spends nearly all its time waiting for the server, so four at
+  a time judges a source about four times as fast. Without it, discover
+  judges one table at a time, as before. The bundle and summary keep the
+  tables' order, and a failing call still stops judging and is recorded once.
+
 ## [0.1.0] - 2026-12-09
 
 ### Added
