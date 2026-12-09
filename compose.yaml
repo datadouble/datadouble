@@ -259,6 +259,9 @@ services:
       cluster.routing.allocation.disk.threshold_enabled: "false"
       xpack.ml.enabled: "false"
       ingest.geoip.downloader.enabled: "false"
+      # No region lookup in the cloud instance metadata service, whose
+      # timeouts would slow the start (see the adapter's product.py).
+      AWS_EC2_METADATA_DISABLED: "true"
       ES_JAVA_OPTS: -Xms512m -Xmx512m
     healthcheck:
       test: ["CMD", "test", "-f", "/tmp/ready"]
