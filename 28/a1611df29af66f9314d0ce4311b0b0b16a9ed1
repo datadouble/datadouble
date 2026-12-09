@@ -1,0 +1,119 @@
+.github/workflows/nightly.yml
+  s_41bda92defa539::t_564f7b8633b561 7
+AGENTS.md
+  s_41bda92defa539::t_ab167d9259f5fc 35
+CHANGELOG.md
+  s_41bda92defa539::t_806e01b8d90121 13-26
+README.md
+  s_41bda92defa539::t_c4552575ac18ed 38-39
+ci/github-actions/README.md
+  s_41bda92defa539::t_443ff28283f0db 31,80
+ci/github-actions/src/datadouble_github_actions/__init__.py
+  s_41bda92defa539::t_d3140ff2f63f4e 127
+ci/gitlab/README.md
+  s_41bda92defa539::t_36c6d82dfd93ce 101
+ci/gitlab/src/datadouble_gitlab/__init__.py
+  s_41bda92defa539::t_e39851303daf2c 147
+ci/jenkins/README.md
+  s_41bda92defa539::t_8fbfe684391963 119,272
+ci/jenkins/resources/datadouble/pod.sh
+  s_41bda92defa539::t_1edf9bc028e6ab 9
+ci/jenkins/src/datadouble_jenkins/__init__.py
+  s_41bda92defa539::t_a5be2e86ef1206 40,578
+ci/jenkins/tests/test_jenkins.py
+  s_41bda92defa539::t_091606217f2f87 531
+ci/kubernetes/chart/templates/_helpers.tpl
+  s_41bda92defa539::t_002864806a79a3 63
+ci/kubernetes/src/datadouble_argocd/__init__.py
+  s_41bda92defa539::t_9bdafa1da7857b 385
+ci/kubernetes/tests/test_argocd.py
+  s_41bda92defa539::t_428b25b7247cba 335
+core/src/datadouble/api.py
+  s_41bda92defa539::t_a0b64be5094256 797
+core/src/datadouble/boundary.py
+  s_41bda92defa539::t_18e16087251582 4,7,25,29,36,45
+core/src/datadouble/ci.py
+  s_41bda92defa539::t_e6b15487b3f96e 56,1190
+core/src/datadouble/classify.py
+  s_41bda92defa539::t_a454a2ef88325c 4
+core/src/datadouble/discover.py
+  s_41bda92defa539::t_c57b35f8514a2a 17
+docs/agent-skills.md
+  s_41bda92defa539::t_bbffd609688184 5,126,159
+docs/anonymization.md
+  s_41bda92defa539::t_716a2f947bd881 575
+docs/architecture.md
+  s_41bda92defa539::t_2e48db0d716382 103,108-109
+docs/ci-cd.md
+  s_41bda92defa539::t_c6032e4c535d6e 10-12,16,36,43-46,49,72-108,1672
+docs/decisions.md
+  s_41bda92defa539::t_c1f3c5c7b8b7e7 1178,1180,1182,2354,2719-2732
+docs/excludes-and-strict-mode.md
+  s_41bda92defa539::t_0b401a6dc15790 305
+docs/external-services.md
+  s_41bda92defa539::t_fc36dee5e89976 116
+docs/index.md
+  s_41bda92defa539::t_6c50db7fb0af08 55-62,64,78,119
+docs/requirements.md
+  s_41bda92defa539::t_523d5843d0c924 141
+docs/stylesheets/datadouble.css
+  s_41bda92defa539::t_4a269c8b10873d 53
+docs/using/ai-assisted-discovery.md
+  s_41bda92defa539::t_6cd20b156d189c 7,15-19,161,166-168,246-249
+docs/using/choosing-models.md
+  s_41bda92defa539::t_2ff5491cfb1cde 25-30,236-239,302-306
+docs/using/ci-cd-libraries.md
+  s_41bda92defa539::t_398c0f45598978 7,188-190
+docs/using/discover.md
+  s_41bda92defa539::t_573cebde3e5738 24-25,89
+docs/using/example-repository.md
+  s_41bda92defa539::t_cef2adfd08fe6d 4,17
+docs/using/index.md
+  s_41bda92defa539::t_8afcc2c625d702 15
+docs/using/quickstart.md
+  s_41bda92defa539::t_8cece57144ea72 184,187-190
+docs/v1-plan.md
+  s_41bda92defa539::t_2433fde1f8f172 358,366
+evals/build-github/graders/summary.md
+  s_41bda92defa539::t_d40ac96562ac7a 7
+evals/refuse-hosted-runner/graders/explains.md
+  s_41bda92defa539::t_d12017a7649f9d 6
+skills/RULES.md
+  s_41bda92defa539::t_73e70799dcf81a 28-31
+skills/datadouble-activate/SKILL.md
+  s_41bda92defa539::t_0b5dad5aa94e71 8
+skills/datadouble-build/SKILL.md
+  s_41bda92defa539::t_ca665c2cac8b2f 3,9
+skills/datadouble-discover/SKILL.md
+  s_41bda92defa539::t_5378b82ea9ad86 25-27,66
+skills/datadouble-export-gateway/SKILL.md
+  s_41bda92defa539::t_1a40085f03e869 11
+skills/datadouble-fetch/SKILL.md
+  s_41bda92defa539::t_a0cb7fa3ae05fd 3,8
+skills/datadouble-pipeline/SKILL.md
+  s_41bda92defa539::t_f3498ce9ad61e1 3,19
+skills/datadouble-promote/SKILL.md
+  s_41bda92defa539::t_f5427d7401c5db 8
+skills/datadouble-provision/SKILL.md
+  s_41bda92defa539::t_467fec4460b724 8
+skills/datadouble-sensitive-data/SKILL.md
+  s_41bda92defa539::t_6892578564592a 15
+skills/datadouble-spec/SKILL.md
+  s_41bda92defa539::t_593b5fa77839a6 69,276
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "28a1611df29af66f9314d0ce4311b0b0b16a9ed1",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
