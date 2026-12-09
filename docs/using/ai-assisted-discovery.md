@@ -77,6 +77,8 @@ up to 1,000 sampled rows. From those it can tell that `partner` in a
 For each copied table, discover sends the model the table's schema and its
 sampled rows. The model answers for each column, and for each path inside a
 JSON column, with a kind of personal data and a confidence from 0 to 1.
+A wide table, with more than 40 columns and JSON paths between them, is
+judged in several calls, so each answer stays short.
 Here is a made-up `suppliers` table, with what each method finds:
 
 | Column | Typical values | Detectors and name hints | The model |

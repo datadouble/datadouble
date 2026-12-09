@@ -112,6 +112,8 @@ class ModelEntry(BaseModel):
     """Seconds before the first retry; each later wait is twice the one before."""
     retry_wait_max: float = Field(default=120.0, gt=0, le=3600)
     """The longest wait between tries, including one the server asks for."""
+    cap_answers: bool = True
+    """For ``openai``: cap each answer's length; turn off for a model that reasons first."""
 
     @field_validator("url")
     @classmethod

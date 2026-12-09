@@ -3,6 +3,7 @@
 
 """Judging whole tables with a generative model, and sampling for it (decision 185)."""
 
+import contextlib
 import io
 import threading
 import time
@@ -147,7 +148,8 @@ class FakeJudge:
 
     answers: Mapping[str, list[object]] = field(default_factory=dict[str, list[object]])
     unreadable: frozenset[str] = frozenset()
-    fail_on: str | None = None
+    fail_on: frozenset[str] = frozenset()
+    failed: list[str] = field(default_factory=list[str])
     calls: list[tuple[str, list[Row], dict[str, list[str]]]] = field(
         default_factory=list[tuple[str, list[Row], dict[str, list[str]]]]
     )
@@ -157,16 +159,21 @@ class FakeJudge:
     peak: int = 0
     lock: threading.Lock = field(default_factory=threading.Lock)
     fail_together: threading.Barrier | None = None
+    briefs: list[Brief] = field(default_factory=list[Brief])
 
     def judge(
         self, brief: Brief, rows: Sequence[Row], more: Mapping[str, Sequence[str]]
     ) -> Judgement:
         assert self.asked is None or self.asked[-1] == "profiling ended"
-        if brief.table == self.fail_on:
+        if brief.table in self.fail_on:
+            with self.lock:
+                self.failed.append(brief.table)
             message = "the model went away"
             raise ClassifyError(message)
         if self.fail_together is not None:
-            self.fail_together.wait(timeout=10)
+            # A call that starts after the others have failed finds no partners.
+            with contextlib.suppress(threading.BrokenBarrierError):
+                self.fail_together.wait(timeout=1)
             message = "the model went away"
             raise ClassifyError(message)
         with self.lock:
@@ -178,6 +185,7 @@ class FakeJudge:
             with self.lock:
                 self.in_flight -= 1
         self.calls.append((brief.table, list(rows), {k: list(v) for k, v in more.items()}))
+        self.briefs.append(brief)
         if brief.table in self.unreadable:
             return judged(brief, None)
         return judged(brief, self.answers.get(brief.table, []))
@@ -205,6 +213,7 @@ def run(
     present: Mapping[tuple[TableName, ColumnName], list[str] | None] | None = None,
     characters: int = 500,
     concurrency: int = 1,
+    entries: int = 40,
 ) -> tuple[discover.Discovered, list[str]]:
     scripted = script()
     scripted.methods.update(methods or {})
@@ -226,7 +235,12 @@ def run(
     registry = Registry(engines={"fake": lambda: engine}, stores={}, classifiers=classifiers)
     path = tmp_path / "crm.yml"
     path.write_text(SPEC, encoding="utf-8")
-    options = Options(output=tmp_path / "out", models=models, judge_characters=characters)
+    options = Options(
+        output=tmp_path / "out",
+        models=models,
+        judge_characters=characters,
+        judge_call_entries=entries,
+    )
     return discover.discover(load_spec(path), registry, options), scripted.asked
 
 
@@ -301,16 +315,26 @@ def test_a_judge_that_finds_nothing_says_so(tmp_path: Path) -> None:
     assert found.bundle.classifier is not None
 
 
-def test_a_judge_that_fails_stops_judging(tmp_path: Path) -> None:
-    judge = FakeJudge(answers=ANSWERS, fail_on="crm.accounts")
+def test_a_table_whose_call_fails_loses_only_that_table(tmp_path: Path) -> None:
+    judge = FakeJudge(answers=ANSWERS, fail_on=frozenset({"crm.accounts"}))
     found, _ = run(tmp_path, judge)
-    assert any(
-        s.startswith("judging with model 'llm' stopped at crm.accounts: the model went")
-        for s in found.bundle.skipped
+    assert (
+        "judging crm.accounts with model 'llm' failed, so it has no verdicts: the model went away"
+        in found.bundle.skipped
     )
-    judged_tables = {table for table, _, _ in judge.calls}
-    assert "crm.activities" not in judged_tables
-    assert not _columns(found.bundle, "crm.activities")
+    assert not any("stopped" in s for s in found.bundle.skipped)
+    assert [v.kind for v in _columns(found.bundle, "crm.activities")["kind"].verdicts] == [
+        Judged.PERSON
+    ]
+
+
+def test_judging_stops_after_three_tables_in_a_row_fail(tmp_path: Path) -> None:
+    every = frozenset({"crm.contacts", "crm.accounts", "crm.activities", "crm.notes", "crm.plans"})
+    judge = FakeJudge(answers=ANSWERS, fail_on=every)
+    found, _ = run(tmp_path, judge)
+    assert len(judge.failed) == 3
+    (stopped,) = [s for s in found.bundle.skipped if "stopped" in s]
+    assert stopped.startswith("judging with model 'llm' stopped after 3 tables in a row failed")
 
 
 def test_sparse_columns_are_topped_up_and_sent_to_the_judge(tmp_path: Path) -> None:
@@ -442,12 +466,13 @@ def test_tables_are_judged_together_with_the_same_result(tmp_path: Path) -> None
     assert _judged_part(together.bundle) == _judged_part(serial.bundle)
 
 
-def test_a_failure_while_judging_together_stops_new_calls(tmp_path: Path) -> None:
-    judge = FakeJudge(answers=ANSWERS, fail_on="crm.accounts", delay=0.05)
+def test_a_failure_while_judging_together_loses_only_that_table(tmp_path: Path) -> None:
+    judge = FakeJudge(answers=ANSWERS, fail_on=frozenset({"crm.accounts"}), delay=0.05)
     found, _ = run(tmp_path, judge, concurrency=2)
-    stopped = [s for s in found.bundle.skipped if s.startswith("judging with model 'llm' stopped")]
-    assert len(stopped) == 1
-    assert not _columns(found.bundle, "crm.activities")
+    assert [s for s in found.bundle.skipped if "failed" in s] == [
+        "judging crm.accounts with model 'llm' failed, so it has no verdicts: the model went away"
+    ]
+    assert _columns(found.bundle, "crm.activities")
 
 
 def test_a_model_entry_takes_one_call_at_a_time_unless_it_says_more() -> None:
@@ -456,8 +481,70 @@ def test_a_model_entry_takes_one_call_at_a_time_unless_it_says_more() -> None:
         ModelEntry(name="llm", kind="openai", concurrency=0)
 
 
-def test_calls_failing_at_once_are_recorded_once(tmp_path: Path) -> None:
-    judge = FakeJudge(answers=ANSWERS, fail_together=threading.Barrier(2))
-    found, _ = run(tmp_path, judge, concurrency=2)
+def test_tables_failing_at_once_stop_judging_once(tmp_path: Path) -> None:
+    judge = FakeJudge(answers=ANSWERS, fail_together=threading.Barrier(3))
+    found, _ = run(tmp_path, judge, concurrency=3)
     stopped = [s for s in found.bundle.skipped if s.startswith("judging with model 'llm' stopped")]
     assert len(stopped) == 1
+    failed = [s for s in found.bundle.skipped if "failed, so it has no verdicts" in s]
+    assert len(failed) == 2
+
+
+def _brief(*columns: tuple[str, int]) -> Brief:
+    return Brief(
+        table="t",
+        columns=tuple(
+            BriefColumn(
+                name=n, type="json", nullable=True, paths=tuple(f"$.p{i}" for i in range(k))
+            )
+            for n, k in columns
+        ),
+    )
+
+
+def test_a_narrow_table_is_one_part() -> None:
+    brief = _brief(("a", 0), ("b", 3))
+    assert discover.parts(brief, 40) == [brief]
+
+
+def test_a_wide_table_is_split_by_columns_and_paths() -> None:
+    found = discover.parts(_brief(("a", 0), ("b", 0), ("c", 0)), 2)
+    assert [[c.name for c in p.columns] for p in found] == [["a", "b"], ["c"]]
+
+
+def test_a_column_with_many_paths_goes_on_into_the_next_part() -> None:
+    found = discover.parts(_brief(("a", 0), ("doc", 6)), 4)
+    assert [[(c.name, len(c.paths)) for c in p.columns] for p in found] == [
+        [("a", 0), ("doc", 2)],
+        [("doc", 3)],
+        [("doc", 1)],
+    ]
+    assert [p for part in found for c in part.columns for p in c.paths] == [
+        f"$.p{i}" for i in range(6)
+    ]
+    assert all(sum(1 + len(c.paths) for c in p.columns) <= 4 for p in found)
+
+
+def test_a_wide_table_is_judged_in_parts_with_its_own_values(tmp_path: Path) -> None:
+    stream = io.StringIO()
+    judge = FakeJudge(answers=ANSWERS)
+    with progress.reporting(progress.Reporter(stream)):
+        found, _ = run(tmp_path, judge, entries=2)
+    contacts = [b for b in judge.briefs if b.table == "crm.contacts"]
+    assert len(contacts) > 1
+    assert all(sum(1 + len(c.paths) for c in b.columns) <= 2 for b in contacts)
+    for (table, rows, _), brief in zip(judge.calls, judge.briefs, strict=True):
+        if table == "crm.contacts":
+            assert {k for row in rows for k in row} <= {c.name for c in brief.columns}
+    assert "discover: judging crm.contacts in" in stream.getvalue()
+    first = _columns(found.bundle, "crm.contacts")["first_name"].verdicts[0]
+    assert (first.kind, first.agreed, first.calls) == (Judged.PERSON, 1, 1)
+
+
+def test_a_column_with_paths_starts_a_part_when_its_first_path_wont_fit() -> None:
+    found = discover.parts(_brief(("a", 0), ("doc", 2)), 2)
+    assert [[(c.name, len(c.paths)) for c in p.columns] for p in found] == [
+        [("a", 0)],
+        [("doc", 1)],
+        [("doc", 1)],
+    ]

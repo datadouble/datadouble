@@ -33,7 +33,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import Literal
@@ -542,6 +542,8 @@ class Options:
     """Characters of rows in one call to judge a table, roughly 25,000 tokens."""
     judge_calls: int = 3
     """Calls per table at most, each with different rows."""
+    judge_call_entries: int = 40
+    """Columns and JSON paths one call asks about at most; a wider table is split (#279)."""
     models: tuple[ModelEntry, ...] | None = None
     """The machine's model list; None reads it from ``DATADOUBLE_MODELS``."""
 
@@ -877,6 +879,39 @@ def slices(rows: Sequence[Row], budget: int, calls: int) -> list[list[Row]]:
     return [group for group in groups if group]
 
 
+_FAILED_IN_A_ROW = 3
+"""Tables whose calls fail in a row, after retries, before discover stops using the model."""
+
+
+def parts(brief: Brief, cap: int) -> list[Brief]:
+    """``brief`` split so each part asks about at most ``cap`` columns and JSON paths.
+
+    A column counts once, and each of its paths once more. A column with more paths
+    than fit goes on into the next part, which names it again with the rest of its
+    paths; only the first part's verdict on the column itself is kept.
+    """
+    found: list[Brief] = []
+    current: list[BriefColumn] = []
+    size = 0
+    for column in brief.columns:
+        paths = column.paths
+        while True:
+            # The column, and one of its paths if it has any, must fit.
+            if current and size + 1 + bool(paths) > cap:
+                found.append(replace(brief, columns=tuple(current)))
+                current, size = [], 0
+            room = max(cap - size - 1, 1)
+            current.append(replace(column, paths=paths[:room]))
+            size += 1 + len(paths[:room])
+            paths = paths[room:]
+            if not paths:
+                break
+            found.append(replace(brief, columns=tuple(current)))
+            current, size = [], 0
+    found.append(replace(brief, columns=tuple(current)))
+    return found
+
+
 def merged(judgements: Sequence[Judgement]) -> dict[tuple[str, str | None], ColumnVerdict]:
     """One verdict per column or path from several calls' (decision 185).
 
@@ -942,6 +977,7 @@ class _Discovery:
         self.unlisted: dict[str, dict[ColumnName, ColumnProfile]] = {}
         self.judged = 0
         self.calls = 0
+        self.failed_in_a_row = 0
 
     def _treatments(self) -> dict[TableName, Treatment]:
         found = dict.fromkeys(self.catalog.names(), Treatment.COPIED)
@@ -1278,44 +1314,77 @@ class _Discovery:
     def _judge(
         self, table: str, kept: "_Kept"
     ) -> dict[tuple[str, str | None], ColumnVerdict] | None:
-        """The merged verdicts of up to ``judge_calls`` calls; None once the model has failed.
+        """The merged verdicts of the table's calls; None if it got none.
 
-        Safe to call from several threads: the counters change under ``_judging``, and the
-        first failure clears ``judge`` so no thread starts another call.
+        A table with more columns and JSON paths than ``judge_call_entries`` is split into
+        parts (#279), each sent with its own columns' values, in up to ``judge_calls``
+        calls. A call that still fails after its retries loses the table; after
+        ``_FAILED_IN_A_ROW`` tables in a row, discover stops using the model. Safe to call
+        from several threads: the counters change under ``_judging``.
         """
         brief, rows, more = kept
         budget = self.options.judge_call_characters
-        extra = len(json.dumps(more, ensure_ascii=False))
-        judgements: list[Judgement] = []
-        for part in slices(rows, max(budget - extra, budget // 2), self.options.judge_calls):
-            judge = self.judge
-            if judge is None:
-                return None
-            try:
-                answer = judge.judge(brief, part, more)
-            except ClassifyError as error:
+        found: dict[tuple[str, str | None], ColumnVerdict] = {}
+        split = parts(brief, max(self.options.judge_call_entries, 2))
+        if len(split) > 1:
+            entries = sum(1 + len(c.paths) for c in brief.columns)
+            progress.note(
+                f"discover: judging {table} in {len(split)} parts: {entries} columns and paths"
+            )
+        answered = False
+        for part in split:
+            names = {c.name for c in part.columns}
+            part_rows = [{k: v for k, v in row.items() if k in names} for row in rows]
+            part_more = {k: v for k, v in more.items() if k in names}
+            extra = len(json.dumps(part_more, ensure_ascii=False))
+            judgements: list[Judgement] = []
+            for chunk in slices(
+                part_rows, max(budget - extra, budget // 2), self.options.judge_calls
+            ):
+                judge = self.judge
+                if judge is None:
+                    return None
+                try:
+                    answer = judge.judge(part, chunk, part_more)
+                except ClassifyError as error:
+                    self._failed(table, error)
+                    return None
                 with self._judging:
-                    if self.judge is not None:
+                    self.calls += 1
+                    self.checked += len(chunk)
+                    self.dropped += answer.dropped
+                    if answer.unreadable:
                         self.skipped.append(
-                            f"judging with model {self._name()} stopped at {table}: {error}"
+                            f"model {self._name()}'s answer for {table} couldn't be read"
                         )
-                        self.judge = None
-                return None
-            with self._judging:
-                self.calls += 1
-                self.checked += len(part)
-                self.dropped += answer.dropped
-                if answer.unreadable:
-                    self.skipped.append(
-                        f"model {self._name()}'s answer for {table} couldn't be read"
-                    )
-            if not answer.unreadable:
-                judgements.append(answer)
-        if not judgements:
-            return None
+                if not answer.unreadable:
+                    judgements.append(answer)
+            answered = answered or bool(judgements)
+            for key, verdict in merged(judgements).items():
+                found.setdefault(key, verdict)
         with self._judging:
-            self.judged += 1
-        return merged(judgements)
+            self.failed_in_a_row = 0
+            if answered:
+                self.judged += 1
+        return found if answered else None
+
+    def _failed(self, table: str, error: ClassifyError) -> None:
+        """Record a table lost to a failed call; stop using the model after several in a row."""
+        with self._judging:
+            if self.judge is None:
+                return
+            self.failed_in_a_row += 1
+            if self.failed_in_a_row >= _FAILED_IN_A_ROW:
+                self.skipped.append(
+                    f"judging with model {self._name()} stopped after {self.failed_in_a_row}"
+                    f" tables in a row failed, the last {table}: {error}"
+                )
+                self.judge = None
+            else:
+                self.skipped.append(
+                    f"judging {table} with model {self._name()} failed, so it has no verdicts:"
+                    f" {error}"
+                )
 
     def _with_verdicts(
         self, table: TableProfile, verdicts: Mapping[tuple[str, str | None], ColumnVerdict]

@@ -122,6 +122,7 @@ def test_the_judge_sends_the_schema_and_rows_and_keeps_kinds() -> None:
     (sent,) = llm.bodies
     body = json.loads(sent)
     assert (body["model"], body["temperature"]) == (MODEL, 0)
+    assert body["max_completion_tokens"] == 512 + 64 * 4  # three columns and one JSON path
     question = json.loads(body["messages"][1]["content"])
     assert question["table"] == "crm.contacts"
     assert question["primary_key"] == ["id"]
@@ -362,3 +363,10 @@ def test_an_error_response_is_closed_before_the_wait() -> None:
     busy = _Busy(f"{URL}/chat/completions", 503, "busy", Message(), None)
     _judge(Llm(fails=[busy]), pauses=[]).judge(BRIEF, ROWS, {})
     assert busy.shut
+
+
+def test_a_model_that_reasons_first_gets_no_answer_cap() -> None:
+    llm = Llm()
+    OpenAIJudge(url=URL, model=MODEL, opener=llm, cap_answers=False).judge(BRIEF, ROWS, {})
+    assert "max_completion_tokens" not in json.loads(llm.bodies[0])
+    assert ModelEntry(name="llm", kind="openai", cap_answers=False).cap_answers is False

@@ -130,6 +130,7 @@ Each entry has:
 | `retries` | How many more times a call that fails on the way is tried, from 0 to 20; the default is 5 ([retries](#retries)) |
 | `retry_wait` | Seconds before the first retry, 5 by default; each later wait is twice the one before |
 | `retry_wait_max` | The longest wait between tries, 120 seconds by default |
+| `cap_answers` | For `openai`: whether each call caps its answer's length with `max_completion_tokens`; `true` by default. Set `false` for a model that reasons before it answers ([below](#openai)) |
 
 A spec picks an entry by name:
 
@@ -260,6 +261,14 @@ sit in front of a hosted platform), list it with kind `openai`:
   from its CI system's secret store. With `{file: /run/secrets/llm-key}`, a
   Kubernetes Secret is mounted at that path. Discover sends it as
   `Authorization: Bearer ...`. Leave `key` out for a server that wants none.
+- Each call asks about at most 40 columns and JSON paths. A wider table,
+  such as one whose JSON columns hold many distinct paths, is judged in
+  several calls, each with only its own columns' values. Each call also tells
+  the server the longest answer it needs, as `max_completion_tokens`, so a
+  model that runs on stops instead of tying up the server. A model that
+  reasons before it answers, such as Qwen3 with thinking on, spends that
+  budget on its reasoning and may never reach the answer: give its entry
+  `cap_answers: false`, or turn thinking off on the server.
 - `concurrency` is how many tables discover judges at once. A call spends
   nearly all its time waiting for the server, so four at a time judges a
   source about four times as fast. Set it to what the server can take
@@ -330,9 +339,13 @@ between discover and the model, such as a proxy's HTML error page or an
 answer cut short. That's different from a model that replies in the wrong
 shape: its reply arrives intact, and discover counts it as unreadable
 without retrying. Any other HTTP status, such as a refused key or a bad
-request, would fail the same way again, so discover doesn't retry it. When a call still fails after its last try, discover stops
-using that model for the rest of the run. It still writes its report, and the
-summary names the table where judging stopped.
+request, would fail the same way again, so discover doesn't retry it.
+
+When a call still fails after its last try, discover gives up on that table
+alone. The table keeps its profile and what the detectors found, and the
+summary names it. When three tables in a row fail that way, the server is
+probably down, so discover stops using the model for the rest of the run and
+still writes its report.
 
 Raise `retries` or `retry_wait_max` for a server that restarts slowly. Set
 `retries: 0` to try each call once.
@@ -496,6 +509,8 @@ list `person` and `address` only on columns that hold names or addresses.
 | `url sends real values, so it must use https:// unless the server is on this machine` | The list gives a plain `http://` address on another host. Use `https://`, or run the server as a sidecar and list it on `127.0.0.1` |
 | `labelling with model '<name>' skipped, so free text wasn't labelled and only the detectors ran: ...` | The model's server didn't start or didn't answer. Discover warns and carries on |
 | `labelling with model '<name>' stopped at <table>.<column>: ...` | The model failed partway through. Discover labels nothing more and carries on with the detectors |
+| `judging <table> with model '<name>' failed, so it has no verdicts: ...` | A call for that table still failed after its retries. The table keeps its profile and detector findings; discover judges the others |
+| `judging with model '<name>' stopped after 3 tables in a row failed, the last <table>: ...` | The server is probably down. Discover judges nothing more and carries on without the model |
 | `scrub lists person, which only a span model finds, and this machine's model list ... has no entries` | A `scrub` rule needs a model, and the machine's list is empty. The plan fails |
 | `scrub lists person, and its model names '<name>', which this machine's model list doesn't hold` | The rule, or `discover.model`, names an entry the machine doesn't list. The plan fails |
 | `scrub lists person, and model '<name>' is a generative model (kind openai) ...` | The chosen entry can't mark spans. Name a span model with the rule's `model`. The plan fails |
