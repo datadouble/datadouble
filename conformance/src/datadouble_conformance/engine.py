@@ -261,6 +261,17 @@ class _Built(BaseModel):
     working_server_version: str
 
 
+def _compared_format(harness: EngineHarness) -> ImageFormat:
+    """The one format a test that compares restored values needs: logical if offered.
+
+    Every format holds the same rows, and :meth:`_Builds.restored_values`
+    reads the logical one when there is one, so such a test packages and
+    verifies only it. ``test_whole_build`` packages and verifies every format.
+    """
+    formats = harness.engine.capabilities().formats
+    return ImageFormat.LOGICAL if ImageFormat.LOGICAL in formats else formats[0]
+
+
 def _plan(result: RunResult) -> Plan:
     return Plan.model_validate_json((Path(result.work) / "plan" / "plan.json").read_bytes())
 
@@ -449,20 +460,30 @@ class EngineConformance:
         """Strategies A and B produce identical row sets on the sample data.
 
         An engine without strategy A runs strategy B alone, which must verify.
+        The rows are compared in one format (:func:`_compared_format`).
         """
         builds = _Builds(harness, tmp_path)
         spec = builds.sample()
         lock = builds.lock(spec.working.connection)
+        formats = (_compared_format(harness),)
         if not harness.engine.capabilities().nested:
             only = builds.run(
-                spec, lock, "keys", stages=_BUILD, options=PlanOptions(strategy=Strategy.KEYS)
+                spec,
+                lock,
+                "keys",
+                stages=_BUILD,
+                options=PlanOptions(strategy=Strategy.KEYS, formats=formats),
             )
             assert not only.failed(), only.verification
             assert any(rows for _, rows in _extract_counts(only))
             return
         results = {
             strategy: builds.run(
-                spec, lock, str(strategy), stages=_BUILD, options=PlanOptions(strategy=strategy)
+                spec,
+                lock,
+                str(strategy),
+                stages=_BUILD,
+                options=PlanOptions(strategy=strategy, formats=formats),
             )
             for strategy in (Strategy.NESTED, Strategy.KEYS)
         }
@@ -530,7 +551,8 @@ class EngineConformance:
         """Anonymizing a few rows at a time stores the same values as one statement per table.
 
         A row anonymized twice, or not at all, would differ: a value rule
-        finds no replacement for a value it has already replaced.
+        finds no replacement for a value it has already replaced. The values
+        are compared in one format (:func:`_compared_format`).
         """
         if not harness.chunks:
             pytest.skip("the adapter does not split transform into chunks")
@@ -542,8 +564,10 @@ class EngineConformance:
             "chunked": builds.sample(f"{keyed}transform:\n  chunk_rows: 3\n"),
         }
         lock = builds.lock(specs["whole"].working.connection)
+        options = PlanOptions(formats=(_compared_format(harness),))
         results = {
-            name: builds.run(spec, lock, name, stages=_BUILD) for name, spec in specs.items()
+            name: builds.run(spec, lock, name, stages=_BUILD, options=options)
+            for name, spec in specs.items()
         }
         for result in results.values():
             assert not result.failed(), result.verification
@@ -585,7 +609,10 @@ class EngineConformance:
         assert all(summary.accounts == ("copyadmin", "copyreader") for summary in result.images)
 
     def test_killed_run_resumes(self, harness: EngineHarness, tmp_path: Path) -> None:
-        """A run killed mid-way resumes from its last completed stage."""
+        """A run killed mid-way resumes from its last completed stage.
+
+        Resuming does not depend on the format, so the run packages one.
+        """
         builds = _Builds(harness, tmp_path)
         spec = builds.sample()
         spec_path = tmp_path / "sample.yml"
@@ -596,6 +623,7 @@ class EngineConformance:
         lock = builds.lock(spec.working.connection)
         write_lock(lock, tmp_path / "sample.lock")
         work = tmp_path / "work"
+        chosen = _compared_format(harness)
         command = [
             sys.executable,
             "-m",
@@ -606,6 +634,8 @@ class EngineConformance:
             str(spec_path),
             "--work",
             str(work),
+            "--format",
+            str(chosen),
         ]
         process = start_program(command[0], command[1:])
         try:
@@ -620,7 +650,7 @@ class EngineConformance:
             lock,
             "work",
             resume=Generation(generation.name),
-            options=PlanOptions(layers=read_spec(spec_path).layers),
+            options=PlanOptions(layers=read_spec(spec_path).layers, formats=(chosen,)),
         )
         status = {(r.stage, r.group): r.status for r in result.stages}
         assert status[(Stage.PLAN, None)] is StageStatus.REUSED
@@ -669,8 +699,6 @@ class EngineConformance:
         """Images from one build share a generation and agree on anonymized values."""
         builds = _Builds(harness, tmp_path)
         table = harness.sample_column.table
-        formats = harness.engine.capabilities().formats
-        chosen = ImageFormat.LOGICAL if ImageFormat.LOGICAL in formats else formats[0]
         # The small image depends on the big one for its references.
         spec = builds.sample(
             "images:\n"
@@ -682,7 +710,7 @@ class EngineConformance:
             builds.lock(spec.working.connection),
             "work",
             stages=_BUILD,
-            options=PlanOptions(formats=(chosen,)),
+            options=PlanOptions(formats=(_compared_format(harness),)),
         )
         assert not result.failed(), result.verification
         assert {s.identity.generation for s in result.images} == {result.generation}
