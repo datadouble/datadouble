@@ -1,0 +1,25 @@
+docs/using/ai-assisted-discovery.md
+  s_41bda92defa539::t_9be643100aa378 30-31,272-398
+docs/using/discover.md
+  s_41bda92defa539::t_8f174165e47180 29-33
+zensical.toml
+  s_41bda92defa539::t_e9800b375dd65a 112-115
+skills/datadouble-discover/SKILL.md
+  s_41bda92defa539::t_bd25460372b786 30-35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "97a62c4af3aad453349ba81055bcc274272a1137",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "unknown"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
