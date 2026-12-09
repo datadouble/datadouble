@@ -8,13 +8,6 @@ hide:
 
 **Realistic, safe copies of production data for development and testing.**
 
-!!! note "Status: early releases"
-    Version 1 is built to [the v1 plan](v1-plan.md) and still in review. Each
-    [release](https://github.com/datadouble/datadouble/releases) publishes the
-    packages to PyPI and a signed image to `ghcr.io/datadouble/datadouble`.
-    Until 1.0, a release may change the spec format or the commands; the
-    changelog says how.
-
 ## The problem
 
 Developers and test systems work best with data that behaves like
