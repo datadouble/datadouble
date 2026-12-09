@@ -82,7 +82,11 @@ ELASTICSEARCH = Product(
     user="elastic",
     launch="/usr/local/bin/docker-entrypoint.sh eswrapper",
     # The password is the node's bootstrap password, kept in the container's keystore.
-    setup='export ELASTIC_PASSWORD="$DATADOUBLE_PASSWORD"',
+    # The bundled S3 repository module looks for its default region in the cloud
+    # instance metadata service as the node starts, which costs seconds of
+    # connection timeouts wherever that service doesn't answer. Working nodes
+    # and copies only use filesystem repositories, so they skip the lookup.
+    setup='export ELASTIC_PASSWORD="$DATADOUBLE_PASSWORD" AWS_EC2_METADATA_DISABLED=true',
     heap="ES_JAVA_OPTS",
     settings=(
         *COMMON_SETTINGS,
