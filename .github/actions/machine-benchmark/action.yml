@@ -18,17 +18,19 @@ runs:
     - name: Measure the machine
       shell: bash
       run: |
-        set -euo pipefail
+        # A measurement that fails says so and never fails the job.
+        set -uo pipefail
         echo "CPU: $(nproc) x$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2)"
         free -m | awk '/^Mem:/ { print "Memory: " $2 " MB, " $7 " MB available" }'
         TIMEFORMAT='%R s'
         echo "Hash 512 MiB on one core (sha256):"
-        time (head -c 512M /dev/zero | sha256sum > /dev/null)
-        echo "CPU over 3 s (us sy id wa st; st is time the hypervisor gave elsewhere):"
-        vmstat 1 4 | tail -3 | awk '{ print $13, $14, $15, $16, $17 }'
+        time (head -c 512M /dev/zero | sha256sum > /dev/null) || echo "failed"
+        echo "CPU each second for 3 s (us sy id wa st; st is time the hypervisor gave elsewhere):"
+        vmstat 1 4 | tail -3 | awk '{ print $13, $14, $15, $16, $17 }' || echo "failed"
         file=/var/tmp/machine-benchmark
-        echo "Disk write, 512 MiB direct:"
-        dd if=/dev/zero of="$file" bs=1M count=512 oflag=direct conv=fsync 2>&1 | tail -1
-        echo "Disk read, 512 MiB direct:"
-        dd if="$file" of=/dev/null bs=1M iflag=direct 2>&1 | tail -1
+        echo "Disk write, 512 MiB, flushed:"
+        dd if=/dev/zero of="$file" bs=1M count=512 oflag=direct conv=fsync 2>&1 | tail -1 || echo "failed"
+        echo "Disk read, 512 MiB, from a dropped page cache:"
+        sync && echo 3 | sudo tee /proc/sys/vm/drop_caches > /dev/null
+        dd if="$file" of=/dev/null bs=1M 2>&1 | tail -1 || echo "failed"
         rm -f "$file"
