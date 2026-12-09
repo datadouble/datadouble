@@ -1022,7 +1022,7 @@ Plugging moves only the PDB, a few hundred megabytes, where the container databa
 
 ### 88. Integration tests run in groups {#decision-88}
 
-*(Amended by [decision 89](#decision-89).)*
+*(Amended by [decisions 89](#decision-89) and [189](#decision-189).)*
 
 **Decided:** The integration suite runs in groups, listed in `tests/integration-groups.txt`. Each group has its own user, Compose services and test paths, and each is its own CI job, run in parallel.
 
@@ -2741,6 +2741,18 @@ Amends [decision 98](#decision-98).
 - A call that fails after its last try ends the model's use for the run, as before.
 
 **Why:** A run that judges a few hundred tables makes hundreds of calls over an hour or more, often through a proxy. One reset used to stop judging for every table left. The defaults ride out about two and a half minutes of trouble, which covers a proxy or server restart, and are permissive because a wasted wait costs far less than a wasted run.
+
+### 192. CI builds the test image once per run {#decision-192}
+
+**Decided:** One CI job, **Test image**, builds the test image with GitHub's build cache and keeps it as an artifact for a day. Every integration job and both privileged jobs load it and run `make ... BUILD=no`, which skips building it.
+
+- The build and the engines' wrapper images use the runner's own Docker daemon, whose containerd image store takes the build cache. CI's integration jobs no longer set up a Buildx `docker-container` builder.
+- The CI/CD conformance jobs still build the Datadouble image themselves.
+- The engines' image builds now go through the integration jobs' egress list, which names the hosts they download from.
+
+**Why:** Each of about 30 jobs rebuilt the same image, restoring its cache and reinstalling the workspace, then exported it from the builder as a tarball and loaded it into the daemon; the engines' images took the same tarball round trip. About a quarter of the integration and conformance jobs' runner time went before their first test, and CI runs at most about 20 jobs at once, so a minute saved in each job shortens the whole run. Built once, the image cut the integration jobs' time to their first test by about a third, a minute each and two for Oracle's. On a slow runner each of those steps took four to five times longer. An artifact needs no registry write, so pull requests from forks work too, and it expires by itself. The Datadouble image builds in about 30 s, less than waiting for a shared build would add to the run's longest jobs.
+
+Amends [decision 88](#decision-88).
 
 ## Open
 
