@@ -1,0 +1,34 @@
+# Copyright (c) 2026- Tight Line LLC
+# SPDX-License-Identifier: MIT
+
+# Print how fast this runner is, in a few seconds, before a job's real work.
+#
+# Hosted runners of the same image differ: the same job's steps have taken 4
+# to 5 times longer on one runner than on another. A job that runs slowly
+# then shows whether its machine was slow, rather than its change. It prints
+# the CPU, one core's hashing speed, the time stolen by the hypervisor, and
+# the root disk's direct write and read speed, which is the disk Docker keeps
+# its images and containers on.
+
+name: Machine benchmark
+description: Print the runner's CPU, CPU speed, steal time and disk speed.
+runs:
+  using: composite
+  steps:
+    - name: Measure the machine
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "CPU: $(nproc) x$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2)"
+        free -m | awk '/^Mem:/ { print "Memory: " $2 " MB, " $7 " MB available" }'
+        TIMEFORMAT='%R s'
+        echo "Hash 512 MiB on one core (sha256):"
+        time (head -c 512M /dev/zero | sha256sum > /dev/null)
+        echo "CPU over 3 s (us sy id wa st; st is time the hypervisor gave elsewhere):"
+        vmstat 1 4 | tail -3 | awk '{ print $13, $14, $15, $16, $17 }'
+        file=/var/tmp/machine-benchmark
+        echo "Disk write, 512 MiB direct:"
+        dd if=/dev/zero of="$file" bs=1M count=512 oflag=direct conv=fsync 2>&1 | tail -1
+        echo "Disk read, 512 MiB direct:"
+        dd if="$file" of=/dev/null bs=1M iflag=direct 2>&1 | tail -1
+        rm -f "$file"
