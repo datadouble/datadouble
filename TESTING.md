@@ -183,7 +183,10 @@ declare `class TestConformance(EngineConformance)`. The suite checks catalog
 references, snapshot consistency, the strict-mode table, that both subset
 strategies produce identical restored images, a whole build from plan to store,
 a run killed with SIGKILL that resumes, and two image groups agreeing on
-anonymized values.
+anonymized values. Only the whole build packages and verifies every format.
+The tests that compare restored values, and the killed run, package one
+format, the logical one if the engine offers it, since every format holds the
+same rows and each extra format costs a package and a server start to verify.
 
 ## Measurements
 
