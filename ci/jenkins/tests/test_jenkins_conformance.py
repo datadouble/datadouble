@@ -7,8 +7,9 @@ The suite starts Jenkins (``dev/ci/jenkins``) on the host's network, whose
 built-in node runs jobs with the host's Docker daemon and its workspaces on
 a host path, as a self-hosted agent's would. Each generated Jenkinsfile
 becomes a Pipeline job of its name, checked out from a copy of the
-repository; the shared library comes from a copy of ``ci/jenkins`` tagged
-as the release the Jenkinsfiles name. A run's environment is the global
+repository, without its ``cron`` triggers (:func:`without_timers`); the
+shared library comes from a copy of ``ci/jenkins`` tagged as the release the
+Jenkinsfiles name. A run's environment is the global
 environment of the node, and its secrets are credentials, set through the
 script console before each build.
 """
@@ -83,6 +84,22 @@ def parse_outputs(text: str) -> dict[str, str]:
     """The step's outputs file: one ``name=value`` per line."""
     pairs = (line.partition("=") for line in text.splitlines())
     return {key: value for key, _, value in pairs}
+
+
+_TIMER = re.compile(r"^[ \t]*cron\('[^']*'\)\n", re.MULTILINE)
+_NO_TRIGGERS = re.compile(r"^[ \t]*triggers \{\n[ \t]*\}\n", re.MULTILINE)
+
+
+def without_timers(jenkinsfile: str) -> str:
+    """A Jenkinsfile without its ``cron`` triggers, and without ``triggers`` if none are left.
+
+    Jenkins starts a job on its schedule once the job has run, so a scheduled
+    ``fetch`` could stage a generation just before the suite's own ``fetch``
+    does, which then reports it skipped. The suite plays a schedule itself, as
+    ``Event.SCHEDULE``, and the GitLab harness keeps its schedules inactive for
+    the same reason. ``upstream`` triggers stay: ``promote`` follows ``build``.
+    """
+    return _NO_TRIGGERS.sub("", _TIMER.sub("", jenkinsfile))
 
 
 def _wait(check: Callable[[], bool], what: str, seconds: int) -> None:
@@ -305,7 +322,7 @@ class JenkinsContainer:
         library = _library(self.server)
         for path in (repository / "jenkins").glob("*.Jenkinsfile"):
             text = path.read_text("utf-8").replace(REPOSITORY, f"file://{library}")
-            path.write_text(text, encoding="utf-8")
+            path.write_text(without_timers(text), encoding="utf-8")
         remote = self.server.work / "repositories" / uuid.uuid4().hex[:8]
         _git(repository, "init", "--quiet", "--initial-branch", "main")
         _commit(repository, "Generated jobs")

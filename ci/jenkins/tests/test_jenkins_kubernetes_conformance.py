@@ -54,7 +54,13 @@ from datadouble_conformance.ci import (
 )
 from datadouble_conformance.kind import Cluster, kind_cluster, wait
 from datadouble_jenkins import ACCOUNT_RULES, AGENT_COMMAND, CLOUD_RULES, CONTAINER, Rule
-from test_jenkins_conformance import JenkinsContainer, Server, parse_outputs, start_jenkins
+from test_jenkins_conformance import (
+    JenkinsContainer,
+    Server,
+    parse_outputs,
+    start_jenkins,
+    without_timers,
+)
 
 AGENT = "jenkins/inbound-agent:3391.va_37fa_a_305d6d-1-jdk25"
 """The inbound agent image, the plugin's default, loaded into the cluster and named
@@ -477,3 +483,19 @@ def test_the_lock_job_runs_in_a_pod_like_build() -> None:
     assert f"['lock', '--ci-record', {record}, '--spec', 'datadouble/shop.yml'," in lock
     assert "artifacts: 'datadouble-lock'," in lock
     assert generated_pod(lock)["spec"] == generated_pod(_golden("build"))["spec"]
+
+
+def test_the_suite_s_jobs_never_start_on_a_timer() -> None:
+    fetch = (
+        GOLDEN / "kubernetes-on-demand" / "datadouble-shop-fetch.Jenkinsfile.golden"
+    ).read_text("utf-8")
+    assert "cron(" in fetch
+    untimed = without_timers(fetch)
+    assert "cron(" not in untimed
+    assert "triggers {" not in untimed
+    assert generated_pod(untimed) == generated_pod(fetch)
+    promote = _golden("promote")
+    assert without_timers(promote) == promote
+    build = without_timers(_golden("build"))
+    assert "cron(" not in build
+    assert "triggers {" not in build
