@@ -35,8 +35,8 @@ Pattern detectors find emails and card numbers, but not a person's name in a
 column called `contact`, and they can't tell a `name` column that holds
 companies from one that holds people.
 
-`datadouble discover` can hand that search to a generative model your
-organization runs inside the production boundary, such as a Llama or Qwen
+`datadouble discover` can hand that search to a generative model inside
+your privacy boundary, such as a Llama or Qwen
 model behind an OpenAI-compatible API. Discover shows it each table's schema
 and a sample spread across the table, and the model says which columns hold
 personal data, of what kind, and how sure it is. Discover turns that into

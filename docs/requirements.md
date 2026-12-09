@@ -138,6 +138,6 @@ copies, for every engine a team runs.
 - **Real personal data stays where it was extracted.** It never leaves that
   environment. Only a golden image with a passing verification report
   crosses into non-production. See
-  [the production boundary](ci-cd.md#the-production-boundary).
+  [the privacy boundary](ci-cd.md#the-privacy-boundary).
 - **Fail loudly.** Anything that could put real personal data into a copy
   fails the run. Datadouble never warns about it and carries on.

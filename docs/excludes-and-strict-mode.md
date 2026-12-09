@@ -302,7 +302,7 @@ own. If it holds personal data, give it an anonymization rule. Then re-lock.
 ## Re-locking {#re-locking}
 
 Most ways out of a strict-mode failure end with a new lock.
-`datadouble lock` reads the source, so it runs only inside the production
+`datadouble lock` reads the source, so it runs only inside the privacy
 boundary (decision 98). Its response lists what changed from the lock it
 replaces, under `changes`:
 

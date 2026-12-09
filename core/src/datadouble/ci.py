@@ -53,7 +53,7 @@ class JobKind(StrEnum):
 
 
 class Side(StrEnum):
-    """Which side of the production boundary jobs run on."""
+    """Which side of the privacy boundary jobs run on."""
 
     PRODUCTION = "production"
     NON_PRODUCTION = "non-production"
@@ -1187,7 +1187,7 @@ def pipeline(spec: Spec, options: PipelineOptions) -> Pipeline:
         raise CiError(message)
     if side is Side.PRODUCTION and not options.runner:
         message = (
-            "build, promote and lock run only inside the production boundary; name the"
+            "build, promote and lock run only inside the privacy boundary; name the"
             " runner they run on (decision 19)"
         )
         raise CiError(message)

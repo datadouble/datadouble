@@ -332,7 +332,7 @@ def test_instructions() -> None:
         "in the namespace shop, create the PersistentVolumeClaim datadouble, holding"
         " /srv/datadouble, owned by 999:999"
     )
-    assert any(step.startswith("inside the production boundary only") for step in production)
+    assert any(step.startswith("inside the privacy boundary only") for step in production)
     assert production[-1].startswith("Datadouble posts notify's webhooks itself")
     assert "kube_job_status_failed" in production[-1]
     requests = argocd.instructions(SCENARIOS["on-demand"])

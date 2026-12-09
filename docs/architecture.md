@@ -100,13 +100,13 @@ The operations work on what earlier runs left behind:
 | prune | Applies retention to images in stores and the staging directory, and to old generations' work directories; never removes a channel's target |
 | activate | Points the staging channel at a generation already staged (rollback) |
 
-### Jobs and the production boundary {#jobs}
+### Jobs and the privacy boundary {#jobs}
 
 Not every run uses every stage. Stages group into **jobs**: build, promote,
 fetch, provision, release, prune, activate and lock (which re-locks the
 catalog). The jobs run in different
-places. Every stage up to and including `promote` runs inside production,
-and only a verified golden image leaves it, when `promote` copies it to the
+places. Every stage up to and including `promote` runs inside the privacy
+boundary, and only a verified golden image leaves it, when `promote` copies it to the
 export store. [CI/CD integration](ci-cd.md)
 describes each job and the boundary in detail.
 

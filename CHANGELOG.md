@@ -10,6 +10,20 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+### Changed
+
+- **The production boundary is now called the privacy boundary,** in the
+  docs, the skills and every message, including the error a run gives on an
+  unmarked machine ([#269](https://github.com/datadouble/datadouble/issues/269),
+  decision 190). What the mark protects is where real personal data may go,
+  and that can differ from production: a hosted model platform covered by
+  your data agreements can be inside it, and a vendor's production machine
+  can be outside. [Drawing the
+  boundary](https://datadouble.tightlinesoftware.com/ci-cd/#drawing-the-boundary)
+  explains how to decide which machines and services belong inside.
+  `DATADOUBLE_BOUNDARY=inside`, the `datadouble-boundary` ConfigMap and the
+  `outside_boundary` error code are unchanged, so nothing needs updating.
+
 ## [0.1.1] - 2026-12-09
 
 ### Added

@@ -28,7 +28,7 @@ the spec references. Name credentials an adapter reads from the environment rath
 than the spec, such as `AWS_ACCESS_KEY_ID`, with `--env NAME`.
 
 `build`, `promote` and `lock` need `--runner`, a self-hosted runner's label
-inside the production boundary, and `build` needs `--work`, a directory in
+inside the privacy boundary, and `build` needs `--work`, a directory in
 production scratch space that outlives the job, so a retried run resumes its
 generation. `ci init` refuses GitHub's own runner labels for every job: the
 jobs need runners that keep their files, and build, promote and lock need
@@ -77,7 +77,7 @@ lock contains names, types and versions, never values (decision 123).
 ## What a job needs on its runner
 
 - The mark `DATADOUBLE_BOUNDARY=inside` in the runner's `.env`, on runners
-  inside the production boundary (decision 98).
+  inside the privacy boundary (decision 98).
 - Docker, with its socket at `/var/run/docker.sock` unless the runner says
   otherwise (below). The action runs the Datadouble image on the host's
   network, with the workspace and every absolute path in the spec mounted

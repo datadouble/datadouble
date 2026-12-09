@@ -144,7 +144,7 @@ def _tags(pipeline: Pipeline) -> list[JsonValue]:
         message = (
             f"{', '.join(hosted)} selects GitLab's hosted runners; Datadouble's jobs need runners"
             " that keep their files, and build, promote and lock need runners inside the"
-            " production boundary (decision 19)"
+            " privacy boundary (decision 19)"
         )
         raise CiError(message)
     if not tags:

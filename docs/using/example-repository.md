@@ -1,7 +1,7 @@
 # Example repository
 
 The quickstart builds one image by hand. A real pipeline does more: it builds
-and promotes images inside the production boundary, then fetches them and
+and promotes images inside the privacy boundary, then fetches them and
 makes copies outside it, all from CI jobs. The example repository shows that
 whole pipeline working, so you can see how the pieces fit before you set up
 your own.
@@ -14,7 +14,7 @@ is a complete pipeline for a small shop database. It holds:
 - two specs, `shop.yml` and a micro size that extends it (see
   [spec sizes](spec-sizes.md)), each with its catalog lock;
 - the GitHub Actions workflows that `datadouble ci init` wrote, for both sides
-  of the production boundary;
+  of the privacy boundary;
 - a way to run them all on one machine from a fresh clone.
 
 ## Running it

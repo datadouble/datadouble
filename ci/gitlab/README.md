@@ -98,7 +98,7 @@ lock contains names, types and versions, never values (decision 123).
   under `PATH` from the same place under `HOST`, and the job still sees the
   spec's paths. A job that starts engines on the `docker` runtime refuses it
   (see [paths that live elsewhere on the runner](https://datadouble.tightlinesoftware.com/ci-cd/#host-paths)).
-- On runners inside the production boundary, `DATADOUBLE_BOUNDARY=inside` in
+- On runners inside the privacy boundary, `DATADOUBLE_BOUNDARY=inside` in
   the runner's `environment` (decision 98).
 
 ### Another Docker command or socket

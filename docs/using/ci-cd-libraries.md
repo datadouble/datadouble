@@ -4,7 +4,7 @@ This page shows how to run Datadouble's jobs from GitHub Actions, GitLab CI,
 Jenkins or Argo CD. You don't write the pipeline configuration yourself:
 `datadouble ci init` writes it from your spec, in your CI/CD system's own form.
 
-Datadouble's jobs run on two sides of the **production boundary**. Jobs that
+Datadouble's jobs run on two sides of the **privacy boundary**. Jobs that
 read the production sources or the build's stores (building an image,
 promoting it, re-locking the catalog) run inside production. Jobs that make copies for developers and tests
 run outside it. So you generate, and set up, each side separately. The
@@ -185,8 +185,9 @@ setups need only the first two.
 ### Mark the production runners {#mark-the-production-runners}
 
 Production jobs refuse to run on a machine nobody has marked as inside the
-production boundary. So mark each runner inside the boundary once, where the
-runner is configured:
+privacy boundary. Which runners belong inside it is your organization's
+decision ([drawing the boundary](../ci-cd.md#drawing-the-boundary)). Mark
+each of them once, where the runner is configured:
 
 - On a runner or agent, set `DATADOUBLE_BOUNDARY=inside` in its environment.
 - On Kubernetes, create a ConfigMap named `datadouble-boundary`, holding

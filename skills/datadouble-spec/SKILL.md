@@ -66,7 +66,7 @@ Follow `../RULES.md` throughout.
 `datadouble plan --spec <spec>` reads only the catalog and checks the spec
 against it and its lock (beside the spec, named after it: `shop.lock` for
 `shop.yml`). Planning reads the source, so it runs only where the operator
-marked the machine inside the production boundary. Outside it, generate the
+marked the machine inside the privacy boundary. Outside it, generate the
 `build` job (with `datadouble-build`) and let its first run plan on the
 production runner; the person can share the plan's output, which names tables
 and columns but never values. The first lock comes the same way, from the
@@ -273,7 +273,7 @@ ORA-54017). Assign the columns it is computed from instead.
 
 ## Re-locking
 
-`datadouble lock` reads the source, so it runs only inside the production
+`datadouble lock` reads the source, so it runs only inside the privacy
 boundary. It lists what changed since the lock it replaces: tables, columns,
 keys, requirements and objects (functions, views, triggers...) added,
 removed or changed (`changes` in `--json`; `null` for a first lock, where
