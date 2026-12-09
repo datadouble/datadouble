@@ -185,12 +185,11 @@ Nothing else needs to.
 Every integration job needs the test image and several database images.
 
 - **The test image is built once per run.** It holds Python and every
-  package. The **Test images** job builds it with GitHub's build cache, so it
+  package. The **Test image** job builds it with GitHub's build cache, so it
   rebuilds only the layers your change touched, and keeps it as an artifact.
   Every integration job loads that artifact instead of building the image
-  itself. The job builds the Datadouble image the CI/CD conformance jobs run
-  the same way. An artifact needs no write access to a registry, so this
-  works for pull requests from forks too.
+  itself. An artifact needs no write access to a registry, so this works for
+  pull requests from forks too.
 - **Database images are not cached.** They are large: SQL Server's is about
   1.6 GB, and GitHub's cache holds only 10 GB for the whole repository.
   Restoring a cached image is also no faster than downloading it from the
