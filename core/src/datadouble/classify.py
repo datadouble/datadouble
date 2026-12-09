@@ -100,6 +100,8 @@ class ModelEntry(BaseModel):
     """The server image ``builtin`` starts when there is no ``url``."""
     key: SecretRef | None = None
     """For ``openai``: the API key, as ``{env: NAME}`` or ``{file: PATH}``, never the key itself."""
+    concurrency: int = Field(default=1, ge=1, le=32)
+    """How many calls its server takes at once; discover judges that many tables together."""
 
     @field_validator("url")
     @classmethod

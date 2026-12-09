@@ -4,12 +4,15 @@
 """Judging whole tables with a generative model, and sampling for it (decision 185)."""
 
 import io
+import threading
+import time
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 from test_discover import SPEC, ProfilingEngine, crm, name, script
 
 from datadouble import discover, progress
@@ -149,6 +152,11 @@ class FakeJudge:
         default_factory=list[tuple[str, list[Row], dict[str, list[str]]]]
     )
     asked: list[str] | None = None
+    delay: float = 0.0
+    in_flight: int = 0
+    peak: int = 0
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    fail_together: threading.Barrier | None = None
 
     def judge(
         self, brief: Brief, rows: Sequence[Row], more: Mapping[str, Sequence[str]]
@@ -157,6 +165,18 @@ class FakeJudge:
         if brief.table == self.fail_on:
             message = "the model went away"
             raise ClassifyError(message)
+        if self.fail_together is not None:
+            self.fail_together.wait(timeout=10)
+            message = "the model went away"
+            raise ClassifyError(message)
+        with self.lock:
+            self.in_flight += 1
+            self.peak = max(self.peak, self.in_flight)
+        try:
+            time.sleep(self.delay)
+        finally:
+            with self.lock:
+                self.in_flight -= 1
         self.calls.append((brief.table, list(rows), {k: list(v) for k, v in more.items()}))
         if brief.table in self.unreadable:
             return judged(brief, None)
@@ -184,6 +204,7 @@ def run(
     methods: Mapping[TableName, SampleMethod] | None = None,
     present: Mapping[tuple[TableName, ColumnName], list[str] | None] | None = None,
     characters: int = 500,
+    concurrency: int = 1,
 ) -> tuple[discover.Discovered, list[str]]:
     scripted = script()
     scripted.methods.update(methods or {})
@@ -199,7 +220,9 @@ def run(
     if judge is not None:
         judge.asked = scripted.asked
         classifiers["judge"] = JudgeFactory(judge)
-        models = (ModelEntry(name="llm", kind="judge", model="example/llm"),)
+        models = (
+            ModelEntry(name="llm", kind="judge", model="example/llm", concurrency=concurrency),
+        )
     registry = Registry(engines={"fake": lambda: engine}, stores={}, classifiers=classifiers)
     path = tmp_path / "crm.yml"
     path.write_text(SPEC, encoding="utf-8")
@@ -393,3 +416,47 @@ def test_discover_says_what_it_found_in_each_table(tmp_path: Path) -> None:
     assert len(lines) == 1
     assert "first_name looks like person (0.90)" in lines[0]
     assert "nothing personal" in lines[0]
+
+
+def _judged_part(bundle: discover.Bundle) -> tuple[object, ...]:
+    """What judging decides, without the run's timings."""
+    info = bundle.classifier
+    assert info is not None
+    return (
+        [t.model_dump(mode="json") for t in bundle.tables],
+        [g.model_dump(mode="json") for g in bundle.gaps],
+        bundle.suggestions.model_dump(mode="json"),
+        sorted(bundle.skipped),
+        (info.calls, info.judged, info.checked, info.dropped),
+    )
+
+
+def test_tables_are_judged_together_with_the_same_result(tmp_path: Path) -> None:
+    (tmp_path / "one").mkdir()
+    (tmp_path / "four").mkdir()
+    serial, _ = run(tmp_path / "one", FakeJudge(answers=ANSWERS), characters=12)
+    judge = FakeJudge(answers=ANSWERS, delay=0.2)
+    together, _ = run(tmp_path / "four", judge, characters=12, concurrency=4)
+    assert judge.peak == 4
+    assert _judged_part(together.bundle) == _judged_part(serial.bundle)
+
+
+def test_a_failure_while_judging_together_stops_new_calls(tmp_path: Path) -> None:
+    judge = FakeJudge(answers=ANSWERS, fail_on="crm.accounts", delay=0.05)
+    found, _ = run(tmp_path, judge, concurrency=2)
+    stopped = [s for s in found.bundle.skipped if s.startswith("judging with model 'llm' stopped")]
+    assert len(stopped) == 1
+    assert not _columns(found.bundle, "crm.activities")
+
+
+def test_a_model_entry_takes_one_call_at_a_time_unless_it_says_more() -> None:
+    assert ModelEntry(name="llm", kind="openai").concurrency == 1
+    with pytest.raises(ValidationError):
+        ModelEntry(name="llm", kind="openai", concurrency=0)
+
+
+def test_calls_failing_at_once_are_recorded_once(tmp_path: Path) -> None:
+    judge = FakeJudge(answers=ANSWERS, fail_together=threading.Barrier(2))
+    found, _ = run(tmp_path, judge, concurrency=2)
+    stopped = [s for s in found.bundle.skipped if s.startswith("judging with model 'llm' stopped")]
+    assert len(stopped) == 1

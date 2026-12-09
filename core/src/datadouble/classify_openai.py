@@ -16,9 +16,10 @@ the ``model`` it serves and, if it wants one, a ``key`` (decision 181):
       key:
         env: DATADOUBLE_LLM_KEY
 
-``discover`` sends it one table at a time: the table's schema, its sampled
-rows and more values of its sparse columns (decision 185). The model answers
-through a JSON schema whose columns and kinds are enums, with a confidence
+``discover`` sends it one table per call, up to the entry's ``concurrency``
+calls at once: the table's schema, its sampled rows and more values of its
+sparse columns (decision 185). The model answers through a JSON schema whose
+columns and kinds are enums, with a confidence
 for each column or JSON path. Its only free field, the path, must be one
 discover found, so its answer can't carry a value. The binary checks every
 verdict (:func:`judged`).
