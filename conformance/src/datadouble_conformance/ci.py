@@ -561,8 +561,9 @@ class CiConformance:
         assert shop.generations(shop.base / "export") == [first]
         fetched = run("fetch")
         assert fetched.state is State.SUCCESS
-        assert re.search(rf"fetched \S+ \({first}\)", fetched.log)
-        assert re.search(rf"skipped \S+ \({first}\)", run("fetch").log)
+        assert re.search(rf"fetched \S+ \({first}\)", fetched.log), fetched.log
+        skipped = run("fetch")
+        assert re.search(rf"skipped \S+ \({first}\)", skipped.log), skipped.log
 
         assert run("provision", Event.REQUEST_OPENED, request=7).state is State.SUCCESS
         (copy,) = shop.copies("on-demand")
@@ -575,7 +576,8 @@ class CiConformance:
         second = Generation(run("build", run_id="102").outputs["generation"])
         assert second != first
         assert run("promote").state is State.SUCCESS
-        assert re.search(rf"fetched \S+ \({second}\)", run("fetch").log)
+        fetched = run("fetch")
+        assert re.search(rf"fetched \S+ \({second}\)", fetched.log), fetched.log
         activated = run("activate", inputs={"generation": first})
         assert activated.state is State.SUCCESS
         assert f"now points at {first}" in activated.log
