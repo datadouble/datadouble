@@ -11,6 +11,9 @@ name: datadouble
 
 services:
   test:
+    # The privileged groups' services run the same image, and CI builds it
+    # once per run under this name (`make ... BUILD=no`).
+    image: datadouble-test
     build:
       context: .
       target: test
@@ -313,6 +316,7 @@ services:
 
   test-k8s:
     profiles: [k8s]
+    image: datadouble-test
     build:
       context: .
       target: test
@@ -336,6 +340,7 @@ services:
   # `make test-btrfs`. Mounting needs root; the tests run as the test user.
   test-btrfs:
     profiles: [btrfs]
+    image: datadouble-test
     build:
       context: .
       target: test

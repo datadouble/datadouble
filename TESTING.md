@@ -249,8 +249,9 @@ prove costly.
 | CI | Lint, types and unit tests | `make lint`, `make lint-workflows`, `make typecheck`, `make test`, on Python 3.13 |
 | CI | Unit tests (Python 3.x) | `make test` on each later supported version |
 | CI | k8s / btrfs adapters (privileged) | `make test-k8s`, `make test-btrfs`, with k3s pulling Docker Hub images through the mirror (`compose.mirror.yaml`) |
+| CI | Test images | Builds the test image and the Datadouble image once, with GitHub's build cache, and keeps them as artifacts for the integration, privileged and CI/CD conformance jobs |
 | CI | Integration jobs | Lists the integration jobs, one per shard of each group, from `tests/integration-groups.txt` |
-| CI | Integration (group, or group K/N) | One job per shard, in parallel: `make test-group GROUP=<name>[/K] DOCKER=host`, with the test image's layers from GitHub's build cache (`compose.cache.yaml`); keeps the shard's coverage data as an artifact |
+| CI | Integration (group, or group K/N) | One job per shard, in parallel: loads the test image, then `make test-group GROUP=<name>[/K] DOCKER=host BUILD=no`; keeps the shard's coverage data as an artifact |
 | CI | Integration coverage | Checks every shard passed, combines their coverage with the 100% gate, uploads it to Codecov and keeps the report for `sonar` |
 | CI | sonar | `scripts/check_coverage.py` on the combined report (every analysed file named exactly once), then the scan, which waits for the quality gate and fails the job if it fails |
 | CI | Documentation site | `make docs` |

@@ -38,9 +38,13 @@ test:
 # coverage into one report with the 100% gate; `make test-group GROUP=mysql`
 # runs one, as each CI job does. DOCKER=host uses the host's own Docker daemon
 # instead of Docker-in-Docker (compose.host.yaml), as CI does; EXTRA_COMPOSE
-# adds Compose files, such as CI's build cache (compose.cache.yaml). Reports
-# are copied out of the stopped test container rather than bind-mounted.
+# adds Compose files. BUILD=no uses the test image (datadouble-test) and the
+# Datadouble image (CI_IMAGE) already on the Docker daemon instead of building
+# them: CI builds both once per run and loads them into every job. Reports are
+# copied out of the stopped test container rather than bind-mounted.
 DOCKER ?= dind
+BUILD ?= yes
+NO_BUILD := $(filter no,$(BUILD))
 HOST_WORK ?= /var/tmp/datadouble-work
 EXTRA_COMPOSE ?=
 COMPOSE := docker compose -f compose.yaml$(if $(filter host,$(DOCKER)), -f compose.host.yaml)$(foreach file,$(EXTRA_COMPOSE), -f $(file))
@@ -68,7 +72,7 @@ test-group:
 integration:
 	mkdir -p .reports
 	$(if $(filter host,$(DOCKER)),install -d -m 1777 $(HOST_WORK))
-	DATADOUBLE_HOST_WORK=$(HOST_WORK) $(COMPOSE) build test
+	$(if $(NO_BUILD),,DATADOUBLE_HOST_WORK=$(HOST_WORK) $(COMPOSE) build test)
 	$(if $(filter host,$(DOCKER)),$(MAKE) --no-print-directory clean-work)
 	services="$(DAEMON) $$(scripts/integration.sh services $(RUN_GROUPS))"; \
 	status=0; \
@@ -99,13 +103,13 @@ clean-work:
 # EXTRA_COMPOSE adds Compose files here too, such as CI's registry mirror for
 # k3s (compose.mirror.yaml).
 test-k8s:
-	$(COMPOSE) --profile k8s up --build --abort-on-container-exit --exit-code-from test-k8s k3s test-k8s; \
+	$(COMPOSE) --profile k8s up $(if $(NO_BUILD),,--build) --abort-on-container-exit --exit-code-from test-k8s k3s test-k8s; \
 	status=$$?; \
 	$(COMPOSE) --profile k8s down --volumes; \
 	exit $$status
 
 test-btrfs:
-	$(COMPOSE) --profile btrfs up --build --abort-on-container-exit --exit-code-from test-btrfs test-btrfs; \
+	$(COMPOSE) --profile btrfs up $(if $(NO_BUILD),,--build) --abort-on-container-exit --exit-code-from test-btrfs test-btrfs; \
 	status=$$?; \
 	$(COMPOSE) --profile btrfs down --volumes; \
 	exit $$status
@@ -124,7 +128,7 @@ CI_TESTS_jenkins-kubernetes := ci/jenkins/tests/test_jenkins_kubernetes_conforma
 
 test-ci:
 	@test -n "$(SYSTEM)" || { echo "name a system: make test-ci SYSTEM=github-actions"; exit 2; }
-	docker build --target runtime --tag $(CI_IMAGE) .
+	$(if $(NO_BUILD),,docker build --target runtime --tag $(CI_IMAGE) .)
 	DATADOUBLE_TEST_CI_IMAGE=$(CI_IMAGE) DATADOUBLE_TEST_CI_WORK=$(CI_WORK) \
 		$(if $(COVERAGE_FILE),COVERAGE_FILE=$(COVERAGE_FILE)) \
 		uv run pytest -p no:cacheprovider -m ci_conformance $(or $(CI_TESTS_$(SYSTEM)),ci/$(SYSTEM)/tests) $(PYTEST_ARGS)
