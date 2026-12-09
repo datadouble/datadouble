@@ -2765,6 +2765,18 @@ Amends [decision 98](#decision-98).
 
 Amends [decision 88](#decision-88).
 
+### 194. A wide table is judged in parts, and a failed table loses only itself {#decision-194}
+
+**Decided:** One call to a generative model asks about at most 40 columns and JSON paths. Discover splits a wider table into parts and sends each with only its own columns' values, in up to three calls a part as before, and caps each answer from the number of entries a call asks about. A call that still fails after its retries loses its table; after three tables in a row fail, discover stops using the model for the run.
+
+- A column with more paths than fit goes on into the next part, named again with the rest of its paths. Only the first part's verdict on the column itself is kept, so each verdict counts the calls that were asked about it.
+- The cap goes as `max_completion_tokens`, which OpenAI's newer models require and vLLM and LiteLLM accept. It allows about twice what a verdict takes, so a full answer is never cut short. A model list entry can turn it off with `cap_answers: false`, for a model that reasons before it answers and would spend the cap on its reasoning.
+- A success resets the count of tables failed in a row.
+
+**Why:** A table whose two JSON columns held 154 distinct paths made each answer about 156 verdicts long. One call took about five minutes on its own, and under load the gateway in front of the model reset it, on the same table in every run. Retries can't help a call that fails the same way each time, and under decisions 189 and 191 that one table stopped judging for every table after it. Short answers keep each call quick, and losing one table keeps the rest of the run useful, while three failures in a row still mean the server is down.
+
+Amends [decision 189](#decision-189) and [decision 191](#decision-191).
+
 ## Open
 
 No questions are open at present.

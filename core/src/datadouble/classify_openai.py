@@ -101,6 +101,17 @@ def _schema(brief: Brief) -> dict[str, object]:
     }
 
 
+_TOKENS_PER_ENTRY = 64
+"""Room for one verdict, about twice what one takes, so a long answer is never cut short."""
+_TOKENS_SPARE = 512
+
+
+def _max_tokens(brief: Brief) -> int:
+    """The longest answer the brief needs, so a model that runs on stops (#279)."""
+    entries = sum(1 + len(c.paths) for c in brief.columns)
+    return _TOKENS_SPARE + _TOKENS_PER_ENTRY * entries
+
+
 def _question(brief: Brief, rows: Sequence[Row], more: Mapping[str, Sequence[str]]) -> str:
     table = {
         "table": brief.table,
@@ -144,6 +155,8 @@ class OpenAIJudge:
     timeout: int = _TIMEOUT
     opener: Opener = field(default_factory=lambda: urllib.request.urlopen)
     retry: Retry = field(default_factory=Retry)
+    cap_answers: bool = True
+    """Send ``max_completion_tokens``; off for a model that reasons before it answers."""
 
     def _headers(self) -> dict[str, str]:
         return {} if self.key is None else {"Authorization": f"Bearer {self.key}"}
@@ -164,10 +177,12 @@ class OpenAIJudge:
         self, brief: Brief, rows: Sequence[Row], more: Mapping[str, Sequence[str]]
     ) -> Judgement:
         """Verdicts for the table's columns; an answer that isn't JSON is unreadable."""
+        cap = {"max_completion_tokens": _max_tokens(brief)} if self.cap_answers else {}
         body = json.dumps(
             {
                 "model": self.model,
                 "temperature": 0,
+                **cap,
                 "messages": [
                     {"role": "system", "content": _PROMPT},
                     {"role": "user", "content": _question(brief, rows, more)},
@@ -223,7 +238,13 @@ def openai_judge(
     except SecretError as error:
         message = f"model {entry.name!r}: its key can't be read: {error}"
         raise ModelSettingsError(message) from error
-    client = OpenAIJudge(url=entry.url, model=entry.model, key=key, retry=Retry.of(entry))
+    client = OpenAIJudge(
+        url=entry.url,
+        model=entry.model,
+        key=key,
+        retry=Retry.of(entry),
+        cap_answers=entry.cap_answers,
+    )
     served = client.served()
     if entry.model not in served:
         listed = ", ".join(served) or "none"

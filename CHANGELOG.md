@@ -10,6 +10,20 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A table with many JSON paths no longer stops discover's judging**
+  ([#279](https://github.com/datadouble/datadouble/issues/279), decision 194).
+  The judge asked about every column and path in one call, so a table whose
+  JSON columns held 150 paths got an answer long enough for a gateway to cut
+  it off, and that failure ended judging for every table after it. A call
+  now asks about at most 40 columns and paths, a wider table goes in several
+  calls, and each call caps its answer's length. A table whose call still
+  fails after its retries loses only its own verdicts; discover stops using
+  the model only after three tables in a row fail.
+  A new model list field, `cap_answers`, turns the length cap off for a
+  model that reasons before it answers.
+
 ## [0.1.3] - 2026-12-09
 
 ### Changed
