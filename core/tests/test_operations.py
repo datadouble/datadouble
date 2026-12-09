@@ -1031,7 +1031,8 @@ def test_partial_announcements_are_recorded(
     spec = staged(tmp_path, registry, "0000000000010001", size=2)
     first, second = replicate(spec, registry, Options()).created
     wired = ledgers(registry, [])
-    halfway = make_spec(tmp_path, f"announce: [{{ledger: {{place: a, fail_at: {second.id}}}}}]")
+    # Quoted: an id that is all digits, such as 123456789012, would read as a number.
+    halfway = make_spec(tmp_path, f"announce: [{{ledger: {{place: a, fail_at: '{second.id}'}}}}]")
     with pytest.raises(AnnounceError, match="a is full"):
         announce(halfway, wired, (first, second))
     recorded = {c.id: c.announced for c in copies_of(spec)}
