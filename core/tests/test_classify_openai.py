@@ -4,9 +4,11 @@
 """The ``openai`` judge: one table a call, and only kinds come back."""
 
 import json
+import urllib.error
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from email.message import Message
 from pathlib import Path
 from typing import Self
 
@@ -75,11 +77,15 @@ class Llm:
     """The whole response body, in place of a chat completion around ``answer``."""
     models: object = field(default_factory=lambda: {"data": [{"id": MODEL}, {"id": "other"}]})
     fail: Exception | None = None
+    fails: list[Exception] = field(default_factory=list[Exception])
+    """Raised one per call, before ``fail`` or an answer."""
     bodies: list[bytes] = field(default_factory=list[bytes])
     keys: list[str | None] = field(default_factory=list[str | None])
 
     def __call__(self, request: urllib.request.Request, timeout: int) -> Response:
         assert timeout > 0
+        if self.fails:
+            raise self.fails.pop(0)
         if self.fail is not None:
             raise self.fail
         self.keys.append(request.get_header("Authorization"))
@@ -97,8 +103,9 @@ class Llm:
         return Response(json.dumps({"choices": [{"message": {"content": text}}]}).encode())
 
 
-def _judge(llm: Llm, *, key: str | None = None) -> OpenAIJudge:
-    return OpenAIJudge(url=URL, model=MODEL, key=key, opener=llm)
+def _judge(llm: Llm, *, key: str | None = None, pauses: list[float] | None = None) -> OpenAIJudge:
+    waited = pauses if pauses is not None else []
+    return OpenAIJudge(url=URL, model=MODEL, key=key, opener=llm, pause=waited.append)
 
 
 ROWS = [{"id": "1", "name": "Pat Lee", "profile": '{"email": "pat@corp.net"}'}]
@@ -227,3 +234,46 @@ def test_a_server_that_doesnt_answer_is_skipped_not_fatal(tmp_path: Path, llm: L
     ):
         pass
     assert not isinstance(caught.value, ModelSettingsError)
+
+
+def _status(code: int) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError(f"{URL}/chat/completions", code, "status", Message(), None)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [ConnectionResetError(), TimeoutError(), urllib.error.URLError("reset"), _status(503)],
+    ids=["reset", "timeout", "unreachable", "503"],
+)
+def test_a_call_that_fails_in_transit_is_tried_again(error: OSError) -> None:
+    llm, pauses = Llm(fails=[error, error]), list[float]()
+    answer = _judge(llm, pauses=pauses).judge(BRIEF, ROWS, {})
+    assert [v.column for v in answer.verdicts] == ["name"]
+    assert pauses == [5.0, 20.0]
+
+
+def test_a_call_fails_after_three_tries() -> None:
+    llm, pauses = Llm(fail=ConnectionResetError()), list[float]()
+    with pytest.raises(ClassifyError, match=r"failed: ConnectionResetError$"):
+        _judge(llm, pauses=pauses).judge(BRIEF, ROWS, {})
+    assert pauses == [5.0, 20.0]
+
+
+def test_a_refused_request_is_not_tried_again() -> None:
+    llm, pauses = Llm(fail=_status(401)), list[float]()
+    with pytest.raises(ClassifyError, match=r"failed: HTTPError$"):
+        _judge(llm, pauses=pauses).judge(BRIEF, ROWS, {})
+    assert pauses == []
+
+
+def test_an_answer_that_isnt_json_is_not_tried_again() -> None:
+    pauses = list[float]()
+
+    def garbled(_request: urllib.request.Request, timeout: int) -> Response:
+        assert timeout > 0
+        return Response(b"<html>gateway</html>")
+
+    judge = OpenAIJudge(url=URL, model=MODEL, opener=garbled, pause=pauses.append)
+    with pytest.raises(ClassifyError, match=r"failed: JSONDecodeError$"):
+        judge.judge(BRIEF, ROWS, {})
+    assert pauses == []

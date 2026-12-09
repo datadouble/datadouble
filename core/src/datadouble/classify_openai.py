@@ -26,8 +26,10 @@ verdict (:func:`judged`).
 """
 
 import json
+import time
+import urllib.error
 import urllib.request
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -51,6 +53,20 @@ from datadouble.runtime import ContainerRuntime
 from datadouble.secrets import SecretError, resolve_secret
 
 _TIMEOUT = 600
+_PAUSES = (5.0, 20.0)
+"""Seconds to wait before the second and third tries of a call that failed in transit."""
+_RETRIED_STATUS = frozenset({408, 429, 500, 502, 503, 504})
+
+
+def _transient(error: OSError) -> bool:
+    """A failure worth another try: the connection, a timeout, or a busy or broken server.
+
+    Any other HTTP status (a refused key, a bad request) fails the same way again.
+    """
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code in _RETRIED_STATUS
+    return True
+
 
 _PROMPT = """\
 You review a table from a database to find which columns hold personal data:
@@ -140,6 +156,7 @@ class OpenAIJudge:
     key: str | None = None
     timeout: int = _TIMEOUT
     opener: Opener = field(default_factory=lambda: urllib.request.urlopen)
+    pause: Callable[[float], None] = time.sleep
 
     def _headers(self) -> dict[str, str]:
         return {} if self.key is None else {"Authorization": f"Bearer {self.key}"}
@@ -177,13 +194,7 @@ class OpenAIJudge:
         request = http_request(
             f"{self.url.rstrip('/')}/chat/completions", body, headers=self._headers()
         )
-        try:
-            with self.opener(request, timeout=self.timeout) as response:
-                raw: object = json.loads(response.read())
-        except (OSError, ValueError) as error:
-            # Never the request or the answer: either could hold a value.
-            message = f"the model server at {self.url} failed: {type(error).__name__}"
-            raise ClassifyError(message) from error
+        raw = self._send(request)
         choices = _items(_field(raw, "choices")) or [None]
         content = _field(_field(choices[0], "message"), "content")
         try:
@@ -191,6 +202,29 @@ class OpenAIJudge:
         except ValueError:
             parsed = None
         return judged(brief, _field(parsed, "columns"))
+
+    def _send(self, request: urllib.request.Request) -> object:
+        """The parsed answer, after up to three tries when the call fails in transit.
+
+        A proxy that drops one connection in a long run shouldn't end the run's judging,
+        so a connection error, a timeout, or status 408, 429 or 5xx is tried again after
+        5 and then 20 seconds. Anything else fails at once.
+        """
+        pauses = list(_PAUSES)
+        while True:
+            try:
+                with self.opener(request, timeout=self.timeout) as response:
+                    return json.loads(response.read())
+            except OSError as error:
+                if not pauses or not _transient(error):
+                    raise self._failed(error) from error
+                self.pause(pauses.pop(0))
+            except ValueError as error:
+                raise self._failed(error) from error
+
+    def _failed(self, error: Exception) -> ClassifyError:
+        # Never the request or the answer: either could hold a value.
+        return ClassifyError(f"the model server at {self.url} failed: {type(error).__name__}")
 
 
 @contextmanager

@@ -257,6 +257,11 @@ sit in front of a hosted platform), list it with kind `openai`:
   from its CI system's secret store. With `{file: /run/secrets/llm-key}`, a
   Kubernetes Secret is mounted at that path. Discover sends it as
   `Authorization: Bearer ...`. Leave `key` out for a server that wants none.
+- A call that fails on the way, such as a dropped connection, a timeout or
+  a busy server (status 408, 429 or 5xx), is tried twice more, after 5 and
+  then 20 seconds. Any other failure, or a third failed try, stops the
+  model's judging for the rest of the run: discover still writes its
+  report, and the summary names the table where judging stopped.
 - `concurrency` is how many tables discover judges at once. A call spends
   nearly all its time waiting for the server, so four at a time judges a
   source about four times as fast. Set it to what the server can take
