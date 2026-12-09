@@ -3,6 +3,8 @@
 
 """The ``openai`` judge: one table a call, and only kinds come back."""
 
+import http.client
+import io
 import json
 import urllib.error
 import urllib.request
@@ -14,6 +16,7 @@ from typing import Self
 
 import pytest
 
+from datadouble import progress
 from datadouble.classify import (
     Brief,
     BriefColumn,
@@ -21,6 +24,7 @@ from datadouble.classify import (
     Judged,
     ModelEntry,
     ModelSettingsError,
+    Retry,
     Verdict,
     load_models,
 )
@@ -105,7 +109,7 @@ class Llm:
 
 def _judge(llm: Llm, *, key: str | None = None, pauses: list[float] | None = None) -> OpenAIJudge:
     waited = pauses if pauses is not None else []
-    return OpenAIJudge(url=URL, model=MODEL, key=key, opener=llm, pause=waited.append)
+    return OpenAIJudge(url=URL, model=MODEL, key=key, opener=llm, retry=Retry(pause=waited.append))
 
 
 ROWS = [{"id": "1", "name": "Pat Lee", "profile": '{"email": "pat@corp.net"}'}]
@@ -249,14 +253,50 @@ def test_a_call_that_fails_in_transit_is_tried_again(error: OSError) -> None:
     llm, pauses = Llm(fails=[error, error]), list[float]()
     answer = _judge(llm, pauses=pauses).judge(BRIEF, ROWS, {})
     assert [v.column for v in answer.verdicts] == ["name"]
-    assert pauses == [5.0, 20.0]
+    assert pauses == [5.0, 10.0]
 
 
-def test_a_call_fails_after_three_tries() -> None:
+def test_a_call_fails_after_its_last_try_with_waits_doubling_to_the_cap() -> None:
     llm, pauses = Llm(fail=ConnectionResetError()), list[float]()
+    retry = Retry(retries=6, wait=10.0, wait_max=100.0, pause=pauses.append)
     with pytest.raises(ClassifyError, match=r"failed: ConnectionResetError$"):
-        _judge(llm, pauses=pauses).judge(BRIEF, ROWS, {})
-    assert pauses == [5.0, 20.0]
+        OpenAIJudge(url=URL, model=MODEL, opener=llm, retry=retry).judge(BRIEF, ROWS, {})
+    assert pauses == [10.0, 20.0, 40.0, 80.0, 100.0, 100.0]
+
+
+@pytest.mark.parametrize(
+    ("asked", "waited"), [("7", 7.0), ("900", 120.0), ("Wed, 21 Oct 2026 07:28:00 GMT", 5.0)]
+)
+def test_a_wait_the_server_asks_for_is_used_within_the_cap(asked: str, waited: float) -> None:
+    headers = Message()
+    headers["Retry-After"] = asked
+    busy = urllib.error.HTTPError(f"{URL}/chat/completions", 429, "busy", headers, None)
+    llm, pauses = Llm(fails=[busy]), list[float]()
+    _judge(llm, pauses=pauses).judge(BRIEF, ROWS, {})
+    assert pauses == [waited]
+
+
+def test_no_retries_tries_each_call_once() -> None:
+    llm, pauses = Llm(fails=[ConnectionResetError()]), list[float]()
+    retry = Retry(retries=0, pause=pauses.append)
+    with pytest.raises(ClassifyError):
+        OpenAIJudge(url=URL, model=MODEL, opener=llm, retry=retry).judge(BRIEF, ROWS, {})
+    assert pauses == []
+
+
+def test_a_model_entry_gives_the_retry_settings() -> None:
+    entry = ModelEntry(name="llm", kind="openai", retries=2, retry_wait=1, retry_wait_max=9)
+    assert Retry.of(entry) == Retry(retries=2, wait=1.0, wait_max=9.0)
+    assert Retry.of(ModelEntry(name="llm", kind="openai")) == Retry()
+
+
+def test_each_retry_is_reported_without_values() -> None:
+    stream = io.StringIO()
+    llm = Llm(fails=[ConnectionResetError("Pat Lee")])
+    with progress.reporting(progress.Reporter(stream)):
+        _judge(llm).judge(BRIEF, ROWS, {})
+    assert "judging crm.contacts failed (ConnectionResetError); try 2 of 6 in" in stream.getvalue()
+    assert "Pat" not in stream.getvalue()
 
 
 def test_a_refused_request_is_not_tried_again() -> None:
@@ -266,14 +306,59 @@ def test_a_refused_request_is_not_tried_again() -> None:
     assert pauses == []
 
 
-def test_an_answer_that_isnt_json_is_not_tried_again() -> None:
+def test_a_body_that_isnt_json_is_tried_again() -> None:
+    pauses = list[float]()
+    bodies = iter([b"<html>502 Bad Gateway</html>", b"<html>cut sh"])
+
+    def proxied(request: urllib.request.Request, timeout: int) -> Response:
+        body = next(bodies, None)
+        return Llm()(request, timeout) if body is None else Response(body)
+
+    judge = OpenAIJudge(url=URL, model=MODEL, opener=proxied, retry=Retry(pause=pauses.append))
+    assert [v.column for v in judge.judge(BRIEF, ROWS, {}).verdicts] == ["name"]
+    assert pauses == [5.0, 10.0]
+
+
+def test_a_body_that_is_never_json_fails_after_the_last_try() -> None:
     pauses = list[float]()
 
     def garbled(_request: urllib.request.Request, timeout: int) -> Response:
         assert timeout > 0
         return Response(b"<html>gateway</html>")
 
-    judge = OpenAIJudge(url=URL, model=MODEL, opener=garbled, pause=pauses.append)
+    retry = Retry(retries=1, pause=pauses.append)
+    judge = OpenAIJudge(url=URL, model=MODEL, opener=garbled, retry=retry)
     with pytest.raises(ClassifyError, match=r"failed: JSONDecodeError$"):
         judge.judge(BRIEF, ROWS, {})
-    assert pauses == []
+    assert pauses == [5.0]
+
+
+class _CutShort(Response):
+    def read(self) -> bytes:
+        partial = b"{"
+        raise http.client.IncompleteRead(partial, 200)
+
+
+def test_an_answer_the_connection_cuts_short_is_tried_again() -> None:
+    pauses = list[float]()
+    calls = iter([_CutShort(b"")])
+
+    def flaky(request: urllib.request.Request, timeout: int) -> Response:
+        return next(calls, None) or Llm()(request, timeout)
+
+    judge = OpenAIJudge(url=URL, model=MODEL, opener=flaky, retry=Retry(pause=pauses.append))
+    assert [v.column for v in judge.judge(BRIEF, ROWS, {}).verdicts] == ["name"]
+    assert pauses == [5.0]
+
+
+class _Busy(urllib.error.HTTPError):
+    shut = False
+
+    def close(self) -> None:
+        self.shut = True
+
+
+def test_an_error_response_is_closed_before_the_wait() -> None:
+    busy = _Busy(f"{URL}/chat/completions", 503, "busy", Message(), None)
+    _judge(Llm(fails=[busy]), pauses=[]).judge(BRIEF, ROWS, {})
+    assert busy.shut

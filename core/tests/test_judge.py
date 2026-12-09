@@ -408,10 +408,11 @@ def test_findings_name_kinds_and_count_the_rest() -> None:
     )
 
 
-def test_discover_says_what_it_found_in_each_table(tmp_path: Path) -> None:
+@pytest.mark.parametrize("concurrency", [1, 4])
+def test_discover_says_what_it_found_in_each_table(tmp_path: Path, concurrency: int) -> None:
     stream = io.StringIO()
     with progress.reporting(progress.Reporter(stream)):
-        run(tmp_path, FakeJudge(answers=ANSWERS))
+        run(tmp_path, FakeJudge(answers=ANSWERS), concurrency=concurrency)
     lines = [line for line in stream.getvalue().splitlines() if "judged crm.contacts" in line]
     assert len(lines) == 1
     assert "first_name looks like person (0.90)" in lines[0]

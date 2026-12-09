@@ -10,6 +10,18 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+### Added
+
+- **Model calls that fail on the way are tried again**
+  ([#277](https://github.com/datadouble/datadouble/issues/277), decision 191).
+  A connection error, a timeout, status 408, 429 or 5xx, or a proxy's error
+  page in place of JSON no longer ends
+  discover's use of a model: the call is tried again, waiting 5 seconds and
+  doubling up to 120, six tries in all, and a `Retry-After` from a busy
+  server is honoured. New model list fields `retries`, `retry_wait` and
+  `retry_wait_max` change that; see [When a call fails on the
+  way](https://datadouble.tightlinesoftware.com/using/choosing-models/#retries).
+
 ### Changed
 
 - **The production boundary is now called the privacy boundary,** in the
@@ -26,11 +38,9 @@ entry here says how to move to it.
 
 ### Fixed
 
-- **A dropped connection to a generative model no longer ends discover's
-  judging.** The `openai` judge tries a call that fails on the way (a
-  connection error, a timeout, or status 408, 429 or 5xx) twice more,
-  after 5 and then 20 seconds, before it gives up. One reset from a proxy
-  used to stop judging for every table left.
+- **Discover prints what it found in each table again when it judges
+  several at once.** With `concurrency` above 1, the per-table "judged"
+  lines were lost.
 - **Starting Elasticsearch nodes takes about 7 seconds less** wherever no
   cloud instance metadata service answers. Datadouble's nodes now skip the
   S3 module's region lookup, which they never need: they only use
