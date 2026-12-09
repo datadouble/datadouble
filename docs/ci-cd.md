@@ -1905,7 +1905,7 @@ checkout. Run it with `make test-ci SYSTEM=<name>`.
 | GitHub Actions | `act`, running jobs on the host as a self-hosted runner does |
 | GitLab CI | GitLab CE and a GitLab Runner with the shell executor, in containers |
 | Jenkins | `jenkins/jenkins` with pinned plugins, configured with Configuration as Code, its built-in node running jobs with the host's Docker daemon |
-| Jenkins, Kubernetes agents (`jenkins-kubernetes`) | The same Jenkins on the host, its Kubernetes plugin's cloud starting every job as a pod on a kind cluster that reaches it over WebSocket, with job repositories served by `git daemon`; this has its own CI job |
+| Jenkins, Kubernetes agents (`jenkins-kubernetes`) | The same Jenkins on the host, its Kubernetes plugin's cloud starting every job as a pod on a kind cluster that reaches it over WebSocket, with job repositories served by `git daemon`; this has its own two CI jobs, each running half its tests |
 | Argo CD | A kind cluster with Argo CD's core install and a Helm repository serving the checkout's chart |
 
 `make test-ci` builds the Datadouble image and runs the system's conformance

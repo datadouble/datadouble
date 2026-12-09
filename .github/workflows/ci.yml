@@ -384,17 +384,30 @@ jobs:
     # The CI/CD conformance suite for each system: the jobs `ci init` writes,
     # run in the system's local runtime (act, running jobs on this machine as
     # a self-hosted runner does; GitLab CE with a shell-executor runner; Jenkins
-    # with Docker, and with Kubernetes agents on kind as its own job) with the
+    # with Docker, and with Kubernetes agents on kind as its own two jobs) with the
     # Datadouble image built here.
-    name: CI/CD conformance (${{ matrix.system }})
+    name: CI/CD conformance (${{ matrix.system }}${{ matrix.shard && format(' {0}/{1}', matrix.shard, matrix.shards) || '' }})
     needs: integration-jobs
     if: ${{ needs.integration-jobs.outputs.release != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      # A system whose suite outlasts the integration jobs runs as shards,
+      # each its own job (decision 195). Each shard starts its own cluster
+      # and Jenkins, so only the longest suite is split.
       matrix:
-        system: [github-actions, gitlab, jenkins, jenkins-kubernetes, kubernetes]
+        system: [github-actions, gitlab, jenkins, kubernetes]
+        include:
+          - system: jenkins-kubernetes
+            shard: 1
+            shards: 2
+          - system: jenkins-kubernetes
+            shard: 2
+            shards: 2
+    env:
+      # The suite's or shard's name in its coverage and durations files.
+      RUN_NAME: ci-${{ matrix.system }}${{ matrix.shard && format('-{0}', matrix.shard) || '' }}
     steps:
       - name: Harden the runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -480,18 +493,25 @@ jobs:
           tar xzf "${file}" kubeconform
           sudo install kubeconform /usr/local/bin/
 
+      # Durations recorded as the integration groups' are, so a sharded
+      # suite's shards are balanced by them.
       - name: Run the suite
         env:
           SYSTEM: ${{ matrix.system }}
+          SHARD: ${{ matrix.shard && format('{0}/{1}', matrix.shard, matrix.shards) || '' }}
         run: >
-          make test-ci SYSTEM="$SYSTEM" COVERAGE_FILE=".reports/.coverage.ci-$SYSTEM"
-          PYTEST_ARGS="--cov --cov-report= --cov-fail-under=0"
+          mkdir -p .reports &&
+          make test-ci SYSTEM="$SYSTEM" SHARD="$SHARD" COVERAGE_FILE=".reports/.coverage.$RUN_NAME"
+          PYTEST_ARGS="--cov --cov-report= --cov-fail-under=0
+          --durations=15 --durations-min=5 --record-durations .reports/durations.$RUN_NAME.json"
 
       - name: Keep the suite's coverage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: coverage-ci-${{ matrix.system }}
-          path: .reports/.coverage.ci-${{ matrix.system }}
+          name: coverage-${{ env.RUN_NAME }}
+          path: |
+            .reports/.coverage.${{ env.RUN_NAME }}
+            .reports/durations.${{ env.RUN_NAME }}.json
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 3

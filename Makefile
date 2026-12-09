@@ -121,6 +121,9 @@ test-btrfs:
 # kind with Argo CD for kubernetes) with the Datadouble image built from this
 # checkout. Worlds live under CI_WORK, which the Docker daemon must see. A
 # system's tests are ci/SYSTEM/tests, unless CI_TESTS_SYSTEM names others.
+# SHARD=K/N runs the Kth of N shards of them, balanced by the durations in
+# tests/integration-durations.json (scripts/shard.py), as CI does for a
+# system whose suite outlasts the other jobs.
 CI_IMAGE ?= datadouble:ci-test
 CI_WORK ?= /var/tmp
 CI_TESTS_jenkins := ci/jenkins/tests --ignore=ci/jenkins/tests/test_jenkins_kubernetes_conformance.py
@@ -131,7 +134,8 @@ test-ci:
 	docker build --target runtime --tag $(CI_IMAGE) .
 	DATADOUBLE_TEST_CI_IMAGE=$(CI_IMAGE) DATADOUBLE_TEST_CI_WORK=$(CI_WORK) \
 		$(if $(COVERAGE_FILE),COVERAGE_FILE=$(COVERAGE_FILE)) \
-		uv run pytest -p no:cacheprovider -m ci_conformance $(or $(CI_TESTS_$(SYSTEM)),ci/$(SYSTEM)/tests) $(PYTEST_ARGS)
+		uv run pytest -p no:cacheprovider -m ci_conformance $(or $(CI_TESTS_$(SYSTEM)),ci/$(SYSTEM)/tests) \
+		$(if $(SHARD),--shard $(SHARD) --shard-durations tests/integration-durations.json) $(PYTEST_ARGS)
 
 # The Claude Code plugin: its manifests and skills, and the skill scenarios
 # (evals/), run by `claude plugin eval` against a copy of only the plugin's
