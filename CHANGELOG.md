@@ -10,6 +10,8 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-09
+
 ### Added
 
 - **Model calls that fail on the way are tried again**
