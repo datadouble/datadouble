@@ -25,11 +25,10 @@ discover found, so its answer can't carry a value. The binary checks every
 verdict (:func:`judged`).
 """
 
+import http.client
 import json
-import time
-import urllib.error
 import urllib.request
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -45,6 +44,7 @@ from datadouble.classify import (
     ModelEntry,
     ModelSettingsError,
     Opener,
+    Retry,
     Row,
     http_request,
     judged,
@@ -53,19 +53,6 @@ from datadouble.runtime import ContainerRuntime
 from datadouble.secrets import SecretError, resolve_secret
 
 _TIMEOUT = 600
-_PAUSES = (5.0, 20.0)
-"""Seconds to wait before the second and third tries of a call that failed in transit."""
-_RETRIED_STATUS = frozenset({408, 429, 500, 502, 503, 504})
-
-
-def _transient(error: OSError) -> bool:
-    """A failure worth another try: the connection, a timeout, or a busy or broken server.
-
-    Any other HTTP status (a refused key, a bad request) fails the same way again.
-    """
-    if isinstance(error, urllib.error.HTTPError):
-        return error.code in _RETRIED_STATUS
-    return True
 
 
 _PROMPT = """\
@@ -156,7 +143,7 @@ class OpenAIJudge:
     key: str | None = None
     timeout: int = _TIMEOUT
     opener: Opener = field(default_factory=lambda: urllib.request.urlopen)
-    pause: Callable[[float], None] = time.sleep
+    retry: Retry = field(default_factory=Retry)
 
     def _headers(self) -> dict[str, str]:
         return {} if self.key is None else {"Authorization": f"Bearer {self.key}"}
@@ -167,7 +154,7 @@ class OpenAIJudge:
         try:
             with self.opener(request, timeout=30) as response:
                 raw: object = json.loads(response.read())
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, http.client.HTTPException) as error:
             message = f"the model server at {self.url} didn't answer: {type(error).__name__}"
             raise ClassifyError(message) from error
         ids = [_field(item, "id") for item in _items(_field(raw, "data")) or []]
@@ -194,7 +181,7 @@ class OpenAIJudge:
         request = http_request(
             f"{self.url.rstrip('/')}/chat/completions", body, headers=self._headers()
         )
-        raw = self._send(request)
+        raw = self._send(request, brief.table)
         choices = _items(_field(raw, "choices")) or [None]
         content = _field(_field(choices[0], "message"), "content")
         try:
@@ -203,24 +190,12 @@ class OpenAIJudge:
             parsed = None
         return judged(brief, _field(parsed, "columns"))
 
-    def _send(self, request: urllib.request.Request) -> object:
-        """The parsed answer, after up to three tries when the call fails in transit.
-
-        A proxy that drops one connection in a long run shouldn't end the run's judging,
-        so a connection error, a timeout, or status 408, 429 or 5xx is tried again after
-        5 and then 20 seconds. Anything else fails at once.
-        """
-        pauses = list(_PAUSES)
-        while True:
-            try:
-                with self.opener(request, timeout=self.timeout) as response:
-                    return json.loads(response.read())
-            except OSError as error:
-                if not pauses or not _transient(error):
-                    raise self._failed(error) from error
-                self.pause(pauses.pop(0))
-            except ValueError as error:
-                raise self._failed(error) from error
+    def _send(self, request: urllib.request.Request, table: str) -> object:
+        """The parsed answer; :class:`Retry` tries a call that fails in transit again."""
+        try:
+            return self.retry.send(self.opener, request, self.timeout, f"judging {table}")
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            raise self._failed(error) from error
 
     def _failed(self, error: Exception) -> ClassifyError:
         # Never the request or the answer: either could hold a value.
@@ -248,7 +223,7 @@ def openai_judge(
     except SecretError as error:
         message = f"model {entry.name!r}: its key can't be read: {error}"
         raise ModelSettingsError(message) from error
-    client = OpenAIJudge(url=entry.url, model=entry.model, key=key)
+    client = OpenAIJudge(url=entry.url, model=entry.model, key=key, retry=Retry.of(entry))
     served = client.served()
     if entry.model not in served:
         listed = ", ".join(served) or "none"

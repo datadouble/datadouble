@@ -30,6 +30,7 @@ from datadouble.classify import (
     Kind,
     ModelEntry,
     ModelMismatchError,
+    Retry,
     Span,
     builtin_classifier,
     checked,
@@ -194,6 +195,26 @@ class Opener:
         return Response(json.dumps({"spans": spans}).encode())
 
 
+def _no_wait(_seconds: float) -> None:
+    return None
+
+
+def test_the_http_client_tries_a_batch_again_when_it_fails_in_transit() -> None:
+    pauses = list[float]()
+    opener = Opener()
+    failing = iter([ConnectionResetError()])
+
+    def flaky(request: urllib.request.Request, timeout: int) -> Response:
+        error = next(failing, None)
+        if error is not None:
+            raise error
+        return opener(request, timeout)
+
+    client = HttpClassifier(url="http://model:8080", opener=flaky, retry=Retry(pause=pauses.append))
+    assert len(client.classify(["a"], tuple(Kind)).spans) == 1
+    assert pauses == [5.0]
+
+
 def test_the_http_client_batches_and_checks() -> None:
     opener = Opener()
     client = HttpClassifier(url="http://model:8080/", batch=2, opener=opener)
@@ -212,7 +233,7 @@ def test_the_http_client_batches_and_checks() -> None:
     ],
 )
 def test_the_http_client_never_repeats_values(opener: Opener, error: str) -> None:
-    client = HttpClassifier(url="http://model:8080", opener=opener)
+    client = HttpClassifier(url="http://model:8080", opener=opener, retry=Retry(pause=_no_wait))
     with pytest.raises(ClassifyError, match=error) as caught:
         client.classify(["Pat"], tuple(Kind))
     assert "Pat" not in str(caught.value)

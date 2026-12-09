@@ -31,9 +31,12 @@ score outside 0 to 1 is dropped and counted, so nothing a model writes can
 carry a value out of the binary.
 """
 
+import http.client
 import ipaddress
 import json
 import os
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Generator, Mapping, Sequence
@@ -46,6 +49,7 @@ from typing import Protocol, runtime_checkable
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator
 
+from datadouble import progress
 from datadouble.runtime import Container, ContainerError, ContainerRuntime
 from datadouble.spec import SecretRef
 
@@ -102,6 +106,12 @@ class ModelEntry(BaseModel):
     """For ``openai``: the API key, as ``{env: NAME}`` or ``{file: PATH}``, never the key itself."""
     concurrency: int = Field(default=1, ge=1, le=32)
     """How many calls its server takes at once; discover judges that many tables together."""
+    retries: int = Field(default=5, ge=0, le=20)
+    """How many more times a call that fails in transit is tried; 0 tries each call once."""
+    retry_wait: float = Field(default=5.0, gt=0, le=600)
+    """Seconds before the first retry; each later wait is twice the one before."""
+    retry_wait_max: float = Field(default=120.0, gt=0, le=3600)
+    """The longest wait between tries, including one the server asks for."""
 
     @field_validator("url")
     @classmethod
@@ -420,6 +430,79 @@ class _Readable(Protocol):
 type Opener = Callable[..., AbstractContextManager[_Readable]]
 
 
+_RETRIED_STATUS = frozenset({408, 429, 500, 502, 503, 504})
+_RETRY_AFTER_STATUS = frozenset({429, 503})
+
+
+@dataclass(frozen=True, slots=True)
+class Retry:
+    """How a model client tries a call again when it fails in transit (decision 191).
+
+    A connection error, a timeout, status 408, 429 or 5xx, or a body that isn't JSON
+    is worth another try; any other status (a refused key, a bad request) fails the
+    same way again, so it fails at once. Waits double from ``wait`` up to ``wait_max``,
+    and a ``Retry-After`` the server sends with 429 or 503 is used in place of the
+    doubling, within ``wait_max``.
+    """
+
+    retries: int = 5
+    wait: float = 5.0
+    wait_max: float = 120.0
+    pause: Callable[[float], None] = time.sleep
+
+    @classmethod
+    def of(cls, entry: "ModelEntry") -> "Retry":
+        """The retry settings a model entry gives."""
+        return cls(retries=entry.retries, wait=entry.retry_wait, wait_max=entry.retry_wait_max)
+
+    def send(
+        self, opener: "Opener", request: urllib.request.Request, timeout: int, what: str
+    ) -> object:
+        """The parsed JSON answer; ``what`` names the call in progress lines, never a value.
+
+        A body that isn't JSON, or one the connection cut short, came from something
+        between here and the model, such as a proxy's HTML error page, so it is tried
+        again too.
+        """
+        tried = 0
+        while True:
+            try:
+                with opener(request, timeout=timeout) as response:
+                    return json.loads(response.read())
+            except (OSError, ValueError, http.client.HTTPException) as error:
+                if tried >= self.retries or not _transient(error):
+                    raise
+                tried += 1
+                wait = self._wait(tried, error)
+                if isinstance(error, urllib.error.HTTPError):
+                    error.close()  # don't hold the server's connection through the wait
+                progress.note(
+                    f"{what} failed ({type(error).__name__}); try {tried + 1} of"
+                    f" {self.retries + 1} in {progress.duration(wait)}"
+                )
+                self.pause(wait)
+
+    def _wait(self, tried: int, error: Exception) -> float:
+        asked = _retry_after(error)
+        if asked is not None:
+            return min(asked, self.wait_max)
+        return min(self.wait * float(2 ** (tried - 1)), self.wait_max)
+
+
+def _transient(error: Exception) -> bool:
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code in _RETRIED_STATUS
+    return True
+
+
+def _retry_after(error: Exception) -> float | None:
+    """The seconds a 429 or 503 asks to wait, when it gives them as a number."""
+    if not isinstance(error, urllib.error.HTTPError) or error.code not in _RETRY_AFTER_STATUS:
+        return None
+    text = (error.headers.get("Retry-After") or "").strip() if error.headers else ""
+    return float(text) if text.isdigit() else None
+
+
 @dataclass(slots=True)
 class HttpClassifier:
     """A span-model server's ``POST /classify``, in batches."""
@@ -428,6 +511,7 @@ class HttpClassifier:
     batch: int = 16
     timeout: int = _TIMEOUT
     opener: Opener = field(default_factory=lambda: urllib.request.urlopen)
+    retry: Retry = field(default_factory=Retry)
 
     def served(self) -> str:
         """The model the server says it runs, from ``GET /health``."""
@@ -436,7 +520,7 @@ class HttpClassifier:
             with self.opener(request, timeout=30) as response:
                 raw: object = json.loads(response.read())
             model = _FIELDS.validate_python(raw, strict=True).get("model")
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, http.client.HTTPException) as error:
             message = f"the span-model server at {self.url} didn't answer: {type(error).__name__}"
             raise ClassifyError(message) from error
         if not isinstance(model, str):
@@ -458,9 +542,8 @@ class HttpClassifier:
         body = json.dumps({"texts": list(texts), "kinds": [k.value for k in kinds]}).encode()
         request = http_request(f"{self.url.rstrip('/')}/classify", body)
         try:
-            with self.opener(request, timeout=self.timeout) as response:
-                raw: object = json.loads(response.read())
-        except (OSError, ValueError) as error:
+            raw = self.retry.send(self.opener, request, self.timeout, "classifying a batch")
+        except (OSError, ValueError, http.client.HTTPException) as error:
             # Never the request or the answer: either could hold a value.
             message = f"the span-model server at {self.url} failed: {type(error).__name__}"
             raise ClassifyError(message) from error
@@ -484,7 +567,7 @@ def builtin_classifier(
 ) -> Generator[Classifier]:
     """The span-model server at ``entry.url``, or one started from ``entry.image`` for the run."""
     if entry.url is not None:
-        yield _matching(entry, HttpClassifier(url=entry.url))
+        yield _matching(entry, HttpClassifier(url=entry.url, retry=Retry.of(entry)))
         return
     if runtime is None:
         message = (
@@ -505,7 +588,7 @@ def builtin_classifier(
             endpoint = server.endpoint
             # The container discover just started, reached by loopback or the pod network.
             url = f"http://{endpoint.host}:{endpoint.port}"  # NOSONAR - see the comment above
-            yield _matching(entry, HttpClassifier(url=url))
+            yield _matching(entry, HttpClassifier(url=url, retry=Retry.of(entry)))
     except ContainerError as error:
         message = f"the span-model server for {entry.name!r} didn't start: {error}"
         raise ClassifyError(message) from error

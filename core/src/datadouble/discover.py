@@ -21,6 +21,7 @@ here is engine-neutral heuristics over what the adapter returns.
 """
 
 import concurrent.futures
+import contextvars
 import datetime as dt
 import getpass
 import json
@@ -1259,8 +1260,14 @@ class _Discovery:
         if workers == 1:
             found = [one(table) for table in profiled]
         else:
+            # Each call runs in a copy of this context, so its progress lines still print.
+            context = contextvars.copy_context()
+
+            def in_context(table: TableProfile) -> TableProfile:
+                return context.copy().run(one, table)
+
             with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-                found = list(pool.map(one, profiled))
+                found = list(pool.map(in_context, profiled))
         progress.note(
             f"discover: judged {self.judged} tables in {self.calls} calls with model"
             f" {self._name()}, {workers} at a time, in"

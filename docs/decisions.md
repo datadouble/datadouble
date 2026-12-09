@@ -2730,6 +2730,18 @@ Amends [decision 185](#decision-185).
 
 Amends [decision 98](#decision-98).
 
+### 191. Model calls that fail in transit are tried again {#decision-191}
+
+**Decided:** A model client tries a call again when it fails in transit: a connection error, a timeout, or status 408, 429, 500, 502, 503 or 504. Each model list entry says how: `retries` (default 5), `retry_wait` (default 5 seconds) and `retry_wait_max` (default 120 seconds). Waits double from `retry_wait` up to `retry_wait_max`; a `Retry-After` in seconds on a 429 or 503 replaces the doubling, within the cap.
+
+- A response body that isn't JSON is retried: it comes from something in the path, such as a proxy's HTML error page sent with status 200, or an answer cut short. A model reply that arrives intact but isn't the JSON asked for is an unreadable answer, counted and not retried.
+- Any other status, such as a refused key or a bad request, fails at once: it would fail the same way again.
+- The settings live in the model list, beside `concurrency`, because how a server behaves under load belongs to the server and the machine that reaches it, not to a spec.
+- A retry's progress line names the table and the try, never the request or the answer.
+- A call that fails after its last try ends the model's use for the run, as before.
+
+**Why:** A run that judges a few hundred tables makes hundreds of calls over an hour or more, often through a proxy. One reset used to stop judging for every table left. The defaults ride out about two and a half minutes of trouble, which covers a proxy or server restart, and are permissive because a wasted wait costs far less than a wasted run.
+
 ## Open
 
 No questions are open at present.

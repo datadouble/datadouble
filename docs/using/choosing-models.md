@@ -127,6 +127,9 @@ Each entry has:
 | `image` | The span-model image to start when there is no `url`. Defaults to `ghcr.io/datadouble/span-model:latest` |
 | `key` | For `openai`: the server's API key, as `{env: NAME}` or `{file: PATH}`. The list names where the key is, never the key itself |
 | `concurrency` | For `openai`: how many calls its server takes at once, from 1 (the default) to 32. Discover judges that many tables together ([below](#openai)) |
+| `retries` | How many more times a call that fails on the way is tried, from 0 to 20; the default is 5 ([retries](#retries)) |
+| `retry_wait` | Seconds before the first retry, 5 by default; each later wait is twice the one before |
+| `retry_wait_max` | The longest wait between tries, 120 seconds by default |
 
 A spec picks an entry by name:
 
@@ -257,11 +260,6 @@ sit in front of a hosted platform), list it with kind `openai`:
   from its CI system's secret store. With `{file: /run/secrets/llm-key}`, a
   Kubernetes Secret is mounted at that path. Discover sends it as
   `Authorization: Bearer ...`. Leave `key` out for a server that wants none.
-- A call that fails on the way, such as a dropped connection, a timeout or
-  a busy server (status 408, 429 or 5xx), is tried twice more, after 5 and
-  then 20 seconds. Any other failure, or a third failed try, stops the
-  model's judging for the rest of the run: discover still writes its
-  report, and the summary names the table where judging stopped.
 - `concurrency` is how many tables discover judges at once. A call spends
   nearly all its time waiting for the server, so four at a time judges a
   source about four times as fast. Set it to what the server can take
@@ -313,6 +311,31 @@ Before you list a hosted model, check two things with whoever runs it:
   included. Real values in a prompt log are a copy of personal data
   outside the database. Ask for a key whose requests aren't logged with
   their content, or for logging turned off for it.
+
+#### When a call fails on the way {#retries}
+
+A long run meets the odd
+dropped connection, a proxy that times out, or a server that's busy (status
+429) or briefly broken (5xx). Discover tries such a call again, for an
+`openai` judge and for a span-model server alike. With the defaults it waits
+5 seconds, then 10, 20, 40 and 80, so a call gets six tries over about two
+and a half minutes: long enough to ride out a proxy restart. When a busy
+server says how long to wait, with a `Retry-After` header in seconds,
+discover waits that long instead, up to `retry_wait_max`. Each retry prints
+a progress line naming the table and the try, never the request or the
+answer, which could hold values.
+
+A response that isn't JSON is retried too, since it comes from something
+between discover and the model, such as a proxy's HTML error page or an
+answer cut short. That's different from a model that replies in the wrong
+shape: its reply arrives intact, and discover counts it as unreadable
+without retrying. Any other HTTP status, such as a refused key or a bad
+request, would fail the same way again, so discover doesn't retry it. When a call still fails after its last try, discover stops
+using that model for the rest of the run. It still writes its report, and the
+summary names the table where judging stopped.
+
+Raise `retries` or `retry_wait_max` for a server that restarts slowly. Set
+`retries: 0` to try each call once.
 
 ### A CI runner or a Kubernetes namespace {#ci}
 
