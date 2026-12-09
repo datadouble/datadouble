@@ -572,7 +572,7 @@ it 20 hours. List them only on columns that hold names or addresses, such
 as the ones [discover](using/discover.md) labels.
 
 Real values go only to a model the machine's owner listed, inside the
-production boundary. The list lives on the machine, in the file
+privacy boundary. The list lives on the machine, in the file
 `DATADOUBLE_MODELS` names, never in the spec, and on a machine with no list
 it is the built-in model, which Datadouble runs in a container through the
 spec's `runtime`. A rule can name an entry of that list with `model`; by

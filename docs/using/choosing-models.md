@@ -22,8 +22,12 @@ discover` also uses a model, of one of two kinds:
 
 The model reads real values, so where it runs matters as much as where
 discover runs. Datadouble only sends values to a model that runs inside the
-production boundary, on a machine whose owner listed it. Nothing is sent to
-a hosted service unless that owner lists one. This page explains how that
+[privacy boundary](../ci-cd.md#drawing-the-boundary), on a machine whose
+owner listed it. Nothing is sent to a hosted service unless that owner lists
+one. A hosted model platform, such as an enterprise model API or a cloud
+provider's hosted models, is inside the boundary when your organization's
+data agreements put it there. Choosing a model follows the same rule as
+choosing any other machine that may read real values. This page explains how that
 list works, then walks through the common setups:
 
 1. what the model sees and what comes back;
@@ -229,9 +233,10 @@ positions, kinds and scores, which discover checks as above.
 
 ### A generative model your organization hosts {#openai}
 
-If your organization runs a general-purpose model inside its network
-behind an OpenAI-compatible API (vLLM, LiteLLM and others speak it), list
-it with kind `openai`:
+If your organization runs a general-purpose model inside its network, or
+uses a hosted model platform its data agreements cover, behind an
+OpenAI-compatible API (vLLM, LiteLLM and others speak it, and LiteLLM can
+sit in front of a hosted platform), list it with kind `openai`:
 
 ```yaml
 - name: corp-llm
@@ -294,7 +299,11 @@ few hundred copied tables takes from tens of minutes to a few hours.
 Before you list a hosted model, check two things with whoever runs it:
 
 - **Where it runs.** The values go to that server, so it must be inside the
-  same boundary as the database. Datadouble can't check that for you.
+  same privacy boundary as the database. A server on your own network and a
+  hosted platform are both inside it only when your privacy and security
+  people say so, for a hosted platform through a data agreement that covers
+  it ([drawing the boundary](../ci-cd.md#drawing-the-boundary)). Datadouble
+  can't check that for you.
 - **What it logs.** Proxies and servers often log requests, prompts
   included. Real values in a prompt log are a copy of personal data
   outside the database. Ask for a key whose requests aren't logged with

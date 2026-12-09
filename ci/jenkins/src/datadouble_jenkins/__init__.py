@@ -37,7 +37,7 @@ the step runs ``datadouble`` in it. The pod runs as the service account
 ``datadouble-<spec>-<side>``, or the existing one ``--service-account`` names,
 on the nodes the runtime's ``node``, ``node_selector`` and ``tolerations``
 allow, whether or not its job starts engines.
-The production boundary mark is only the namespace's ``datadouble-boundary``
+The privacy boundary mark is only the namespace's ``datadouble-boundary``
 ConfigMap there, mounted as a file, and
 ``--cloud`` names the plugin's cloud. The agent container mounts the
 namespace's optional ``datadouble-ssh-known-hosts`` ConfigMap as its
@@ -575,7 +575,7 @@ def _kubernetes(pipeline: Pipeline) -> list[str]:
         )
     else:
         steps.append(
-            f"inside the production boundary only, create the ConfigMap datadouble-boundary"
+            f"inside the privacy boundary only, create the ConfigMap datadouble-boundary"
             f" in {namespace} with DATADOUBLE_BOUNDARY=inside; nothing else marks the pods"
         )
     steps.append(

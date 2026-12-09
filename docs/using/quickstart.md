@@ -181,12 +181,13 @@ Each option has a reason:
 | `--group-add "$DOCKER_GID"` and the socket mount | Let that user start containers through the Docker daemon. |
 | `-v "$PWD:$PWD" -w "$PWD"` | The checkout, at the same path as outside the container. The containers Datadouble starts mount directories under `shop/out` by their full path, so the path must be the same everywhere. |
 | `-e HOME=/tmp` | User 999 has no home directory in the image. |
-| `-e DATADOUBLE_BOUNDARY=inside` | Mark this machine as inside the production boundary, explained next. |
+| `-e DATADOUBLE_BOUNDARY=inside` | Mark this machine as inside the privacy boundary, explained next. |
 | `-e SHOP_DSN=...` | The connection string the spec refers to. |
 
-The **production boundary** separates the machines that may read real
-personal data from those that may not. Datadouble reads a source only on a
-machine marked as inside it (decision 98). This machine holds nothing but
+The **privacy boundary** separates the machines and services your
+organization lets real personal data reach from those it doesn't
+([drawing the boundary](../ci-cd.md#drawing-the-boundary)). Datadouble reads
+a source only on a machine marked as inside it (decision 98). This machine holds nothing but
 test data, so it is fine to mark it for these commands.
 
 ### Run the three commands

@@ -7,12 +7,13 @@ developers and test pipelines. Datadouble writes those jobs for each supported
 system from the spec, and tests every integration as thoroughly as an engine
 adapter, because a mistake in one can leak personal data.
 
-The design follows from the **production boundary**. Real personal data must
-stay inside production, but the copies Datadouble makes are used outside it.
+The design follows from the **privacy boundary**. Real personal data must
+stay on the machines and services your organization lets it reach, but the
+copies Datadouble makes are used everywhere else.
 This page explains that boundary first, then the design built around it, in
 this order:
 
-1. [The production boundary](#the-production-boundary): what may cross it, and
+1. [The privacy boundary](#the-privacy-boundary): what may cross it, and
    why that decides how the work is split.
 2. [Jobs](#jobs): the units of work a CI/CD system runs, and which side of the
    boundary each one runs on.
@@ -32,18 +33,20 @@ this order:
 
 For step-by-step instructions, see [CI/CD libraries](using/ci-cd-libraries.md).
 
-## The production boundary {#the-production-boundary}
+## The privacy boundary {#the-privacy-boundary}
 
 Building an image means handling real personal data. Extract copies rows out
 of the source, and the working database holds them until they are anonymized.
 Both the raw extract artifacts and the working database contain real
 personal data.
 
-So Datadouble draws a line around production, called the **production
-boundary**:
+So Datadouble draws a line around the machines and services that may hold
+real personal data, called the **privacy boundary**. Your organization
+decides where the line goes ([drawing the boundary](#drawing-the-boundary)).
+Datadouble keeps to it:
 
 - Every stage up to and including `promote` runs **inside** the boundary.
-- The only thing that ever leaves production is a **golden image**: the
+- The only thing that ever leaves the boundary is a **golden image**: the
   packaged, anonymized and verified result of a build.
 - Machines **outside** the boundary (staging, test and developer environments,
   called non-production here) never hold credentials for source systems,
@@ -65,6 +68,43 @@ follows:
   ([no data in CI storage](#no-data-in-ci-storage)).
 - Production jobs refuse to run on a machine nobody has marked as inside the
   boundary ([where jobs run](#where-jobs-run)).
+
+### Drawing the boundary {#drawing-the-boundary}
+
+The privacy boundary is the set of machines and services your organization
+lets real personal data reach. Your privacy and security people decide what
+is in it. It is a privacy question, so the line often differs from the edge
+of your production network.
+
+The boundary usually holds:
+
+- the production network, where the sources run;
+- the CI runners that read the sources, build images and promote them;
+- model servers your organization runs, such as a generative model served
+  by vLLM;
+- hosted model platforms that your data agreements cover, such as an
+  enterprise model API or a cloud provider's hosted models (Amazon Bedrock,
+  for example).
+
+It usually leaves out:
+
+- developers' laptops;
+- shared development and test clusters;
+- ordinary SaaS tools, such as chat, ticketing and a CI vendor's hosted
+  runners.
+
+Production and the boundary can differ in both directions. A model platform
+outside your production network is inside the boundary when a data
+agreement puts it there, so discover may send it sampled rows to judge
+([choosing models](using/choosing-models.md#openai)). A production
+machine that a vendor operates may sit outside the boundary, if your
+organization doesn't let personal data reach that vendor.
+
+Datadouble can't check any of this. `DATADOUBLE_BOUNDARY=inside` on a
+machine, and a model's entry in a machine's model list, each record an
+operator's decision that the machine or the model is inside the boundary
+([where jobs run](#where-jobs-run)). Make that decision with your privacy
+and security people, and write down what you decided.
 
 ## Jobs {#jobs}
 
@@ -1629,7 +1669,7 @@ checks the machine as well as the configuration.
 ### Production runners {#production-runners}
 
 `build`, `promote` and `lock` must run on infrastructure inside the
-production boundary. Depending on the system, that is:
+privacy boundary. Depending on the system, that is:
 
 - self-hosted GitHub runners, or Actions Runner Controller;
 - GitLab runners selected by tag;

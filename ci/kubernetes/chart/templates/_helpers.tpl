@@ -60,7 +60,7 @@
         secretKeyRef: {name: {{ $root.Values.secret | quote }}, key: {{ . | quote }}}
     {{- end }}
   envFrom:
-    # The production boundary mark, which the cluster's operator sets in
+    # The privacy boundary mark, which the cluster's operator sets in
     # production namespaces only (decision 98).
     - configMapRef: {name: datadouble-boundary, optional: true}
   securityContext:

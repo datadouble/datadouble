@@ -12,7 +12,7 @@ when you may read real values, and how to work when you may not.
 
 Everything a command prints, and every file you read, goes to the model
 this conversation runs on, through the provider and endpoint serving it.
-Running a command inside the production boundary does not keep its output
+Running a command inside the privacy boundary does not keep its output
 there. So the question is never only "where does this command run?" but
 "which model, at which provider, in which region, under which contract, will
 read what it prints?"

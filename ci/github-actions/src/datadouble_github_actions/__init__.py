@@ -124,7 +124,7 @@ def _runs_on(pipeline: Pipeline) -> JsonValue:
         message = (
             f"{', '.join(hosted)} is a GitHub-hosted runner; Datadouble's jobs need runners"
             " that keep their files, and build, promote and lock need runners inside the"
-            " production boundary (decision 19)"
+            " privacy boundary (decision 19)"
         )
         raise CiError(message)
     labels = ["self-hosted", *(label for label in named if label != "self-hosted")]

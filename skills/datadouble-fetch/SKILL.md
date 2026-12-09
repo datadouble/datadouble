@@ -1,11 +1,11 @@
 ---
 name: datadouble-fetch
-description: Set up Datadouble's fetch job outside the production boundary - it brings newly promoted golden images from the export store into staging, checking signatures and hashes, and skips work when nothing is newer. Use when setting up non-production staging.
+description: Set up Datadouble's fetch job outside the privacy boundary - it brings newly promoted golden images from the export store into staging, checking signatures and hashes, and skips work when nothing is newer. Use when setting up non-production staging.
 ---
 
 # The fetch job
 
-Follow `../RULES.md` throughout. `fetch` runs outside the production
+Follow `../RULES.md` throughout. `fetch` runs outside the privacy
 boundary, with read-only credentials for the export store alone.
 
 ## The spec's side of it

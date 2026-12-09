@@ -5,7 +5,7 @@ description: Roll Datadouble's staging back to an earlier golden image, so new c
 
 # The activate job
 
-Follow `../RULES.md` throughout. `activate` runs outside the production
+Follow `../RULES.md` throughout. `activate` runs outside the privacy
 boundary, by hand.
 
 ## Rolling back

@@ -794,7 +794,7 @@ def _error(error: Exception) -> ErrorResponse:
 
 
 def _catalogs(spec: Spec, registry: Registry) -> tuple[SourceCatalog, ...]:
-    """Every source's live catalog and version, read inside the production boundary."""
+    """Every source's live catalog and version, read inside the privacy boundary."""
     engine = registry.engine(spec.engine)
     require_inside("reading the source", registry)
     with ExitStack() as stack:

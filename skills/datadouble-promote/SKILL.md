@@ -5,7 +5,7 @@ description: Set up Datadouble's promote job, the one gate between production an
 
 # The promote job
 
-Follow `../RULES.md` throughout. `promote` runs inside the production
+Follow `../RULES.md` throughout. `promote` runs inside the privacy
 boundary, after `build`.
 
 ## The spec's side of it

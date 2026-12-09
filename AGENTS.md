@@ -38,7 +38,7 @@ CLI help, read [WRITING.md](WRITING.md).
    - [anonymization](docs/anonymization.md)
    - [excludes and strict mode](docs/excludes-and-strict-mode.md)
    - [Jailer compatibility](docs/jailer.md)
-   - [CI/CD integration](docs/ci-cd.md): jobs, the production boundary, CI/CD adapters
+   - [CI/CD integration](docs/ci-cd.md): jobs, the privacy boundary, CI/CD adapters
    - [agent skills](docs/agent-skills.md)
    - [local development and testing](docs/local-development.md)
    - [prior art](docs/prior-art.md)

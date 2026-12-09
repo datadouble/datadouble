@@ -48,14 +48,16 @@ To build the image, Datadouble:
    parent, and scans it for personal data;
 4. packages it as a golden image.
 
-The work happens in a series of **stages**. The first half runs in
-production, where the real data lives. Only a verified golden image crosses
-out, through a step called `promote`. The second half runs outside
-production and turns the image into copies:
+The work happens in a series of **stages**. The first half runs inside the
+**privacy boundary**: the machines and services your organization lets real
+personal data reach, starting with production
+([drawing the boundary](ci-cd.md#drawing-the-boundary)). Only a verified
+golden image crosses out, through a step called `promote`. The second half
+runs outside the boundary and turns the image into copies:
 
-<div class="dd-pipeline" role="figure" aria-label="Pipeline stages split across the production boundary" markdown>
+<div class="dd-pipeline" role="figure" aria-label="Pipeline stages split across the privacy boundary" markdown>
 <div class="dd-zone dd-prod">
-<div class="dd-zone-head"><span>Production</span><span>real personal data lives here</span></div>
+<div class="dd-zone-head"><span>Inside the privacy boundary</span><span>real personal data lives here</span></div>
 <div class="dd-stages">
 <span class="dd-stage">plan</span><span class="dd-arrow">→</span>
 <span class="dd-stage">extract</span><span class="dd-arrow">→</span>
@@ -69,7 +71,7 @@ production and turns the image into copies:
 </div>
 <div class="dd-crossing">↓ only a <strong>verified golden image</strong> crosses, through the export store ↓</div>
 <div class="dd-zone dd-nonprod">
-<div class="dd-zone-head"><span>Non-production</span><span>read-only access to the export store only</span></div>
+<div class="dd-zone-head"><span>Outside the boundary</span><span>read-only access to the export store only</span></div>
 <div class="dd-stages">
 <span class="dd-stage">fetch</span><span class="dd-arrow">→</span>
 <span class="dd-stage">replicate</span><span class="dd-arrow">→</span>
@@ -110,8 +112,7 @@ A few features address the problems above directly:
   multi-terabyte databases never have to be copied in full.
 - **[AI-assisted discovery](using/ai-assisted-discovery.md)** finds the
   personal data a spec has to cover. `datadouble discover` shows each table
-  to a generative model your organization runs inside the production
-  boundary, and the model says which columns hold personal data and what
+  to a generative model inside your privacy boundary, and the model says which columns hold personal data and what
   kind. Reviewers check a judged list instead of reading every column, and
   the model catches what patterns can't see, such as a name in a column
   called `contact`.
