@@ -26,6 +26,11 @@ your privacy boundary judges every copied table
 and says which columns hold personal data. Use it if you have such a model.
 Without one, discover's personal-data findings are best effort.
 
+Discover is one step in a longer process, from listing the source's tables
+to merging a reviewed spec. [From an empty spec to a reviewed
+one](ai-assisted-discovery.md#loop) explains what discover gives you, draws
+the steps, says who does each, and covers sites with only the span model.
+
 This page covers, in order:
 
 1. what discover reads, and what leaves the database at each of its two

@@ -109,6 +109,9 @@ pymdownx.inlinehilite = {}
 pymdownx.magiclink = {}
 pymdownx.snippets.base_path = ["."]
 pymdownx.snippets.check_paths = true
-pymdownx.superfences = {}
+# Mermaid diagrams, drawn by the theme in the reader's colour scheme.
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
 pymdownx.tabbed.alternate_style = true
 pymdownx.tasklist.custom_checkbox = true
