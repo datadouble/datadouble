@@ -10,6 +10,8 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-09
+
 ### Fixed
 
 - **A table with many JSON paths no longer stops discover's judging**
