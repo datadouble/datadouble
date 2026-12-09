@@ -156,14 +156,15 @@ jobs:
 
   images:
     # The test image, which every integration group and the privileged groups
-    # run in, and the Datadouble image, which the CI/CD conformance suites
-    # run. They are built once per run, with GitHub's build cache, and handed
-    # to those jobs as artifacts, so none of them builds either. An artifact
-    # needs no registry write, so this works for pull requests from forks,
-    # and it expires the next day. The builds use the runner's own Docker
-    # daemon, whose containerd image store takes the build cache and keeps
-    # the images without a tarball round trip.
-    name: Test images
+    # run in, built once per run with GitHub's build cache and handed to
+    # those jobs as an artifact, so none of them builds it. An artifact needs
+    # no registry write, so this works for pull requests from forks, and it
+    # expires the next day. The build uses the runner's own Docker daemon,
+    # whose containerd image store takes the build cache and keeps the image
+    # without a tarball round trip. The CI/CD conformance jobs build the
+    # Datadouble image themselves: it takes about 30 s without a cache, and
+    # waiting for this job would delay the run's longest jobs.
+    name: Test image
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -212,35 +213,22 @@ jobs:
       # The build cache needs the Actions runtime token in the environment.
       - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
 
-      - name: Build the images
-        run: |
-          docker buildx build --target test --tag datadouble-test \
-            --cache-from type=gha,scope=datadouble-test \
-            --cache-to type=gha,mode=max,scope=datadouble-test .
-          docker buildx build --target runtime --tag datadouble:ci-test \
-            --cache-from type=gha,scope=datadouble-runtime \
-            --cache-to type=gha,mode=max,scope=datadouble-runtime .
+      - name: Build the test image
+        run: >
+          docker buildx build --target test --tag datadouble-test
+          --cache-from type=gha,scope=datadouble-test
+          --cache-to type=gha,mode=max,scope=datadouble-test .
 
-      - name: Save the images
+      - name: Save the test image
         run: |
           docker save datadouble-test | zstd -T0 -3 -q -o "$RUNNER_TEMP/test-image.tar.zst"
-          docker save datadouble:ci-test | zstd -T0 -3 -q -o "$RUNNER_TEMP/datadouble-image.tar.zst"
-          ls -l "$RUNNER_TEMP"/*.tar.zst
+          ls -l "$RUNNER_TEMP/test-image.tar.zst"
 
       - name: Keep the test image
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-image
           path: ${{ runner.temp }}/test-image.tar.zst
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1
-
-      - name: Keep the Datadouble image
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: datadouble-image
-          path: ${{ runner.temp }}/datadouble-image.tar.zst
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -313,8 +301,8 @@ jobs:
           # tokens and blobs itself) and Docker Hub for when the mirror fails
           # (its blobs come from CloudFront or Cloudflare), for the engine,
           # SeaweedFS and OpenBao images, Microsoft's registry for SQL
-          # Server, Oracle's (whose layers come from its object storage) for
-          # Oracle, GHCR for the span-model image, raw GitHub for the pinned
+          # Server, Oracle's (whose layers come from its object storage,
+          # under either of two names) for Oracle, GHCR for the span-model image, raw GitHub for the pinned
           # sample data, and the Actions artifact store for the test image.
           allowed-endpoints: >
             github.com:443
@@ -330,6 +318,7 @@ jobs:
             mcr.microsoft.com:443
             container-registry.oracle.com:443
             *.compat.objectstorage.us-phoenix-1.oraclecloud.com:443
+            objectstorage.us-phoenix-1.oraclecloud.com:443
             *.data.mcr.microsoft.com:443
             *.r2.cloudflarestorage.com:443
             ghcr.io:443
@@ -393,7 +382,7 @@ jobs:
     # with Docker, and with Kubernetes agents on kind as its own job) with the
     # Datadouble image built here.
     name: CI/CD conformance (${{ matrix.system }})
-    needs: [integration-jobs, images]
+    needs: integration-jobs
     if: ${{ needs.integration-jobs.outputs.release != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -440,8 +429,6 @@ jobs:
             pkg-containers.githubusercontent.com:443
             pypi.org:443
             files.pythonhosted.org:443
-            results-receiver.actions.githubusercontent.com:443
-            *.blob.core.windows.net:443
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -454,15 +441,6 @@ jobs:
       # container: the daemon restarts (decision 138).
       - name: Pull Docker Hub images through its mirror
         uses: ./.github/actions/docker-mirror # zizmor: ignore[self-repository]
-
-      - name: Download the Datadouble image
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: datadouble-image
-          path: ${{ runner.temp }}
-
-      - name: Load the Datadouble image
-        run: zstd -dc "$RUNNER_TEMP/datadouble-image.tar.zst" | docker load
 
       - name: Set up uv and Python
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -501,7 +479,7 @@ jobs:
         env:
           SYSTEM: ${{ matrix.system }}
         run: >
-          make test-ci SYSTEM="$SYSTEM" BUILD=no COVERAGE_FILE=".reports/.coverage.ci-$SYSTEM"
+          make test-ci SYSTEM="$SYSTEM" COVERAGE_FILE=".reports/.coverage.ci-$SYSTEM"
           PYTEST_ARGS="--cov --cov-report= --cov-fail-under=0"
 
       - name: Keep the suite's coverage

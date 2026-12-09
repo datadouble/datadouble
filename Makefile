@@ -38,10 +38,10 @@ test:
 # coverage into one report with the 100% gate; `make test-group GROUP=mysql`
 # runs one, as each CI job does. DOCKER=host uses the host's own Docker daemon
 # instead of Docker-in-Docker (compose.host.yaml), as CI does; EXTRA_COMPOSE
-# adds Compose files. BUILD=no uses the test image (datadouble-test) and the
-# Datadouble image (CI_IMAGE) already on the Docker daemon instead of building
-# them: CI builds both once per run and loads them into every job. Reports are
-# copied out of the stopped test container rather than bind-mounted.
+# adds Compose files. BUILD=no uses the test image (datadouble-test) already on
+# the Docker daemon instead of building it: CI builds it once per run and loads
+# it into every job. Reports are copied out of the stopped test container
+# rather than bind-mounted.
 DOCKER ?= dind
 BUILD ?= yes
 NO_BUILD := $(filter no,$(BUILD))
@@ -128,7 +128,7 @@ CI_TESTS_jenkins-kubernetes := ci/jenkins/tests/test_jenkins_kubernetes_conforma
 
 test-ci:
 	@test -n "$(SYSTEM)" || { echo "name a system: make test-ci SYSTEM=github-actions"; exit 2; }
-	$(if $(NO_BUILD),,docker build --target runtime --tag $(CI_IMAGE) .)
+	docker build --target runtime --tag $(CI_IMAGE) .
 	DATADOUBLE_TEST_CI_IMAGE=$(CI_IMAGE) DATADOUBLE_TEST_CI_WORK=$(CI_WORK) \
 		$(if $(COVERAGE_FILE),COVERAGE_FILE=$(COVERAGE_FILE)) \
 		uv run pytest -p no:cacheprovider -m ci_conformance $(or $(CI_TESTS_$(SYSTEM)),ci/$(SYSTEM)/tests) $(PYTEST_ARGS)
