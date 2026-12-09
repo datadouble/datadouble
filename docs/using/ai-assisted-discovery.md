@@ -30,7 +30,8 @@ This page covers, in order:
 5. how discover chooses the rows the model sees;
 6. what discover does when no generative model is listed;
 7. turning it on;
-8. what it can't do.
+8. the whole process, from an empty spec to a reviewed one, and who does what;
+9. what it can't do.
 
 [Discovering what to copy](discover.md) explains discover as a whole. This
 page is about the model's part in it.
@@ -272,6 +273,133 @@ records each verdict.
 
 [Choosing the models discover and verify use](choosing-models.md) explains
 the list, every field of an entry, and the errors you can meet.
+
+## From an empty spec to a reviewed one {#loop}
+
+Discover is one step in a longer process. Whether you're writing the first
+spec for a database or bringing an old one up to date after the schema
+changed, the work runs in the same order, and it helps to know where
+discover fits before you start.
+
+### What you're trying to end up with
+
+A spec answers two questions about the source. Which tables should a copy
+hold? And for each column that holds personal data, what should replace
+it? Datadouble can gather evidence for both answers, but it can't make
+the decisions. Only someone who knows the application and the
+organization's rules can say that a table is dead, or that an attorney's
+name is a public fact and can stay real. So the process alternates:
+Datadouble looks, you decide, Datadouble checks.
+
+### What discover gives you
+
+Discover reads a sample of every table the spec copies and writes three
+files. None of them holds a value from your database.
+
+- **A report**, in two forms that say the same thing. `summary.md` is for
+  you to read: for each column, what kind of personal data it seems to
+  hold (an email address, a person's name, free text that mentions people,
+  and so on), how sure discover is, and how many sampled rows showed it.
+  `bundle.json` holds the same findings for tools and coding agents to
+  read.
+- **A list of gaps**, inside the report. A gap is a column that looks like
+  it holds personal data but has no rule in your spec yet. Your job in the
+  review is to close every gap, one way or another.
+- **A draft of rules**, `suggested.yml`. For each gap, it proposes a rule
+  in the spec's own syntax, such as a fake email address for an email
+  column. Treat it like a colleague's first pass: some proposals are right,
+  some columns turn out to hold nothing personal, and some you'll want to
+  keep real on purpose. You copy into your spec the rules you agree with.
+  You never adopt the file as it stands.
+
+### The steps
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 300}}}%%
+flowchart TD
+    lock["<b>Datadouble</b> lists every table and column in the database"]:::dd
+    code["<b>You, or a coding agent,</b> read the application's code and mark the tables it uses"]:::you
+    confirm["<b>You</b> decide which unused tables to leave out of the copy"]:::you
+    discover["<b>Datadouble</b> samples each remaining table, and a model says which columns seem to hold personal data"]:::dd
+    report("<b>The report:</b> what each column seems to hold, and the gaps, which are columns that look personal and have no rule yet"):::file
+    draft("<b>The draft rules:</b> for each gap, a suggested rule written in the spec's own syntax, ready to copy if you agree with it"):::file
+    review["<b>You</b> choose how to handle each gap: replace the value with a realistic fake, keep the real value on purpose (a public fact, for example), or decide the column isn't personal after all"]:::you
+    spec("<b>Your spec:</b> which tables to copy, and the rule for each column that holds personal data, as you decided them"):::file
+    check["<b>Datadouble</b> checks that the spec decides every column, then makes a test copy for you to look at"]:::dd
+    merge["<b>You</b> merge the spec"]:::you
+
+    lock --> code --> confirm --> discover
+    discover --> report
+    discover --> draft
+    report -- "you read it, one gap at a time" --> review
+    draft -- "you take the rules you agree with" --> review
+    review --> spec --> check
+    check -- "the copy looks right" --> merge
+    check -- "a column is undecided, or still looks personal" --> review
+    merge -. "later, the schema changes" .-> lock
+
+    classDef dd stroke:#5b6b7f,stroke-width:2px
+    classDef you stroke:#c2410c,stroke-width:3px
+    classDef file stroke:#9aa3ad,stroke-width:1px,stroke-dasharray:4 3
+```
+
+Boxes with an orange border are your steps, boxes with a grey border are
+Datadouble's, and the rounded, dashed boxes are files.
+
+1. **List every table.** Write a spec that names only the source, and run
+   `datadouble lock`. The lock file it writes lists every table and column
+   the source has. If the lock succeeds, you also know this machine can
+   reach the source.
+2. **Find the tables the application uses.** Read the application's code,
+   or have a coding agent read it, and mark every table it queries,
+   whether in SQL or through an ORM. Watch for table names the code builds
+   while it runs, for other programs that read the same database, and for
+   tables that copied rows point at through foreign keys. Code can prove a
+   table is used. It can't prove a table is unused, so the tables nobody
+   marked are only candidates for leaving out.
+3. **Decide what to leave out.** Go through the candidates. When the code
+   can't settle it, a table's last write time and its row count help, and
+   so does asking the people who own it. Exclude the ones you're sure
+   about, with a comment in the spec saying why. Every table you leave out
+   is one discover doesn't have to read and you don't have to review.
+4. **Run discover** on the tables that are left. It reads a sample of
+   each, a model judges what each column holds, and it writes the report
+   and the draft rules described above.
+5. **Decide how to handle each gap.** Read the report one gap at a time. You
+   can take the draft rule, write a different one, keep the value real on
+   purpose (a public fact, for example), decide it's a false alarm, or ask
+   the column's owner. A coding agent can read `bundle.json` with you and
+   write up the rules you choose. Put your decisions in the spec, with a
+   comment where the reason isn't obvious.
+6. **Check and test.** Run `datadouble lock` again and then `datadouble
+   plan`, which refuses a spec that leaves a known column undecided. Then
+   make a test copy. If plan refuses something, or the copy still holds
+   something that looks personal, that's another gap: go back to step 5.
+   When the copy looks right, merge the spec.
+
+The process doesn't end with the merge. When the schema changes, run
+`lock` again: it names the new tables and columns, and strict mode won't
+copy them until someone decides about them
+([excludes and strict mode](../excludes-and-strict-mode.md)). Run discover
+again so the model looks at the new columns, and close their gaps the same
+way.
+
+### With only the span model {#loop-span-model}
+
+Some sites have no generative model, or none they're allowed to send rows
+to. The process still works with the span model alone, and steps 1 to 3
+and step 6 don't change. Step 4 does: discover still finds names and
+addresses inside free text with the span model, and its pattern detectors
+still recognize things like email addresses and card numbers, but no model
+looks at a table as a whole. The report says its findings are best effort,
+as [without a generative model](#without-a-model) describes.
+
+That puts more of the work in step 5. Without a model to vouch for it, a
+column can look personal only because of its name, such as
+`products.name`, so expect more false alarms. And a column with a bland
+name, such as `contact` or `memo`, shows up only if the span model found
+names in its text. Read those columns yourself, and ask their owners when
+a column's name doesn't tell you what it holds.
 
 ## What it can't do {#limits}
 
