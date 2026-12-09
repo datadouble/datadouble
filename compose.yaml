@@ -159,7 +159,8 @@ services:
       retries: 120
 
   # Jailer's export of dev/jailer/sakila.jm from the mysql service, for the
-  # test comparing its key sets with Datadouble's. It runs once and exits.
+  # test comparing its key sets with Datadouble's. It stays up after the
+  # export, healthy once the export is complete.
   jailer:
     build:
       context: dev/jailer
@@ -168,6 +169,12 @@ services:
         condition: service_healthy
     volumes:
       - jailer:/jailer-out
+    # Healthy once the export is complete (see dev/jailer/export.sh).
+    healthcheck:
+      test: ["CMD", "test", "-f", "/jailer-out/done"]
+      interval: 2s
+      timeout: 5s
+      retries: 150
 
   # An S3-compatible object store (SeaweedFS) for the S3 storage adapter.
   s3:

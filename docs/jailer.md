@@ -162,7 +162,9 @@ model:
    model of the MySQL Sakila sample database.
 2. It exports `dev/jailer/sakila.jm` as JSON. The export is unsorted, because
    Sakila's reference cycles have no insert order. Its key collection runs in
-   an embedded database, so nothing is written to the source.
+   an embedded database, so nothing is written to the source. The service
+   then stays up, and its health check passes only once the export is
+   complete, so the tests start after it.
 3. The test runs the same model through Datadouble's front end with the keys
    strategy.
 4. It compares the primary-key sets of every table.
