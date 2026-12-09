@@ -301,9 +301,13 @@ jobs:
           # tokens and blobs itself) and Docker Hub for when the mirror fails
           # (its blobs come from CloudFront or Cloudflare), for the engine,
           # SeaweedFS and OpenBao images, Microsoft's registry for SQL
-          # Server, Oracle's (whose layers come from its object storage,
-          # under either of two names) for Oracle, GHCR for the span-model image, raw GitHub for the pinned
-          # sample data, and the Actions artifact store for the test image.
+          # Server, Oracle's for Oracle (its layers come from object storage
+          # in whichever Oracle Cloud region it picks), GHCR for the
+          # span-model image, raw GitHub for the pinned sample data, GitHub
+          # release assets for Jailer, Ubuntu for the Jailer image's unzip,
+          # and the Actions artifact store for the test image. The engines'
+          # images are built on the runner's daemon, so their builds are
+          # held to this list too.
           allowed-endpoints: >
             github.com:443
             api.github.com:443
@@ -317,12 +321,13 @@ jobs:
             production.cloudfront.docker.com:443
             mcr.microsoft.com:443
             container-registry.oracle.com:443
-            *.compat.objectstorage.us-phoenix-1.oraclecloud.com:443
-            objectstorage.us-phoenix-1.oraclecloud.com:443
+            *.oraclecloud.com:443
             *.data.mcr.microsoft.com:443
             *.r2.cloudflarestorage.com:443
             ghcr.io:443
             pkg-containers.githubusercontent.com:443
+            archive.ubuntu.com:80
+            security.ubuntu.com:80
             results-receiver.actions.githubusercontent.com:443
             *.blob.core.windows.net:443
 
