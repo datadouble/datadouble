@@ -10,6 +10,17 @@ hide:
 
 ## The problem
 
+Most teams start with fixture data: a set of records written by hand and
+checked in beside the code. Fixtures are quick to set up, and then they
+drift. The schema changes and the fixtures don't. Every commit that changes
+the schema has to change the fixtures to match, and over time they fall
+behind.
+
+Fixtures also miss the sharp edges. It is very hard to invent data that hits
+every odd boundary case a system has. Customers and users produce those cases
+without trying, and with some enthusiasm. That is why most teams end up
+wanting production data.
+
 Developers and test systems work best with data that behaves like
 production. It should have realistic volumes, real edge cases and intact
 relationships between records. But it must not hold real people's data.
