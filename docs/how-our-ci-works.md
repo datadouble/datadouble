@@ -109,7 +109,7 @@ every test directory belongs to exactly one of them.
 | `files` | The files adapter, beside PostgreSQL | PostgreSQL | 999:999 | 1 |
 | `mysql` | The MySQL adapter, and the Jailer comparison | MySQL, Jailer's export | 999:999 | 2 |
 | `mssql` | The SQL Server adapter | SQL Server | 10001:10001 | 2 |
-| `oracle` | The Oracle adapter | Oracle | 54321:54321 | 6 |
+| `oracle` | The Oracle adapter | Oracle | 54321:54321 | 8 |
 | `salesforce` | The Salesforce adapter, against its fake org | None | 999:999 | 1 |
 
 ### Shards: one group, several jobs

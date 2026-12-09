@@ -104,7 +104,7 @@ multi-worker group usually lacks that mark. Workers apply locally too, so
 `make test-group GROUP=mysql` runs four at once.
 
 The CI/CD conformance suite for Jenkins with Kubernetes agents takes about
-20 minutes, longer than any integration job, so CI runs it as two shards
+25 minutes, longer than any integration job, so CI runs it as two shards
 (`make test-ci SYSTEM=jenkins-kubernetes SHARD=1/2`), balanced the same way
 (decision 195). Each shard starts its own kind cluster and Jenkins. The other
 systems' suites run whole.
@@ -127,7 +127,7 @@ the shards less even, never skip or repeat a test.
 | `files` | The files adapter, beside a PostgreSQL source | PostgreSQL; trees are generated per test | 999:999 | 1 |
 | `mysql` | The MySQL adapter and the Jailer comparison | MySQL 8.4 with Sakila (`dev/mysql`), Jailer's export of `dev/jailer/sakila.jm` (`dev/jailer`) | 999:999 | 2 |
 | `mssql` | The SQL Server adapter | SQL Server 2022 (Developer edition) with Sakila (`dev/mssql`) | 10001:10001 | 2 |
-| `oracle` | The Oracle adapter | Oracle Database Free 23.26 with Sakila (`dev/oracle`), loaded through external tables | 54321:54321 | 6 |
+| `oracle` | The Oracle adapter | Oracle Database Free 23.26 with Sakila (`dev/oracle`), loaded through external tables | 54321:54321 | 8 |
 
 Sakila's rows come from the shared fixture (`dev/sakila`, through the
 `fixtures` service). Two more Compose groups are profiles that need
