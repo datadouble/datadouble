@@ -27,7 +27,8 @@ This page covers, in order:
 5. how discover chooses the rows the model sees;
 6. what discover does when no generative model is listed;
 7. turning it on;
-8. what it can't do.
+8. the whole loop from a schema to a reviewed spec, and who does each step;
+9. what it can't do.
 
 [Discovering what to copy](discover.md) explains discover as a whole. This
 page is about the model's part in it.
@@ -267,6 +268,91 @@ records each verdict.
 
 [Choosing the models discover and verify use](choosing-models.md) explains
 the list, every field of an entry, and the errors you can meet.
+
+## The loop from a schema to a spec {#loop}
+
+Discover is one step in a longer loop. A first spec for a production
+database, or a refresh after the schema changes, goes through six steps.
+Datadouble runs some of them, a person runs others, and a coding agent can
+take one of them on. The person makes every decision about the data:
+
+```mermaid
+flowchart TD
+    lock["<b>Datadouble</b><br>1. lock: list every table and column"]:::dd
+    code["<b>Coding agent or person</b><br>2. read the code: mark the tables it uses"]:::agent
+    confirm["<b>Person</b><br>3. confirm the rest, exclude what is unused"]:::person
+    discover["<b>Datadouble</b><br>4. discover: profile and judge each table"]:::dd
+    evidence[/"bundle.json and summary.md<br>kinds and counts, no values"/]:::file
+    suggested[/"suggested.yml<br>a starting point, never a spec"/]:::file
+    review["<b>Person</b><br>5. review: decide each gap"]:::person
+    spec[("the spec")]:::file
+    check["<b>Datadouble</b><br>6. lock, plan, test build"]:::dd
+    merge["<b>Person</b><br>merge"]:::person
+
+    lock --> code --> confirm --> discover
+    discover --> evidence --> review
+    discover --> suggested -. "read, never copied whole" .-> review
+    review -- "only what was decided" --> spec --> check --> merge
+    check -- "plan refuses, or the PII scan flags a value" --> review
+    merge -. "the schema changes: the lock lists what is new" .-> discover
+
+    classDef dd fill:#1b1b1b,stroke:#1b1b1b,color:#ffffff
+    classDef person fill:#b3261e,stroke:#b3261e,color:#ffffff
+    classDef agent fill:#1f5fa8,stroke:#1f5fa8,color:#ffffff
+    classDef file fill:#ffffff,stroke:#6b6b6b,color:#1b1b1b
+```
+
+Black steps are Datadouble's, red steps are a person's, and the blue step
+is one a coding agent can do for the person. The white shapes are files.
+
+1. **List every table.** Write a spec that names only the source, and run
+   `datadouble lock`. The lock lists every table and column in the source.
+   A lock that succeeds also proves the machine can reach the source.
+2. **Read the code.** A person, or a coding agent working with one, reads
+   the application code and marks every table it uses, in SQL or through
+   an ORM. Look for table names built at run time, for other programs that
+   read the database, and for the parents that copied rows reference. Code
+   can prove that a table is used, never that it isn't, so the tables left
+   over are only candidates for excluding.
+3. **Confirm the candidates.** A person checks each candidate. When the
+   code can't settle it, the table's last write time and its row count
+   help, and so does asking the table's owners. Exclude what is confirmed
+   unused, with a comment in the spec on each exclude saying why.
+4. **Run discover** on what is left. It profiles every copied table, the
+   model judges each one, and discover writes `bundle.json`, `summary.md`
+   and `suggested.yml`. These files hold kinds and counts, never values.
+5. **Review the gaps.** A person decides each gap. They can accept the
+   suggested rule, keep a value real on purpose (a public fact, for
+   example), mark the gap a false alarm, or ask the column's owner. An
+   agent can read the bundle and draft rules with them. `suggested.yml` is
+   where the review starts: copy into the spec only what you have decided.
+6. **Lock, plan and test.** Lock the spec again, check it with
+   `datadouble plan`, and run a test build. When plan refuses something or
+   the PII scan flags a value, that is a gap to decide, so it goes back to
+   the review. When the test build passes, merge the spec.
+
+The loop doesn't end at the merge. When the schema changes, run `lock`
+again: its list of changes names the new tables and columns. Strict mode
+refuses to copy them until someone decides about them
+([excludes and strict mode](../excludes-and-strict-mode.md)). Run discover
+again so the model judges the new columns, and review its gaps as before.
+
+### The loop with only the span model {#loop-span-model}
+
+Some sites have no generative model, or none they are allowed to send rows
+to. They can still run the loop with the span model alone. Steps 1 to 3 and
+step 6 don't change. Step 4 changes: discover labels names and addresses in
+free text with the span model and runs its pattern detectors and name
+hints, but no model judges whole tables. `summary.md` then opens by saying
+its suggestions are best effort, as
+[without a generative model](#without-a-model) describes.
+
+So step 5 carries more of the load. Nothing clears a column that only its
+name made suspect, such as `products.name`, so expect more false alarms.
+Nothing flags a person's name in a column with a neutral name such as
+`contact` or `memo` unless the span model found names in its text. Read
+those columns yourself, and ask their owners when the column name doesn't
+say what they hold.
 
 ## What it can't do {#limits}
 

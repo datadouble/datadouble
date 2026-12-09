@@ -26,6 +26,11 @@ organization runs inside the production boundary judges every copied table
 and says which columns hold personal data. Use it if you have such a model.
 Without one, discover's personal-data findings are best effort.
 
+Discover is one step in a longer loop, from listing the source's tables to
+merging a reviewed spec. [The loop from a schema to a
+spec](ai-assisted-discovery.md#loop) draws it, shows who does each step,
+and covers the loop with only the span model.
+
 This page covers, in order:
 
 1. what discover reads, and what leaves the database at each of its two

@@ -27,7 +27,11 @@ inside the boundary, listed with kind `openai` in the machine's
 `DATADOUBLE_MODELS` file. The model returns a kind and a confidence per
 column and JSON path, never text. The person then checks a judged list
 instead of reading every column, and the model catches what they'd skim
-past. Read `docs/using/ai-assisted-discovery.md` for the whole picture.
+past. Read `docs/using/ai-assisted-discovery.md` for the whole picture. Its
+section "The loop from a schema to a spec" (`#loop`) draws the steps from
+`datadouble lock` to a merged spec, who does each (Datadouble, the person,
+or you reading the code), where `suggested.yml` goes, and how the loop
+changes with only the span model (`#loop-span-model`).
 
 - While discover judges, it prints a line per table naming each column
   the model found personal, with its kind and confidence, and counting
