@@ -1,0 +1,25 @@
+.github/workflows/ci.yml
+  s_41bda92defa539::t_c60c689134aae1 159-167,216-222,225,304-305,321,385,482
+Makefile
+  s_41bda92defa539::t_50c41a115023a7 41-44,131
+TESTING.md
+  s_41bda92defa539::t_6c94118869d2f8 248-249
+docs/how-our-ci-works.md
+  s_41bda92defa539::t_1b597d36dfb8b1 188,191-192
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "0dd66bdd2a16f0a6d78a6b5290ca5dedf78e985f",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
