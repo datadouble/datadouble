@@ -146,6 +146,27 @@ more than one shard.
 On your machine, groups run whole unless you ask for one shard, such as
 `make test-group GROUP=mysql/2`.
 
+### Workers: several tests at once inside one job
+
+Most of a test's time goes to waiting: for a working database's container to
+start, for a dump to load, for a restore to verify. A runner's four CPUs sit
+mostly idle meanwhile. So a group can also run its tests several at a time
+inside each job, on pytest-xdist **workers**. More workers cost no extra
+setup and no extra runner, unlike more shards, and GitHub runs only about 20
+jobs at once, so a new shard can wait for a free runner.
+
+The workers share the group's source databases. That works because every
+test makes its own databases on the shared server, with a random suffix in
+their names, and keeps its working databases in its own temporary directory.
+The one kind of test that can't share is one that changes the whole server,
+such as installing a MySQL plugin, which every test reading the server's
+catalog would then see. Such a test is marked `server_wide` and runs while no
+other test in the job does.
+
+The number of workers is the column after the shards in
+`tests/integration-groups.txt`. A group keeps one worker until its tests have
+passed running in parallel.
+
 ### Why each group runs as a particular user
 
 A physical golden image is the database's own files. When someone later

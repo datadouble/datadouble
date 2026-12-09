@@ -86,6 +86,17 @@ def test_durations_are_recorded_and_merged(pytester: pytest.Pytester, tmp_path: 
     assert len(combined) == 9
 
 
+def test_parallel_runs_record_every_test(
+    pytester: pytest.Pytester, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # pytest-xdist's workers are new processes, which find shard.py the way
+    # this one does.
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).parents[2] / "scripts"))
+    recorded = tmp_path / "parallel.json"
+    run(pytester, "-n", "2", "--record-durations", str(recorded)).assert_outcomes(passed=7)
+    assert sorted(read_durations(recorded)) == [f"test_numbers.py::test_{n}" for n in range(7)]
+
+
 def test_merge_needs_an_output(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["merge"]) == 2
     assert main([]) == 2

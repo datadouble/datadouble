@@ -74,7 +74,7 @@ container images to it is a separate decision; Dependabot does not propose it.
 ## Integration groups and Compose services
 
 The integration suite runs in groups, listed in `tests/integration-groups.txt`
-with each group's user, number of shards, Compose services and test paths;
+with each group's user, number of shards and workers, Compose services and test paths;
 `tests/scripts/test_integration_groups.py` checks that every test path belongs
 to exactly one. `make test-group GROUP=<name>` starts only that group's
 services, waits for them to be healthy, and runs its tests; `make
@@ -91,6 +91,17 @@ order. A group gets more shards when its job becomes the slowest; each shard
 pays the job's setup again (two minutes for most engines, five for Oracle's
 large image), so a group whose tests take a few minutes keeps one. Locally a
 group runs whole.
+
+Inside a job, a group with more than one worker in the table runs its tests
+that many at a time with pytest-xdist, all against the same Compose services
+(decision 193). Tests can share a server because each makes its own
+randomly named databases and keeps its working databases' files in its own
+temporary directory. A test that changes what every test on a server sees,
+such as installing a MySQL plugin, which every catalog then lists, must be
+marked `@pytest.mark.server_wide`: it then runs while no other integration
+test does. A test that passes alone but fails beside others on a
+multi-worker group usually lacks that mark. Workers apply locally too, so
+`make test-group GROUP=mysql` runs four at once.
 
 Every integration job records its tests' durations and prints the slowest;
 the **Integration coverage** job merges them into the

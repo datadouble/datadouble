@@ -33,7 +33,7 @@ rows() {
 }
 
 field() {
-    # The FIELD-th column (1-5) of GROUP's row, trimmed.
+    # The FIELD-th column (1-6) of GROUP's row, trimmed.
     rows | awk -F'|' -v group="$1" -v column="$2" '
         { name = $1; gsub(/^ +| +$/, "", name) }
         name == group { value = $column; gsub(/^ +| +$/, "", value); print value; found = 1 }
@@ -54,7 +54,7 @@ known() {
 }
 
 run_tests() {
-    local run=$1 group=${1%%/*} name=${1/\//-} who uid gid groups=--clear-groups shard=()
+    local run=$1 group=${1%%/*} name=${1/\//-} who uid gid groups=--clear-groups shard=() workers=()
     who=$(field "$group" 2)
     uid=${who%:*} gid=${who#*:}
     if [ "$run" != "$group" ]; then
@@ -62,6 +62,12 @@ run_tests() {
         if [ -f "$durations" ]; then
             shard+=(--shard-durations "$durations")
         fi
+    fi
+    # A group whose tests can share its servers runs them on several
+    # pytest-xdist workers at once; the controller records every worker's
+    # durations.
+    if [ "$(field "$group" 4)" -gt 1 ]; then
+        workers=(--numprocesses "$(field "$group" 4)")
     fi
     if [ -S /var/run/docker.sock ]; then
         groups="--groups=$(stat -c %g /var/run/docker.sock)"
@@ -74,7 +80,7 @@ run_tests() {
         /src/.venv/bin/pytest -p no:cacheprovider -m "not ci_conformance" \
         --cov --cov-report= --cov-fail-under=0 \
         --durations=15 --durations-min=5 --record-durations "/reports/durations.$name.json" \
-        "${shard[@]}" $(field "$group" 5)
+        "${shard[@]}" "${workers[@]}" $(field "$group" 6)
 }
 
 case "${1:-}" in
@@ -97,7 +103,7 @@ case "${1:-}" in
         shift
         for run in "$@"; do known "$run"; done
         for run in "$@"; do
-            field "${run%%/*}" 4 | tr ' ' '\n'
+            field "${run%%/*}" 5 | tr ' ' '\n'
         done | awk 'NF && !seen[$0]++' | tr '\n' ' '
         echo
         ;;

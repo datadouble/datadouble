@@ -457,6 +457,8 @@ subset:
 """
 
 
+# The plugin is server-wide: every catalog read while it is installed lists it.
+@pytest.mark.server_wide
 def test_plugins_the_data_needs_are_installed(source: MysqlScratch, tmp_path: Path) -> None:
     # The example full-text parser that ships in the official image.
     admin("INSTALL PLUGIN simple_parser SONAME 'mypluglib.so'")

@@ -2752,6 +2752,17 @@ Amends [decision 98](#decision-98).
 
 **Why:** Each of about 30 jobs rebuilt the same image, restoring its cache and reinstalling the workspace, then exported it from the builder as a tarball and loaded it into the daemon; the engines' images took the same tarball round trip. About a quarter of the integration and conformance jobs' runner time went before their first test, and CI runs at most about 20 jobs at once, so a minute saved in each job shortens the whole run. Built once, the image cut the integration jobs' time to their first test by about a third, a minute each and two for Oracle's. On a slow runner each of those steps took four to five times longer. An artifact needs no registry write, so pull requests from forks work too, and it expires by itself. The Datadouble image builds in about 30 s, less than waiting for a shared build would add to the run's longest jobs.
 
+### 193. An integration group runs its tests on several workers at once {#decision-193}
+
+**Decided:** `tests/integration-groups.txt` gives each group a number of pytest-xdist workers beside its number of shards. A shard runs its tests that many at a time, every worker against the group's one set of Compose services.
+
+- Tests already keep to their own databases on a shared server (named with a random suffix) and their own temporary directories, which hold every working database's files, and servers get their own names (decision 187) and ports.
+- A test that changes what every test on a server sees, such as installing a MySQL plugin, which every catalog lists, is marked `server_wide`. It runs while no other integration test does: it holds an exclusive lock on a file the workers share, and every other integration test holds it shared.
+- The controller records every worker's durations and pytest-cov combines their coverage, so the reports are the same as a serial run's.
+- A group keeps one worker until its tests have been run in parallel and pass.
+
+**Why:** Most of a group's time is spent waiting on containers, not on the runner's four CPUs. Workers inside a job use that time without paying a job's setup again, and without another job, which would wait for a free runner when the workflow already starts more jobs than run at once.
+
 Amends [decision 88](#decision-88).
 
 ## Open
