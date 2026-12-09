@@ -24,6 +24,21 @@ entry here says how to move to it.
   `DATADOUBLE_BOUNDARY=inside`, the `datadouble-boundary` ConfigMap and the
   `outside_boundary` error code are unchanged, so nothing needs updating.
 
+### Fixed
+
+- **A dropped connection to a generative model no longer ends discover's
+  judging.** The `openai` judge tries a call that fails on the way (a
+  connection error, a timeout, or status 408, 429 or 5xx) twice more,
+  after 5 and then 20 seconds, before it gives up. One reset from a proxy
+  used to stop judging for every table left.
+- **Starting Elasticsearch nodes takes about 7 seconds less** wherever no
+  cloud instance metadata service answers. Datadouble's nodes now skip the
+  S3 module's region lookup, which they never need: they only use
+  filesystem snapshot repositories.
+- **Discover's progress lines say which tables are excluded.** An excluded
+  table is listed as "excluded, not read" instead of looking as if it were
+  sampled.
+
 ## [0.1.1] - 2026-12-09
 
 ### Added

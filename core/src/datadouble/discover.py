@@ -966,6 +966,12 @@ class _Discovery:
                     continue
         return covered
 
+    def progress_name(self, table: Table) -> str:
+        """How the progress line names a table; an excluded one is listed, never read."""
+        if self.treatments[table.name] is Treatment.EXCLUDED:
+            return f"{table.name} (excluded, not read)"
+        return str(table.name)
+
     def _skip(self, what: str, error: EngineError) -> None:
         """Record a query that failed or ran past the time limit; discover carries on."""
         self.skipped.append(f"{what} skipped: {error}")
@@ -1916,7 +1922,7 @@ def discover(spec: Spec, registry: Registry, options: Options) -> Discovered:
                 profile = stack.enter_context(profiling[source.name].profile(options.timeout))
                 stats = {s.table: s for s in profile.stats()}
                 tables = source.catalog.tables
-                for table in progress.each("discover: sampling table", tables, lambda t: t.name):
+                for table in progress.each("discover: reading table", tables, run.progress_name):
                     found = run.table(profile, table, stats.get(table.name))
                     profiled.append(found)
                     if found.time is not None:
