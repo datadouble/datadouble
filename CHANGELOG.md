@@ -10,6 +10,15 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+### Changed
+
+- **Oracle builds script the schema about three times faster.** The Oracle
+  adapter now asks for object definitions one type at a time per schema
+  instead of one object at a time, which reloaded the same metadata for every
+  table with LOB columns. The statements it writes are unchanged. Working
+  containers, whose databases are thrown away, also stop in under a second
+  instead of 10.
+
 ## [0.1.2] - 2026-12-09
 
 ### Added

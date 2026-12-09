@@ -43,7 +43,7 @@ from datadouble_oracle.introspect import (
 )
 from datadouble_oracle.objects import read_objects
 from datadouble_oracle.render import Renderer, as_of_value, bindable, quote, uses_as_of
-from datadouble_oracle.script import Phase, Schema, Statement, split_trigger
+from datadouble_oracle.script import ObjectScripts, Phase, Schema, Statement, split_trigger
 from datadouble_oracle.server import OracleServer, Tools, default_image, literal
 from datadouble_oracle.source import (
     ExtractIndex,
@@ -404,6 +404,53 @@ class ScriptedCursor:
         /,
     ) -> None:
         return None
+
+
+class ScriptedConnection:
+    """A connection whose every cursor is the one scripted cursor."""
+
+    def __init__(self, cursor: ScriptedCursor) -> None:
+        self.scripted = cursor
+
+    def cursor(self) -> ScriptedCursor:
+        return self.scripted
+
+    def commit(self) -> None:
+        raise NotImplementedError
+
+    def rollback(self) -> None:
+        raise NotImplementedError
+
+    def close(self) -> None:
+        raise NotImplementedError
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        kind: type[BaseException] | None,
+        error: BaseException | None,
+        trace: TracebackType | None,
+        /,
+    ) -> None:
+        return None
+
+
+def test_an_object_its_types_reading_missed_is_read_alone() -> None:
+    ddl = 'CREATE TABLE "SHOP"."KEPT" ("ID" NUMBER)'
+    cursor = ScriptedCursor(
+        {
+            # The handle for the schema's tables returns none of them.
+            "DBMS_METADATA.OPEN": [(7,)],
+            "FETCH_DDL": [(None,)],
+            "DBMS_METADATA.CLOSE": [],
+            "GET_DDL": [(ddl,)],
+        }
+    )
+    scripts = ObjectScripts(ScriptedConnection(cursor))
+    assert scripts.ddl("TABLE", "KEPT", "SHOP") == ddl
+    assert scripts.read == {("TABLE", "SHOP"): {}}
 
 
 def test_tables_need_their_object_types_and_the_sequences_their_defaults_draw_from() -> None:

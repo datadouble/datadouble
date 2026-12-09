@@ -41,10 +41,12 @@ _SEED = "/opt/oracle/oradata/FREE/pdbseed/"
 _SYS_VARIABLE = "ORACLE_PWD"
 # The image's own start; on SIGTERM its script shuts the database down but goes
 # on waiting for its log, so this one shuts down and exits itself. Working
-# databases are unplugged before the container stops.
+# databases are unplugged before the container stops, leaving their files
+# consistent, and the container database dies with the container, so it is
+# aborted: an orderly shutdown takes 10 s or more and keeps nothing.
 _START = """
 "$ORACLE_BASE/$RUN_FILE" &
-trap 'printf "SHUTDOWN IMMEDIATE\\nEXIT\\n" | sqlplus -s / as sysdba > /dev/null; exit 0' TERM
+trap 'printf "SHUTDOWN ABORT\\nEXIT\\n" | sqlplus -s / as sysdba > /dev/null; exit 0' TERM
 wait
 """
 # Ready once SYS logs in with this start's password, which the image sets only

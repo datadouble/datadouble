@@ -115,6 +115,70 @@ END;
 
 _DDL = "SELECT DBMS_METADATA.GET_DDL(:kind, :name, :owner) FROM dual"
 
+# One handle reads every object of a type in a schema. GET_DDL opens a handle
+# per object, and DBMS_METADATA loads a stylesheet for each handle, which
+# takes seconds for a table with LOB columns; one handle loads it once. The
+# transform parameters are GET_DDL's session ones, set on the handle, where one
+# the object type lacks (a view's SEGMENT_ATTRIBUTES) is an error, not ignored.
+# Both run as functions in a query, so their answers come back as rows.
+_OPEN = """
+WITH
+    FUNCTION opened(kind VARCHAR2, owner VARCHAR2) RETURN NUMBER IS
+        handle NUMBER := DBMS_METADATA.OPEN(kind);
+        transform NUMBER;
+        PROCEDURE param(name VARCHAR2, value BOOLEAN) IS
+        BEGIN
+            DBMS_METADATA.SET_TRANSFORM_PARAM(transform, name, value);
+        EXCEPTION
+            WHEN OTHERS THEN
+                IF SQLCODE <> -31600 THEN
+                    RAISE;
+                END IF;
+        END;
+    BEGIN
+        DBMS_METADATA.SET_FILTER(handle, 'SCHEMA', owner);
+        DBMS_METADATA.SET_PARSE_ITEM(handle, 'NAME');
+        transform := DBMS_METADATA.ADD_TRANSFORM(handle, 'DDL');
+        param('SEGMENT_ATTRIBUTES', FALSE);
+        param('STORAGE', FALSE);
+        param('TABLESPACE', FALSE);
+        param('REF_CONSTRAINTS', FALSE);
+        param('SQLTERMINATOR', FALSE);
+        param('PRETTY', TRUE);
+        RETURN handle;
+    END;
+SELECT opened(:kind, :owner) FROM dual
+"""
+
+# The handle's next object, as the length of its name, a colon, its name and
+# its DDL; null after the last. An object can come as several statements (a
+# trigger and its ALTER TRIGGER), which GET_DDL returns joined.
+_FETCH = """
+WITH
+    FUNCTION fetched(handle NUMBER) RETURN CLOB IS
+        ddls sys.ku$_ddls := DBMS_METADATA.FETCH_DDL(handle);
+        name VARCHAR2(4000);
+        joined CLOB;
+    BEGIN
+        IF ddls IS NULL THEN
+            RETURN NULL;
+        END IF;
+        FOR i IN 1 .. ddls(1).parseditems.COUNT LOOP
+            IF ddls(1).parseditems(i).item = 'NAME' THEN
+                name := ddls(1).parseditems(i).value;
+            END IF;
+        END LOOP;
+        joined := LENGTH(name) || ':' || name;
+        FOR i IN 1 .. ddls.COUNT LOOP
+            joined := joined || ddls(i).ddltext;
+        END LOOP;
+        RETURN joined;
+    END;
+SELECT fetched(:handle) FROM dual
+"""
+
+_CLOSE = "BEGIN DBMS_METADATA.CLOSE(:handle); END;"
+
 # Object types first, then everything else in the order a copy creates it.
 _OBJECTS = """
 SELECT o.owner, o.object_name, o.object_type
@@ -210,6 +274,39 @@ def _ddl(connection: Connection, kind: str, name: str, owner: str) -> str:
     return str(read(ddl)).strip()
 
 
+def _all_ddl(connection: Connection, kind: str, owner: str) -> dict[str, str]:
+    """The DDL of every object of ``kind`` in ``owner``'s schema, by name."""
+    found: dict[str, str] = {}
+    with connection.cursor() as cursor:
+        cursor.execute(_OPEN, {"kind": kind.replace(" ", "_"), "owner": owner})
+        ((handle,),) = cursor.fetchall()
+        try:
+            while True:
+                cursor.execute(_FETCH, {"handle": int(str(handle))})
+                ((fetched,),) = cursor.fetchall()
+                if fetched is None:
+                    return found
+                length, _, rest = str(read(fetched)).partition(":")
+                found[rest[: int(length)]] = rest[int(length) :].strip()
+        finally:
+            cursor.execute(_CLOSE, {"handle": int(str(handle))})
+
+
+class ObjectScripts:
+    """Objects' DDL, read a schema and an object type at a time as objects are asked for."""
+
+    def __init__(self, connection: Connection) -> None:
+        """Read through ``connection``, with the session's transform parameters set."""
+        self.connection = connection
+        self.read: dict[tuple[str, str], dict[str, str]] = {}
+
+    def ddl(self, kind: str, name: str, owner: str) -> str:
+        """One object's DDL; one that reading its whole type missed is read alone."""
+        if (kind, owner) not in self.read:
+            self.read[kind, owner] = _all_ddl(self.connection, kind, owner)
+        return self.read[kind, owner].pop(name, None) or _ddl(self.connection, kind, name, owner)
+
+
 def _views_in_order(
     views: list[tuple[str, str]], needs: dict[str, set[str]]
 ) -> list[tuple[str, str]]:
@@ -286,9 +383,10 @@ def _script(connection: Connection, schemas: tuple[str, ...]) -> Schema:
         *((owner, name, "VIEW") for owner, name in views),
         *(item for item in objects if item[2] not in {"TYPE", "SEQUENCE", "TABLE", "VIEW"}),
     ]
+    scripts = ObjectScripts(connection)
     statements: list[Statement] = []
     for owner, name, kind in ordered:
-        ddl = _ddl(connection, _METADATA_KINDS.get(kind, kind), name, owner)
+        ddl = scripts.ddl(_METADATA_KINDS.get(kind, kind), name, owner)
         full = object_name(owner, name)
         table = TableName.of(owner, name) if kind == "TABLE" else triggers.get(full)
         disabled = False
@@ -323,7 +421,7 @@ def _script(connection: Connection, schemas: tuple[str, ...]) -> Schema:
                 phase=Phase.INDEX,
                 owner=index_owner,
                 name=object_name(index_owner, index_name),
-                sql=_ddl(connection, "INDEX", index_name, index_owner),
+                sql=scripts.ddl("INDEX", index_name, index_owner),
                 table=target,
                 requires=None if row[4] is None else str(row[4]),
             )
