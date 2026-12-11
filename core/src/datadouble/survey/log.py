@@ -1,0 +1,253 @@
+# Copyright (c) 2026- Tight Line LLC
+# SPDX-License-Identifier: MIT
+
+"""The survey's log, ``events.jsonl``: reading it, replaying it, and appending to it.
+
+The log is one JSON object a line. The first line is the :class:`Header`;
+each line after it is one event. Each event's ``prev`` is the SHA-256 of the
+line before it, as written, so changing, dropping or reordering a line breaks
+the chain at the next one.
+
+An append writes the line and its newline, flushes it and syncs the file to
+disk before it returns. A line that doesn't end in a newline was never
+acknowledged, so a log whose last line is cut short lost nothing anyone saw:
+replay drops that line and says so. Any other break, such as a line that
+isn't an event, a gap in the sequence numbers, a hash that doesn't match, or
+an event the rules don't allow, refuses the whole log and names the event.
+"""
+
+import datetime as dt
+import hashlib
+import os
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from types import TracebackType
+from typing import BinaryIO, Self
+
+from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
+
+from datadouble import progress
+from datadouble.names import FileDigest, SpecName
+from datadouble.survey.model import FORMAT_VERSION, Event, Header, KeyContext
+from datadouble.survey.state import RefusedError, State, SurveyError
+
+EVENTS = "events.jsonl"
+"""The log's file name in a survey's directory."""
+
+EVENT: TypeAdapter[Event] = TypeAdapter(Event)
+"""Reads and writes any event. Reading needs a :class:`KeyContext`."""
+
+
+class FormatVersionError(SurveyError):
+    """A log written in a format this release doesn't read."""
+
+
+class BrokenLogError(SurveyError):
+    """A log whose hash chain is broken, or whose events the rules don't allow."""
+
+    def __init__(self, path: Path, seq: int, reason: str) -> None:
+        """A break at event ``seq`` (0 for the header) of the log at ``path``."""
+        self.path = path
+        self.seq = seq
+        where = "its header" if seq == 0 else f"event {seq}"
+        super().__init__(f"survey log {path} is broken at {where}: {reason}")
+
+
+def digest(line: bytes) -> FileDigest:
+    """The hash the next event's ``prev`` carries for ``line``, written without its newline."""
+    return FileDigest(f"sha256:{hashlib.sha256(line).hexdigest()}")
+
+
+def encode(item: Event | Header) -> bytes:
+    """One line of the log, without its newline."""
+    return item.model_dump_json(exclude_none=True).encode()
+
+
+def _first_error(error: ValidationError) -> str:
+    first = error.errors()[0]
+    place = ".".join(str(part) for part in first["loc"])
+    return f"{place}: {first['msg']}" if place else first["msg"]
+
+
+class _Versioned(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    format_version: int | str | None = None
+
+
+def _header(path: Path, line: bytes) -> Header:
+    try:
+        version = _Versioned.model_validate_json(line).format_version
+    except ValidationError as error:
+        reason = f"the header is not a JSON object ({_first_error(error)})"
+        raise BrokenLogError(path, 0, reason) from error
+    if version != FORMAT_VERSION:
+        message = (
+            f"survey log {path} is in format version {version!r}; this release of"
+            f" Datadouble reads version {FORMAT_VERSION} only"
+        )
+        raise FormatVersionError(message)
+    try:
+        return Header.model_validate_json(line)
+    except ValidationError as error:
+        raise BrokenLogError(path, 0, _first_error(error)) from error
+
+
+@dataclass(frozen=True, slots=True)
+class Replay:
+    """A log read from disk: the state it builds, and how much of the file it used."""
+
+    state: State
+    events: tuple[Event, ...]
+    last: FileDigest
+    """The hash of the last line kept: the next event's ``prev``."""
+    length: int
+    """Bytes of the file that hold the header and the events kept."""
+    dropped: str | None
+    """What replay dropped from the end of the file and why, or None."""
+
+
+def replay(path: Path) -> Replay:
+    """Read the log at ``path`` and build its state, changing nothing on disk."""
+    data = path.read_bytes()
+    *lines, torn = data.split(b"\n")
+    if not lines:
+        message = f"survey log {path} has no complete header"
+        raise SurveyError(message)
+    header = _header(path, lines[0])
+    state = State(header)
+    context = KeyContext(header.table_parts)
+    last = digest(lines[0])
+    events: list[Event] = []
+    for seq, line in enumerate(lines[1:], start=1):
+        try:
+            event = EVENT.validate_json(line, context=context)
+        except ValidationError as error:
+            raise BrokenLogError(path, seq, _first_error(error)) from error
+        if event.seq != seq:
+            raise BrokenLogError(path, seq, f"the line has sequence number {event.seq}")
+        if event.prev != last:
+            reason = "its prev hash doesn't match the line before it"
+            raise BrokenLogError(path, seq, reason)
+        try:
+            state.apply(event)
+        except RefusedError as error:
+            raise BrokenLogError(path, seq, str(error)) from error
+        events.append(event)
+        last = digest(line)
+    dropped = None
+    if torn:
+        dropped = (
+            f"survey log {path}: dropped an incomplete last line of {len(torn)} bytes after"
+            f" event {state.seq}; it was never acknowledged"
+        )
+    return Replay(state, tuple(events), last, len(data) - len(torn), dropped)
+
+
+class Survey:
+    """A survey's log open for appending, and the state it builds.
+
+    Use :meth:`create` for a new survey and :meth:`open` for one that exists.
+    One process at a time appends to a log.
+    """
+
+    def __init__(self, path: Path, handle: BinaryIO, done: Replay) -> None:
+        """Wrap an open log; use :meth:`create` or :meth:`open`."""
+        self.path = path
+        self.state = done.state
+        self.events = list(done.events)
+        self.dropped = done.dropped
+        self._last = done.last
+        self._handle = handle
+        self._lock = threading.Lock()
+
+    @classmethod
+    def create(cls, path: Path, pipeline: SpecName, table_parts: int) -> Self:
+        """Start a new log at ``path``, which must not exist."""
+        header = Header(
+            format_version=FORMAT_VERSION,
+            pipeline=pipeline,
+            table_parts=table_parts,
+            created_at=dt.datetime.now(dt.UTC),
+        )
+        line = encode(header)
+        handle = path.open("xb")
+        handle.write(line + b"\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+        directory = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+        done = Replay(State(header), (), digest(line), len(line) + 1, None)
+        return cls(path, handle, done)
+
+    @classmethod
+    def open(cls, path: Path) -> Self:
+        """Replay the log at ``path`` and open it for appending.
+
+        An incomplete last line is cut from the file, with a progress note and
+        the reason in :attr:`dropped`.
+        """
+        done = replay(path)
+        handle = path.open("r+b")
+        if done.dropped is not None:
+            progress.note(done.dropped)
+            handle.truncate(done.length)
+            os.fsync(handle.fileno())
+        handle.seek(0, os.SEEK_END)
+        return cls(path, handle, done)
+
+    def append(self, event: Event) -> Event:
+        """Write ``event`` as the log's next line, sync it, apply it, and return it as written.
+
+        The log sets the event's sequence number, time and ``prev``. An event
+        the state can't take raises :class:`RefusedError` and writes nothing.
+        """
+        with self._lock:
+            stamped = event.model_copy(
+                update={
+                    "seq": self.state.seq + 1,
+                    "prev": self._last,
+                    "at": dt.datetime.now(dt.UTC),
+                }
+            )
+            line = encode(stamped)
+            written = EVENT.validate_json(line, context=KeyContext(self.state.header.table_parts))
+            self.state.check(written)
+            size = self._handle.tell()
+            try:
+                self._handle.write(line + b"\n")
+                self._handle.flush()
+                os.fsync(self._handle.fileno())
+            except OSError:
+                self._handle.truncate(size)
+                self._handle.seek(size)
+                raise
+            self.state.apply(written)
+            self.events.append(written)
+            self._last = digest(line)
+            return written
+
+    def since(self, seq: int) -> list[Event]:
+        """The events after sequence number ``seq``."""
+        return self.events[max(seq, 0) :]
+
+    def close(self) -> None:
+        """Close the log."""
+        self._handle.close()
+
+    def __enter__(self) -> Self:
+        """Use the survey in a ``with`` block that closes it."""
+        return self
+
+    def __exit__(
+        self,
+        kind: type[BaseException] | None,
+        error: BaseException | None,
+        trace: TracebackType | None,
+    ) -> None:
+        """Close the log."""
+        self.close()

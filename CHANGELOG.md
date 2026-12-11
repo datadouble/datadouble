@@ -10,6 +10,17 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+### Added
+
+- **The survey format**
+  ([#290](https://github.com/datadouble/datadouble/issues/290), decision 196).
+  A survey keeps what is known and decided about a pipeline's source in one
+  append-only, hash-chained log of events, `events.jsonl`, with no real
+  values in it. The core library's `datadouble.survey` package reads, writes
+  and replays it. No command uses it yet; the
+  [survey format](https://datadouble.tightlinesoftware.com/survey-format/)
+  page describes it.
+
 ## [0.1.4] - 2026-12-09
 
 ### Fixed

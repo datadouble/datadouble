@@ -254,3 +254,13 @@ to keep real will stay listed, and that is expected.
 Finish with a short summary: the sizes chosen, the tables excluded or kept
 structure-only and why, the rules added, the gaps deliberately left, and any
 question still open.
+
+## Survey logs
+
+Datadouble also has a format for keeping discovery's facts and decisions
+across rounds: a survey, the hash-chained event log `events.jsonl`
+(`docs/survey-format.md`). No command writes one yet, so the steps above
+don't use it. If a pipeline's repository holds an `events.jsonl`, never edit
+it by hand: any change breaks its hash chain, and Datadouble then refuses to
+load it and names the event where the chain breaks. Only a last line cut
+short, a write that was never acknowledged, is dropped with a message.
