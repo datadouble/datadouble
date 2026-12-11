@@ -58,6 +58,7 @@ from datadouble.run import (
     fingerprint,
     value_mapper,
 )
+from datadouble.runtime import Container, ContainerError, NoRuntime
 from datadouble.secrets import SecretError
 from datadouble.spec import (
     CHUNK_ROWS,
@@ -755,6 +756,26 @@ def test_runtime_is_required_from_extract(tmp_path: Path, registry: Registry) ->
     assert not planned.failed()
     with pytest.raises(RunError, match="the spec has no `runtime`"):
         run(tmp_path, registry, spec=bare, stages=(Stage.EXTRACT,), resume=planned.generation)
+
+
+def test_engines_without_containers_need_no_runtime(
+    tmp_path: Path, registry: Registry, engine: FakeEngine
+) -> None:
+    engine.capabilities_ = engine.capabilities_.model_copy(update={"containers": False})
+    bare = SPEC.replace("runtime:\n  fake: {}\n", "")
+    result = run(tmp_path, registry, spec=bare, stages=(Stage.PLAN, Stage.EXTRACT, Stage.LOAD))
+    assert not result.failed()
+    toolings = [t for t in engine.source.toolings if isinstance(t, Tooling)]
+    assert toolings
+    assert all(isinstance(t.runtime, NoRuntime) for t in toolings)
+    # Starting anything still fails, saying the spec has no runtime.
+    stand_in = NoRuntime()
+    stand_in.release(tmp_path)
+    container = Container(image="vendor/model:1", command=("serve",), owner=tmp_path)
+    with pytest.raises(ContainerError, match=r"can't run vendor/model:1 in a container"):
+        stand_in.run(container)
+    with pytest.raises(ContainerError, match="the spec has no `runtime`"):
+        stand_in.serve(container)
 
 
 def test_engines_get_the_runtime_and_image(

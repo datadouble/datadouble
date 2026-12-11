@@ -34,6 +34,9 @@ anonymize:
       faker: last_name
 ```
 
+The spec needs no `runtime`: the adapter starts no containers. Give it one
+only for a model server, such as the one a `scrub` rule starts.
+
 The token is an OAuth access token for a user who can read the objects and
 the Tooling API (the "View Setup and Configuration" permission), which lists
 the installed packages and every field of each object.

@@ -1595,7 +1595,9 @@ class Spec(_Model):
     """Which model a survey, and a refine session's inquiries, judge or label values with."""
     runtime: AdapterSettings | None = None
     """Where engine software runs, from extract on: ``{docker: {...}}`` or
-    ``{kubernetes: {...}}``. Extract and the stages after it need it. The
+    ``{kubernetes: {...}}``. Extract and the stages after it need it, except
+    for an engine that runs no containers, such as ``salesforce``. A model
+    server, such as one a ``scrub`` rule starts, still needs it. The
     ``kubernetes`` runtime reaches another cluster through ``kubeconfig``, a
     secret reference. It starts pods in the namespace given by ``namespace``.
     Without it, pods start where ``kubectl`` would put them: inside a cluster,

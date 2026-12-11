@@ -33,6 +33,14 @@ entry here says how to move to it.
   physical images, and `logical` otherwise, with the same signature and hash
   checks.
 
+### Changed
+
+- **A Salesforce spec needs no `runtime`**
+  ([#353](https://github.com/datadouble/datadouble/issues/353), decision 340).
+  The adapter starts no containers, yet a build needed `runtime: {docker: {}}`
+  and the Docker socket. A spec without `runtime` now builds, and only a step
+  that does need a container, such as starting a model server, asks for one.
+
 ## [0.2.1] - 2026-12-13
 
 ### Sizes start from the core table

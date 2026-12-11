@@ -3078,6 +3078,12 @@ Amends [decision 111](#decision-111).
 **Decided:** `fetch.format` has no fixed default. When the spec leaves it out, `fetch` takes `physical` if the engine makes physical images (`Capabilities.formats`), and `logical` otherwise. A format the spec names must be in the image, as before, or `fetch` fails. Signature, hash and channel handling are the same for both formats.
 
 **Why:** The default was `physical`, so `fetch` failed on every Salesforce image with "has no physical archive": the adapter makes only logical images. Nothing on the non-production side could take a promoted Salesforce image in, and reading the export store directly skips fetch's checks. Choosing from the engine, not from each image, keeps the choice fixed for a spec: an image that lacks the format its engine's default names still fails loudly.
+
+### 340. An engine that runs no containers needs no runtime {#decision-340}
+
+**Decided:** An engine adapter's capabilities say whether it runs software in containers (`containers`, true by default). For one that doesn't, such as Salesforce, a spec may leave out `runtime`. The build then gets a runtime that starts nothing: anything that still needs a container, such as a model server, fails saying the spec has no runtime. Releasing it does nothing, so the build never touches a Docker socket.
+
+**Why:** A Salesforce spec had to declare `runtime: {docker: {}}`, and the run needed the Docker socket, although nothing was started. That's a needless requirement on whoever runs the build, and a needless privilege on the machine. Failing when something does need a container keeps the error as clear as before.
 ## Open
 
 No questions are open at present.
