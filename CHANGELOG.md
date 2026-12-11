@@ -10,6 +10,52 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+### Added
+
+- **The survey format**
+  ([#290](https://github.com/datadouble/datadouble/issues/290), decision 196).
+  A survey keeps what is known and decided about a pipeline's source in one
+  append-only, hash-chained log of events, `events.jsonl`, with no real
+  values in it. The core library's `datadouble.survey` package reads, writes
+  and replays it, one process at a time. No command uses it yet; the
+  [survey format](https://datadouble.tightlinesoftware.com/survey-format/)
+  page describes it.
+- **Inquiries**
+  ([#291](https://github.com/datadouble/datadouble/issues/291)).
+  An inquiry asks about a source's data from inside the privacy boundary and
+  answers only in fixed shapes, whose types have no field a sampled value
+  could reach: `count`, `shape`, `distinct`, `verdict`, `example` (a value
+  the judge invents), `try_rule` and `references`. `try_rule` applies a
+  proposed anonymization rule to sampled rows without a build, and counts
+  the problems a build would hit: failures such as a JSON path that holds an
+  array in some rows, PII the scan still finds, outputs too long or of the
+  wrong type, and characters the column's character set can't store. Its
+  results are a new survey fact, `rule_trial`. The core library's
+  `datadouble.survey.inquiries` module implements them; no command runs
+  them yet. The MySQL and PostgreSQL adapters answer the counts and reads
+  they need. The
+  [inquiries](https://datadouble.tightlinesoftware.com/inquiries/) page
+  describes them.
+
+- **Rendering specs from a survey, and reading drift back**
+  ([#296](https://github.com/datadouble/datadouble/issues/296)). The core
+  library's `datadouble.survey.render` renders every spec of a pipeline from
+  its survey's accepted decisions: sizes become `subset.seeds`, and a size
+  that narrows another a spec that `extends` it; dispositions become
+  `exclude` and `structure_only`; handling becomes `anonymize` rules; and
+  false alarms that a PII scan finding backs become
+  `verify.pii_scan.allow` entries. Each rendered line has a comment with
+  its decision's reasoning and id. Rendering replaces only the settings a
+  survey owns in a spec file and keeps every other line, comments included.
+  `datadouble.survey.drift` compares spec files with what the survey
+  renders and proposes each difference as a decision by a new `unknown`
+  actor, so a survey can start from specs written by hand. Until someone
+  decides a proposal or answers a question, rendering keeps what the spec
+  file says about its subject, so it never takes protection away. No
+  command uses them yet; the
+  [rendering](https://datadouble.tightlinesoftware.com/survey-rendering/)
+  page describes them.
+
 ## [0.1.4] - 2026-12-09
 
 ### Fixed

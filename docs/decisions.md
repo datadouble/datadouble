@@ -2787,6 +2787,19 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 
 **Why:** On the runs after decisions 192 and 193, the conformance jobs start at once, since they don't wait for the test image, and the `jenkins-kubernetes` job ran 21 to 23 minutes, the longest in the run. **Integration coverage** waits for it, so it set the run's length, about 26 minutes, while the integration jobs ended by 17 to 22. Starting it earlier wasn't possible, so it had to get shorter. On those runs GitHub started the integration jobs in an order unrelated to the matrix's, so ordering jobs by duration would not have helped either.
 
+### 196. A survey is a hash-chained event log, replayed into memory {#decision-196}
+
+**Decided:** A pipeline's survey (what is known and decided about its source) is one append-only file, `events.jsonl`: a header with a `format_version`, then one JSON event a line, each carrying the SHA-256 of the line before it. The log is the only durable store; the current state is built in memory by replaying it and kept current by applying each event after it is written. The [survey format](survey-format.md) documents it, and the core library's `datadouble.survey` package reads and writes it.
+
+- **One survey per pipeline.** Sizes are one channel of it, beside table dispositions, column and JSON path handling, and relations. Policies, locks and work claims will be new event types and channels in a later format version.
+- **Facts, decisions and questions are named by the sequence number of the event that created them.** A decision's `rests_on` lists the facts and decisions it depends on; when one changes, a `decision.flagged_stale` event flags it, and the decision itself doesn't change.
+- **Subject keys are written as people read them**, such as `crm.contacts.email`. The header records how many parts a table's name has for the engine, which says whether a key names a table or a column. A rename makes the old key an alias, and history moves with it.
+- **Agents propose; people decide.** An agent can't accept, reject or supersede a decision. A session can accept, and its acceptance shows as unreviewed until a person accepts the decision too.
+- **An append is synced to disk before it returns.** A last line without its newline was never acknowledged, so replay drops it with a message. Any other break, including an event the rules refuse, stops the survey loading and names the event.
+- **No field can hold a real value.** Facts are counts, classes from fixed lists, scores, keys and code locations. A test lists every free-text field and fails when one is added.
+
+**Why:** Discovery takes many rounds, and the state that should carry from one round to the next lived in spec comments, chat logs and people's heads. An append-only log keeps who did what and why, which a table of current values would overwrite, and a survey that holds no values can leave the boundary and be reviewed beside the specs. Replaying 30,000 events takes about a second, so a database file beside the log would add a second store to keep consistent for no gain. The hash chain makes a hand edit or a lost line visible instead of silently changing a decision.
+
 ## Open
 
 No questions are open at present.

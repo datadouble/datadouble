@@ -23,6 +23,10 @@ columns and kinds are enums, with a confidence
 for each column or JSON path. Its only free field, the path, must be one
 discover found, so its answer can't carry a value. The binary checks every
 verdict (:func:`judged`).
+
+An inquiry can also ask it for an example (:meth:`OpenAIJudge.example`): one
+invented value that looks like a column's values, written free of personal
+data, to explain a verdict to drivers who never see the real ones.
 """
 
 import http.client
@@ -79,6 +83,34 @@ A business named after people, such as a law firm named for its partners,
 is person. Judge by what the column holds in general, not by one odd value.
 Give a confidence from 0 to 1. Use an empty path for the column itself.
 """
+
+
+_EXAMPLE_PROMPT = """\
+You help people decide how to anonymize a database column without letting
+them see its real values. You get the table's schema, a sample of its rows,
+the column (and, for a JSON column, the JSON path inside it) to explain, and
+the kind of personal data it was judged to hold.
+
+Write one invented example of a value that column or path could hold: the
+same format, length, language and kind of content as the real values, so a
+reader can see what the verdict is about. Invent every part of it. Never copy
+a value from the rows, or any part of one: not a name, an email address, a
+phone number, an address, an identifier or a phrase. Use made-up names, and
+example.com for email addresses and 555 numbers for phone numbers. If the
+values hold no personal data, write an example that holds none either.
+"""
+
+_EXAMPLE_LENGTH = 2000
+"""The longest example kept, in characters; the survey's limit."""
+
+
+def _example_schema() -> dict[str, object]:
+    return {
+        "type": "object",
+        "properties": {"example": {"type": "string", "maxLength": _EXAMPLE_LENGTH}},
+        "required": ["example"],
+        "additionalProperties": False,
+    }
 
 
 def _schema(brief: Brief) -> dict[str, object]:
@@ -204,6 +236,43 @@ class OpenAIJudge:
         except ValueError:
             parsed = None
         return judged(brief, _field(parsed, "columns"))
+
+    def example(
+        self, brief: Brief, rows: Sequence[Row], column: str, path: str | None, kind: Judged
+    ) -> str | None:
+        """An invented value like the column's or path's; None if the answer can't be read."""
+        question = json.loads(_question(brief, rows, {}))
+        question["explain"] = {"column": column, "path": path or "", "kind": kind.value}
+        cap = {"max_completion_tokens": _TOKENS_SPARE + _EXAMPLE_LENGTH} if self.cap_answers else {}
+        body = json.dumps(
+            {
+                "model": self.model,
+                "temperature": 0,
+                **cap,
+                "messages": [
+                    {"role": "system", "content": _EXAMPLE_PROMPT},
+                    {"role": "user", "content": json.dumps(question, ensure_ascii=False)},
+                ],
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {"name": "example", "strict": True, "schema": _example_schema()},
+                },
+            }
+        ).encode()
+        request = http_request(
+            f"{self.url.rstrip('/')}/chat/completions", body, headers=self._headers()
+        )
+        raw = self._send(request, brief.table)
+        choices = _items(_field(raw, "choices")) or [None]
+        content = _field(_field(choices[0], "message"), "content")
+        try:
+            parsed: object = json.loads(content) if isinstance(content, str) else None
+        except ValueError:
+            parsed = None
+        example = _field(parsed, "example")
+        if not isinstance(example, str) or not example.strip():
+            return None
+        return example.strip()[:_EXAMPLE_LENGTH]
 
     def _send(self, request: urllib.request.Request, table: str) -> object:
         """The parsed answer; :class:`Retry` tries a call that fails in transit again."""

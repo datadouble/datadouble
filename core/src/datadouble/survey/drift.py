@@ -1,0 +1,379 @@
+# Copyright (c) 2026- Tight Line LLC
+# SPDX-License-Identifier: MIT
+
+"""Drift: what a pipeline's spec files say that its survey doesn't.
+
+People edit specs by hand. When a session opens, :func:`drift` compares each
+spec file with what the survey renders and returns a proposal for every
+difference in the settings the survey owns, by the ``unknown`` actor, since
+nobody knows who made the edit. A person accepts or rejects each one. A spec
+with no survey behind it is all drift, so a session can start from specs
+written by hand: accept the proposals, and the survey renders the same specs.
+
+Drift never accepts anything, and it proposes nothing it has already
+proposed and nobody has decided. What a survey can't hold, it asks about
+instead, as a question by the same actor.
+"""
+
+import json
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from typing import Final
+
+from pydantic import JsonValue, TypeAdapter, ValidationError
+
+from datadouble.discover import Signal
+from datadouble.names import ColumnName
+from datadouble.spec import (
+    EXTENDS,
+    ExpressionRule,
+    FakerRule,
+    FormatPreservingRule,
+    HashRule,
+    NullRule,
+    PathsRule,
+    Rule,
+    ScrubRule,
+)
+from datadouble.survey.keys import ColumnKey, PathKey, SizeKey, SubjectKey, normal_path
+from datadouble.survey.model import (
+    Actor,
+    ActorKind,
+    Channel,
+    Choice,
+    DecisionProposed,
+    Disposition,
+    DispositionChoice,
+    Evidence,
+    HandlingChoice,
+    Method,
+    QuestionAsked,
+    ScanEvidence,
+    SizesChoice,
+)
+from datadouble.survey.render import (
+    Known,
+    SpecFileError,
+    allow_subject,
+    allowed_kinds,
+    known_tables,
+    lookup,
+    owned_table,
+    read_document,
+    scan_kinds,
+    size_of,
+    spec_file,
+    strings,
+    table_key,
+)
+from datadouble.survey.state import DecisionRecord, State
+
+UNKNOWN: Final = Actor(id="unknown", kind=ActorKind.UNKNOWN)
+"""Who drift proposes as: whoever edited the spec, whom the survey can't name."""
+
+type Drift = DecisionProposed | QuestionAsked
+"""A proposal for a difference, or a question about one the survey can't hold."""
+
+_RULES: TypeAdapter[dict[str, dict[str, Rule]]] = TypeAdapter(dict[str, dict[str, Rule]])
+_METHODS: dict[type, Method] = {
+    FakerRule: Method.FAKE,
+    HashRule: Method.HASH,
+    NullRule: Method.NULL,
+    FormatPreservingRule: Method.FORMAT_PRESERVING,
+    ScrubRule: Method.SCRUB,
+    ExpressionRule: Method.EXPRESSION,
+}
+_OWNED_BY_BASE = (
+    (("exclude",), "exclude"),
+    (("structure_only",), "structure_only"),
+    (("anonymize",), "anonymize"),
+    (("verify", "pii_scan", "allow"), "verify.pii_scan.allow"),
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _Found:
+    """A handling a spec file gives a column or JSON path."""
+
+    choice: HandlingChoice
+    evidence: tuple[Evidence, ...]
+    file: str
+    what: str
+    """What the file does, as reasoning says it."""
+
+
+def _choice(rule: Rule) -> HandlingChoice:
+    """The handling a spec's rule makes; an expression's condition moves to the handling."""
+    where = rule.where if isinstance(rule, ExpressionRule) else None
+    bare = rule.model_copy(update={"where": None}) if isinstance(rule, ExpressionRule) else rule
+    return HandlingChoice.model_validate(
+        {"method": _METHODS[type(rule)], "rule": bare, "where": where}
+    )
+
+
+def _said(choice: Choice) -> str:
+    return choice.model_dump_json(exclude_defaults=True, exclude={"channel"})
+
+
+def _against(current: DecisionRecord | None) -> str:
+    if current is None:
+        return "; the survey has no decision on it"
+    return f"; the survey's decision {current.id} says {_said(current.choice)}"
+
+
+def _scans(record: DecisionRecord) -> tuple[str, ...]:
+    choice = record.choice
+    false_alarm = isinstance(choice, HandlingChoice) and choice.method is Method.FALSE_ALARM
+    return scan_kinds(record.evidence) if false_alarm else ()
+
+
+def _same(record: DecisionRecord, choice: Choice, evidence: tuple[Evidence, ...]) -> bool:
+    return record.choice == choice and _scans(record) == scan_kinds(evidence)
+
+
+@dataclass(slots=True)
+class _Drift:
+    state: State
+    known: Known
+    proposals: list[DecisionProposed] = field(default_factory=list[DecisionProposed])
+    questions: list[QuestionAsked] = field(default_factory=list[QuestionAsked])
+
+    @property
+    def parts(self) -> int:
+        return self.state.header.table_parts
+
+    def ask(self, subject: SubjectKey | None, question: str) -> None:
+        for record in self.state.open_questions():
+            if record.subject == subject and record.question == question:
+                return
+        self.questions.append(QuestionAsked(actor=UNKNOWN, subject=subject, question=question))
+
+    def propose(
+        self,
+        subject: SubjectKey,
+        choice: Choice,
+        reasoning: str,
+        evidence: tuple[Evidence, ...] = (),
+    ) -> None:
+        resolved = self.state.resolve(subject)
+        for record in self.state.proposed():
+            if record.subject == resolved and _same(record, choice, evidence):
+                return
+        self.proposals.append(
+            DecisionProposed(
+                actor=UNKNOWN,
+                subject=subject,
+                choice=choice,
+                reasoning=reasoning,
+                evidence=evidence,
+            )
+        )
+
+    # Sizes
+
+    def size(
+        self, file: str, size: str, base: str | None, document: Mapping[str, JsonValue]
+    ) -> None:
+        seeds = lookup(document, ("subset", "seeds"))
+        written = {
+            str(table): str(condition)
+            for table, condition in (seeds.items() if isinstance(seeds, dict) else ())
+        }
+        choice = SizesChoice(extends=base, seeds=written)
+        key = SizeKey(size)
+        current = self.state.decision(key, Channel.SIZES)
+        if current is not None and current.choice == choice:
+            return
+        self.propose(key, choice, f"{file} gives size {size} {_said(choice)}{_against(current)}")
+
+    def inherited(self, file: str, size: str, document: Mapping[str, JsonValue]) -> None:
+        for path, name in _OWNED_BY_BASE:
+            if lookup(document, path):
+                self.ask(
+                    SizeKey(size),
+                    f"{file} extends another spec and sets its own {name}. A survey decides"
+                    f" {name} once for every size, so a size that extends another renders"
+                    f" none of its own, and these entries would go. Should the base size take"
+                    " them, or should they go?",
+                )
+
+    # Dispositions
+
+    def given(self, document: Mapping[str, JsonValue]) -> dict[SubjectKey, Disposition]:
+        """The dispositions a spec file gives the tables it names in full."""
+        given: dict[SubjectKey, Disposition] = {}
+        for setting, disposition in (
+            ("structure_only", Disposition.STRUCTURE_ONLY),
+            ("exclude", Disposition.EXCLUDE),
+        ):
+            for name in strings(document.get(setting)):
+                key = table_key(name, self.parts, self.known)
+                if key is not None:
+                    given[self.state.resolve(key)] = disposition
+        return given
+
+    def dispositions(self, roots: Iterable[tuple[str, Mapping[str, JsonValue]]]) -> None:
+        found: dict[SubjectKey, tuple[Disposition, str]] = {}
+        for file, document in roots:
+            for key, disposition in self.given(document).items():
+                earlier = found.setdefault(key, (disposition, file))
+                if earlier[0] is not disposition:
+                    self.ask(
+                        key,
+                        f"{earlier[1]} gives {key} {earlier[0]} and {file} gives it"
+                        f" {disposition}; a survey keeps one disposition for every size."
+                        " Which should it be?",
+                    )
+        for key, (disposition, file) in sorted(found.items(), key=lambda entry: str(entry[0])):
+            current = self.state.decision(key, Channel.DISPOSITION)
+            choice = DispositionChoice(disposition=disposition)
+            if current is None or current.choice != choice:
+                reasoning = f"{file} gives {key} {disposition}{_against(current)}"
+                self.propose(key, choice, reasoning)
+        for record in self.state.accepted(Channel.DISPOSITION):
+            keep = DispositionChoice(disposition=Disposition.KEEP)
+            if record.subject not in found and record.choice != keep:
+                reasoning = f"no spec excludes {record.subject} or copies it without rows"
+                self.propose(record.subject, keep, reasoning + _against(record))
+
+    # Handling
+
+    def rules(self, file: str, document: Mapping[str, JsonValue]) -> dict[SubjectKey, _Found]:
+        written = lookup(document, ("anonymize",))
+        owned = {
+            name: (table, entry)
+            for name, entry in (written.items() if isinstance(written, dict) else ())
+            if (table := owned_table(name, entry, self.parts, self.known)) is not None
+        }
+        for name in written if isinstance(written, dict) else ():
+            if name not in owned:
+                self.ask(
+                    table_key(name, self.parts, self.known),
+                    f"{file} anonymizes {name}, which a survey can't hold: it names tables in"
+                    " full, one rule a column or JSON path, so it leaves these rules as"
+                    " written. Should they move into the survey?",
+                )
+        try:
+            rules = _RULES.validate_json(json.dumps({n: c for n, (_, c) in owned.items()}))
+        except ValidationError as error:
+            message = f"{file}: anonymize does not match the spec schema: {error}"
+            raise SpecFileError(message) from None
+        found: dict[SubjectKey, _Found] = {}
+        for name, table_rules in rules.items():
+            for column, rule in table_rules.items():
+                key = ColumnKey(owned[name][0], ColumnName(column))
+                if isinstance(rule, PathsRule):
+                    for path, inner in rule.paths.items():
+                        self.found(found, PathKey(key, normal_path(path)), _choice(inner), file)
+                else:
+                    self.found(found, key, _choice(rule), file)
+        return found
+
+    def found(
+        self,
+        found: dict[SubjectKey, _Found],
+        subject: SubjectKey,
+        choice: HandlingChoice,
+        file: str,
+    ) -> None:
+        found[self.state.resolve(subject)] = _Found(
+            choice, (), file, f"{file} sets {subject} to {_said(choice)}"
+        )
+
+    def allowed(
+        self, file: str, document: Mapping[str, JsonValue], found: dict[SubjectKey, _Found]
+    ) -> None:
+        written = lookup(document, ("verify", "pii_scan", "allow"))
+        for name, value in written.items() if isinstance(written, dict) else ():
+            subject = allow_subject(name, self.parts, self.known)
+            kinds = allowed_kinds(value)
+            if subject is None or kinds is None:
+                continue
+            key = self.state.resolve(subject)
+            if key in found:
+                self.ask(
+                    key,
+                    f"{file} anonymizes {key} and also allows every {', '.join(kinds)} finding"
+                    " the PII scan makes in it. A survey holds one handling for it, so the"
+                    " rule stays and the allow entry goes. Is that right?",
+                )
+                continue
+            evidence = tuple(ScanEvidence(scan=Signal(kind)) for kind in kinds)
+            choice = HandlingChoice(method=Method.FALSE_ALARM)
+            what = f"{file} allows every {', '.join(kinds)} finding the PII scan makes in {key}"
+            found[key] = _Found(choice, evidence, file, what)
+
+    def handling(self, roots: Iterable[tuple[str, Mapping[str, JsonValue]]]) -> None:
+        found: dict[SubjectKey, _Found] = {}
+        for file, document in roots:
+            given = self.rules(file, document)
+            self.allowed(file, document, given)
+            for key, handling in given.items():
+                earlier = found.setdefault(key, handling)
+                if earlier.choice != handling.choice or earlier.evidence != handling.evidence:
+                    self.ask(
+                        key,
+                        f"{earlier.what}, and {handling.what}; a survey keeps one handling for"
+                        " every size. Which should it be?",
+                    )
+        for key, handling in sorted(found.items(), key=lambda entry: str(entry[0])):
+            current = self.state.decision(key, Channel.HANDLING)
+            if current is None or not _same(current, handling.choice, handling.evidence):
+                reasoning = handling.what + _against(current)
+                self.propose(key, handling.choice, reasoning, handling.evidence)
+        for record in self.state.accepted(Channel.HANDLING):
+            choice = record.choice
+            keeps = isinstance(choice, HandlingChoice) and choice.rule is None
+            if record.subject not in found and not (keeps and not _scans(record)):
+                reasoning = (
+                    f"no spec anonymizes {record.subject} or allows findings in it, so it keeps"
+                    " real values"
+                )
+                keep = HandlingChoice(method=Method.KEEP_REAL)
+                self.propose(record.subject, keep, reasoning + _against(record))
+
+
+def drift(state: State, files: Mapping[str, str]) -> list[Drift]:
+    """Proposals for every difference between a pipeline's spec files and its survey.
+
+    ``files`` maps each spec file's name, such as ``crm-qa.yml``, to its
+    text. Each must be named ``<pipeline>-<size>.yml`` for the spec it holds,
+    and a size that extends another names that size's file. Proposals come
+    first, sizes then dispositions then handling, and questions last.
+    """
+    run = _Drift(state, known_tables(state))
+    pipeline = state.header.pipeline
+    documents = {file: read_document(text, file) for file, text in sorted(files.items())}
+    sizes: dict[str, str] = {}
+    for file, document in documents.items():
+        size = size_of(pipeline, document.get("name"))
+        if size is None or spec_file(f"{pipeline}-{size}") != file:
+            run.ask(
+                None,
+                f"{file} holds the spec {document.get('name')!r}; a survey renders the size"
+                f" <size> of pipeline {pipeline} as {pipeline}-<size>.yml, so it can't tell"
+                " which size this file is. Should it be renamed?",
+            )
+        else:
+            sizes[file] = size
+    roots: list[tuple[str, Mapping[str, JsonValue]]] = []
+    for file, size in sizes.items():
+        document = documents[file]
+        extends = document.get(EXTENDS)
+        base = sizes.get(extends) if isinstance(extends, str) else None
+        if extends is None:
+            roots.append((file, document))
+        elif base is None:
+            run.ask(
+                SizeKey(size),
+                f"{file} extends {extends!r}, which isn't the file of another size of this"
+                " pipeline, so the survey can't take this size. Which size should it narrow?",
+            )
+            continue
+        else:
+            run.inherited(file, size, document)
+        run.size(file, size, base, document)
+    if roots:
+        run.dispositions(roots)
+        run.handling(roots)
+    return [*run.proposals, *run.questions]

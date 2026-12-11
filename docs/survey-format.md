@@ -1,0 +1,350 @@
+# The survey format {#survey-format}
+
+Working out what a pipeline should copy takes many rounds. Someone profiles
+the source, a judge model looks at the columns, a person reads the code that
+uses a table, an agent proposes a rule, and someone accepts it or asks a
+question. If what each round learned lives in spec comments, chat logs and
+people's heads, the next round starts over.
+
+A **survey** keeps all of it in one place: what is known about a pipeline's
+source (facts), what has been decided (decisions), what is still open
+(questions), and who did each thing, when and why. There is one survey per
+pipeline, and the pipeline's specs, such as `crm-qa` and `crm-dev`, are
+rendered from it. A survey holds no real values, so it can leave the privacy
+boundary and be committed beside the specs.
+
+This page describes the survey's file format. It covers, in order:
+
+1. the log file and its header;
+2. the names, called subject keys, that every fact, decision and question is
+   filed under;
+3. the events, starting with what they share;
+4. facts, decisions and questions, and the rules for each;
+5. how the current state is built from the log;
+6. how the log guards its integrity;
+7. why the format can't hold a real value.
+
+The `datadouble.survey` package of the core library reads and writes the
+format (decision 196), and [rendering](survey-rendering.md) turns a survey
+into its pipeline's specs. No command uses either yet.
+
+## The log {#log}
+
+A survey is one file, `events.jsonl`, and it is the only durable store. It is
+append-only: lines are added at the end and never changed. Each line is one
+JSON object.
+
+The first line is the **header**:
+
+```json
+{"format_version":1,"pipeline":"crm","table_parts":2,"created_at":"2026-12-11T09:00:00Z"}
+```
+
+- `format_version` is the version of this format. A release reads the
+  versions it knows and refuses any other, with a message that names the
+  version it found.
+- `pipeline` is the pipeline's name. Specs rendered from the survey are named
+  from it.
+- `table_parts` is how many parts a table's name has for the source's engine:
+  2 for MySQL (database and table), 3 for PostgreSQL (database, schema and
+  table). The next section explains why the log needs it.
+- `created_at` is when the survey was started.
+
+Every line after the header is one **event**. An event records one thing that
+happened, such as a fact found or a decision accepted. Its sequence number
+(`seq`) is its place in the log, starting at 1.
+
+## Subject keys {#keys}
+
+Every fact and decision, and most questions, are about something in the
+source: a table, a column, a value inside a JSON column. A **subject key**
+names that thing in a form a person can read and type.
+
+| Subject | Key | Example |
+| --- | --- | --- |
+| source | `source/` and the source's name | `source/crm` |
+| table | the table's namespaces and name | `crm.contacts` |
+| column | the table's key and the column | `crm.contacts.email` |
+| JSON path | a column's key, `:`, and a path | `crm.leads.payload:$.consumer.phone` |
+| size | `size/` and the size's name | `size/qa` |
+| code base | `code/`, a name, `@` and a revision | `code/web-app@4f2a1c` |
+
+A size is one of the specs the survey renders, such as the `qa` size of the
+`crm` pipeline. A code base is a repository whose code uses the source, at
+one revision.
+
+A table's name has a fixed number of parts for each engine, so the key
+`crm.contacts.email` is a column for MySQL and a table for PostgreSQL. That
+is why the header records `table_parts`: with it, a key's number of parts says
+whether it names a table or a column.
+
+A JSON path uses the same small subset of JSONPath as anonymization's
+`paths` rules: `.name` or `["name"]` for a member, `[0]` for an element, and
+`[*]` or `.*` for every member or element. A key always holds the path's
+normal form, so `$.items.*.sku` and `$.items[*].sku` are one key, written
+`crm.orders.body:$.items[*].sku`.
+
+A part with characters other than letters, digits, `_`, `$`, `#` and `-` is
+written in double quotes, with a quote inside it doubled:
+`crm."order items".id`.
+
+### Renames {#renames}
+
+Tables and columns get renamed. When `crm.contacts` becomes `crm.people`, a
+`subject.renamed` event records it, and the old key becomes an **alias** of
+the new one. Everything filed under the old key moves to the new one: the
+table's facts, decisions and questions, and those of its columns and JSON
+paths. An event written later with the old key is filed under the new one.
+Renames compose, so a column renamed and then moved with its table is found
+under any of its old names.
+
+A rename keeps a subject's kind: a table is renamed to a table. The new key
+must have no history of its own, and the old key must be a subject's current
+name. A key that is only an alias has no history of its own, so a rename can
+use it again: after `crm.contacts` becomes `crm.people`, `crm.people` can
+become `crm.contacts` once more. Renaming to a key ends every alias at that
+key or inside it. So if the column `crm.people.x` became `crm.users.z`, and
+then the table `crm.old` becomes `crm.people`, the key `crm.people.x` names
+the column that came from `crm.old.x`, not `crm.users.z`. A code base doesn't take renames; it moves to a new revision with
+`code.updated`.
+
+## Events {#events}
+
+Every event has the same envelope, and a payload that depends on its type.
+
+```json
+{"seq":42,"at":"2026-12-11T09:14:03Z","actor":{"id":"mapper","kind":"agent","model":"claude-opus","sponsor":"ana@example.com"},"evidence":[{"event":40}],"prev":"sha256:9f2c...","subject":"crm.contacts.email","reasoning":"The column holds addresses that the app emails.","type":"decision.proposed","choice":{"channel":"handling","method":"fake","rule":{"faker":"email"}},"rests_on":[40]}
+```
+
+The envelope has these fields:
+
+- `seq`, the event's place in the log.
+- `at`, when it was written, in UTC.
+- `actor`, who wrote it (below).
+- `subject`, the key of what the event is about. Facts and decisions always
+  have one; a question about the survey as a whole doesn't.
+- `reasoning`, why the actor did it, in its own words. Every decision event
+  must have it.
+- `evidence`, a list of what supports it: another event (`{"event": 40}`), a
+  place in a code base (`{"code": "code/web-app@4f2a1c", "path":
+  "app/models/contact.rb", "line": 12}`), or a PII scan finding (`{"scan":
+  "email", "found": 3}`), which names the detector and how many values it
+  matched, never the values. The count is left out when it isn't known, as
+  when [drift](survey-rendering.md#drift) reads an allowed finding from a
+  spec.
+- `prev`, the hash of the line before (see [integrity](#integrity)).
+- `type`, which says what the payload holds.
+
+The log sets `seq`, `at` and `prev` when it writes the event, whatever the
+writer gave.
+
+### Actors {#actors}
+
+An **actor** is who wrote an event. It has an `id` and a `kind`:
+
+- `human`: a person. Only a person can close a session, and a person's
+  acceptance marks a decision as reviewed.
+- `agent`: a program, usually a language model, acting for a person. It names
+  its `model` and its `sponsor`, the person it acts for.
+- `session`: the session process itself. Its id starts with `session/`, such
+  as `session/survey`, and only a session's id does.
+- `unknown`: someone the survey can't name, such as whoever edited a spec by
+  hand. [Drift](survey-rendering.md#drift) proposes the differences it finds
+  in the specs as the actor `unknown`. Like a person, it names no model and
+  no sponsor.
+
+Agents propose; people decide. An agent or an unknown actor can propose and
+amend decisions, and ask questions, but can't accept, reject or supersede a
+decision.
+
+### Event types {#event-types}
+
+| Type | Payload | What it records |
+| --- | --- | --- |
+| `fact.observed` | `fact` | Something found out about the subject. |
+| `fact.contradicted` | `fact`, `by` | A fact that no longer holds, perhaps because a newer fact `by` says otherwise. |
+| `fact.remapped` | `fact` | A fact that belongs to another subject: the event's `subject`. |
+| `subject.renamed` | `old` | The subject's previous key, now an alias. |
+| `decision.proposed` | `choice`, `rests_on` | A proposed decision on one of the subject's channels. |
+| `decision.amended` | `decision`, `choice`, `rests_on` | A proposed decision's new choice. |
+| `decision.accepted` | `decision` | A decision accepted, or a stale one reaffirmed. |
+| `decision.rejected` | `decision` | A proposed decision turned down. |
+| `decision.superseded` | `decision`, `by` | An accepted decision that stops being current, perhaps for decision `by`. |
+| `decision.flagged_stale` | `decision`, `cause` | A decision whose ground changed: `cause` is a fact or decision it rests on. |
+| `question.asked` | `question`, `to`, `about` | A question, perhaps for one actor, perhaps about facts and decisions. |
+| `question.answered` | `question`, `answer` | An open question's answer. |
+| `question.withdrawn` | `question` | An open question no longer needed. |
+| `code.added` | `location` | A code base at the subject's revision, and where it lives. |
+| `code.updated` | `previous` | A code base moved from revision `previous` to the subject's. |
+| `session.opened` | `mode`, `owner` | A session of mode `survey` or `refine`, and the person who started it. |
+| `session.closed` | | The session ended. |
+| `spec.rendered` | `spec`, `digest` | A spec rendered from the accepted decisions, and its file's hash. |
+
+Facts, decisions and questions are named by the sequence number of the event
+that created them. So `rests_on: [40, 51]` points at whatever events 40 and 51
+created, a fact and a decision say, without saying which is which. An event
+about an existing fact, decision or question carries that record's subject.
+
+Every event other than `session.opened` must come while a session is open, and
+only one session is open at a time.
+
+## Facts {#facts}
+
+A **fact** is something found out about a subject. Its `fact` field says
+which kind it is:
+
+| Kind | Subject | Holds |
+| --- | --- | --- |
+| `count` | table | Rows, perhaps matching a `condition`, and whether the number is an estimate. |
+| `volume` | table | Rows and bytes on the source, and the last write time. |
+| `structure` | column | The column's kind, its type as the catalog spells it, and whether it takes null. |
+| `shape` | column, JSON path | Values read, nulls, counts per value class and per PII detector, shortest and longest length, and how many read as prose. |
+| `distinct` | column, JSON path | Distinct values, and how often the most common occur, never which they are. |
+| `verdict` | column, JSON path | A judge model's kind, confidence, and how many calls agreed. |
+| `label` | column, JSON path | What a span model found: kind, values checked, hits and scores. |
+| `example` | column, JSON path | A synthetic example a judge model wrote to explain a verdict. |
+| `reference` | column | Another column, and how many sampled values matched it. |
+| `code_use` | table, column, JSON path | A place in a code base that reads, writes, filters on or joins on the subject. |
+| `rule_trial` | column, JSON path | A rule tried on sampled values without a build, and the problems it would hit, as counts: errors by kind, PII scan findings left, outputs too long, of the wrong type or with characters the column's character set can't store. |
+
+The value classes, detectors and verdict kinds are the ones
+[`discover`](using/discover.md) and
+[AI-assisted discovery](using/ai-assisted-discovery.md) report.
+[Inquiries](inquiries.md) are how drivers ask for most of these facts, and
+that page describes what each `rule_trial` field counts.
+
+A fact is never changed or removed. When a newer one says otherwise,
+`fact.contradicted` marks the old one, which stays in the history.
+
+## Decisions {#decisions}
+
+A **decision** is a choice about one subject, on one **channel**. A subject
+has at most one accepted decision per channel, which is that channel's
+current decision.
+
+| Channel | Subject | Choice |
+| --- | --- | --- |
+| `sizes` | size | The size's `seeds`, and the size it `extends`, if it only narrows another. |
+| `disposition` | table | `keep`, `structure_only` or `exclude`. |
+| `handling` | column, JSON path | A `method`, its `rule`, and an optional `where` condition. |
+| `relations` | column | The column it references, and an optional `when` condition; or none. |
+
+A handling decision's `method` is one of `fake`, `hash`, `scrub`, `null`,
+`format_preserving` and `expression`, each with the spec's anonymization rule
+for it, or `keep_real` or `false_alarm`, which take no rule. `keep_real` keeps
+real values on purpose. `false_alarm` says a finding was wrong. An
+`expression` rewrites a whole column, so a JSON path can't take one, and
+`unique` fakes apply to columns only. An expression's condition goes in the
+decision's `where`, not inside its rule. Only an `expression` takes a
+`where`: a spec can limit no other rule to some rows, and `keep_real` and
+`false_alarm` render no rule at all, so the survey refuses a `where` on any
+other method.
+
+### A decision's life {#decision-status}
+
+A decision has one of four statuses:
+
+- `proposed` when it is written. Until someone accepts or rejects it, it can
+  be amended: the amendment replaces its choice, `rests_on` and reasoning.
+- `accepted` when a person or a session accepts it. It is then its channel's
+  current decision. Accepting a decision while another is current on the same
+  subject and channel is refused: supersede the current one first.
+- `rejected` when a person or a session turns it down.
+- `superseded` when an accepted decision stops being current, often for a
+  newer decision on the same subject and channel.
+
+A session can accept decisions as its own actor, such as `session/survey`.
+A decision a session accepted is **unreviewed** until a person accepts it
+again, which marks it reviewed.
+
+### Stale flags {#stale}
+
+A decision's `rests_on` lists the facts and decisions it depends on. When one
+of them changes, a `decision.flagged_stale` event marks the decision stale,
+naming the one that changed. The flag is state built from events; the
+decision's choice and status don't change. A stale accepted decision stays
+current until its decider looks again. Accepting it again clears the flag,
+and so does amending, rejecting or superseding it.
+
+## Questions {#questions}
+
+A **question** is something only a person, or a look at the code, can settle.
+It may be about a subject or the survey as a whole, may be addressed `to` one
+actor, and may point `about` facts, decisions and other questions. It stays
+open until it is answered or withdrawn.
+
+## The current state {#state}
+
+The state is never stored. Opening a survey reads the log from the top and
+applies each event in turn, and each new event is applied right after it is
+written. The state holds:
+
+- every subject with its facts, decisions, questions and aliases, and its
+  version: the sequence number of its last event;
+- the current decision on each subject's channel;
+- the open questions, the stale decisions, and counts of what is unresolved:
+  proposed decisions, stale decisions, open questions and unreviewed
+  decisions;
+- each code base's current revision, the open session, and the last
+  rendering of each spec.
+
+The same checks run when an event is written and when it is replayed. An
+event the rules don't allow, such as accepting a rejected decision, is
+refused before it is written. If one turns up in the log anyway, the survey
+refuses to load.
+
+Replaying a survey of 3,000 columns and 30,000 events takes about a second.
+
+## Integrity {#integrity}
+
+Each event's `prev` is `sha256:` and the SHA-256 of the line before it, as
+written, without its newline. The first event's `prev` is the header's hash.
+So every line is chained to the one before, and changing, dropping or
+reordering a line breaks the chain at the next line.
+
+Writing an event appends its line and a newline straight to the file, with
+no buffer in between, and syncs it to disk before the write returns. A line
+without its newline was never acknowledged, so nobody saw it. When the log's
+last line has no newline, replay drops it and writes a message saying how
+many bytes it dropped and after which event, and opening the survey to write
+cuts it from the file.
+
+A write that fails is cut from the file at once, so the next event follows
+the last one acknowledged. If the file can't be cut either, the open survey
+refuses every later event, and opening it again drops what the failed write
+left.
+
+One process at a time has a survey open. Opening or creating one takes an
+exclusive lock on `events.jsonl`, and a second process that tries gets an
+error saying another process has the log open. The lock goes when the
+survey is closed or the process ends.
+
+Any other break refuses to load the survey, with a message that names the
+event where it broke:
+
+- a line that isn't a valid event;
+- a sequence number out of order;
+- a `prev` that doesn't match the line before;
+- an event the rules don't allow.
+
+A survey is never repaired automatically. Edit `events.jsonl` only through
+Datadouble, since any change by hand breaks the chain.
+
+## No real values {#no-real-values}
+
+The survey leaves the privacy boundary, so it must never hold a value read
+from the source. The format guarantees this by its types. Every fact is
+counts, classes from fixed lists, scores, keys, names and code locations. No
+field holds a sampled value, and no field is named for one.
+
+The format has a few fields of free text, and each has a known author:
+
+- reasoning, questions and answers, which actors write in their own words;
+- conditions and expressions in decisions, count facts and rule trials,
+  which drivers write, without seeing values;
+- examples in `example` facts, which a judge model writes to be synthetic;
+- type and character set names, file paths in code bases, and model,
+  actor, size and spec names.
+
+A test lists every text field in the format and fails when one is added, so
+each new one gets a reviewer's check that no value can reach it.

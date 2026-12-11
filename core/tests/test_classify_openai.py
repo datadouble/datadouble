@@ -6,6 +6,7 @@
 import http.client
 import io
 import json
+import re
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -21,6 +22,7 @@ from datadouble.classify import (
     Brief,
     BriefColumn,
     ClassifyError,
+    Explainer,
     Judged,
     ModelEntry,
     ModelSettingsError,
@@ -370,3 +372,65 @@ def test_a_model_that_reasons_first_gets_no_answer_cap() -> None:
     OpenAIJudge(url=URL, model=MODEL, opener=llm, cap_answers=False).judge(BRIEF, ROWS, {})
     assert "max_completion_tokens" not in json.loads(llm.bodies[0])
     assert ModelEntry(name="llm", kind="openai", cap_answers=False).cap_answers is False
+
+
+def _example(content: str) -> object:
+    asked = json.loads(content)["explain"]
+    return {"example": f"  Jordan Example ({asked['kind']} in {asked['column']}{asked['path']})  "}
+
+
+def test_the_judge_writes_an_example_from_the_rows_without_copying_them() -> None:
+    llm = Llm(answer=_example)
+    judge = _judge(llm)
+    assert isinstance(judge, Explainer)
+    written = judge.example(BRIEF, ROWS, "profile", "$.email", Judged.EMAIL)
+    assert written == "Jordan Example (email in profile$.email)"
+    (sent,) = llm.bodies
+    body = json.loads(sent)
+    assert body["max_completion_tokens"] == 512 + 2000
+    system = body["messages"][0]["content"]
+    assert "Never copy" in system
+    assert re.search(r"\bexample\.com\b", system)
+    question = json.loads(body["messages"][1]["content"])
+    assert question["rows"] == ROWS
+    assert question["explain"] == {"column": "profile", "path": "$.email", "kind": "email"}
+    schema = body["response_format"]["json_schema"]["schema"]
+    assert schema["properties"]["example"] == {"type": "string", "maxLength": 2000}
+    assert schema["additionalProperties"] is False
+
+
+def test_an_example_without_a_path_or_a_cap() -> None:
+    llm = Llm(answer=_example)
+    judge = OpenAIJudge(url=URL, model=MODEL, opener=llm, cap_answers=False)
+    assert judge.example(BRIEF, ROWS, "name", None, Judged.PERSON) == (
+        "Jordan Example (person in name)"
+    )
+    body = json.loads(llm.bodies[0])
+    assert "max_completion_tokens" not in body
+    assert json.loads(body["messages"][1]["content"])["explain"]["path"] == ""
+
+
+def test_a_long_example_is_cut_to_the_surveys_limit() -> None:
+    llm = Llm(answer=lambda _: {"example": "x" * 3000})
+    written = _judge(llm).example(BRIEF, ROWS, "name", None, Judged.NONE)
+    assert written == "x" * 2000
+
+
+@pytest.mark.parametrize(
+    "llm",
+    [
+        Llm(answer=lambda _: "not json"),
+        Llm(answer=lambda _: {"example": "   "}),
+        Llm(answer=lambda _: {"example": 7}),
+        Llm(raw={"choices": [{"message": {"content": None}}]}),
+    ],
+)
+def test_an_example_that_cant_be_read_is_none(llm: Llm) -> None:
+    assert _judge(llm).example(BRIEF, ROWS, "name", None, Judged.PERSON) is None
+
+
+def test_a_failed_example_request_never_repeats_values() -> None:
+    llm = Llm(fail=OSError("refused: Pat Lee"))
+    with pytest.raises(ClassifyError, match=r"failed: OSError$") as caught:
+        _judge(llm).example(BRIEF, ROWS, "name", None, Judged.PERSON)
+    assert "Pat" not in str(caught.value)

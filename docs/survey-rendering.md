@@ -1,0 +1,244 @@
+# Rendering specs from a survey {#survey-rendering}
+
+A [survey](survey-format.md) holds what people and agents have decided about
+a pipeline's source: its sizes, which tables to copy, and how to handle each
+column. Builds don't read the survey. They read specs. So the decisions have
+to become spec files, and the spec files people still edit by hand have to
+find their way back into the survey.
+
+This page explains both directions. It covers, in order:
+
+1. which settings of a spec the survey owns, and which stay hand-written;
+2. how each kind of decision renders;
+3. how rendering writes into an existing spec file without disturbing the
+   rest of it;
+4. drift: how hand edits to a spec become proposals in the survey, and how a
+   survey can start from specs written by hand.
+
+The core library's `datadouble.survey.render` and `datadouble.survey.drift`
+modules do both. No command calls them yet.
+
+## What the survey owns {#owned}
+
+One survey renders every spec of its pipeline: one spec for each accepted
+size. The size `qa` of the pipeline `crm` renders the spec `crm-qa`, written
+to `crm-qa.yml`, and every spec of the pipeline sits in one directory.
+
+A survey decides about the source's shape, so it owns the settings that
+describe it:
+
+| Setting | Rendered from |
+| --- | --- |
+| `extends`, `name` | the size |
+| `subset.seeds` | the size's seeds |
+| `exclude`, `structure_only` | table dispositions |
+| `anonymize` | column and JSON path handling |
+| `verify.pii_scan.allow` | false alarms that a PII scan finding backs |
+
+Everything else is hand-written: `sources`, `subset.follow` and
+`subset.edges`, `hooks`, `verify.pii_scan.locales` and `verify.assertions`,
+`store`, `replicate`, `prune` and the rest. Rendering never changes them.
+
+A size that only narrows another renders as a spec that
+[extends](using/spec-sizes.md) it, and holds just `extends`, `name` and its
+own seeds. Dispositions and handling are decided once for the whole pipeline,
+so they render into the specs that extend nothing, and the narrower sizes
+inherit them. If a size that extends another has its own `exclude`,
+`structure_only`, `anonymize` or `allow`, drift asks about it, and rendering
+takes it out once nobody has a question or proposal about that size open.
+
+## How decisions render {#decisions}
+
+Rendering is a pure function of the accepted decisions. The same survey
+always renders the same text, whatever order the decisions came in. Proposed,
+rejected and superseded decisions don't render.
+
+### Sizes {#sizes}
+
+A size's seeds become `subset.seeds`, as the decision lists them. A size
+that `extends` another renders `extends: crm-qa.yml` and only its own seeds.
+Seeds merge key by key, so its seeds replace the base size's seeds for the
+same tables and keep the rest. Sizes can extend in a chain, such as `micro`
+extending `dev` extending `qa`. A size that extends one with no accepted
+decision, or a chain that comes back to where it started, fails to render
+and names the sizes.
+
+### Dispositions {#dispositions}
+
+A table decided `exclude` goes into `exclude`, and one decided
+`structure_only` into `structure_only`, by its full name, such as
+`crm.audit_log`. A table decided `keep` renders nothing, since the spec copies
+a table unless it says otherwise.
+
+### Handling {#handling}
+
+A column's handling becomes its rule under `anonymize`, keyed by its table's
+full name and then the column. The decision's rule is the spec's rule, so
+`fake` with `{faker: email}` renders `email: {faker: email}`.
+
+Only an `expression` decision takes a `where` condition, since it is the one
+rule a spec can limit to some rows. The condition becomes the expression's
+`where`. The survey refuses a decision that sets `where` on any other method,
+`keep_real` and `false_alarm` included, so such a decision never reaches
+rendering.
+
+JSON paths inside a column render as the column's `paths` rule, one entry a
+path, under the path's normal form, such as `$.items[*].sku`. A column can
+have a rule for the whole column or rules for paths inside it, not both, and
+a survey that has both fails to render.
+
+`keep_real` and `false_alarm` decisions keep the column's real values, so
+they render no rule. Each renders a comment instead, where the rule would
+be, so a reader of the spec sees that the column was looked at:
+
+```yaml
+anonymize:
+  crm.contacts:
+    # The app emails these addresses. (decision 12)
+    email:
+      faker: email
+    # crm.contacts.notes keeps real values: Staff notes written by our own people. (decision 31)
+```
+
+A `false_alarm` whose evidence includes a PII scan finding also renders an
+entry in `verify.pii_scan.allow`, so the scan accepts every value its
+detector flags in that column or path: `crm.contacts.email: {email: ["%"]}`.
+A scan finding from discover's own `ipv4` detector renders no entry, since
+the PII scan doesn't look for it.
+
+### Comments {#comments}
+
+Every rendered rule, table entry, seed list and allow entry has a comment
+above it: the decision's reasoning on one line, cut to 100 characters, and
+the decision's id. A decision only a session accepted says so, as in
+`(decision 12, unreviewed)`, until a person accepts it too. So a pull
+request that changes a spec shows why each line is there, and which lines no
+person has looked at.
+
+A comment is always one line. A name can hold a line break, since quoted
+identifiers in SQL and member names in JSON allow one, so every character a
+comment can't show is escaped, as in `crm.contacts."a\nb"`. A name used as a
+key, or any value with such a character, is written in double quotes with
+YAML's escapes. Nothing a name
+holds can start a line of its own in the spec.
+
+## Writing into an existing spec file {#writing}
+
+A rendered spec has only the owned settings, but its file has the rest too:
+the sources, the hooks, and the comments that explain them. Rendering keeps
+all of it. It reads the file, replaces the lines of each owned setting with
+the rendered ones, and leaves every other line as it was, byte for byte. A
+file with Windows line endings keeps them, and its new lines get them too.
+An owned setting the file lacks goes where a spec usually writes it, such as
+`subset.seeds` before `subset.follow`. Comments above an owned setting stay,
+except an earlier rendering's comment, which the new one replaces. Comments
+inside an owned setting are replaced with the rendered comments.
+
+Rendering then reads the result back and checks that it holds exactly the
+settings it should. A file whose layout it can't follow fails that check:
+a spec written as JSON or in flow style, a file with several documents, an
+alias of an anchor inside a replaced setting, or a key written twice. Such a
+file is written out again whole, in block style. Its settings are kept, but
+its own comments are lost. The whole file goes through the same check, and
+if it still doesn't read back as the settings it should hold, rendering
+fails and names the file instead of writing it.
+
+Some entries in the owned settings are things a survey can't hold. Rendering
+leaves those as written:
+
+- patterns and short names in `exclude` and `structure_only`, such as
+  `"*.archived_*"`, since a disposition is about one table;
+- `anonymize` tables named by a pattern or a short name, such as
+  `tickets`, since a survey names every table in full;
+- `anonymize` tables with a rule that rewrites JSON inside JSON (a `paths`
+  rule inside a path), since a JSON path key has one level;
+- `allow` entries with patterns of their own, such as
+  `crm.contacts.website: ["%.example.com"]`, since a false alarm allows every
+  value its detector flags.
+
+An entry the survey renders replaces a written entry of the same name.
+
+A spec has no quotes for table names: it joins a table's parts with dots and
+matches them from the right, so the MongoDB collection `fs.files` in the
+database `app` is `app.fs.files`. A name with more dots than a table has
+parts looks like a short name or a pattern, so rendering and drift take it
+as one of the survey's tables only when the survey already knows that
+table.
+
+### While a decision is open {#open}
+
+Rendering runs on accepted decisions, but it never takes protection away
+before anyone has decided to. When a subject has a proposal nobody has
+accepted or rejected, or a question nobody has answered, the spec file keeps
+what it says about that subject, and the survey's own entry for it waits:
+
+- a table in `exclude` or `structure_only` stays in the list it is in;
+- a column's rule under `anonymize` stays as written, whole, when the
+  column or a JSON path inside it has one open, with the comment
+  `as written: a proposal or question about it is open`;
+- an `allow` entry for the column or path stays.
+
+Where the file says nothing about such a subject, the accepted decision, if
+there is one, renders as usual. A size that extends another keeps its own
+`exclude`, `structure_only`, `anonymize` and `allow` while a question or
+proposal about the size is open.
+
+So drift's proposals are safe to leave for later. A hand edit that added a
+rule stays in the spec until a person decides, and only a rejected proposal
+lets the next render take it out.
+
+## Drift {#drift}
+
+People will keep editing specs by hand, and a spec may exist long before its
+survey does. **Drift** is the difference between a spec file and what the
+survey renders for it. When a session opens, it compares each spec file
+with the survey and proposes every difference as a decision, for a person to
+accept or reject.
+
+The proposals come from an `unknown` actor, since nobody knows who made the
+edit. An unknown actor, like an agent, can propose but can't accept, reject
+or supersede. Each proposal's reasoning names the spec file and the
+difference, and the survey's current decision, if it has one:
+
+```
+crm-qa.yml sets crm.contacts.email to {"method":"hash","rule":{"hash":{}}};
+the survey's decision 4 says {"method":"fake","rule":{"faker":"email"}}
+```
+
+Drift reads each difference this way:
+
+- A size's `extends` and seeds that differ from its decision propose a new
+  sizes decision.
+- A table in `exclude` or `structure_only` proposes that disposition. A
+  table the survey excludes or keeps without rows, and no spec lists,
+  proposes `keep`. A table in both lists is excluded.
+- A rule under `anonymize` proposes that handling. An expression's `where`
+  moves to the handling's `where`, and each path of a `paths` rule is its own
+  proposal.
+- An `allow` entry that excuses whole kinds, such as `{email: ["%"]}`,
+  proposes a `false_alarm` whose evidence is a scan finding of each kind. Its
+  count of matched values is unknown, so the finding has none.
+- A column the survey anonymizes, or allows findings in, that no spec does,
+  proposes `keep_real`.
+
+What a survey can't hold, drift asks about instead, as a question by the
+same actor: a spec file not named `<pipeline>-<size>.yml`, a spec that
+extends a file that isn't another size's, a narrower size with its own
+`exclude` or `anonymize`, two specs that disagree about one table or column,
+a column with both a rule and an `allow` entry, and the `anonymize` tables
+that stay as written.
+
+Drift proposes nothing it has already proposed that nobody has decided yet,
+and asks nothing it has already asked that nobody has answered. Opening a
+session again doesn't repeat itself.
+
+### Starting from a hand-written spec {#from-a-spec}
+
+A spec with no survey behind it is all drift: every owned setting is a
+difference. So a survey can start from specs written by hand. Open a session
+on an empty survey, run drift over the specs, and accept the proposals. The
+survey then renders the same specs, with each rule's comment naming the
+decision it came from. Datadouble's tests check this round trip on a spec
+with sizes, excludes, structure-only tables, rules for columns and JSON
+paths, an expression with a condition, and allowed findings: the rendered
+specs load to the same settings as the hand-written ones.

@@ -254,3 +254,34 @@ to keep real will stay listed, and that is expected.
 Finish with a short summary: the sizes chosen, the tables excluded or kept
 structure-only and why, the rules added, the gaps deliberately left, and any
 question still open.
+
+## Survey logs
+
+Datadouble also has a format for keeping discovery's facts and decisions
+across rounds: a survey, the hash-chained event log `events.jsonl`
+(`docs/survey-format.md`). No command writes one yet, so the steps above
+don't use it. If a pipeline's repository holds an `events.jsonl`, never edit
+it by hand: any change breaks its hash chain, and Datadouble then refuses to
+load it and names the event where the chain breaks. Only a last line cut
+short, a write that was never acknowledged, is dropped with a message.
+
+The core library also has inquiries (`docs/inquiries.md`): questions about
+the data answered only in fixed shapes, including `try_rule`, which tries an
+anonymization rule on sampled values without a build. No command runs them
+yet either, so the steps above don't use them.
+
+A survey renders its pipeline's specs (`docs/survey-rendering.md`), and
+owns only some of their settings: `extends`, `name`, `subset.seeds`,
+`exclude`, `structure_only`, `anonymize` and `verify.pii_scan.allow`. The
+rest, such as `sources`, `hooks` and `subset.follow`, stays hand-written,
+and rendering leaves those lines and their comments as they are. A hand
+edit to an owned setting isn't lost: when a session opens, drift proposes
+it as a decision by the actor `unknown`, for a person to accept. Until
+someone accepts or rejects it, rendering keeps the hand-written entry and
+holds back the survey's own entry for that subject, so a render never
+removes protection nobody decided to remove. Once the proposal is
+rejected, the next render does undo the edit, so tell the user what
+rejecting means. A size that extends another renders only its seeds; drift
+asks about its own `exclude` or `anonymize`, which stay while the question
+is open and go once it is answered. A survey's log is open in one process
+at a time; a second gets an error saying another process has it.

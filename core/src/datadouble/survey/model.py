@@ -1,0 +1,807 @@
+# Copyright (c) 2026- Tight Line LLC
+# SPDX-License-Identifier: MIT
+
+"""The survey's events: who did what to which subject, and why.
+
+Every line of ``events.jsonl`` after the header is one event. An event has an
+envelope every type shares (its sequence number, time, actor, subject,
+reasoning, evidence and the hash of the line before it) and a payload of its
+own. Facts, decisions and questions are named by the sequence number of the
+event that created them, so ``rests_on: [12, 40]`` points at fact 12 and
+decision 40 without saying which is which.
+
+No field in this module holds a value read from the source. Facts hold
+counts, classes, verdicts and code uses; the only free text is what an actor
+wrote (reasoning, questions, answers, conditions and expressions, which
+drivers write without seeing values) and examples a judge model wrote to be
+synthetic. ``tests/test_survey_keys.py`` lists every text field and fails
+when one is added, so a new one gets a reviewer's look.
+"""
+
+import datetime as dt
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Annotated, Literal, Self
+
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    PlainSerializer,
+    PlainValidator,
+    ValidationInfo,
+    model_validator,
+)
+
+from datadouble.catalog import ColumnKind, Limit
+from datadouble.classify import Judged, Kind
+from datadouble.discover import Signal, ValueClass
+from datadouble.locales import Detector
+from datadouble.names import FileDigest, SpecName, check_name
+from datadouble.spec import (
+    ExpressionRule,
+    FakerRule,
+    FormatPreservingRule,
+    HashRule,
+    NullRule,
+    ScrubRule,
+)
+from datadouble.survey.keys import (
+    CodeKey,
+    ColumnKey,
+    PathKey,
+    SizeKey,
+    SourceKey,
+    SubjectKey,
+    SubjectKeyError,
+    TableKey,
+    column_key,
+    parse_key,
+)
+
+FORMAT_VERSION: Literal[1] = 1
+"""The format this release writes, and the only one it reads."""
+
+_SUBJECT_TYPES = (SourceKey, TableKey, ColumnKey, PathKey, SizeKey, CodeKey)
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+
+
+@dataclass(frozen=True, slots=True)
+class KeyContext:
+    """What reading a subject key needs: how many parts a table's name has.
+
+    Pass it as the validation context when reading events from JSON, as in
+    ``EVENT.validate_json(line, context=KeyContext(2))``.
+    """
+
+    table_parts: int
+
+
+def _table_parts(info: ValidationInfo) -> int:
+    context: object = info.context
+    if isinstance(context, KeyContext):
+        return context.table_parts
+    message = "a subject key is read with a KeyContext as the validation context"
+    raise SubjectKeyError(message)
+
+
+def _subject(value: object, info: ValidationInfo) -> SubjectKey:
+    if isinstance(value, _SUBJECT_TYPES):
+        return value
+    if isinstance(value, str):
+        return parse_key(value, _table_parts(info))
+    message = f"a subject key is a string, not {type(value).__name__}"
+    raise SubjectKeyError(message)
+
+
+def _column(value: object) -> ColumnKey:
+    if isinstance(value, ColumnKey):
+        return value
+    if isinstance(value, str):
+        return column_key(value)
+    message = f"a column key is a string, not {type(value).__name__}"
+    raise SubjectKeyError(message)
+
+
+def _code(value: object) -> CodeKey:
+    if isinstance(value, CodeKey):
+        return value
+    if isinstance(value, str):
+        key = parse_key(value, 1)
+        if isinstance(key, CodeKey):
+            return key
+    message = f"{value!r} is not a code key such as code/web-app@4f2a1c"
+    raise SubjectKeyError(message)
+
+
+def _size_name(value: str) -> str:
+    return check_name("size", value)
+
+
+Subject = Annotated[SubjectKey, PlainValidator(_subject), PlainSerializer(str, return_type=str)]
+"""Any subject key, written as a string."""
+
+ColumnRef = Annotated[ColumnKey, PlainValidator(_column), PlainSerializer(str, return_type=str)]
+"""A column key, written as a string."""
+
+CodeRef = Annotated[CodeKey, PlainValidator(_code), PlainSerializer(str, return_type=str)]
+"""A code base key, written as a string."""
+
+SizeName = Annotated[str, AfterValidator(_size_name)]
+"""The name of a size, such as ``qa``: lowercase letters, digits, ``-`` and ``_``."""
+
+Seq = Annotated[int, Field(ge=1)]
+"""A sequence number: an event's, and so the fact, decision or question it created."""
+
+Digest = Annotated[FileDigest, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
+"""``sha256:`` and the hex digest of a line's bytes."""
+
+Reasoning = Annotated[str, Field(min_length=1, max_length=8000)]
+"""Why an actor did something, in its own words."""
+
+Text = Annotated[str, Field(min_length=1, max_length=8000)]
+"""A question or an answer, in an actor's own words."""
+
+Condition = Annotated[str, Field(min_length=1, max_length=4000)]
+"""A condition in the engine's own query language, written by an actor."""
+
+TablePattern = Annotated[str, Field(min_length=1, max_length=500, pattern=r"^\S+$")]
+"""A table name or a glob, as a spec's seeds name tables."""
+
+ModelName = Annotated[str, Field(pattern=r"^[A-Za-z0-9._:/@+-]{1,200}$")]
+"""A model's name, as the machine's model list gives it."""
+
+ActorId = Annotated[
+    str, Field(pattern=r"^[a-z0-9][a-z0-9._@+-]{0,99}(/[a-z0-9][a-z0-9._@+-]{0,99})?$")
+]
+"""Who acted: a person's login or address, an agent's name, or ``session/<name>``."""
+
+CodePath = Annotated[str, Field(min_length=1, max_length=1000, pattern=r"^[^\r\n]+$")]
+"""A file's path inside a code base."""
+
+DeclaredType = Annotated[str, Field(min_length=1, max_length=200, pattern=r"^[^\r\n]+$")]
+"""A column's type as the engine's catalog spells it, such as ``varchar(255)``."""
+
+Synthetic = Annotated[str, Field(min_length=1, max_length=2000)]
+"""An example a judge model wrote to look like a column's values, free of personal data."""
+
+CharsetName = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.-]{1,64}$")]
+"""A character set's name as the engine's catalog gives it, such as ``latin1``."""
+
+Location = Annotated[str, Field(min_length=1, max_length=1000, pattern=r"^[^\r\n]+$")]
+"""Where a code base lives, such as its repository's URL."""
+
+
+# Actors
+
+
+class ActorKind(StrEnum):
+    """What kind of actor wrote an event.
+
+    - ``human``: a person, who may accept and reject decisions and close sessions.
+    - ``agent``: a program, usually a language model, acting for a person (its sponsor).
+    - ``session``: the session process itself, named ``session/<name>``.
+    - ``unknown``: someone the survey can't name, such as whoever edited a
+      spec by hand. Drift proposes its differences as this actor.
+    """
+
+    HUMAN = "human"
+    AGENT = "agent"
+    SESSION = "session"
+    UNKNOWN = "unknown"
+
+
+class Actor(_Model):
+    """Who wrote an event."""
+
+    id: ActorId
+    kind: ActorKind
+    model: ModelName | None = None
+    """The model an agent runs on, or that a session's judge used."""
+    sponsor: ActorId | None = None
+    """The person an agent acts for, who answers for what it does."""
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Self:
+        session = self.id.startswith("session/")
+        if session != (self.kind is ActorKind.SESSION):
+            message = "an actor's id starts with session/ exactly when its kind is session"
+            raise ValueError(message)
+        if self.kind in {ActorKind.HUMAN, ActorKind.UNKNOWN} and (self.model or self.sponsor):
+            message = f"a {self.kind} actor has no model and no sponsor"
+            raise ValueError(message)
+        if self.kind is ActorKind.AGENT and not (self.model and self.sponsor):
+            message = "an agent names its model and its sponsor, the person it acts for"
+            raise ValueError(message)
+        return self
+
+
+# Evidence
+
+
+class EventEvidence(_Model):
+    """Another event in this survey, such as the fact a decision cites."""
+
+    event: Seq
+
+
+class CodeEvidence(_Model):
+    """A place in a code base."""
+
+    code: CodeRef
+    path: CodePath
+    line: Annotated[int, Field(ge=1)] | None = None
+
+
+class ScanEvidence(_Model):
+    """A PII scan finding: what the scan's detector matched, and how often, never the value."""
+
+    scan: Signal
+    found: Annotated[int, Field(ge=1)] | None = None
+    """How many values the detector matched; none when it isn't known, as
+    when drift reads an allowed finding from a spec."""
+
+
+type Evidence = Annotated[
+    EventEvidence | CodeEvidence | ScanEvidence, Field(union_mode="left_to_right")
+]
+
+
+# Facts
+
+
+class CodeUse(StrEnum):
+    """How code uses a table, column or JSON path."""
+
+    READ = "read"
+    WRITE = "write"
+    FILTER = "filter"
+    JOIN = "join"
+
+
+Count = Annotated[int, Field(ge=0)]
+Share = Annotated[float, Field(ge=0, le=1)]
+
+
+class CountFact(_Model):
+    """How many rows match a condition, or every row without one."""
+
+    fact: Literal["count"] = "count"
+    rows: Count
+    condition: Condition | None = None
+    estimated: bool = False
+    """Whether ``rows`` comes from the engine's statistics rather than a count."""
+
+
+class VolumeFact(_Model):
+    """A table's size on the source."""
+
+    fact: Literal["volume"] = "volume"
+    rows: Count | None = None
+    bytes: Count | None = None
+    written: dt.datetime | None = None
+    """The engine's last-write time, where it keeps one."""
+
+
+class StructureFact(_Model):
+    """A column's type, as the catalog gives it."""
+
+    fact: Literal["structure"] = "structure"
+    kind: ColumnKind
+    type: DeclaredType
+    nullable: bool
+
+
+class ShapeFact(_Model):
+    """What a column or JSON path holds, as counts of classes and lengths."""
+
+    fact: Literal["shape"] = "shape"
+    sampled: Count
+    """Values read, nulls included."""
+    nulls: Count
+    classes: dict[ValueClass, Count] = Field(default_factory=dict[ValueClass, Count])
+    signals: dict[Signal, Count] = Field(default_factory=dict[Signal, Count])
+    """Values the PII scan's detectors matched."""
+    shortest: Count | None = None
+    """The shortest non-null value's length in characters."""
+    longest: Count | None = None
+    prose: Count = 0
+    """Values that read as free text."""
+
+
+class DistinctFact(_Model):
+    """How many distinct values there are, and how skewed, never which."""
+
+    fact: Literal["distinct"] = "distinct"
+    sampled: Count
+    distinct: Count
+    frequencies: tuple[Count, ...] = ()
+    """How often the most common values occur, most common first."""
+
+
+class VerdictFact(_Model):
+    """A judge model's verdict on a column or JSON path."""
+
+    fact: Literal["verdict"] = "verdict"
+    kind: Judged
+    confidence: Share
+    agreed: Count
+    """Calls that gave this kind."""
+    calls: Count
+    model: ModelName
+
+
+class LabelFact(_Model):
+    """What a span model found in a column or JSON path, as counts and scores."""
+
+    fact: Literal["label"] = "label"
+    kind: Kind
+    checked: Count
+    hits: Count
+    max_score: Share
+    mean_score: Share
+    model: ModelName
+
+
+class ExampleFact(_Model):
+    """A synthetic example a judge model wrote to explain a verdict."""
+
+    fact: Literal["example"] = "example"
+    kind: Judged
+    example: Synthetic
+    model: ModelName
+
+
+class ReferenceFact(_Model):
+    """How well the subject column's values match another column's, on a sample."""
+
+    fact: Literal["reference"] = "reference"
+    parent: ColumnRef
+    checked: Count
+    matched: Count
+    declared: bool = False
+    """Whether the schema declares the reference."""
+
+
+class CodeUseFact(_Model):
+    """A place where code uses the subject."""
+
+    fact: Literal["code_use"] = "code_use"
+    code: CodeRef
+    path: CodePath
+    line: Annotated[int, Field(ge=1)] | None = None
+    use: CodeUse
+
+
+class RuleError(StrEnum):
+    """Why a rule failed on a value when it was tried, a fixed list so no message carries one.
+
+    - ``holds_object``, ``holds_array``: a JSON path found an object or an
+      array where its rule replaces a single value.
+    - ``duplicate_member``: a JSON document names the same member twice.
+    - ``no_fakes``: the locale pack has no fakes of the rule's kind.
+    - ``no_model``: a ``scrub`` rule needs a span model that isn't there or failed.
+    - ``not_unique``: a ``unique`` rule gave two values the same replacement.
+    - ``engine``: the engine refused the expression or the condition, or ran
+      past the time limit.
+    - ``other``: any other failure.
+    """
+
+    HOLDS_OBJECT = "holds_object"
+    HOLDS_ARRAY = "holds_array"
+    DUPLICATE_MEMBER = "duplicate_member"
+    NO_FAKES = "no_fakes"
+    NO_MODEL = "no_model"
+    NOT_UNIQUE = "not_unique"
+    ENGINE = "engine"
+    OTHER = "other"
+
+
+type TriedRule = Annotated[
+    FakerRule | HashRule | NullRule | FormatPreservingRule | ExpressionRule | ScrubRule,
+    Field(union_mode="left_to_right"),
+]
+"""A rule as a handling decision gives it."""
+
+
+class RuleTrialFact(_Model):
+    """What a rule did to sampled values when it was tried, without a build.
+
+    Every field is a count, a fixed kind or the rule itself: never a value,
+    before or after the rule.
+    """
+
+    fact: Literal["rule_trial"] = "rule_trial"
+    rule: TriedRule
+    where: Condition | None = None
+    """The rule was tried only on rows that match this condition."""
+    tried: Count
+    """Values the rule ran on, nulls included."""
+    changed: Count
+    """Values the rule changed."""
+    errors: dict[RuleError, Count] = Field(default_factory=dict[RuleError, Count])
+    """Values the rule failed on, by why; ``engine`` counts the query that failed."""
+    left: dict[Detector, Count] = Field(default_factory=dict[Detector, Count])
+    """What the PII scan still finds in the rule's output, by detector."""
+    limit: Limit | None = None
+    """The most the column holds, as its engine counts it; none when it has no limit."""
+    too_long: Count = 0
+    """Outputs longer than the limit: a build cuts them, or fails for a JSON document. Only
+    the count: an output's own length is a figure an expression rule could make of a value."""
+    wrong_type: Count = 0
+    """Outputs the column's type can't hold, such as text in a number column or null
+    in a column that takes none."""
+    charset: CharsetName | None = None
+    """The column's character set, when the engine has one that can't hold every character."""
+    unstorable: Count = 0
+    """Outputs with a character that ``charset`` can't store."""
+
+
+type Fact = Annotated[
+    CountFact
+    | VolumeFact
+    | StructureFact
+    | ShapeFact
+    | DistinctFact
+    | VerdictFact
+    | LabelFact
+    | ExampleFact
+    | ReferenceFact
+    | CodeUseFact
+    | RuleTrialFact,
+    Field(discriminator="fact"),
+]
+
+
+# Decisions
+
+
+class Channel(StrEnum):
+    """The kinds of decision a subject can have, one current decision each."""
+
+    SIZES = "sizes"
+    DISPOSITION = "disposition"
+    HANDLING = "handling"
+    RELATIONS = "relations"
+
+
+class Disposition(StrEnum):
+    """What a spec does with a table."""
+
+    KEEP = "keep"
+    STRUCTURE_ONLY = "structure_only"
+    EXCLUDE = "exclude"
+
+
+class Method(StrEnum):
+    """How a column or JSON path is handled.
+
+    The first six are anonymization strategies, each with the spec's rule for
+    it. ``keep_real`` keeps real values on purpose; ``false_alarm`` says a
+    finding was wrong and there is nothing to anonymize.
+    """
+
+    FAKE = "fake"
+    HASH = "hash"
+    SCRUB = "scrub"
+    NULL = "null"
+    FORMAT_PRESERVING = "format_preserving"
+    EXPRESSION = "expression"
+    KEEP_REAL = "keep_real"
+    FALSE_ALARM = "false_alarm"
+
+
+_RULES: dict[Method, type[BaseModel]] = {
+    Method.FAKE: FakerRule,
+    Method.HASH: HashRule,
+    Method.SCRUB: ScrubRule,
+    Method.NULL: NullRule,
+    Method.FORMAT_PRESERVING: FormatPreservingRule,
+    Method.EXPRESSION: ExpressionRule,
+}
+
+
+class SizesChoice(_Model):
+    """A size's seeds, and the size it narrows, if any."""
+
+    channel: Literal["sizes"] = "sizes"
+    extends: SizeName | None = None
+    seeds: dict[TablePattern, Condition] = Field(default_factory=dict[TablePattern, Condition])
+
+
+class DispositionChoice(_Model):
+    """Whether a table is copied, copied without rows, or left out."""
+
+    channel: Literal["disposition"] = "disposition"
+    disposition: Disposition
+
+
+class HandlingChoice(_Model):
+    """How a column or JSON path is anonymized, or why it is not."""
+
+    channel: Literal["handling"] = "handling"
+    method: Method
+    rule: Annotated[
+        FakerRule | HashRule | NullRule | FormatPreservingRule | ExpressionRule | ScrubRule | None,
+        Field(union_mode="left_to_right"),
+    ] = None
+    """The spec's rule for the strategy; none for ``keep_real`` and ``false_alarm``."""
+    where: Condition | None = None
+    """Only rows that match this condition are handled so; for ``expression`` only."""
+
+    @model_validator(mode="after")
+    def _rule_fits_method(self) -> Self:
+        if self.where is not None and self.method is not Method.EXPRESSION:
+            message = (
+                f"{self.method} takes no where: a spec can limit only an expression to some rows"
+            )
+            raise ValueError(message)
+        wanted = _RULES.get(self.method)
+        if wanted is None and self.rule is not None:
+            message = f"{self.method} takes no rule"
+            raise ValueError(message)
+        if wanted is not None and not isinstance(self.rule, wanted):
+            message = f"{self.method} takes a {wanted.__name__}"
+            raise ValueError(message)
+        if isinstance(self.rule, ExpressionRule) and self.rule.where is not None:
+            message = "write an expression's condition once, in the handling's where"
+            raise ValueError(message)
+        return self
+
+
+class RelationsChoice(_Model):
+    """The column the subject column references, or none."""
+
+    channel: Literal["relations"] = "relations"
+    parent: ColumnRef | None = None
+    """The referenced column; none decides that the subject references nothing."""
+    when: Condition | None = None
+    """The reference holds only for child rows that match this condition."""
+
+
+type Choice = Annotated[
+    SizesChoice | DispositionChoice | HandlingChoice | RelationsChoice,
+    Field(discriminator="channel"),
+]
+
+
+class DecisionStatus(StrEnum):
+    """Where a decision stands."""
+
+    PROPOSED = "proposed"
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+    SUPERSEDED = "superseded"
+
+
+class SessionMode(StrEnum):
+    """Which command opened a session."""
+
+    SURVEY = "survey"
+    REFINE = "refine"
+
+
+# Events
+
+
+class _Event(_Model):
+    seq: Annotated[int, Field(ge=0)] = 0
+    """The event's place in the log, from 1; the log sets it when it writes the event."""
+    at: AwareDatetime = Field(default_factory=lambda: dt.datetime.now(dt.UTC))
+    actor: Actor
+    evidence: tuple[Evidence, ...] = ()
+    prev: Digest = FileDigest("")
+    """The hash of the line before this one; the log sets it when it writes the event."""
+
+
+class _Free(_Event):
+    subject: Subject | None = None
+    reasoning: Reasoning | None = None
+
+
+class _About(_Event):
+    subject: Subject
+    reasoning: Reasoning | None = None
+
+
+class _Reasoned(_Event):
+    subject: Subject
+    reasoning: Reasoning
+
+
+class FactObserved(_About):
+    """Something was found out about a subject."""
+
+    type: Literal["fact.observed"] = "fact.observed"
+    fact: Fact
+
+
+class FactContradicted(_About):
+    """A fact no longer holds, perhaps because a newer fact says otherwise."""
+
+    type: Literal["fact.contradicted"] = "fact.contradicted"
+    fact: Seq
+    by: Seq | None = None
+    """The newer fact that contradicts it, if one does."""
+
+
+class FactRemapped(_About):
+    """A fact belongs to another subject, the event's ``subject``."""
+
+    type: Literal["fact.remapped"] = "fact.remapped"
+    fact: Seq
+
+
+class SubjectRenamed(_About):
+    """A subject has a new name, the event's ``subject``; the old one becomes an alias.
+
+    Everything filed under the old name, and under names inside it (a renamed
+    table's columns and JSON paths), moves to the new one, and events that
+    use the old name later are filed under the new one.
+    """
+
+    type: Literal["subject.renamed"] = "subject.renamed"
+    old: Subject
+
+
+class DecisionProposed(_Reasoned):
+    """An actor proposes a decision on a subject's channel."""
+
+    type: Literal["decision.proposed"] = "decision.proposed"
+    choice: Choice
+    rests_on: tuple[Seq, ...] = ()
+    """The facts and decisions the choice depends on."""
+
+
+class DecisionAmended(_Reasoned):
+    """A proposed decision's choice changes before anyone accepts or rejects it."""
+
+    type: Literal["decision.amended"] = "decision.amended"
+    decision: Seq
+    choice: Choice
+    rests_on: tuple[Seq, ...] = ()
+
+
+class DecisionAccepted(_Reasoned):
+    """A person, or a session, accepts a decision.
+
+    Accepting an accepted decision again reaffirms it when it is stale, and
+    marks it reviewed when a person accepts one a session accepted.
+    """
+
+    type: Literal["decision.accepted"] = "decision.accepted"
+    decision: Seq
+
+
+class DecisionRejected(_Reasoned):
+    """A person, or a session, rejects a proposed decision."""
+
+    type: Literal["decision.rejected"] = "decision.rejected"
+    decision: Seq
+
+
+class DecisionSuperseded(_Reasoned):
+    """An accepted decision stops being current, perhaps for a newer one."""
+
+    type: Literal["decision.superseded"] = "decision.superseded"
+    decision: Seq
+    by: Seq | None = None
+
+
+class DecisionFlaggedStale(_Reasoned):
+    """Something a decision rests on changed, so its decider should look at it again."""
+
+    type: Literal["decision.flagged_stale"] = "decision.flagged_stale"
+    decision: Seq
+    cause: Seq
+    """The fact or decision in ``rests_on`` that changed."""
+
+
+class QuestionAsked(_Free):
+    """An actor asks a question, about a subject or about the survey as a whole."""
+
+    type: Literal["question.asked"] = "question.asked"
+    question: Text
+    to: ActorId | None = None
+    """Who should answer; anyone may."""
+    about: tuple[Seq, ...] = ()
+    """Facts, decisions and questions the question is about."""
+
+
+class QuestionAnswered(_Free):
+    """An open question gets its answer."""
+
+    type: Literal["question.answered"] = "question.answered"
+    question: Seq
+    answer: Text
+
+
+class QuestionWithdrawn(_Free):
+    """An open question no longer needs an answer."""
+
+    type: Literal["question.withdrawn"] = "question.withdrawn"
+    question: Seq
+
+
+class CodeAdded(_About):
+    """A code base that uses the source joins the survey, at the subject's revision."""
+
+    type: Literal["code.added"] = "code.added"
+    location: Location | None = None
+
+
+class CodeUpdated(_About):
+    """A code base moves to a new revision, the subject's."""
+
+    type: Literal["code.updated"] = "code.updated"
+    previous: Annotated[str, Field(pattern=r"^[A-Za-z0-9._-]{1,64}$")]
+    """The revision it moves from."""
+
+
+class SessionOpened(_Free):
+    """A session opens; its actor writes this event."""
+
+    type: Literal["session.opened"] = "session.opened"
+    mode: SessionMode
+    owner: ActorId
+    """The person who started it."""
+
+
+class SessionClosed(_Free):
+    """A session closes. A person closes it, or a ``survey`` session closes itself."""
+
+    type: Literal["session.closed"] = "session.closed"
+
+
+class SpecRendered(_Free):
+    """A spec was rendered from the survey's accepted decisions."""
+
+    type: Literal["spec.rendered"] = "spec.rendered"
+    spec: SpecName
+    digest: Digest
+    """The rendered file's hash."""
+
+
+type Event = Annotated[
+    FactObserved
+    | FactContradicted
+    | FactRemapped
+    | SubjectRenamed
+    | DecisionProposed
+    | DecisionAmended
+    | DecisionAccepted
+    | DecisionRejected
+    | DecisionSuperseded
+    | DecisionFlaggedStale
+    | QuestionAsked
+    | QuestionAnswered
+    | QuestionWithdrawn
+    | CodeAdded
+    | CodeUpdated
+    | SessionOpened
+    | SessionClosed
+    | SpecRendered,
+    Field(discriminator="type"),
+]
+"""Any event."""
+
+
+class Header(_Model):
+    """The log's first line: which format it is in, and how to read its keys."""
+
+    format_version: Literal[1]
+    pipeline: SpecName
+    """The pipeline the survey describes; its specs are named from it."""
+    table_parts: Annotated[int, Field(ge=1, le=8)]
+    """How many parts a table's name has for this source's engine."""
+    created_at: AwareDatetime
+
+    @model_validator(mode="after")
+    def _pipeline_name(self) -> Self:
+        check_name("pipeline", self.pipeline)
+        return self

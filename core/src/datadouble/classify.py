@@ -308,6 +308,21 @@ class Judge(Protocol):
         ...
 
 
+@runtime_checkable
+class Explainer(Protocol):
+    """A judge that can also write a synthetic example of what a column holds."""
+
+    def example(
+        self, brief: Brief, rows: Sequence[Row], column: str, path: str | None, kind: Judged
+    ) -> str | None:
+        """An invented value like ``column``'s (or its JSON ``path``'s), free of personal data.
+
+        ``kind`` is the verdict the example explains. The rows are context the
+        model reads and must not copy. None when the answer can't be read.
+        """
+        ...
+
+
 type ClassifierFactory = Callable[
     [ModelEntry, ContainerRuntime | None, Path], AbstractContextManager[Classifier | Judge]
 ]
