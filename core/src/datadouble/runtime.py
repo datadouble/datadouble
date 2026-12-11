@@ -70,7 +70,8 @@ class Container:
     ``secrets`` reach the container's environment through the runtime's secret
     channel, never a command line or a pod spec. ``port`` is the TCP port a
     server listens on; ``ready`` is a command run inside the container that
-    succeeds once it accepts connections.
+    succeeds once it accepts connections. An empty ``command`` runs the
+    image's own entrypoint, as the span-model server's does.
     """
 
     image: str

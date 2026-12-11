@@ -43,6 +43,14 @@ entry here says how to move to it.
 
 ### Fixed
 
+- **A survey can start the built-in span model with the Docker runtime**
+  ([#357](https://github.com/datadouble/datadouble/issues/357), decision 342).
+  The runtime failed on any container that named no command, as the span
+  model's doesn't, instead of running the image's entrypoint. The default
+  image, `ghcr.io/datadouble/span-model:latest`, isn't published yet: build it
+  from `images/span-model`, as [choosing
+  models](docs/using/choosing-models.md#default) says.
+
 - **`fetch` stages Salesforce images**
   ([#351](https://github.com/datadouble/datadouble/issues/351), decision 339).
   `fetch.format` defaulted to `physical`, so fetching an image of an engine
