@@ -27,6 +27,7 @@ nav = [
     { "Jailer compatibility" = "jailer.md" },
     { "CI/CD integration" = "ci-cd.md" },
     { "Agent skills" = "agent-skills.md" },
+    { "Survey format" = "survey-format.md" },
     { "Prior art" = "prior-art.md" },
   ] },
   { "Using Datadouble" = [
