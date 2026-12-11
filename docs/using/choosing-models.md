@@ -85,6 +85,17 @@ and a small HTTP server. The survey starts the container through the spec's
 `runtime`, the same way it starts engine containers, and stops it when the
 run ends. The image needs no network: everything it needs is inside it.
 
+The default image, `ghcr.io/datadouble/span-model:latest`, isn't published
+yet, so build it from `images/span-model` before the first run. Docker uses
+a local image of that name without pulling it:
+
+```
+docker build images/span-model --tag ghcr.io/datadouble/span-model:latest
+```
+
+With the Kubernetes runtime, push the image to a registry the cluster can
+pull from, and name it as the model's `image` ([below](#list)).
+
 The survey talks to that container over plain HTTP. With Docker, the traffic
 stays on the machine. With the Kubernetes runtime's `port-forward` access,
 it travels inside kubectl's encrypted tunnel to the pod. With
@@ -165,9 +176,9 @@ datadouble survey --spec datadouble/crm.yml --state surveys/crm --pipeline crm
 ```
 
 The spec needs `runtime: {docker: {}}` so the survey can start the model's
-container. The first run pulls the image, about 2.5 GB, and the model takes
-a few seconds to load. On a laptop CPU, 50 values from each of a few dozen
-text columns take a minute or two.
+container. Build the image first ([above](#default)): it is about 2.5 GB,
+and the model takes a few seconds to load. On a laptop CPU, 50 values from
+each of a few dozen text columns take a minute or two.
 
 ### French or German text {#languages}
 

@@ -103,6 +103,13 @@ def _options(container: Container, network: str | None) -> list[str]:
     return options
 
 
+def _command(container: Container) -> list[str]:
+    """The image and what it runs: its own entrypoint when the container names no command."""
+    if not container.command:
+        return [container.image]
+    return ["--entrypoint", container.command[0], container.image, *container.command[1:]]
+
+
 class DockerServer:
     """A server container started by :class:`DockerRuntime`."""
 
@@ -136,10 +143,7 @@ class DockerRuntime:
                 "run",
                 "--rm",
                 *_options(container, self.settings.network),
-                "--entrypoint",
-                container.command[0],
-                container.image,
-                *container.command[1:],
+                *_command(container),
             ],
             container.secrets,
         )
@@ -171,10 +175,7 @@ class DockerRuntime:
             f"{self.settings.publish}::{container.port}",
             "--stop-timeout",
             str(self.settings.stop_seconds),
-            "--entrypoint",
-            container.command[0],
-            container.image,
-            *container.command[1:],
+            *_command(container),
         ]
         deadline = time.monotonic() + LATE_SECONDS
         _docker(["rm", "--force", name])

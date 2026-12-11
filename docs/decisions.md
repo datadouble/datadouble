@@ -3092,6 +3092,13 @@ Amends [decision 111](#decision-111).
 **Decided:** A Salesforce extract reads the record types of the objects it extracts (`RecordType`: `Id`, `SobjectType`, `DeveloperName`), and `objects.json` carries them, in the extract and in each image, as `record_types`. Each group's working copy and image keep only their own objects' record types. Records keep the source's `RecordTypeId`. The list is metadata, outside the catalog: no rules, strict mode or subsets apply to it, and an image without it still reads.
 
 **Why:** Record type Ids are per org, so a loader putting an image's records into a sandbox or scratch org couldn't map `RecordTypeId` to anything, and every record would get the default record type. Page layouts, picklists and automation often depend on record types, so the copy would behave differently from production. The object and developer name identify a record type across orgs. Record types are configuration, not records, so they belong beside the records rather than among them.
+
+### 342. A container without a command runs its image's entrypoint {#decision-342}
+
+**Decided:** A `Container` with an empty `command` runs its image's own entrypoint and arguments. Docker leaves out `--entrypoint`; Kubernetes already leaves the pod's `command` empty, which means the same. The default span-model image, `ghcr.io/datadouble/span-model:latest`, is not published yet: the docs say to build it from `images/span-model`. Publishing it is a release task, outside this change.
+
+**Why:** The built-in classifier's container names no command, because the image's entrypoint starts the server. The Docker runtime took the command's first word as the entrypoint, so a survey with the built-in model failed before starting it, whatever image it named.
+
 ## Open
 
 No questions are open at present.
