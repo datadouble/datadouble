@@ -65,6 +65,8 @@ class FakeField:
     """Numbered by the org when a record is created."""
     compound_field_name: str | None = None
     """The compound field this field is part of."""
+    createable: bool = True
+    """Whether a record's value can be set when it is created."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,7 +100,8 @@ class FakeOrg:
                 CREATE TABLE IF NOT EXISTS _fields (
                     object TEXT COLLATE NOCASE, name TEXT, type TEXT, nillable INTEGER,
                     reference_to TEXT, position INTEGER, hidden INTEGER, internal INTEGER,
-                    calculated INTEGER, auto_number INTEGER, compound_field_name TEXT);
+                    calculated INTEGER, auto_number INTEGER, compound_field_name TEXT,
+                    createable INTEGER);
                 CREATE TABLE IF NOT EXISTS _packages (namespace TEXT, name TEXT, version TEXT);
                 """
             )
@@ -136,7 +139,7 @@ class FakeOrg:
                 "SELECT COUNT(*) FROM _fields WHERE object = ?", (object_name,)
             ).fetchone()[0]
             connection.execute(
-                "INSERT INTO _fields VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO _fields VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     object_name,
                     added.name,
@@ -149,6 +152,7 @@ class FakeOrg:
                     added.calculated,
                     added.auto_number,
                     added.compound_field_name,
+                    added.createable,
                 ),
             )
             if added.name != "Id":
@@ -181,7 +185,8 @@ class FakeOrg:
             rows = connection.execute("SELECT * FROM _objects ORDER BY name").fetchall()
             fields = connection.execute(
                 "SELECT object, name, type, nillable, reference_to, hidden, internal,"
-                " calculated, auto_number, compound_field_name FROM _fields ORDER BY position"
+                " calculated, auto_number, compound_field_name, createable"
+                " FROM _fields ORDER BY position"
             ).fetchall()
         by_object: dict[str, list[FakeField]] = {}
         for (
@@ -195,6 +200,7 @@ class FakeOrg:
             calculated,
             auto_number,
             compound,
+            createable,
         ) in fields:
             by_object.setdefault(str(object_name).lower(), []).append(
                 FakeField(
@@ -207,6 +213,7 @@ class FakeOrg:
                     calculated=bool(calculated),
                     auto_number=bool(auto_number),
                     compound_field_name=None if compound is None else str(compound),
+                    createable=bool(createable),
                 )
             )
         return [
@@ -405,6 +412,7 @@ class FakeTransport(httpx.BaseTransport):
                     "calculated": f.calculated,
                     "autoNumber": f.auto_number,
                     "compoundFieldName": f.compound_field_name,
+                    "createable": f.createable,
                 }
                 for f in found.fields
                 if _described(f)
@@ -529,7 +537,7 @@ def sample_org(path: Path) -> FakeOrg:
             FakeField("AccountId", "reference", reference_to=("Account",)),
             FakeField("FirstName", compound_field_name="Name"),
             FakeField("LastName", nillable=False, compound_field_name="Name"),
-            FakeField("Name", nillable=False),
+            FakeField("Name", nillable=False, createable=False),
             FakeField("Greeting__c", calculated=True),
             FakeField("Email", "email"),
             FakeField("Phone", "phone"),
@@ -679,3 +687,34 @@ def sample_org(path: Path) -> FakeOrg:
             {"dd_ratings__Account__c": accounts[number * 2], "dd_ratings__Score__c": number / 3},
         )
     return org
+
+
+def add_person_accounts(org: FakeOrg) -> list[str]:
+    """Turn Person Accounts on in a sample org, and add two person accounts; their Ids.
+
+    As in an org with Person Accounts on, an account's ``FirstName``,
+    ``LastName`` and ``Salutation`` name ``Name`` as their compound field.
+    ``Name`` can still be set, since business accounts set it themselves; a
+    person account's ``Name`` holds the person's name.
+    """
+    for added in (
+        FakeField("Salutation", "picklist", compound_field_name="Name"),
+        FakeField("FirstName", compound_field_name="Name"),
+        FakeField("LastName", compound_field_name="Name"),
+    ):
+        org.add_field("Account", added)
+    created = dt.datetime(2024, 3, 1, tzinfo=dt.UTC)
+    return [
+        org.insert(
+            "Account",
+            {
+                "Name": f"{first} {last}",
+                "Salutation": "Dr.",
+                "FirstName": first,
+                "LastName": last,
+                "Industry": "Retail",
+                "CreatedDate": created + dt.timedelta(days=number),
+            },
+        )
+        for number, (first, last) in enumerate((("Grace", "Hopper"), ("Alan", "Turing")))
+    ]

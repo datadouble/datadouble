@@ -456,6 +456,7 @@ def test_ordinary_columns_leave_generated_from_out_of_the_lock() -> None:
     assert "generated_from" not in plain.model_dump()
     computed = plain.model_copy(update={"generated_from": (ColumnName("b"),)})
     assert computed.model_dump()["generated_from"] == ("b",)
+    assert "derived_from" not in plain.model_dump()
 
 
 def test_changes_show_a_column_becoming_unique_or_narrow() -> None:
@@ -491,3 +492,15 @@ def test_changes_show_what_a_column_is_generated_from() -> None:
         " was text (text) not null"
     )
     assert [str(change) for change in changes(old, new)] == [expected]
+    built = tuple(
+        column.model_copy(update={"derived_from": (ColumnName("email"),)})
+        if column.name == "shout"
+        else column
+        for column in users.columns
+    )
+    newer = old.model_copy(update={"tables": (users.model_copy(update={"columns": built}),)})
+    derived = (
+        "changed column public.users.shout: text (text) not null derived on some rows from"
+        " (email), was text (text) not null"
+    )
+    assert [str(change) for change in changes(old, newer)] == [derived]

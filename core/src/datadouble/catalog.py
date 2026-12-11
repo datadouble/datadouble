@@ -130,6 +130,13 @@ class Column(_Model):
     """The character set a text column stores, as the engine names it, when
     that set can't hold every character, such as MySQL's ``latin1``; None
     when it can, or when the adapter doesn't say."""
+    derived_from: tuple[ColumnName, ...] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    """For a stored column that the engine builds from these columns on some
+    rows, such as a Salesforce person account's ``Name``; None otherwise. On
+    those rows it holds their values, so a plan that anonymizes any of them
+    must anonymize it too."""
 
 
 def generated_from(
@@ -485,9 +492,11 @@ def _column(column: Column) -> str:
         text += " unique"
     if column.charset is not None:
         text += f" in {column.charset}"
-    if column.generated_from is None:
-        return text
-    return f"{text} generated from {_key(column.generated_from)}"
+    if column.generated_from is not None:
+        text += f" generated from {_key(column.generated_from)}"
+    if column.derived_from is not None:
+        text += f" derived on some rows from {_key(column.derived_from)}"
+    return text
 
 
 def _key(columns: tuple[ColumnName, ...]) -> str:

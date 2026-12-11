@@ -110,23 +110,34 @@ def included(summary: ObjectSummary, patterns: tuple[str, ...]) -> bool:
     return not patterns or any(fnmatch.fnmatchcase(summary.name, p) for p in patterns)
 
 
+def compounds(description: ObjectDescription) -> dict[str, tuple[str, ...]]:
+    """Each compound field of an object, and the fields that name it as their compound.
+
+    A field naming itself, as an account's ``Name`` does, is not counted.
+    """
+    found: dict[str, list[str]] = {}
+    for field in description.fields:
+        target = field.compound_field_name
+        if target is not None and target != field.name:
+            found.setdefault(target, []).append(field.name)
+    return {target: tuple(parts) for target, parts in found.items()}
+
+
 def derived(description: ObjectDescription) -> frozenset[str]:
     """The fields of an object whose values the org derives from other fields or itself.
 
     Formula and roll-up summary fields are ``calculated``. A compound field,
     such as a contact's ``Name``, carries no flag of its own: its parts name it
-    as their ``compoundFieldName``. A field naming itself, as an account's
-    ``Name`` does, is stored.
+    as their ``compoundFieldName``, and it can't be set (``createable`` is
+    false). A compound field that can be set is stored: with Person Accounts
+    on, an account's ``Name`` is the compound of ``FirstName`` and
+    ``LastName``, but business accounts set it themselves.
     """
-    compounds = {
-        field.compound_field_name
-        for field in description.fields
-        if field.compound_field_name not in {None, field.name}
-    }
+    built = compounds(description)
     return frozenset(
         field.name
         for field in description.fields
-        if field.calculated or field.auto_number or field.name in compounds
+        if field.calculated or field.auto_number or (field.name in built and not field.createable)
     )
 
 
@@ -134,15 +145,19 @@ def _table(description: ObjectDescription, names: frozenset[str]) -> Table:
     columns: list[Column] = []
     keys: list[ForeignKey] = []
     skipped = derived(description)
+    built = compounds(description)
     for field in description.fields:
         if field.type in _SKIPPED_TYPES or field.name in skipped:
             continue
+        # A stored compound field holds its parts' values on the records that build it.
+        parts = tuple(ColumnName(part) for part in built.get(field.name, ()))
         columns.append(
             Column(
                 name=ColumnName(field.name),
                 type=field.type,
                 kind=kind(field.type),
                 nullable=field.nillable and field.name != ID,
+                derived_from=parts or None,
             )
         )
         targets = field.reference_to

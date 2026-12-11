@@ -23,6 +23,16 @@ entry here says how to move to it.
   rule on one of them must drop the rule. Build a new image from a Salesforce
   source to replace any image built before this release.
 
+- **Salesforce plans require a rule on `Account.Name` when person accounts'
+  name fields are anonymized**
+  ([#355](https://github.com/datadouble/datadouble/issues/355), decision 338).
+  With Person Accounts on, a person account's `Name` is built from `FirstName`
+  and `LastName`, so it kept the real name whatever rules they had. The
+  catalog now records which fields an `Account.Name` is built from, and a plan
+  that anonymizes any of them fails until `Account.Name` has a rule too.
+  Business accounts keep their `Name`: a compound field that can be set is
+  stored, not derived.
+
 ### Fixed
 
 - **`fetch` stages Salesforce images**

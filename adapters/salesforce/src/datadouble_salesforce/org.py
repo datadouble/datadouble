@@ -50,6 +50,9 @@ class FieldDescription(_Model):
 
     name: str
     type: str
+    createable: bool = False
+    """Whether a record's value can be set when it is created; False when absent, so
+    a compound field the describe doesn't say is settable counts as derived."""
     nillable: bool = True
     reference_to: tuple[str, ...] = Field(default=(), alias="referenceTo")
     calculated: bool = False

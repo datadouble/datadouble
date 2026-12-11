@@ -497,12 +497,14 @@ def check_strict(
 
 
 def _described(column: Column) -> str:
-    """``text (null)``, then ``unique``, its character set, and what it is generated from."""
+    """``text (null)``, then ``unique``, its character set, and what it is built from."""
     text = f"{column.type} ({'null' if column.nullable else 'not null'})"
     if column.unique:
         text += " unique"
     if column.charset is not None:
         text += f" in {column.charset}"
-    if column.generated_from is None:
-        return text
-    return f"{text} generated from ({', '.join(column.generated_from)})"
+    if column.generated_from is not None:
+        text += f" generated from ({', '.join(column.generated_from)})"
+    if column.derived_from is not None:
+        text += f" derived on some rows from ({', '.join(column.derived_from)})"
+    return text
