@@ -125,6 +125,17 @@ def compounds(description: ObjectDescription) -> dict[str, tuple[str, ...]]:
     return {target: tuple(parts) for target, parts in found.items()}
 
 
+MIRRORS: Mapping[str, frozenset[str]] = {
+    "Case": frozenset({"ContactEmail", "ContactPhone", "ContactMobile", "ContactFax"}),
+}
+"""Fields that show another record's values, which the describe doesn't flag.
+
+A case's ``ContactEmail`` holds its contact's ``Email``: it can't be set,
+and anonymizing the contact leaves it unchanged. The describe calls it
+neither calculated nor compound, so it is named here.
+"""
+
+
 def derived(description: ObjectDescription) -> frozenset[str]:
     """The fields of an object whose values the org derives from other fields or itself.
 
@@ -133,13 +144,18 @@ def derived(description: ObjectDescription) -> frozenset[str]:
     as their ``compoundFieldName``, and it can't be set (``createable`` is
     false). A compound field that can be set is stored: with Person Accounts
     on, an account's ``Name`` is the compound of ``FirstName`` and
-    ``LastName``, but business accounts set it themselves.
+    ``LastName``, but business accounts set it themselves. Fields that
+    mirror another record's, listed in :data:`MIRRORS`, are derived too.
     """
     built = compounds(description)
+    mirrors = MIRRORS.get(description.name, frozenset())
     return frozenset(
         field.name
         for field in description.fields
-        if field.calculated or field.auto_number or (field.name in built and not field.createable)
+        if field.calculated
+        or field.auto_number
+        or (field.name in built and not field.createable)
+        or field.name in mirrors
     )
 
 

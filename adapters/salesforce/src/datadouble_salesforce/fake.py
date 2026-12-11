@@ -513,7 +513,8 @@ def sample_org(path: Path) -> FakeOrg:
 
     Accounts (some with parent accounts), their contacts, opportunities and
     cases; fields the org derives (a contact's compound ``Name`` and formula
-    ``Greeting__c``, and a case's auto-numbered ``CaseNumber``), which the
+    ``Greeting__c``, a case's auto-numbered ``CaseNumber``, and its
+    ``ContactEmail``, which mirrors its contact's), which the
     catalog leaves out; tasks whose references are
     polymorphic; leads; record types of accounts and leads; history and
     non-queryable objects the catalog leaves out; and a managed package,
@@ -582,6 +583,7 @@ def sample_org(path: Path) -> FakeOrg:
             FakeField("AccountId", "reference", reference_to=("Account",)),
             FakeField("ContactId", "reference", reference_to=("Contact",)),
             FakeField("CaseNumber", nillable=False, auto_number=True),
+            FakeField("ContactEmail", "email", createable=False),
             FakeField("Subject"),
             FakeField("Status", "picklist"),
             FakeField("Description", "textarea"),
@@ -635,8 +637,10 @@ def sample_org(path: Path) -> FakeOrg:
             )
         )
     contacts: list[str] = []
+    emails: list[str] = []
     for number in range(60):
         first, last = _FIRST[number % 8], _LAST[(number // 8) % 8]
+        emails.append(f"{first}.{last}{number}@example.com".lower())
         contacts.append(
             org.insert(
                 "Contact",
@@ -646,7 +650,7 @@ def sample_org(path: Path) -> FakeOrg:
                     "LastName": last,
                     "Name": f"{first} {last}",
                     "Greeting__c": f"Dear {first}",
-                    "Email": f"{first}.{last}{number}@example.com".lower(),
+                    "Email": emails[-1],
                     "Phone": f"312-555-01{number % 100:02d}",
                     "Birthdate": f"19{60 + number % 30}-0{1 + number % 9}-1{number % 10}",
                     "HasOptedOutOfEmail": number % 3 == 0,
@@ -675,6 +679,7 @@ def sample_org(path: Path) -> FakeOrg:
                 "AccountId": accounts[(number * 3) % 30],
                 "ContactId": contacts[number * 2],
                 "CaseNumber": f"{number + 1:08d}",
+                "ContactEmail": emails[number * 2],
                 "Subject": f"Question {number:02d}",
                 "Status": "New" if number % 2 else "Closed",
                 "Description": "The customer asked about an invoice.",
