@@ -15,23 +15,27 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Generator
+from collections.abc import Generator, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 import psycopg
 import pytest
 
 import datadouble_docker
+import datadouble_docker.runtime as docker_runtime_module
 from datadouble.api import CopiesResponse, ErrorResponse, handle_json
 from datadouble.catalog import CatalogLock, write_lock
 from datadouble.engine import ServerPlan
 from datadouble.images import ImageIdentity, ImageSummary, Verification
 from datadouble.names import EngineName, Generation, GroupName, SpecName
+from datadouble.programs import Completed
 from datadouble.replicate import ClaimState, Copy, CopyKind, CopyState, ReplicateError, StagedImage
-from datadouble.runtime import identity
+from datadouble.runtime import Container, identity
 from datadouble.spec import Locale, ReplicateMode, Strict
 from datadouble_conformance.engine import runtime_for_tests
 from datadouble_docker import DockerReplicator, DockerSettings, docker_binary
+from datadouble_docker.runtime import DockerRuntime, DockerRuntimeSettings
 from datadouble_postgres import PostgresEngine
 from test_conformance import PostgresScratch, scratch
 
@@ -365,3 +369,37 @@ def test_files_go_into_a_volume_of_their_own(tmp_path: Path, fake_docker: Path) 
     instance.destroy(unit_copy("abc", CopyKind.INSTANCE).model_copy(update={"files": {}}))
     calls = json.loads(fake_docker.read_text())["calls"]
     assert ["volume", "rm", "--force", "datadouble-abc-files"] in calls
+
+
+def test_containers_without_a_command_run_the_images_entrypoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The built-in classifier's span model names no command: its image's entrypoint runs."""
+    calls: list[list[str]] = []
+    answers = {"port": "0.0.0.0:49153\n", "{{.State.Running}}": "true\n"}
+
+    def recorded(
+        _binary: str, arguments: Sequence[str], *, env: Mapping[str, str] | None = None
+    ) -> Completed:
+        del env
+        calls.append(list(arguments))
+        found = [answer for word, answer in answers.items() if word in arguments]
+        return Completed(status=0, stdout=found[0] if found else "0\n", stderr="")
+
+    def located(_name: str) -> str:
+        return "docker"
+
+    monkeypatch.setattr(docker_runtime_module, "locate", located)
+    monkeypatch.setattr(docker_runtime_module, "run_program", recorded)
+    runtime = DockerRuntime(DockerRuntimeSettings())
+    plain = Container(image="span:1", command=(), owner=tmp_path)
+    runtime.run(plain)
+    assert "--entrypoint" not in calls[-1]
+    assert calls[-1][-1] == "span:1"
+    runtime.run(replace(plain, command=("serve", "--now")))
+    assert calls[-1][-4:] == ["--entrypoint", "serve", "span:1", "--now"]
+    with runtime.serve(replace(plain, port=8080, ready=("true",))) as served:
+        assert served.endpoint.port == 49153
+    (started,) = [call for call in calls if "--detach" in call]
+    assert "--entrypoint" not in started
+    assert started[-1] == "span:1"
