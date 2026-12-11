@@ -35,9 +35,10 @@ from pydantic import (
     model_validator,
 )
 
-from datadouble.catalog import ColumnKind
+from datadouble.catalog import ColumnKind, Limit
 from datadouble.classify import Judged, Kind
 from datadouble.discover import Signal, ValueClass
+from datadouble.locales import Detector
 from datadouble.names import FileDigest, SpecName, check_name
 from datadouble.spec import (
     ExpressionRule,
@@ -168,6 +169,9 @@ DeclaredType = Annotated[str, Field(min_length=1, max_length=200, pattern=r"^[^\
 
 Synthetic = Annotated[str, Field(min_length=1, max_length=2000)]
 """An example a judge model wrote to look like a column's values, free of personal data."""
+
+CharsetName = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.-]{1,64}$")]
+"""A character set's name as the engine's catalog gives it, such as ``latin1``."""
 
 Location = Annotated[str, Field(min_length=1, max_length=1000, pattern=r"^[^\r\n]+$")]
 """Where a code base lives, such as its repository's URL."""
@@ -369,6 +373,71 @@ class CodeUseFact(_Model):
     use: CodeUse
 
 
+class RuleError(StrEnum):
+    """Why a rule failed on a value when it was tried, a fixed list so no message carries one.
+
+    - ``holds_object``, ``holds_array``: a JSON path found an object or an
+      array where its rule replaces a single value.
+    - ``duplicate_member``: a JSON document names the same member twice.
+    - ``no_fakes``: the locale pack has no fakes of the rule's kind.
+    - ``no_model``: a ``scrub`` rule needs a span model that isn't there or failed.
+    - ``not_unique``: a ``unique`` rule gave two values the same replacement.
+    - ``engine``: the engine refused the expression or the condition, or ran
+      past the time limit.
+    - ``other``: any other failure.
+    """
+
+    HOLDS_OBJECT = "holds_object"
+    HOLDS_ARRAY = "holds_array"
+    DUPLICATE_MEMBER = "duplicate_member"
+    NO_FAKES = "no_fakes"
+    NO_MODEL = "no_model"
+    NOT_UNIQUE = "not_unique"
+    ENGINE = "engine"
+    OTHER = "other"
+
+
+type TriedRule = Annotated[
+    FakerRule | HashRule | NullRule | FormatPreservingRule | ExpressionRule | ScrubRule,
+    Field(union_mode="left_to_right"),
+]
+"""A rule as a handling decision gives it."""
+
+
+class RuleTrialFact(_Model):
+    """What a rule did to sampled values when it was tried, without a build.
+
+    Every field is a count, a fixed kind or the rule itself: never a value,
+    before or after the rule.
+    """
+
+    fact: Literal["rule_trial"] = "rule_trial"
+    rule: TriedRule
+    where: Condition | None = None
+    """The rule was tried only on rows that match this condition."""
+    tried: Count
+    """Values the rule ran on, nulls included."""
+    changed: Count
+    """Values the rule changed."""
+    errors: dict[RuleError, Count] = Field(default_factory=dict[RuleError, Count])
+    """Values the rule failed on, by why; ``engine`` counts the query that failed."""
+    left: dict[Detector, Count] = Field(default_factory=dict[Detector, Count])
+    """What the PII scan still finds in the rule's output, by detector."""
+    limit: Limit | None = None
+    """The most the column holds, as its engine counts it; none when it has no limit."""
+    longest: Count | None = None
+    """The longest output's length, in the limit's unit, or in characters without one."""
+    too_long: Count = 0
+    """Outputs longer than the limit: a build cuts them, or fails for a JSON document."""
+    wrong_type: Count = 0
+    """Outputs the column's type can't hold, such as text in a number column or null
+    in a column that takes none."""
+    charset: CharsetName | None = None
+    """The column's character set, when the engine has one that can't hold every character."""
+    unstorable: Count = 0
+    """Outputs with a character that ``charset`` can't store."""
+
+
 type Fact = Annotated[
     CountFact
     | VolumeFact
@@ -379,7 +448,8 @@ type Fact = Annotated[
     | LabelFact
     | ExampleFact
     | ReferenceFact
-    | CodeUseFact,
+    | CodeUseFact
+    | RuleTrialFact,
     Field(discriminator="fact"),
 ]
 

@@ -11,6 +11,7 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from datadouble.names import ColumnName, SourceName
 from datadouble.spec import ExpressionRule, FakerKind, FakerRule, HashOptions, HashRule
 from datadouble.survey import model
+from datadouble.survey.inquiries import Answer
 from datadouble.survey.keys import (
     CodeKey,
     ColumnKey,
@@ -240,6 +241,8 @@ TEXT_FIELDS = {
     "LabelFact.model": "a model name",
     "ExampleFact.example": "a synthetic example the judge wrote",
     "ExampleFact.model": "a model name",
+    "RuleTrialFact.where": "a condition a driver wrote",
+    "RuleTrialFact.charset": "the catalog's character set name",
     "SizesChoice.seeds": "table names and conditions a driver wrote",
     "SizesChoice.extends": "a size's name",
     "HandlingChoice.where": "a condition a driver wrote",
@@ -304,6 +307,18 @@ def test_every_text_field_is_one_a_reviewer_has_checked() -> None:
             if _texts(field.annotation):
                 found.add(name if name in {"reasoning", "prev"} else f"{item.__name__}.{name}")
     assert found == set(TEXT_FIELDS)
+
+
+def test_inquiry_answers_hold_only_reviewed_text_fields() -> None:
+    seen: set[type[BaseModel]] = set()
+    _models(Answer, seen)
+    found: set[str] = set()
+    for item in seen:
+        for name, field in item.model_fields.items():
+            if _texts(field.annotation):
+                found.add(f"{item.__name__}.{name}")
+    assert found <= set(TEXT_FIELDS)
+    assert "ExampleFact.example" in found
 
 
 def test_no_field_is_named_for_a_value() -> None:

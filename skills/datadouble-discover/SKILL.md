@@ -264,3 +264,8 @@ don't use it. If a pipeline's repository holds an `events.jsonl`, never edit
 it by hand: any change breaks its hash chain, and Datadouble then refuses to
 load it and names the event where the chain breaks. Only a last line cut
 short, a write that was never acknowledged, is dropped with a message.
+
+The core library also has inquiries (`docs/inquiries.md`): questions about
+the data answered only in fixed shapes, including `try_rule`, which tries an
+anonymization rule on sampled values without a build. No command runs them
+yet either, so the steps above don't use them.
