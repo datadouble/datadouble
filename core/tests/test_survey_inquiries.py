@@ -560,9 +560,7 @@ def test_shape_classes_a_columns_values() -> None:
     assert found.paths == ()
     notes = shape(inside(), NOTES).fact
     assert notes.prose == len(PEOPLE)
-    assert notes.shortest is not None
-    assert notes.longest is not None
-    assert notes.shortest <= notes.longest
+    assert (notes.shortest, notes.longest) == (None, None)
 
 
 def test_shape_shows_each_json_path_and_its_nesting() -> None:

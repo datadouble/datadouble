@@ -54,8 +54,9 @@ per-query time limit.
 
 `shape` samples a column, as `discover` samples it, and reports what the
 sample holds: values read, nulls, counts per value class (such as `email`,
-`date` or `short-text`) and per PII detector, the shortest and longest
-length, and how many values read as prose.
+`date` or `short-text`) and per PII detector, and how many values read as
+prose. It leaves out the shortest and longest lengths a `shape` fact can
+hold, since each is an exact figure from one row.
 
 For a text or JSON column, `shape` also reports every JSON path it finds in
 the sampled documents, each with a shape of its own. Paths are named as
@@ -130,7 +131,7 @@ The guarantee that no real value leaves the boundary comes from how answers
 are built, not from filtering text afterwards. Each kind has an answer type,
 and those types have no field that can hold a sampled value. They hold:
 
-- counts, lengths and confidences;
+- counts and confidences;
 - kinds from fixed lists: value classes, PII detectors, verdict kinds and
   rule errors;
 - subject keys, whose JSON paths are named as `discover` names them;
@@ -154,6 +155,7 @@ crm.contacts", or that it ran past the time limit.
 Inquiries prevent accidental exposure, by construction: a driver who asks
 ordinary questions gets answers with no real value in them, and no single
 ordinary-looking inquiry turns an answer into one. That is also why
+no answer holds an exact figure from one row: `shape` gives no lengths, and
 `try_rule` reports how many outputs are too long for the column, but not how
 long the longest output is. An expression rule could make that length out of
 a value, so one trial would give the value away.
