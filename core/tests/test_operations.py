@@ -49,6 +49,7 @@ from datadouble.images import (
     stored,
 )
 from datadouble.names import EngineName, Generation, GroupName, SpecName
+from datadouble.planner import Capabilities
 from datadouble.promote import PromoteError, promote
 from datadouble.prune import PruneError, PruneTarget, prune
 from datadouble.registry import Registry, installed
@@ -89,7 +90,7 @@ from datadouble.storage import (
     Store,
     StoreError,
 )
-from fake_engine import ENGINES, FakeEngine
+from fake_engine import ENGINES, FakeEngine, fake_engine
 from fakes import FakeSource, shop, unlisted_store
 
 T0 = dt.datetime(2026, 11, 1, tzinfo=dt.UTC)
@@ -151,6 +152,7 @@ def build(
     engine: str = "fake",
     server: str | None = None,
     layout: Layout | None = None,
+    image_format: ImageFormat = ImageFormat.PHYSICAL,
 ) -> ImageSummary:
     """Put an image into the build store, as ``run`` would."""
     store = FilesystemStore(tmp_path / "build")
@@ -182,12 +184,12 @@ def build(
     (files / "data.txt").write_text(f"{what} of {generation}\n", encoding="utf-8")
     archive_path = tmp_path / f"{engine}-{generation}.tar.gz"
     found = pack(files, b"{}", archive_path)
-    key = identity.archive_key(ImageFormat.PHYSICAL)
+    key = identity.archive_key(image_format)
     store.put_file(key, archive_path)
     summary = ImageSummary(
         identity=identity,
         built_at=built_at,
-        archives=(ImageArchive(format=ImageFormat.PHYSICAL, key=key, digest=found),),
+        archives=(ImageArchive(format=image_format, key=key, digest=found),),
         manifest_sha256="0" * 64,
         verification=Verification(
             passed=passed, locales=(Locale.US,), checks=4, failed=0 if passed else 1
@@ -401,6 +403,39 @@ def test_fetch_checks_signatures_and_hashes(tmp_path: Path, registry: Registry) 
         fetch(spec, registry)
     assert Staging(settings(spec)).staged(PREFIX) == []
     assert not list((tmp_path / "staging" / PREFIX).glob("*.partial-*"))
+
+
+def test_fetch_stages_logical_images_of_engines_without_physical_ones(
+    tmp_path: Path, registry: Registry
+) -> None:
+    logical_only = fake_engine()
+    logical_only.capabilities_ = Capabilities(
+        formats=(ImageFormat.LOGICAL,), expressions=True, nested=True
+    )
+    engines = Registry(
+        engines={"fake": lambda: logical_only},
+        stores=registry.stores,
+        replicators=registry.replicators,
+        announcers=registry.announcers,
+    )
+    spec = make_spec(tmp_path)
+    build(tmp_path, "0000000000010001", image_format=ImageFormat.LOGICAL)
+    promote(spec, engines)
+    # Without a format, fetch takes the only one the engine makes, with the same checks.
+    (fetched,) = fetch(spec, engines)
+    assert fetched.status is FetchStatus.FETCHED
+    image = Staging(settings(spec)).image(PREFIX, Generation("0000000000010001"))
+    assert (image / "data.txt").read_text("utf-8") == "rows of 0000000000010001\n"
+    # A format the spec names is still required.
+    physical = spec.model_copy(
+        update={
+            "fetch": settings(spec).model_copy(
+                update={"format": ImageFormat.PHYSICAL, "staging": tmp_path / "physical"}
+            )
+        }
+    )
+    with pytest.raises(StagingError, match="has no physical archive"):
+        fetch(physical, engines)
 
 
 def test_fetch_errors(tmp_path: Path, registry: Registry) -> None:

@@ -265,8 +265,14 @@ def fetch(
     if spec.fetch is None or spec.trust is None:
         message = "the spec needs `fetch` and `trust` sections to fetch images"
         raise StagingError(message)
-    check_owner(registry.engine(spec.engine))
+    engine = registry.engine(spec.engine)
+    check_owner(engine)
     settings = spec.fetch
+    image_format = settings.format or (
+        ImageFormat.PHYSICAL
+        if ImageFormat.PHYSICAL in engine.capabilities().formats
+        else ImageFormat.LOGICAL
+    )
     source = registry.store(*next(iter(settings.source.items())))
     staging = Staging(settings)
     results: list[Fetched] = []
@@ -286,25 +292,29 @@ def fetch(
                 " promote may still be copying, so fetch again later"
             )
             raise StagingError(message)
+        generation = named[lines[0]]
         with staging.locked(*lines):
-            results.extend(_fetch_lines(spec.trust.cosign, source, staging, lines, named[lines[0]]))
+            # Every line that lacks the generation is checked before any is staged.
+            missing = {
+                prefix: _checked(spec.trust.cosign, source, prefix, generation)
+                for prefix in lines
+                if generation not in staging.staged(prefix)
+            }
+            _stage(source, staging, missing, image_format)
+            results.extend(_point(staging, lines, generation, missing))
     return tuple(results)
 
 
-def _fetch_lines(
-    trust: CosignTrust,
-    source: Store,
+def _point(
     staging: Staging,
     lines: tuple[str, ...],
     generation: Generation,
+    missing: dict[str, ImageSummary],
 ) -> list[Fetched]:
-    """Stage ``generation`` on every line that lacks it, checking them all first."""
-    missing = {
-        prefix: _checked(trust, source, prefix, generation)
-        for prefix in lines
-        if generation not in staging.staged(prefix)
-    }
-    _stage(source, staging, missing)
+    """Point the staging channels at ``generation``, now staged on every line.
+
+    The lines in ``missing`` were just staged, and lose their oldest generations.
+    """
     results: list[Fetched] = []
     for prefix in lines:
         directory = staging.directories(prefix)[generation]
@@ -347,7 +357,9 @@ def _checked(
     return summary
 
 
-def _stage(source: Store, staging: Staging, missing: dict[str, ImageSummary]) -> None:
+def _stage(
+    source: Store, staging: Staging, missing: dict[str, ImageSummary], image_format: ImageFormat
+) -> None:
     """Download and unpack every line's image, then rename them all into place."""
     partials: dict[str, Path] = {}
     try:
@@ -358,10 +370,8 @@ def _stage(source: Store, staging: Staging, missing: dict[str, ImageSummary]) ->
             partial.mkdir(parents=True)
             partials[prefix] = partial
             # Files images are physical only (decision 97).
-            image_format = (
-                ImageFormat.PHYSICAL if line_engine(prefix) == FILES else staging.settings.format
-            )
-            _download(source, summary, image_format, partial)
+            line_format = ImageFormat.PHYSICAL if line_engine(prefix) == FILES else image_format
+            _download(source, summary, line_format, partial)
             (partial / SUMMARY).write_text(summary.model_dump_json(indent=2), "utf-8")
         for prefix, partial in partials.items():
             partial.rename(staging.line(prefix) / missing[prefix].identity.directory)

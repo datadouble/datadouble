@@ -746,7 +746,7 @@ from. It:
 3. downloads the image's archive in the format `fetch.format` names, and
    checks it against the summary's hash;
 4. unpacks it into the form `replicate` copies from, for example a
-   ready-to-mount data directory;
+   ready-to-mount data directory, or a logical export's files;
 5. advances the staging channel.
 
 A spec with `files` has two image lines per group, the database's and the
@@ -758,6 +758,10 @@ still copying, so `fetch` fails and the next run tries again.
 `fetch.engine_version` chooses among the database's lines. The files line is
 always fetched physical, the only format files images have, even when
 `fetch.format` is `logical`.
+
+`fetch.format` defaults to `physical`. For an engine that makes only logical
+images, such as Salesforce, it defaults to `logical`. A format the spec names
+must be in the image, or `fetch` fails.
 
 Because the first step reads only a few bytes, running `fetch` every few
 minutes is cheap.
