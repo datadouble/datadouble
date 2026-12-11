@@ -72,7 +72,8 @@ entry here says how to move to it.
   `POST /render` previews the specs without writing them. A lock lets only
   one session run on a directory, and a session stopped or crashed carries
   on when served again; an inquiry the stop interrupted ends as
-  `interrupted`. Given the pipeline's spec files, a session runs drift each
+  `interrupted`. Inquiries wait in a bounded queue (`--workers` and
+  `--queue`), and asking past it gets `429`. Given the pipeline's spec files, a session runs drift each
   time it opens: it starts a survey from them, and a hand edit made between
   sessions becomes a proposal. A session listens on a loopback address
   only, and treats every caller as its owner until sessions have tokens.

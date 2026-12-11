@@ -105,6 +105,7 @@ class _Arguments(argparse.Namespace):
     specs: str | None
     listen: str | None
     workers: int | None
+    queue: int | None
 
 
 class UsageError(Exception):
@@ -237,6 +238,12 @@ def _refine_parsers(add: _Add) -> None:
         help="inquiries that run at once (default: 2)",
     )
     serving.add_argument(
+        "--queue",
+        type=int,
+        metavar="N",
+        help="inquiries that may wait for a worker; asking for more answers 429 (default: 100)",
+    )
+    serving.add_argument(
         "--timeout",
         type=int,
         metavar="SECONDS",
@@ -246,7 +253,17 @@ def _refine_parsers(add: _Add) -> None:
 
 def _refine_serve_fields(arguments: _Arguments) -> dict[str, JsonValue]:
     fields: dict[str, JsonValue] = {"state": arguments.state}
-    names = ("pipeline", "table_parts", "spec", "specs", "listen", "owner", "workers", "timeout")
+    names = (
+        "pipeline",
+        "table_parts",
+        "spec",
+        "specs",
+        "listen",
+        "owner",
+        "workers",
+        "queue",
+        "timeout",
+    )
     return _set(fields, arguments, *names)
 
 

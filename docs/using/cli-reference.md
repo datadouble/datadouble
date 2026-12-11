@@ -263,6 +263,7 @@ Serve a refine session's HTTP API on a survey, until a person closes the session
 | `--listen` `HOST:PORT` | The loopback address and port to listen on; port 0 picks a free one (default: 127.0.0.1:8750). |
 | `--owner` `OWNER` | The person starting the session, as a login or address (default: the operating-system user). |
 | `--workers` `N` | Inquiries that run at once (default: 2). |
+| `--queue` `N` | Inquiries that may wait for a worker; asking for more answers 429 (default: 100). |
 | `--timeout` `SECONDS` | How long each profiling query of an inquiry may run (default: 30). |
 
 ## `datadouble api`

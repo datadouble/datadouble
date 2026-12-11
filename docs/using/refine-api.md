@@ -150,7 +150,9 @@ decision flags each live decision that rests on it stale and asks its decider
 about it, in the response's `also`.
 
 `POST /inquiries` answers `202 Accepted` with the `inquiry.asked` event, and
-the inquiry runs in the background. Its parameters are those of the
+the inquiry waits for one of the session's workers and runs in the
+background. A session takes as many inquiries as it has workers and queue
+places; past that it answers `429` and writes nothing. Its parameters are those of the
 [kind](../inquiries.md#kinds):
 
 | Kind | Parameters |
@@ -193,6 +195,7 @@ that explains it:
 | 410 | `closed` | The session is closed and takes no more writes. |
 | 422 | `invalid_request` | The body doesn't fit the endpoint. `details` lists each problem's `location` and `problem`. |
 | 422 | `refused` | The survey's rules refuse the write, or a key or a spec file can't be read. |
+| 429 | `too_many_inquiries` | An inquiry, while as many are running or waiting as the session takes (`--workers` plus `--queue`). Ask again once some have ended. |
 | 503 | `no_source` | An inquiry, in a session started without a spec. |
 
 A 409 is not a failure to report: the caller reads the missed events, decides

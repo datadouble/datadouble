@@ -3,8 +3,10 @@
 
 """A refine session: its lock, versions, stale flags, inquiries, restarts and drift."""
 
+import dataclasses
 import json
 import threading
+import time
 from collections.abc import Generator, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
@@ -26,6 +28,7 @@ from datadouble.survey.model import (
     Actor,
     ActorKind,
     CodeUse,
+    CountFact,
     DecisionAccepted,
     DecisionFlaggedStale,
     DecisionProposed,
@@ -65,6 +68,7 @@ from datadouble.survey.session import (
     NotFoundError,
     Options,
     Propose,
+    QueueFullError,
     Refine,
     Reply,
     SessionError,
@@ -568,8 +572,69 @@ def test_an_unexpected_failure_ends_the_inquiry_as_failed(
     assert record.outcome is InquiryOutcome.FAILED
     assert record.error is not None
     assert "connection" not in record.error
+    # Another worker takes the failed one's place.
+    refine.inquirer = Rows()
+    later = inquire(refine, EMAIL, InquiryKind.SHAPE)
+    refine.wait_for_inquiries(10)
+    assert refine.state.inquiries[later].outcome is InquiryOutcome.ANSWERED
+    deadline = time.monotonic() + 10
+    while not raised and time.monotonic() < deadline:
+        time.sleep(0.01)
     assert [type(error) for error in raised] == [ConnectionError]
     refine.stop()
+
+
+def test_inquiries_wait_in_a_bounded_queue(state: Path) -> None:
+    rows = Rows(gate=threading.Event())
+    options = dataclasses.replace(NEW, workers=2, queue=3)
+    before = threading.active_count()
+    refine = Refine.start(state, options, rows)
+    asked = [inquire(refine, EMAIL, InquiryKind.SHAPE) for _ in range(5)]
+    assert threading.active_count() - before == 2
+    seq = refine.state.seq
+    with pytest.raises(QueueFullError, match=r"5 inquiries are running or waiting.*2 workers"):
+        inquire(refine, EMAIL, InquiryKind.SHAPE)
+    assert refine.state.seq == seq
+    assert rows.gate is not None
+    rows.gate.set()
+    assert refine.wait_for_inquiries(10)
+    assert {refine.state.inquiries[s].outcome for s in asked} == {InquiryOutcome.ANSWERED}
+    inquire(refine, EMAIL, InquiryKind.SHAPE)
+    refine.stop()
+    refine.wait_for_inquiries(10)
+
+
+def test_a_crash_between_an_answers_facts_and_its_contradictions_is_mended(
+    state: Path,
+) -> None:
+    first = Refine.start(state, NEW, Rows())
+    counted = inquire(first, CONTACTS, InquiryKind.COUNT)
+    first.wait_for_inquiries(10)
+    (old,) = first.state.inquiries[counted].facts
+    seq = propose(first, CONTACTS, KEEP, MAPPER, rests_on=(old,))
+    recount = first.survey.append(
+        InquiryAsked(actor=ANA.actor, subject=CONTACTS, inquiry=InquiryKind.COUNT, reasoning="r")
+    ).seq
+    fact = first.state.facts[old].fact
+    assert isinstance(fact, CountFact)
+    # The process dies after writing the answer's fact, before contradicting the older one.
+    newer = first.survey.append(
+        FactObserved(
+            actor=ANA.actor,
+            subject=CONTACTS,
+            fact=fact.model_copy(update={"rows": fact.rows + 1}),
+            evidence=(EventEvidence(event=recount),),
+            reasoning="r",
+        )
+    ).seq
+    first.stop()
+    again = Refine.start(state, Options(owner="ana@example.com"), Rows())
+    assert again.state.facts[old].contradicted is not None
+    contradicted = [e for e in again.survey.events if isinstance(e, FactContradicted)]
+    assert [(e.fact, e.by) for e in contradicted] == [(old, newer)]
+    assert again.state.inquiries[recount].outcome is InquiryOutcome.INTERRUPTED
+    assert again.state.decisions[seq].stale == (old,)
+    again.stop()
 
 
 def test_a_session_without_a_source_takes_no_inquiries(state: Path) -> None:
@@ -774,6 +839,57 @@ def test_a_hand_edit_between_sessions_is_proposed_at_the_next_open(
     third = Refine.start(state, Options(owner="ana@example.com", specs=specs))
     assert third.state.seq == seq
     third.stop()
+
+
+def test_what_a_person_turned_down_isnt_proposed_again(state: Path, tmp_path: Path) -> None:
+    specs = _specs(tmp_path / "specs", qa=QA, dev=DEV)
+    options = Options(owner="ana@example.com", pipeline=SpecName("crm"), table_parts=2, specs=specs)
+    first = Refine.start(state, options)
+    proposed = {e.subject: e.seq for e in first.survey.events if isinstance(e, DecisionProposed)}
+    dev, email = proposed[SizeKey("dev")], proposed[EMAIL]
+    first.reject(ANA, dev, note(first, SizeKey("dev"), "too big for a laptop"))
+    accept(first, email)
+    rival = propose(first, EMAIL, NULLED, ANA)
+    first.supersede(
+        ANA, email, Supersede(by=rival, reasoning="nulls", if_version=version(first, EMAIL))
+    )
+    accept(first, rival)
+    seq = first.state.seq
+    first.stop()
+    # The files still say what was turned down; nothing has changed.
+    again = Refine.start(state, Options(owner="ana@example.com", specs=specs))
+    assert again.state.seq == seq
+    again.stop()
+    # A file that changes is proposed again.
+    _specs(specs, dev=DEV.replace('"id < 50"', '"id < 20"'))
+    third = Refine.start(state, Options(owner="ana@example.com", specs=specs))
+    edited = third.survey.events[-1]
+    assert isinstance(edited, DecisionProposed)
+    assert edited.subject == SizeKey("dev")
+    third.reject(ANA, edited.seq, note(third, SizeKey("dev"), "no"))
+    third.stop()
+    # And a file changed back to a value turned down before it is a change too.
+    _specs(specs, dev=DEV)
+    fourth = Refine.start(state, Options(owner="ana@example.com", specs=specs))
+    back = fourth.survey.events[-1]
+    assert isinstance(back, DecisionProposed)
+    assert back.choice == fourth.state.decisions[dev].choice
+    fourth.stop()
+
+
+def test_a_persons_own_turned_down_value_isnt_proposed_by_drift(
+    state: Path, tmp_path: Path
+) -> None:
+    first = Refine.start(state, NEW)
+    sized = propose(first, SizeKey("qa"), SizesChoice(seeds={"crm.contacts": "id % 10 = 0"}), ANA)
+    first.reject(ANA, sized, note(first, SizeKey("qa"), "not that"))
+    first.stop()
+    specs = _specs(
+        tmp_path / "specs", qa="name: crm-qa\nsubset:\n  seeds:\n    crm.contacts: id % 10 = 0\n"
+    )
+    again = Refine.start(state, Options(owner="ana@example.com", specs=specs))
+    assert not [e for e in again.survey.events if isinstance(e, DecisionProposed) and e.seq > sized]
+    again.stop()
 
 
 def test_a_directory_without_the_pipelines_specs_is_refused(state: Path, tmp_path: Path) -> None:

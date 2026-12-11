@@ -11,8 +11,12 @@ with no survey behind it is all drift, so a session can start from specs
 written by hand: accept the proposals, and the survey renders the same specs.
 
 Drift never accepts anything, and it proposes nothing it has already
-proposed and nobody has decided. What a survey can't hold, it asks about
-instead, as a question by the same actor.
+proposed and nobody has decided. Nor does it propose again what a file still
+says after a person turned it down: a value drift proposed last for a
+subject's channel and that was rejected or superseded since, or, where drift
+never proposed one, a value a person's own decision there had and that was
+turned down. A file that changes to another value is proposed again. What a
+survey can't hold, it asks about instead, as a question by the same actor.
 """
 
 import json
@@ -42,6 +46,7 @@ from datadouble.survey.model import (
     Channel,
     Choice,
     DecisionProposed,
+    DecisionStatus,
     Disposition,
     DispositionChoice,
     Evidence,
@@ -127,6 +132,9 @@ def _scans(record: DecisionRecord) -> tuple[str, ...]:
     return scan_kinds(record.evidence) if false_alarm else ()
 
 
+_TURNED_DOWN = frozenset({DecisionStatus.REJECTED, DecisionStatus.SUPERSEDED})
+
+
 def _same(record: DecisionRecord, choice: Choice, evidence: tuple[Evidence, ...]) -> bool:
     return record.choice == choice and _scans(record) == scan_kinds(evidence)
 
@@ -156,9 +164,25 @@ class _Drift:
         evidence: tuple[Evidence, ...] = (),
     ) -> None:
         resolved = self.state.resolve(subject)
-        for record in self.state.proposed():
-            if record.subject == resolved and _same(record, choice, evidence):
-                return
+        channel = Channel(choice.channel)
+        history = [
+            record
+            for record in self.state.decisions.values()
+            if record.subject == resolved and record.channel is channel
+        ]
+        if any(
+            record.status is DecisionStatus.PROPOSED and _same(record, choice, evidence)
+            for record in history
+        ):
+            return
+        drifted = [record for record in history if record.proposed_by == UNKNOWN]
+        # What drift proposed last stands for what the file said then: a file that still says
+        # it, after a person turned it down, has not changed.
+        said = drifted[-1:] or history
+        if any(
+            record.status in _TURNED_DOWN and _same(record, choice, evidence) for record in said
+        ):
+            return
         self.proposals.append(
             DecisionProposed(
                 actor=UNKNOWN,

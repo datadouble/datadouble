@@ -3,20 +3,26 @@
 
 """``datadouble refine serve``: its options, its request, and how it ends."""
 
+import contextlib
 import io
 import json
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
 
 import pytest
+from test_judge import FakeJudge
 from test_survey_inquiries import CATALOG
 from test_survey_render import DEV, QA
 
 from datadouble import api, cli
+from datadouble.classify import Classifier, Judge, ModelEntry
+from datadouble.names import SpecName
 from datadouble.outcome import ExitCode
 from datadouble.registry import Registry
+from datadouble.runtime import ContainerRuntime
 from datadouble.survey.model import Actor, ActorKind, DecisionProposed
-from datadouble.survey.session import Caller, Note, Refine
+from datadouble.survey.session import Caller, Note, Options, Refine
 from datadouble.survey.source import SpecSource
 from fake_engine import FakeEngine
 from fakes import FakeSource
@@ -67,6 +73,8 @@ def test_the_command_line_makes_a_refine_request(tmp_path: Path) -> None:
         "ana@example.com",
         "--workers",
         "4",
+        "--queue",
+        "7",
         "--timeout",
         "60",
     )
@@ -81,6 +89,7 @@ def test_the_command_line_makes_a_refine_request(tmp_path: Path) -> None:
         "listen": "127.0.0.1:9000",
         "owner": "ana@example.com",
         "workers": 4,
+        "queue": 7,
         "timeout": 60,
     }
 
@@ -196,3 +205,32 @@ def test_a_session_that_cant_start_says_why(
     failed = json.loads(out)
     assert failed["error"] == "session_failed"
     assert error in failed["message"]
+
+
+def test_a_busy_directory_fails_before_a_model_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[str] = []
+
+    def factory(
+        entry: ModelEntry, runtime: ContainerRuntime | None, owner: Path
+    ) -> AbstractContextManager[Classifier | Judge]:
+        del runtime, owner
+        started.append(entry.name)
+        return contextlib.nullcontext(FakeJudge())
+
+    models = tmp_path / "models.yml"
+    models.write_text("- {name: local, kind: fake}\n", encoding="utf-8")
+    monkeypatch.setenv("DATADOUBLE_MODELS", str(models))
+    engine = FakeEngine(catalog=CATALOG, source=FakeSource(rows={}))
+    registry = Registry(engines={"fake": lambda: engine}, stores={}, classifiers={"fake": factory})
+    monkeypatch.setattr(api, "installed", lambda: registry)
+    spec = tmp_path / "crm-qa.yml"
+    spec.write_text(SPEC, encoding="utf-8")
+    state = tmp_path / "state"
+    holder = Refine.start(state, Options(owner="ben", pipeline=SpecName("crm"), table_parts=2))
+    code, out = run("--json", "refine", "serve", "--state", str(state), "--spec", str(spec))
+    assert code != ExitCode.SUCCESS
+    assert "another refine session is running on" in json.loads(out)["message"]
+    assert started == []
+    holder.stop()
