@@ -92,6 +92,7 @@ from datadouble.planner import (
     plan,
 )
 from datadouble.registry import Registry, RegistryError
+from datadouble.runtime import ContainerRuntime, NoRuntime
 from datadouble.secrets import resolve_secret
 from datadouble.signing import bundle_key, sign
 from datadouble.spec import (
@@ -592,15 +593,21 @@ class Run:
     def tooling(self) -> Tooling:
         """The container runtime engine software runs in, built on first use."""
         if self._tooling is None:
-            if self.spec.runtime is None:
+            runtime: ContainerRuntime
+            if self.spec.runtime is not None:
+                ((kind, settings),) = self.spec.runtime.items()
+                runtime = self.registry.runtime(kind, settings)
+            elif not self.engine.capabilities().containers:
+                # Nothing of the engine's runs in a container; a model server would.
+                runtime = NoRuntime()
+            else:
                 message = (
                     "the spec has no `runtime`; extract and the stages after it run engine "
                     "software in containers (`runtime: {docker: {}}` or `{kubernetes: ...}`)"
                 )
                 raise RunError(message)
-            ((kind, settings),) = self.spec.runtime.items()
             self._tooling = Tooling(
-                runtime=self.registry.runtime(kind, settings),
+                runtime=runtime,
                 image=self.spec.working.image,
                 server=self.spec.working.server,
             )
