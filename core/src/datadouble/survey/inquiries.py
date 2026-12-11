@@ -9,7 +9,9 @@ how a driver asks for one. It runs inside the boundary, against a source's
 read-only profiling session, and its answer becomes one or more facts in the
 survey (:func:`events`).
 
-Each kind of inquiry has a function here and an answer type:
+Each kind of inquiry (:class:`~datadouble.survey.model.InquiryKind`) has a
+function here and an answer type, and :func:`ask` runs the one an
+``inquiry.asked`` event names:
 
 - :func:`count`: how many rows of a table match a condition.
 - :func:`shape`: what a column or JSON path holds, as classes, lengths and nulls.
@@ -35,7 +37,6 @@ from collections import Counter
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
-from enum import StrEnum
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
@@ -95,6 +96,8 @@ from datadouble.survey.model import (
     ExampleFact,
     Fact,
     FactObserved,
+    InquiryAsked,
+    InquiryKind,
     Reasoning,
     ReferenceFact,
     RuleError,
@@ -109,18 +112,6 @@ _SHORT_TEXT = 32
 """A value longer than this, with a space, reads as prose, as ``discover`` counts it."""
 _PATHS = 200
 """JSON paths a shape reports at most, the most often seen first, as ``discover`` keeps."""
-
-
-class InquiryKind(StrEnum):
-    """The kinds of inquiry, one function each."""
-
-    COUNT = "count"
-    SHAPE = "shape"
-    DISTINCT = "distinct"
-    VERDICT = "verdict"
-    EXAMPLE = "example"
-    TRY_RULE = "try_rule"
-    REFERENCES = "references"
 
 
 class InquiryError(Exception):
@@ -920,3 +911,66 @@ def references(
             )
         )
     return ReferencesAnswer(subject=subject, references=tuple(found), unchecked=unchecked)
+
+
+# Running an asked inquiry
+
+
+def _not(subject: SubjectKey, what: str) -> InquiryError:
+    return InquiryError(f"a {subject} is not {what}")
+
+
+def _a_table(subject: SubjectKey) -> TableKey:
+    if isinstance(subject, TableKey):
+        return subject
+    raise _not(subject, "a table")
+
+
+def _a_column(subject: SubjectKey) -> ColumnKey:
+    if isinstance(subject, ColumnKey):
+        return subject
+    raise _not(subject, "a column")
+
+
+def _a_value(subject: SubjectKey) -> ColumnKey | PathKey:
+    if isinstance(subject, ColumnKey | PathKey):
+        return subject
+    raise _not(subject, "a column or a JSON path")
+
+
+def _judged(asked: InquiryAsked) -> Judged:
+    if asked.judged is None:
+        message = "an example inquiry needs the kind of value to invent, judged"
+        raise InquiryError(message)
+    return asked.judged
+
+
+def _rule(asked: InquiryAsked) -> TriedRule:
+    if asked.rule is None:
+        message = "a try_rule inquiry needs the rule to try"
+        raise InquiryError(message)
+    return asked.rule
+
+
+_ASKED: dict[InquiryKind, Callable[[Inside, InquiryAsked], Answer]] = {
+    InquiryKind.COUNT: lambda inside, asked: count(
+        inside, _a_table(asked.subject), asked.condition
+    ),
+    InquiryKind.SHAPE: lambda inside, asked: shape(inside, _a_value(asked.subject)),
+    InquiryKind.DISTINCT: lambda inside, asked: distinct(inside, _a_value(asked.subject)),
+    InquiryKind.VERDICT: lambda inside, asked: verdict(inside, _a_value(asked.subject)),
+    InquiryKind.EXAMPLE: lambda inside, asked: example(
+        inside, _a_value(asked.subject), _judged(asked)
+    ),
+    InquiryKind.TRY_RULE: lambda inside, asked: try_rule(
+        inside, _a_value(asked.subject), _rule(asked), asked.where
+    ),
+    InquiryKind.REFERENCES: lambda inside, asked: references(
+        inside, _a_column(asked.subject), asked.parents
+    ),
+}
+
+
+def ask(inside: Inside, asked: InquiryAsked) -> Answer:
+    """Run the inquiry an ``inquiry.asked`` event names, with its parameters."""
+    return _ASKED[asked.inquiry](inside, asked)

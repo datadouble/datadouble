@@ -43,6 +43,7 @@ class _Arguments(argparse.Namespace):
 
     command: str
     ci_command: str
+    refine_command: str
     json: bool
     dry_run: bool
     ci: str | None
@@ -98,6 +99,12 @@ class _Arguments(argparse.Namespace):
     sample_values: int | None
     timeout: int | None
     windows: list[int] | None
+    state: str
+    pipeline: str | None
+    table_parts: int | None
+    specs: str | None
+    listen: str | None
+    workers: int | None
 
 
 class UsageError(Exception):
@@ -172,6 +179,75 @@ def _windows(text: str) -> list[int]:
         message = "windows are a comma-separated list of days, such as 7,30,90,365"
         raise argparse.ArgumentTypeError(message)
     return days
+
+
+def _refine_parsers(add: _Add) -> None:
+    refine = add("refine", "hold a pipeline's survey and refine it with people and agents")
+    actions = refine.add_subparsers(dest="refine_command", required=True, metavar="ACTION")
+    summary = "serve a refine session's HTTP API on a survey, until a person closes the session"
+    serving = actions.add_parser("serve", help=summary, description=summary)
+    refine.commands["serve"] = serving
+    serving.add_argument(
+        "--state",
+        required=True,
+        metavar="DIR",
+        help="the session's state directory, which holds the survey's events.jsonl and the"
+        " session's lock. Serving it again after a stop carries the session on",
+    )
+    serving.add_argument(
+        "--pipeline",
+        help="the pipeline, to start a survey in a state directory that has none; it must"
+        " match an existing survey's",
+    )
+    serving.add_argument(
+        "--table-parts",
+        type=int,
+        metavar="N",
+        help="how many parts a table's name has for the source's engine, to start a survey:"
+        " 2 for MySQL, 3 for PostgreSQL",
+    )
+    serving.add_argument(
+        "--spec",
+        help="one of the pipeline's specs, whose sources and judge model answer inquiries."
+        " Without it, the session takes no inquiries. Without --specs, drift reads the spec"
+        " files beside it",
+    )
+    serving.add_argument(
+        "--specs",
+        metavar="DIR",
+        help="the directory of the pipeline's spec files, named <pipeline>-<size>.yml. Each"
+        " time a session opens, it proposes every owned setting they hold that the survey"
+        " doesn't, as the unknown actor (drift)",
+    )
+    serving.add_argument(
+        "--listen",
+        metavar="HOST:PORT",
+        help="the loopback address and port to listen on; port 0 picks a free one"
+        " (default: 127.0.0.1:8750)",
+    )
+    serving.add_argument(
+        "--owner",
+        help="the person starting the session, as a login or address (default: the"
+        " operating-system user)",
+    )
+    serving.add_argument(
+        "--workers",
+        type=int,
+        metavar="N",
+        help="inquiries that run at once (default: 2)",
+    )
+    serving.add_argument(
+        "--timeout",
+        type=int,
+        metavar="SECONDS",
+        help="how long each profiling query of an inquiry may run (default: 30)",
+    )
+
+
+def _refine_serve_fields(arguments: _Arguments) -> dict[str, JsonValue]:
+    fields: dict[str, JsonValue] = {"state": arguments.state}
+    names = ("pipeline", "table_parts", "spec", "specs", "listen", "owner", "workers", "timeout")
+    return _set(fields, arguments, *names)
 
 
 def _discover_parser(add: _Add) -> None:
@@ -628,6 +704,7 @@ def build_parser() -> CommandParser:
     )
     _operation_parsers(add)
     _ci_parsers(add)
+    _refine_parsers(add)
     add("api", "read a JSON request from standard input, and run it")
     return parser
 
@@ -812,6 +889,7 @@ _FIELDS: dict[str, Callable[[_Arguments], dict[str, JsonValue]]] = {
     api.Command.COPIES: _group_fields,
     api.Command.PRUNE: _prune_fields,
     api.Command.CI_INIT: _ci_init_fields,
+    api.Command.REFINE_SERVE: _refine_serve_fields,
 }
 
 
@@ -820,7 +898,11 @@ def build_request(arguments: _Arguments) -> str:
 
     The parser only accepts commands listed here, so the lookup cannot miss.
     """
-    command = f"ci.{arguments.ci_command}" if arguments.command == "ci" else arguments.command
+    command = arguments.command
+    if command == "ci":
+        command = f"ci.{arguments.ci_command}"
+    elif command == "refine":
+        command = f"refine.{arguments.refine_command}"
     fields = _FIELDS[command](arguments)
     if arguments.ci:
         bridge: dict[str, JsonValue] = {"system": arguments.ci}
@@ -1018,6 +1100,24 @@ def _simple(
             assert_never(response)
 
 
+def _ended(response: api.ImportJailerResponse | api.RefineServeResponse) -> str:
+    match response:
+        case api.ImportJailerResponse():
+            lines = [f"wrote {response.output} and {response.lock}"]
+            lines.extend(f"  {line}" for line in response.report)
+            return "\n".join(lines)
+        case api.RefineServeResponse():
+            ended = (
+                "closed"
+                if response.closed
+                else "stopped with the session still open; serve the state directory again to"
+                " carry on"
+            )
+            return f"refine session on {response.pipeline} {ended}, at event {response.seq}"
+        case _:
+            assert_never(response)
+
+
 def summarize(response: api.Response) -> str:
     """Describe a response for people, the default output without ``--json``."""
     match response:
@@ -1030,10 +1130,8 @@ def summarize(response: api.Response) -> str:
             | api.CiInitResponse()
         ):
             return _simple(response)
-        case api.ImportJailerResponse():
-            lines = [f"wrote {response.output} and {response.lock}"]
-            lines.extend(f"  {line}" for line in response.report)
-            return "\n".join(lines)
+        case api.ImportJailerResponse() | api.RefineServeResponse():
+            return _ended(response)
         case api.PlanResponse():
             return "\n".join(_plan_lines(response))
         case api.RunResponse():

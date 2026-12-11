@@ -259,24 +259,30 @@ question still open.
 
 Datadouble also has a format for keeping discovery's facts and decisions
 across rounds: a survey, the hash-chained event log `events.jsonl`
-(`docs/survey-format.md`). No command writes one yet, so the steps above
-don't use it. If a pipeline's repository holds an `events.jsonl`, never edit
-it by hand: any change breaks its hash chain, and Datadouble then refuses to
+(`docs/survey-format.md`). `datadouble refine serve --state DIR` holds one
+and serves an HTTP API on it (`docs/using/refine.md`), but the steps above
+don't use it yet. If a pipeline's repository holds an `events.jsonl`, never
+edit it by hand: any change breaks its hash chain, and Datadouble then refuses to
 load it and names the event where the chain breaks. Only a last line cut
 short, a write that was never acknowledged, is dropped with a message.
+Only one refine session runs on a state directory at a time; a second one
+fails and names the first one's owner, start time and address. Don't start
+or stop someone else's session: tell the person it is running.
 
 The core library also has inquiries (`docs/inquiries.md`): questions about
 the data answered only in fixed shapes, including `try_rule`, which tries an
-anonymization rule on sampled values without a build. No command runs them
-yet either, so the steps above don't use them.
+anonymization rule on sampled values without a build. A refine session
+started with `--spec` runs them through `POST /inquiries`; the steps above
+don't use them yet.
 
 A survey renders its pipeline's specs (`docs/survey-rendering.md`), and
 owns only some of their settings: `extends`, `name`, `subset.seeds`,
 `exclude`, `structure_only`, `anonymize` and `verify.pii_scan.allow`. The
 rest, such as `sources`, `hooks` and `subset.follow`, stays hand-written,
 and rendering leaves those lines and their comments as they are. A hand
-edit to an owned setting isn't lost: when a session opens, drift proposes
-it as a decision by the actor `unknown`, for a person to accept. Until
+edit to an owned setting isn't lost: when a refine session opens with the
+spec files (`--specs DIR`, or the files beside `--spec`), drift proposes it
+as a decision by the actor `unknown`, for a person to accept. Until
 someone accepts or rejects it, rendering keeps the hand-written entry and
 holds back the survey's own entry for that subject, so a render never
 removes protection nobody decided to remove. Once the proposal is

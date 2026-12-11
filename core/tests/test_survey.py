@@ -61,6 +61,10 @@ from datadouble.survey.model import (
     FactRemapped,
     HandlingChoice,
     Header,
+    InquiryAsked,
+    InquiryEnded,
+    InquiryKind,
+    InquiryOutcome,
     Method,
     QuestionAnswered,
     QuestionAsked,
@@ -138,6 +142,87 @@ def accept(survey: Survey, subject: SubjectKey, decision: int, actor: Actor = AN
 
 
 # Writing and replaying
+
+
+def test_inquiries_are_asked_and_ended_once(survey: Survey) -> None:
+    early = observe(survey, LEADS)
+    asked = survey.append(
+        InquiryAsked(actor=MAPPER, subject=EMAIL, inquiry=InquiryKind.SHAPE, reasoning="what is it")
+    ).seq
+    record = survey.state.inquiries[asked]
+    assert (record.kind, record.outcome) == (InquiryKind.SHAPE, None)
+    assert survey.state.running() == [record]
+    with pytest.raises(RefusedError, match=f"inquiry {asked} is still running"):
+        survey.append(SessionClosed(actor=ANA))
+    with pytest.raises(RefusedError, match="99 is not an inquiry"):
+        survey.append(
+            InquiryEnded(
+                actor=REFINE, subject=EMAIL, inquiry=99, outcome=InquiryOutcome.INTERRUPTED
+            )
+        )
+    fact = observe(survey, EMAIL)
+    with pytest.raises(RefusedError, match=f"fact {early} came before inquiry {asked}"):
+        survey.append(
+            InquiryEnded(
+                actor=REFINE,
+                subject=EMAIL,
+                inquiry=asked,
+                outcome=InquiryOutcome.ANSWERED,
+                facts=(early,),
+            )
+        )
+    survey.append(
+        InquiryEnded(
+            actor=REFINE,
+            subject=EMAIL,
+            inquiry=asked,
+            outcome=InquiryOutcome.ANSWERED,
+            facts=(fact,),
+        )
+    )
+    assert (record.outcome, record.facts) == (InquiryOutcome.ANSWERED, (fact,))
+    with pytest.raises(RefusedError, match=f"inquiry {asked} already ended, answered"):
+        survey.append(
+            InquiryEnded(
+                actor=REFINE, subject=EMAIL, inquiry=asked, outcome=InquiryOutcome.FAILED, error="x"
+            )
+        )
+    survey.append(SessionClosed(actor=ANA))
+
+
+def test_an_inquirys_parameters_and_ending_fit_together() -> None:
+    def asked(kind: InquiryKind, **more: object) -> None:
+        InquiryAsked.model_validate(
+            {"actor": MAPPER, "subject": EMAIL, "inquiry": kind, "reasoning": "r", **more}
+        )
+
+    asked(InquiryKind.COUNT, condition="id > 1")
+    with pytest.raises(ValueError, match="distinct inquiries take no judged, parents"):
+        asked(InquiryKind.DISTINCT, judged=Judged.PERSON, parents=(EMAIL,))
+    with pytest.raises(ValueError, match="example inquiries need judged"):
+        asked(InquiryKind.EXAMPLE)
+    with pytest.raises(ValueError, match="only one that failed does"):
+        InquiryEnded(actor=REFINE, subject=EMAIL, inquiry=3, outcome=InquiryOutcome.FAILED)
+    with pytest.raises(ValueError, match="only an answered inquiry has facts"):
+        InquiryEnded(
+            actor=REFINE,
+            subject=EMAIL,
+            inquiry=3,
+            outcome=InquiryOutcome.INTERRUPTED,
+            facts=(4,),
+        )
+
+
+def test_a_renamed_tables_inquiries_move_with_it(survey: Survey) -> None:
+    asked = survey.append(
+        InquiryAsked(actor=MAPPER, subject=EMAIL, inquiry=InquiryKind.SHAPE, reasoning="r")
+    ).seq
+    survey.append(SubjectRenamed(actor=ANA, subject=PEOPLE, old=CONTACTS, reasoning="renamed"))
+    moved = ColumnKey(PEOPLE, ColumnName("email"))
+    assert survey.state.inquiries[asked].subject == moved
+    record = survey.state.subject(EMAIL)
+    assert record is not None
+    assert record.inquiries == [asked]
 
 
 def test_a_survey_replays_to_the_state_it_was_left_in(survey: Survey, path: Path) -> None:

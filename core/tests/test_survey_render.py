@@ -882,7 +882,7 @@ def _accept_all(survey: Survey, events: list[DecisionProposed | QuestionAsked]) 
             )
 
 
-def _spec(path: Path) -> Mapping[str, object]:
+def as_document(path: Path) -> Mapping[str, object]:
     spec: Spec = read_spec(path).spec
     document = spec.model_dump(mode="json")
     # Order doesn't matter in these lists, and an excluded table has no structure to keep.
@@ -916,7 +916,7 @@ def test_a_hand_written_spec_round_trips_through_a_survey(survey: Survey, tmp_pa
     for name, spec in render(survey.state).items():
         (rendered / f"{name}.yml").write_text(spec.text(files[f"{name}.yml"]))
     for name in files:
-        assert _spec(rendered / name) == _spec(hand / name)
+        assert as_document(rendered / name) == as_document(hand / name)
     text = (rendered / "crm-qa.yml").read_text()
     assert text.startswith("# The CRM pipeline's QA copy. Hand-written before the survey.\n")
     assert "  crm:  # the CRM's MySQL replica\n" in text

@@ -11,7 +11,13 @@ license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Tight Line LLC" }]
 requires-python = ">=3.13"
-dependencies = ["faker>=40.69.0", "pydantic>=2.11", "pyyaml>=6.0.3"]
+dependencies = [
+    "faker>=40.69.0",
+    "pydantic>=2.11",
+    "pyyaml>=6.0.3",
+    "starlette>=1.10",
+    "uvicorn>=0.56",
+]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
     "Environment :: Console",

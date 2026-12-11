@@ -26,7 +26,8 @@ This page describes the survey's file format. It covers, in order:
 
 The `datadouble.survey` package of the core library reads and writes the
 format (decision 196), and [rendering](survey-rendering.md) turns a survey
-into its pipeline's specs. No command uses either yet.
+into its pipeline's specs. A [refine session](using/refine.md) holds a survey
+while people and agents work on it.
 
 ## The log {#log}
 
@@ -176,6 +177,8 @@ decision.
 | `question.withdrawn` | `question` | An open question no longer needed. |
 | `code.added` | `location` | A code base at the subject's revision, and where it lives. |
 | `code.updated` | `previous` | A code base moved from revision `previous` to the subject's. |
+| `inquiry.asked` | `inquiry` and its parameters | An [inquiry](inquiries.md) about the subject, started. |
+| `inquiry.ended` | `inquiry`, `outcome`, `facts`, `error` | An inquiry `answered` with `facts`, `failed` with an `error`, or `interrupted`. |
 | `session.opened` | `mode`, `owner` | A session of mode `survey` or `refine`, and the person who started it. |
 | `session.closed` | | The session ended. |
 | `spec.rendered` | `spec`, `digest` | A spec rendered from the accepted decisions, and its file's hash. |
@@ -187,6 +190,11 @@ about an existing fact, decision or question carries that record's subject.
 
 Every event other than `session.opened` must come while a session is open, and
 only one session is open at a time.
+
+An inquiry is named by its `inquiry.asked` event, and ends once. The facts an
+`inquiry.ended` event lists must come after the inquiry, and only an answered
+inquiry has facts. A session can't close while an inquiry is still running,
+so whatever ends a session first ends its inquiries as `interrupted`.
 
 ## Facts {#facts}
 

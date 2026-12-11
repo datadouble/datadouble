@@ -17,7 +17,8 @@ entry here says how to move to it.
   A survey keeps what is known and decided about a pipeline's source in one
   append-only, hash-chained log of events, `events.jsonl`, with no real
   values in it. The core library's `datadouble.survey` package reads, writes
-  and replays it, one process at a time. No command uses it yet; the
+  and replays it, one process at a time, and `datadouble refine serve`
+  holds one while people and agents refine it. The
   [survey format](https://datadouble.tightlinesoftware.com/survey-format/)
   page describes it.
 - **Inquiries**
@@ -31,9 +32,9 @@ entry here says how to move to it.
   array in some rows, PII the scan still finds, outputs too long or of the
   wrong type, and characters the column's character set can't store. Its
   results are a new survey fact, `rule_trial`. The core library's
-  `datadouble.survey.inquiries` module implements them; no command runs
-  them yet. The MySQL and PostgreSQL adapters answer the counts and reads
-  they need. The
+  `datadouble.survey.inquiries` module implements them, and a refine
+  session runs them. The MySQL and PostgreSQL adapters answer the counts
+  and reads they need. The
   [inquiries](https://datadouble.tightlinesoftware.com/inquiries/) page
   describes them.
 
@@ -51,10 +52,34 @@ entry here says how to move to it.
   renders and proposes each difference as a decision by a new `unknown`
   actor, so a survey can start from specs written by hand. Until someone
   decides a proposal or answers a question, rendering keeps what the spec
-  file says about its subject, so it never takes protection away. No
-  command uses them yet; the
+  file says about its subject, so it never takes protection away. A refine
+  session uses both; the
   [rendering](https://datadouble.tightlinesoftware.com/survey-rendering/)
   page describes them.
+- **`datadouble refine serve`**
+  ([#293](https://github.com/datadouble/datadouble/issues/293), decision 197).
+  A refine session holds one survey in a state directory and serves an HTTP
+  API that people's tools and agents call: reads of the survey and its
+  subjects, the events since a sequence number and a live event stream, and
+  writes that propose, amend, accept, reject and supersede decisions, ask,
+  answer and withdraw questions, record code, run inquiries and close the
+  session. Every write carries its reasoning and the version of the subject
+  its writer read, and a write to a subject that moved on gets `409` with
+  the events it missed. Inquiries run in the background, and their answers
+  become facts; a newer answer that disagrees contradicts the older fact.
+  When a fact is contradicted or a decision superseded, the session flags
+  each decision resting on it stale and asks its decider about it.
+  `POST /render` previews the specs without writing them. A lock lets only
+  one session run on a directory, and a session stopped or crashed carries
+  on when served again; an inquiry the stop interrupted ends as
+  `interrupted`. Given the pipeline's spec files, a session runs drift each
+  time it opens: it starts a survey from them, and a hand edit made between
+  sessions becomes a proposal. A session listens on a loopback address
+  only, and treats every caller as its owner until sessions have tokens.
+  The core library now depends on Starlette and uvicorn. The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/)
+  and [API](https://datadouble.tightlinesoftware.com/using/refine-api/)
+  pages describe it.
 
 ## [0.1.4] - 2026-12-09
 

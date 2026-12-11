@@ -24,6 +24,10 @@ own machine and introduces the ideas the other pages assume.
   check a list instead of reading every column.
 - [Spec sizes](spec-sizes.md): a micro, a QA and a staging copy from one
   spec, with `extends`, and the lock each size uses.
+- [Running a refine session](refine.md): one process that holds a
+  pipeline's survey while people and agents ask the source questions,
+  propose rules and decide them. The [refine session API](refine-api.md)
+  lists its endpoints.
 - [Extensions, plugins and modules](source-requirements.md): sources that
   use more than the bare server, and the images their copies need.
 - [CI/CD libraries](ci-cd-libraries.md): jobs for GitHub Actions, GitLab

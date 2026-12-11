@@ -16,7 +16,7 @@ more facts in the pipeline's [survey](survey-format.md). This page covers:
 4. how an answer becomes facts in the survey.
 
 The `datadouble.survey.inquiries` module of the core library implements
-inquiries. No command runs them yet.
+inquiries, and a [refine session](using/refine.md#inquiries) runs them.
 
 ## The kinds of inquiry {#kinds}
 
@@ -219,3 +219,9 @@ function turns an answer into `fact.observed` events, with the actor who
 asked and their reasoning, ready for the survey's log to append. A `shape`
 answer on a JSON column, for example, becomes one fact for the column and
 one for each of its paths.
+
+A [refine session](using/refine.md#inquiries) records the whole exchange. An
+`inquiry.asked` event names the inquiry and its parameters, the answer's
+facts follow with the inquiry as their evidence, and an `inquiry.ended` event
+lists them. A newer fact that answers the same question differently marks
+the older one contradicted.

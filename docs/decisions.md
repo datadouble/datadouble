@@ -2800,6 +2800,20 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 
 **Why:** Discovery takes many rounds, and the state that should carry from one round to the next lived in spec comments, chat logs and people's heads. An append-only log keeps who did what and why, which a table of current values would overwrite, and a survey that holds no values can leave the boundary and be reviewed beside the specs. Replaying 30,000 events takes about a second, so a database file beside the log would add a second store to keep consistent for no gain. The hash chain makes a hand edit or a lost line visible instead of silently changing a decision.
 
+### 197. A refine session is one process per survey, with versioned writes over HTTP {#decision-197}
+
+**Decided:** `datadouble refine serve` holds one survey in a state directory and serves an HTTP API on it, built on Starlette and run by uvicorn. An operating-system lock on `session.lock` lets one session run on a directory at a time. Every write names the version of its subject it read, and a stale one gets `409` with the events it missed. The [refine session](using/refine.md) and [API](using/refine-api.md) pages document it.
+
+- **Versions are per subject.** A subject's version is the sequence number of its last event, so writes to different subjects never conflict. Questions about the survey as a whole and closing the session use the sequence number of the last event with no subject.
+- **Inquiries are events.** `inquiry.asked` starts one and `inquiry.ended` ends it, answered with its facts, failed with a message that quotes no value, or interrupted. Each inquiry opens its own connection to the source. A restart ends the inquiries that were running as `interrupted` and runs nothing again on its own.
+- **A newer answer contradicts an older one.** Two facts answer the same question when they are the same kind about the same subject with the same parameters, such as a count under the same condition. When they differ, the older is contradicted. Examples never contradict each other.
+- **Stale flags ask the decider.** When a fact is contradicted or a decision superseded, the session flags each live decision resting on it and asks the person who decided it, or for a proposal its proposer. The session's owner gets the questions meant for the session or the `unknown` actor. A restart writes the flags and questions a crash left unwritten, and a new decision can't rest on a contradicted fact or a superseded decision, so the two never disagree.
+- **Drift runs each time a session opens with the pipeline's spec files.** It starts a survey from hand-written specs, and turns a hand edit made between sessions into a proposal by the `unknown` actor. Rendering keeps the file's entry while that proposal is open, so no edit is undone without a person deciding, and drift doesn't propose a difference that already has an open proposal with the same choice.
+- **The session listens on loopback only, and every caller is its owner.** Every request passes through an authorization step, which tokens will fill in.
+- **Closing stops the process.** Only a person closes a session, and closing ends the inquiries still running as `interrupted`. A stop by signal or crash leaves the session open, and serving the directory again carries it on.
+
+**Why:** Refining a survey is many people and agents working at once, and each of them writes after reading and thinking. A version per subject lets them work on different tables without waiting, and refuses a write built on something that changed, handing back exactly what changed. A file lock is released by the operating system when its process dies, so a crashed session never blocks the next one, and the lock file can name who holds it. Starlette and uvicorn are small, pure-Python and maintained; their own dependencies, anyio and h11, were already in the lock file, and Starlette's server-sent events need no extra package. Recording inquiries as events keeps the log the only store, so a restart knows which inquiries never finished.
+
 ## Open
 
 No questions are open at present.
