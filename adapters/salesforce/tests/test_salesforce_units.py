@@ -87,6 +87,8 @@ from datadouble_salesforce.soql import (
     wheres,
 )
 from datadouble_salesforce.source import (
+    Objects,
+    RecordType,
     SalesforceSource,
     StoredColumn,
     derived,
@@ -802,6 +804,10 @@ def _working(tmp_path: Path) -> tuple[SalesforceWorking, Path]:
                 "records": 3,
             },
         ],
+        "record_types": [
+            {"id": "012a", "object": "Account", "developer_name": "Customer"},
+            {"id": "012b", "object": "Lead", "developer_name": "Inbound"},
+        ],
     }
     (extract / "objects.json").write_text(json.dumps(objects))
     (extract / "records" / "Account.jsonl").write_text('{"Id":"a1"}\n')
@@ -882,6 +888,11 @@ def test_fixups(tmp_path: Path) -> None:
             image.orphans(_edge("Missing = 1"))
     lines = (tmp_path / "image" / "records" / "Contact.jsonl").read_text().splitlines()
     assert json.loads(lines[0]) == {"Id": "c1", "AccountId": "a1", "Kind": "x", "Score": "1.5"}
+    # The image names the record types of its objects, and only theirs.
+    image_objects = Objects.model_validate_json((tmp_path / "image" / "objects.json").read_bytes())
+    assert image_objects.record_types == (
+        RecordType(id="012a", object="Account", developer_name="Customer"),
+    )
 
 
 def test_working_copies_refuse_what_they_cannot_do(tmp_path: Path) -> None:
@@ -956,6 +967,15 @@ def test_the_extract(tmp_path: Path, org: RestOrg, monkeypatch: pytest.MonkeyPat
         result = snapshot.extract(planned, selections, tmp_path / "extract", tooling)
     assert {c.table.name: c.rows for c in result.counts} == {"Account": 30, "Contact": 0}
     assert result.server_version == "62.0"
+    # Record types are named, for a loader to map: the extracted objects' only.
+    extracted = Objects.model_validate_json((tmp_path / "extract" / "objects.json").read_bytes())
+    assert [(r.object, r.developer_name) for r in extracted.record_types] == [
+        ("Account", "Customer"),
+        ("Account", "Partner"),
+    ]
+    named = {r.id for r in extracted.record_types}
+    accounts = (tmp_path / "extract" / "records" / "Account.jsonl").read_text().splitlines()
+    assert {json.loads(line)["RecordTypeId"] for line in accounts} == named
     FakeOrg(tmp_path / "org.sqlite").add_field("Contact", FakeField("Nickname"))
     with (
         source.snapshot(AS_OF) as snapshot,

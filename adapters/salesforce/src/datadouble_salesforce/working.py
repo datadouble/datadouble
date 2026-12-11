@@ -9,7 +9,8 @@ it. Salesforce runs nowhere locally, so the copy needs none of the org's
 packages: a package's objects and fields are ordinary tables and columns
 here. ``transform`` copies the database and applies every rule for an object
 in one ``UPDATE``, all in one transaction. The image is logical: each
-object's records as JSON lines, with ``objects.json``. Restoring one builds
+object's records as JSON lines, with ``objects.json``, which also names the
+objects' record types. Restoring one builds
 a SQLite database from it again, where checks run as SOQL.
 """
 
@@ -279,11 +280,7 @@ class SalesforceWorking:
             message = "the salesforce adapter does not run hooks"
             raise EngineError(message)
         extracted = Objects.model_validate_json((extract / OBJECTS).read_bytes())
-        members = set(group.tables)
-        objects = Objects(
-            api_version=extracted.api_version,
-            objects=tuple(o for o in extracted.objects if o.table in members),
-        )
+        objects = extracted.kept(group.tables)
         directory.mkdir(parents=True, exist_ok=True)
         (directory / OBJECTS).write_text(objects.model_dump_json(indent=2), "utf-8")
         build(directory / DATABASE, objects, extract / RECORDS)
@@ -338,8 +335,8 @@ class SalesforceWorking:
                         out.write(json.dumps(record, separators=(",", ":")) + "\n")
                         count += 1
                 written.append(found.model_copy(update={"records": count}))
-            api_version = Objects.model_validate_json((source / OBJECTS).read_bytes()).api_version
-        objects = Objects(api_version=api_version, objects=tuple(written))
+            loaded = Objects.model_validate_json((source / OBJECTS).read_bytes())
+        objects = loaded.model_copy(update={"objects": tuple(written)})
         (directory / OBJECTS).write_text(objects.model_dump_json(indent=2), "utf-8")
 
     @contextmanager

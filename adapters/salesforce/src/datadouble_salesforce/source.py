@@ -23,7 +23,9 @@ and are declared as virtual foreign keys where a subset must follow them.
 An org has no snapshots: each read sees the records as they are then, so a
 record changed during the extract may be seen before or after the change.
 The extract checks that the objects it reads still have the fields the plan
-saw, and exports each through the Bulk API as JSON lines.
+saw, and exports each through the Bulk API as JSON lines. It also names the
+record types of the objects it reads, by object and developer name, since
+their Ids mean nothing in another org.
 """
 
 import datetime as dt
@@ -294,6 +296,21 @@ class ObjectRecords(BaseModel):
     records: int
 
 
+class RecordType(BaseModel):
+    """A record type of an object in an extract or image, by its source org's Id.
+
+    Record type Ids differ between orgs, so a loader maps each record's
+    ``RecordTypeId`` to the target org's record type of the same object and
+    developer name.
+    """
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+
+    id: str
+    object: str
+    developer_name: str
+
+
 class Objects(BaseModel):
     """What an extract or image holds: ``objects.json``."""
 
@@ -301,6 +318,40 @@ class Objects(BaseModel):
 
     api_version: str
     objects: tuple[ObjectRecords, ...]
+    record_types: tuple[RecordType, ...] = ()
+    """The record types of its objects: configuration, read from the org, not records."""
+
+    def kept(self, tables: Iterable[TableName]) -> "Objects":
+        """Only the objects in ``tables``, with their record types."""
+        members = set(tables)
+        objects = tuple(o for o in self.objects if o.table in members)
+        names = {o.table.name for o in objects}
+        return self.model_copy(
+            update={
+                "objects": objects,
+                "record_types": tuple(r for r in self.record_types if r.object in names),
+            }
+        )
+
+
+_RECORD_TYPES = "SELECT Id, SobjectType, DeveloperName FROM RecordType WHERE SobjectType IN ({})"
+
+
+def record_types(org: Org, names: Iterable[str]) -> tuple[RecordType, ...]:
+    """The record types of the objects called ``names``, by object and developer name."""
+    listed = sorted(names)
+    found: list[RecordType] = []
+    for start in range(0, len(listed), FIELD_CHUNK):
+        chunk = ", ".join(literal(name) for name in listed[start : start + FIELD_CHUNK])
+        found.extend(
+            RecordType(
+                id=str(record.get("Id")),
+                object=str(record.get("SobjectType")),
+                developer_name=str(record.get("DeveloperName")),
+            )
+            for record in org.query(_RECORD_TYPES.format(chunk))
+        )
+    return tuple(sorted(found, key=lambda r: (r.object, r.developer_name, r.id)))
 
 
 def typed(value: str, column: StoredColumn) -> JsonValue:
@@ -377,7 +428,11 @@ class SalesforceSnapshot:
             )
             count = self._export(table, columns, selections[table], directory)
             written.append(ObjectRecords(table=table, columns=columns, records=count))
-        objects = Objects(api_version=self.source.api_version, objects=tuple(written))
+        objects = Objects(
+            api_version=self.source.api_version,
+            objects=tuple(written),
+            record_types=record_types(org, (o.table.name for o in written)),
+        )
         (directory / "objects.json").write_text(objects.model_dump_json(indent=2), "utf-8")
         return ExtractResult(
             server_version=self.source.api_version,
