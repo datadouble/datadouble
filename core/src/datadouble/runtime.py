@@ -130,6 +130,30 @@ class ContainerRuntime(Protocol):
 
 type RuntimeFactory = Callable[[Mapping[str, JsonValue]], ContainerRuntime]
 
+NO_RUNTIME = (
+    "the spec has no `runtime`, so it can't run {what} in a container; give it one"
+    " (`runtime: {{docker: {{}}}}` or `{{kubernetes: ...}}`)"
+)
+
+
+class NoRuntime:
+    """The runtime of a spec without one, whose engine runs no containers.
+
+    Nothing was ever started, so releasing does nothing; starting anything
+    fails with :class:`ContainerError`, naming the image it needed.
+    """
+
+    def run(self, container: Container) -> Completed:
+        """Fail: there is no runtime to run ``container`` in."""
+        raise ContainerError(NO_RUNTIME.format(what=container.image))
+
+    def serve(self, container: Container) -> AbstractContextManager[Server]:
+        """Fail: there is no runtime to start ``container`` in."""
+        raise ContainerError(NO_RUNTIME.format(what=container.image))
+
+    def release(self, owner: Path) -> None:
+        """Nothing to remove."""
+
 
 def identity() -> str:
     """Datadouble's own ``uid:gid``, which containers run as."""

@@ -93,9 +93,13 @@ class SalesforceEngine:
         return identity()
 
     def capabilities(self) -> Capabilities:
-        """Logical images only; no expressions, nested strategy or hooks."""
+        """Logical images only; no expressions, nested strategy, hooks or containers."""
         return Capabilities(
-            formats=(ImageFormat.LOGICAL,), expressions=False, nested=False, hooks=False
+            formats=(ImageFormat.LOGICAL,),
+            expressions=False,
+            nested=False,
+            hooks=False,
+            containers=False,
         )
 
     @contextmanager
