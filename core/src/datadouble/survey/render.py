@@ -30,6 +30,12 @@ patterns and short table names in ``exclude``, ``structure_only`` and
 ``anonymize``, ``anonymize`` tables that rewrite JSON inside JSON, and
 ``allow`` entries with patterns of their own. The survey names tables in
 full, and its entries replace written ones of the same name.
+
+Entries about a subject with an open proposal or question stay as written
+too, and the survey's own entries for that subject wait, so rendering before
+anyone decides never takes protection away. A size that extends another
+keeps its own ``exclude``, ``structure_only``, ``anonymize`` and ``allow``
+while a proposal or question about the size is open.
 """
 
 import datetime as dt
@@ -50,9 +56,11 @@ from datadouble.survey.keys import (
     ColumnKey,
     PathKey,
     SizeKey,
+    SubjectKey,
     SubjectKeyError,
     TableKey,
     normal_path,
+    parent,
 )
 from datadouble.survey.model import (
     Channel,
@@ -64,7 +72,7 @@ from datadouble.survey.model import (
     ScanEvidence,
     SizesChoice,
 )
-from datadouble.survey.state import DecisionRecord, State, SurveyError
+from datadouble.survey.state import DecisionRecord, State, SurveyError, resolve_key, within
 
 
 class RenderError(SurveyError):
@@ -87,6 +95,7 @@ _GLOB = frozenset("*?[")
 _JSON: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
 _ALLOW_PATH = re.compile(r"\$[.\[]")
 _COMMENT_WIDTH = 100
+_HELD = "as written: a proposal or question about it is open"
 
 
 def spec_name(pipeline: str, size: str) -> SpecName:
@@ -111,16 +120,42 @@ def size_of(pipeline: str, name: object) -> str | None:
 
 
 def table_name(key: TableKey) -> str:
-    """A table's name as a spec writes it: its parts joined with dots."""
+    """A table's name as a spec writes it: its parts joined with dots.
+
+    A spec has no quotes for a part that holds a dot, such as the collection
+    ``fs.files``: it matches such names part by part from the right.
+    """
     return ".".join(key.parts)
 
 
-def table_key(text: str, table_parts: int) -> TableKey | None:
-    """The table a spec names in full, or None for a pattern or a short name."""
-    pieces = text.split(".")
-    if _GLOB.intersection(text) or len(pieces) != table_parts or not all(pieces):
+type Known = Mapping[str, TableKey]
+"""Tables the survey knows, by the name a spec writes them with."""
+
+
+def known_tables(state: State) -> dict[str, TableKey]:
+    """Every table the survey has a subject or an alias in, by its spec name."""
+    found: dict[str, TableKey] = {}
+    for key in [*state.subjects, *state.aliases]:
+        current: SubjectKey | None = key
+        while current is not None and not isinstance(current, TableKey):
+            current = parent(current)
+        if current is not None:
+            found[table_name(current)] = current
+    return found
+
+
+def table_key(text: str, table_parts: int, known: Known | None = None) -> TableKey | None:
+    """The table a spec names in full, or None for a pattern or a short name.
+
+    A name with more dots than a table has parts is a table whose parts hold
+    dots only if the survey knows that table, in ``known``.
+    """
+    if _GLOB.intersection(text):
         return None
-    return TableKey(tuple(pieces))
+    pieces = text.split(".")
+    if len(pieces) == table_parts and all(pieces):
+        return TableKey(tuple(pieces))
+    return None if known is None else known.get(text)
 
 
 def allow_name(key: ColumnKey | PathKey) -> str:
@@ -130,21 +165,31 @@ def allow_name(key: ColumnKey | PathKey) -> str:
     return name if isinstance(key, ColumnKey) else name + key.path
 
 
-def allow_subject(text: str, table_parts: int) -> ColumnKey | PathKey | None:
-    """The column or JSON path an allow entry names in full, if it does."""
-    found = _ALLOW_PATH.search(text)
-    column, path = (text, None) if found is None else (text[: found.start()], text[found.start() :])
-    table, _, name = column.rpartition(".")
-    key = table_key(table, table_parts)
-    if key is None or not name:
-        return None
-    subject = ColumnKey(key, ColumnName(name))
-    if path is None:
-        return subject
-    try:
-        return PathKey(subject, normal_path(path))
-    except SubjectKeyError:
-        return None
+def allow_subject(
+    text: str, table_parts: int, known: Known | None = None
+) -> ColumnKey | PathKey | None:
+    """The column or JSON path an allow entry names in full, if it does.
+
+    A ``$`` that ends a table or column name, as in ``app.obj$.name``, looks
+    like the start of a path too, so each place a path could start is tried
+    in turn, and then the whole entry as a column.
+    """
+    splits = [
+        (text[: found.start()], text[found.start() :]) for found in _ALLOW_PATH.finditer(text)
+    ]
+    for column, path in [*splits, (text, None)]:
+        table, _, name = column.rpartition(".")
+        key = table_key(table, table_parts, known)
+        if key is None or not name:
+            continue
+        subject = ColumnKey(key, ColumnName(name))
+        if path is None:
+            return subject
+        try:
+            return PathKey(subject, normal_path(path))
+        except SubjectKeyError:
+            continue
+    return None
 
 
 def allowed_kinds(value: JsonValue) -> tuple[str, ...] | None:
@@ -170,13 +215,15 @@ def _nested(rule: JsonValue) -> bool:
     )
 
 
-def owned_table(text: str, columns: JsonValue, table_parts: int) -> TableKey | None:
+def owned_table(
+    text: str, columns: JsonValue, table_parts: int, known: Known | None = None
+) -> TableKey | None:
     """The table an ``anonymize`` entry names, if the survey can hold all its rules.
 
     A pattern, a short name, or a table with a rule that rewrites JSON inside
     JSON stays as written.
     """
-    key = table_key(text, table_parts)
+    key = table_key(text, table_parts, known)
     if key is None or (
         isinstance(columns, dict) and any(_nested(rule) for rule in columns.values())
     ):
@@ -251,6 +298,8 @@ class Item:
     key: str | None
     value: "JsonValue | Section"
     comments: tuple[str, ...] = ()
+    subject: SubjectKey | None = field(default=None, compare=False)
+    """What the survey rendered the item for: a table, or the column a rule or note is on."""
 
     @property
     def note(self) -> bool:
@@ -275,6 +324,26 @@ class _BlockDumper(yaml.SafeDumper):
         super().increase_indent(flow, indentless=False)
 
 
+def _represent_text(dumper: yaml.SafeDumper, text: str) -> yaml.ScalarNode:
+    """Text on one line: anything unprintable, a line break above all, escaped in double quotes."""
+    if text.isprintable():
+        return dumper.represent_str(text)
+    return yaml.ScalarNode("tag:yaml.org,2002:str", text, style='"')
+
+
+_BlockDumper.add_representer(str, _represent_text)
+
+
+def _printable(text: str) -> str:
+    """``text`` with every unprintable character escaped, so it stays on one comment line."""
+    if text.isprintable():
+        return text
+    return "".join(
+        character if character.isprintable() else character.encode("unicode_escape").decode()
+        for character in text
+    )
+
+
 def _dump(value: JsonValue, *, flow: bool) -> str:
     return yaml.dump(
         value,
@@ -287,15 +356,17 @@ def _dump(value: JsonValue, *, flow: bool) -> str:
 
 
 def _scalar(value: JsonValue) -> str:
-    if isinstance(value, str) and ("\n" in value or "\r" in value):
-        return json.dumps(value, ensure_ascii=False)
     return _dump(value, flow=True).removesuffix("\n...\n").rstrip("\n")
 
 
 def emit(item: Item, indent: int) -> list[str]:
-    """The item's lines, as block-style YAML indented by ``indent`` spaces."""
+    """The item's lines, as block-style YAML indented by ``indent`` spaces.
+
+    No line holds a line break of any kind, even in a comment about a name
+    that has one, so the lines read back as the same lines.
+    """
     pad = " " * indent
-    lines = [f"{pad}# {comment}" for comment in item.comments]
+    lines = [f"{pad}# {_printable(comment)}" for comment in item.comments]
     value = item.value
     if item.note:
         return lines
@@ -343,13 +414,35 @@ class RenderedSpec:
     anonymize: tuple[Item, ...] = ()
     """Tables, with their columns' rules, and notes on columns that keep real values."""
     allow: tuple[Item, ...] = ()
+    held: frozenset[SubjectKey] = frozenset()
+    """Subjects with an open proposal or question, whose written entries stay as written."""
+    aliases: Mapping[SubjectKey, SubjectKey] = field(default_factory=dict[SubjectKey, SubjectKey])
+    """The survey's old names, so written entries that use them find their subjects."""
+    known: Known = field(default_factory=dict[str, TableKey])
+    """The survey's tables by spec name, for names whose parts hold dots."""
+
+    def _resolve(self, key: SubjectKey) -> SubjectKey:
+        return resolve_key(key, self.aliases)
+
+    def _holds(self, key: SubjectKey) -> bool:
+        """Whether an open proposal or question is about ``key`` itself."""
+        return self._resolve(key) in self.held
+
+    def _holds_rule(self, key: ColumnKey | PathKey) -> bool:
+        """Whether one is open about a column or JSON path, or anything inside it or holding it.
+
+        The table that holds a column doesn't count.
+        """
+        found = self._resolve(key)
+        return any(
+            not isinstance(held, TableKey) and (within(found, held) or within(held, found))
+            for held in self.held
+        )
 
     def edits(self, document: Mapping[str, JsonValue]) -> tuple[Edit, ...]:
         """What the survey sets in a spec file whose settings are ``document``."""
         root = self.extends is None
-        return (
-            ((EXTENDS,), None if root else Item(EXTENDS, spec_file(str(self.extends)))),
-            (("name",), Item("name", self.name)),
+        owned: tuple[Edit, ...] = (
             (("exclude",), self._list("exclude", self.exclude, document) if root else None),
             (
                 ("structure_only",),
@@ -359,39 +452,88 @@ class RenderedSpec:
             (("anonymize",), self._anonymize(document) if root else None),
             (("verify", "pii_scan", "allow"), self._allow(document) if root else None),
         )
+        if not root and self._holds(SizeKey(self.size)):
+            owned = tuple(edit for edit in owned if edit[0] == ("subset", "seeds"))
+        return (
+            ((EXTENDS,), None if root else Item(EXTENDS, spec_file(str(self.extends)))),
+            (("name",), Item("name", self.name)),
+            *owned,
+        )
+
+    def _written_tables(self, document: Mapping[str, JsonValue]) -> dict[SubjectKey, list[str]]:
+        """The tables ``exclude`` and ``structure_only`` name in full, by their current names."""
+        found: dict[SubjectKey, list[str]] = {}
+        for setting in ("exclude", "structure_only"):
+            for name in strings(document.get(setting)):
+                key = table_key(name, self.table_parts, self.known)
+                if key is not None:
+                    found.setdefault(self._resolve(key), []).append(name)
+        return found
 
     def _list(
         self, key: str, rendered: tuple[Item, ...], document: Mapping[str, JsonValue]
     ) -> Item | None:
+        written = self._written_tables(document)
+        held = {table for table in written if self._holds(table)}
         kept = [
             Item(None, name)
             for name in strings(document.get(key))
-            if table_key(name, self.table_parts) is None
+            if (table := table_key(name, self.table_parts, self.known)) is None
+            or self._resolve(table) in held
         ]
-        items = (*kept, *rendered)
+        items = (*kept, *(item for item in rendered if item.subject not in held))
         return Item(key, Section(items, sequence=True)) if items else None
 
     def _anonymize(self, document: Mapping[str, JsonValue]) -> Item | None:
         written = lookup(document, ("anonymize",))
         names = {item.key for item in self.anonymize}
-        kept = [
-            Item(str(name), columns)
-            for name, columns in (written.items() if isinstance(written, dict) else ())
-            if owned_table(str(name), columns, self.table_parts) is None and name not in names
-        ]
-        items = (*kept, *self.anonymize)
+        kept: list[Item] = []
+        held: dict[str, list[Item]] = {}
+        for name, columns in written.items() if isinstance(written, dict) else ():
+            table = owned_table(name, columns, self.table_parts, self.known)
+            if table is None:
+                if name not in names:
+                    kept.append(Item(name, columns))
+                continue
+            for column, rule in columns.items() if isinstance(columns, dict) else ():
+                subject = ColumnKey(table, ColumnName(column))
+                if self._holds_rule(subject):
+                    item = Item(column, rule, (_HELD,), self._resolve(subject))
+                    held.setdefault(name, []).append(item)
+        waiting = {item.subject for items in held.values() for item in items}
+        rendered: list[Item] = []
+        for item in self.anonymize:
+            if item.subject in waiting:
+                continue
+            value = item.value
+            if not isinstance(value, Section):
+                rendered.append(item)
+                continue
+            inner = [entry for entry in value.items if entry.subject not in waiting]
+            inner.extend(held.pop(str(item.key), []))
+            if inner:
+                inner.sort(key=lambda entry: str(entry.subject))
+                rendered.append(Item(item.key, Section(tuple(inner)), item.comments, item.subject))
+        extra = [Item(name, Section(tuple(items))) for name, items in held.items()]
+        items = (*kept, *rendered, *extra)
         return Item("anonymize", Section(items)) if items else None
 
     def _allow(self, document: Mapping[str, JsonValue]) -> Item | None:
         written = lookup(document, ("verify", "pii_scan", "allow"))
         names = {item.key for item in self.allow}
-        kept = [
-            Item(str(name), value)
-            for name, value in (written.items() if isinstance(written, dict) else ())
-            if name not in names
-            and (allow_subject(str(name), self.table_parts) is None or allowed_kinds(value) is None)
-        ]
-        items = (*kept, *self.allow)
+        kept: list[Item] = []
+        waiting: set[SubjectKey] = set()
+        for name, value in written.items() if isinstance(written, dict) else ():
+            subject = allow_subject(name, self.table_parts, self.known)
+            if subject is not None and allowed_kinds(value) is not None:
+                if not self._holds_rule(subject):
+                    continue
+                waiting.add(self._resolve(subject))
+            elif name in names:
+                continue
+            kept.append(Item(name, value))
+        rendered = [item for item in self.allow if item.subject not in waiting]
+        items = (*kept, *rendered)
         return Item("allow", Section(items)) if items else None
 
     def text(self, existing: str | None = None) -> str:
@@ -399,7 +541,8 @@ class RenderedSpec:
 
         With no existing file, the text holds only the owned settings. A size
         that extends another is then a complete spec; a size that doesn't
-        still needs its sources and the rest written by hand.
+        still needs its sources and the rest written by hand. The file keeps
+        its line endings, LF or CRLF.
         """
         origin = spec_file(self.name)
         document: dict[str, JsonValue] = {}
@@ -410,16 +553,30 @@ class RenderedSpec:
         for path, item in edits:
             expected = _set(expected, path, None if item is None else _data(item.value), ())
         if existing is not None:
+            crlf = "\r\n" in existing and "\n" not in existing.replace("\r\n", "")
+            newline = "\r\n" if crlf else "\n"
+            lines = existing.split("\n")
+            if lines[-1] == "":
+                lines.pop()
+            if crlf:
+                lines = [line.removesuffix("\r") for line in lines]
             try:
-                lines = _splice(existing.splitlines(), 0, edits, ())
+                spliced = _splice(lines, 0, edits, ())
             except _UnspliceableError:
                 pass
             else:
-                text = "".join(f"{line}\n" for line in lines)
+                text = "".join(f"{line}{newline}" for line in spliced)
                 if _reads_as(text, expected):
                     return text
         items = [_whole(key, value, edits, ()) for key, value in expected.items()]
-        return "".join(f"{line}\n" for item in items for line in emit(item, 0))
+        text = "".join(f"{line}\n" for item in items for line in emit(item, 0))
+        if not _reads_as(text, expected):
+            message = (
+                f"{origin}: the rendered spec doesn't read back as the settings it should hold,"
+                " so it isn't written"
+            )
+            raise RenderError(message)
+        return text
 
 
 def _reads_as(text: str, expected: JsonValue) -> bool:
@@ -446,6 +603,11 @@ def render(state: State) -> dict[SpecName, RenderedSpec]:
         _check_chain(size, record, choice, sizes)
     dispositions = _dispositions(state)
     anonymize, allow = _handling(state)
+    held = frozenset(
+        [record.subject for record in state.proposed()]
+        + [record.subject for record in state.open_questions() if record.subject is not None]
+    )
+    aliases, known = state.aliases, known_tables(state)
     rendered: dict[SpecName, RenderedSpec] = {}
     for size, (record, choice) in sorted(sizes.items()):
         seeds = Section(tuple(Item(table, condition) for table, condition in choice.seeds.items()))
@@ -462,6 +624,9 @@ def render(state: State) -> dict[SpecName, RenderedSpec]:
             structure_only=dispositions[Disposition.STRUCTURE_ONLY] if shared else (),
             anonymize=anonymize if shared else (),
             allow=allow if shared else (),
+            held=held,
+            aliases=aliases,
+            known=known,
         )
     return rendered
 
@@ -496,7 +661,7 @@ def _dispositions(state: State) -> dict[Disposition, tuple[Item, ...]]:
     ]
     return {
         disposition: tuple(
-            Item(None, table_name(table), (_line(record),))
+            Item(None, table_name(table), (_line(record),), table)
             for table, record, given in records
             if given is disposition
         )
@@ -510,14 +675,8 @@ def _rule(record: DecisionRecord) -> JsonValue | None:
     if not isinstance(choice, HandlingChoice) or choice.rule is None:
         return None
     rule = choice.rule
-    if choice.where is not None:
-        if not isinstance(rule, ExpressionRule):
-            message = (
-                f"decision {record.id} handles {record.subject} with {choice.method} only where"
-                f" {choice.where}, and a spec can limit only an expression to some rows; write"
-                " it as an expression, or drop the condition"
-            )
-            raise RenderError(message)
+    if isinstance(rule, ExpressionRule):
+        # Only an expression takes a condition; the survey keeps it in the handling.
         rule = ExpressionRule(expression=rule.expression, where=choice.where)
     return _json(rule.model_dump(mode="json", exclude_defaults=True))
 
@@ -529,12 +688,8 @@ def scan_kinds(evidence: Iterable[Evidence]) -> tuple[str, ...]:
 
 
 def _kept(record: DecisionRecord) -> Item:
-    choice = record.choice
-    method = choice.method if isinstance(choice, HandlingChoice) else Method.KEEP_REAL
-    where = choice.where if isinstance(choice, HandlingChoice) else None
-    what = "keeps real values" if method is Method.KEEP_REAL else "is a false alarm"
-    limit = "" if where is None else f" where {' '.join(where.split())}"
-    return _note(f"{record.subject} {what}{limit}: {_line(record)}")
+    what = "is a false alarm" if _method(record) is Method.FALSE_ALARM else "keeps real values"
+    return _note(f"{record.subject} {what}: {_line(record)}")
 
 
 def _method(record: DecisionRecord) -> Method | None:
@@ -577,18 +732,19 @@ def _handling(state: State) -> tuple[tuple[Item, ...], tuple[Item, ...]]:
         kinds = scan_kinds(record.evidence) if _method(record) is Method.FALSE_ALARM else ()
         if kinds and isinstance(subject, ColumnKey | PathKey):
             entry: dict[str, JsonValue] = {kind: [ALLOW_ALL] for kind in kinds}
-            allow.append(Item(allow_name(subject), entry, (_line(record),)))
+            allow.append(Item(allow_name(subject), entry, (_line(record),), subject))
     tables: dict[TableKey, list[Item]] = {}
     for column in sorted({*columns, *paths}, key=str):
         tables.setdefault(column.table, []).extend(
-            _column(column, columns.get(column), paths.get(column, []))
+            Item(item.key, item.value, item.comments, column)
+            for item in _column(column, columns.get(column), paths.get(column, []))
         )
     anonymize: list[Item] = []
     for table, items in sorted(tables.items(), key=lambda entry: str(entry[0])):
         if all(item.note for item in items):
             anonymize.extend(items)
         else:
-            anonymize.append(Item(table_name(table), Section(tuple(items))))
+            anonymize.append(Item(table_name(table), Section(tuple(items)), (), table))
     return tuple(anonymize), tuple(allow)
 
 
@@ -605,6 +761,7 @@ _ORDERS: dict[tuple[str, ...], tuple[str, ...]] = {
     ("verify",): tuple(Verify.model_fields),
     ("verify", "pii_scan"): tuple(PiiScan.model_fields),
 }
+_RENDERED = re.compile(r"#.* \(decision \d+(?:, unreviewed)?\)")
 _KEY = re.compile(r"""("[^"]*"|'[^']*'|[^\s#"'\[\]{},&*!|>%@`?-][^:#]*?)[ \t]*:(?:[ \t]+(.*))?$""")
 
 
@@ -734,5 +891,7 @@ def _splice(
         elif item is None:
             entries.remove(found)
         else:
+            # The rendered item brings its own comment; an earlier rendering's goes.
+            found.lead = [line for line in found.lead if not _RENDERED.fullmatch(line.strip())]
             found.lines = emit(item, indent)
     return [*head, *(line for entry in entries for line in (*entry.lead, *entry.lines)), *tail]

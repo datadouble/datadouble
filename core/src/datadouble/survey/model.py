@@ -14,7 +14,7 @@ No field in this module holds a value read from the source. Facts hold
 counts, classes, verdicts and code uses; the only free text is what an actor
 wrote (reasoning, questions, answers, conditions and expressions, which
 drivers write without seeing values) and examples a judge model wrote to be
-synthetic. ``tests/test_survey_model.py`` lists every text field and fails
+synthetic. ``tests/test_survey_keys.py`` lists every text field and fails
 when one is added, so a new one gets a reviewer's look.
 """
 
@@ -532,10 +532,15 @@ class HandlingChoice(_Model):
     ] = None
     """The spec's rule for the strategy; none for ``keep_real`` and ``false_alarm``."""
     where: Condition | None = None
-    """Only rows that match this condition are handled so."""
+    """Only rows that match this condition are handled so; for ``expression`` only."""
 
     @model_validator(mode="after")
     def _rule_fits_method(self) -> Self:
+        if self.where is not None and self.method is not Method.EXPRESSION:
+            message = (
+                f"{self.method} takes no where: a spec can limit only an expression to some rows"
+            )
+            raise ValueError(message)
         wanted = _RULES.get(self.method)
         if wanted is None and self.rule is not None:
             message = f"{self.method} takes no rule"

@@ -9,7 +9,15 @@ import pytest
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from datadouble.names import ColumnName, SourceName
-from datadouble.spec import ExpressionRule, FakerKind, FakerRule, HashOptions, HashRule
+from datadouble.spec import (
+    ExpressionRule,
+    FakerKind,
+    FakerRule,
+    HashOptions,
+    HashRule,
+    NullOptions,
+    NullRule,
+)
 from datadouble.survey import model
 from datadouble.survey.inquiries import Answer
 from datadouble.survey.keys import (
@@ -165,7 +173,18 @@ def test_actors_are_consistent() -> None:
 
 def test_handling_rules_fit_their_method() -> None:
     HandlingChoice(method=Method.FAKE, rule=FakerRule(faker=FakerKind.EMAIL))
-    HandlingChoice(method=Method.KEEP_REAL, where="country = 'US'")
+    HandlingChoice(
+        method=Method.EXPRESSION, rule=ExpressionRule(expression="'x'"), where="country = 'US'"
+    )
+    for method, given, where in (
+        (Method.KEEP_REAL, None, "country = 'US'"),
+        (Method.FALSE_ALARM, None, "1 = 1"),
+        (Method.FAKE, FakerRule(faker=FakerKind.EMAIL), "country = 'US'"),
+        (Method.HASH, HashRule(hash=HashOptions()), "a = 1"),
+        (Method.NULL, NullRule(null=NullOptions()), "a = 1"),
+    ):
+        with pytest.raises(ValidationError, match=f"{method} takes no where: a spec can limit"):
+            HandlingChoice(method=method, rule=given, where=where)
     for method, rule, error in (
         (Method.KEEP_REAL, HashRule(hash=HashOptions()), "takes no rule"),
         (Method.FAKE, HashRule(hash=HashOptions()), "takes a FakerRule"),

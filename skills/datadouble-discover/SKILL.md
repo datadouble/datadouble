@@ -276,8 +276,12 @@ owns only some of their settings: `extends`, `name`, `subset.seeds`,
 rest, such as `sources`, `hooks` and `subset.follow`, stays hand-written,
 and rendering leaves those lines and their comments as they are. A hand
 edit to an owned setting isn't lost: when a session opens, drift proposes
-it as a decision by the actor `unknown`, for a person to accept. Until then
-the next render undoes it, so tell the user to accept or reject drift
-proposals before rendering again. A size that extends another renders only
-its seeds; its own `exclude` or `anonymize` would go, and drift asks about
-them.
+it as a decision by the actor `unknown`, for a person to accept. Until
+someone accepts or rejects it, rendering keeps the hand-written entry and
+holds back the survey's own entry for that subject, so a render never
+removes protection nobody decided to remove. Once the proposal is
+rejected, the next render does undo the edit, so tell the user what
+rejecting means. A size that extends another renders only its seeds; drift
+asks about its own `exclude` or `anonymize`, which stay while the question
+is open and go once it is answered. A survey's log is open in one process
+at a time; a second gets an error saying another process has it.

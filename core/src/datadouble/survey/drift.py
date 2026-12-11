@@ -52,9 +52,11 @@ from datadouble.survey.model import (
     SizesChoice,
 )
 from datadouble.survey.render import (
+    Known,
     SpecFileError,
     allow_subject,
     allowed_kinds,
+    known_tables,
     lookup,
     owned_table,
     read_document,
@@ -132,6 +134,7 @@ def _same(record: DecisionRecord, choice: Choice, evidence: tuple[Evidence, ...]
 @dataclass(slots=True)
 class _Drift:
     state: State
+    known: Known
     proposals: list[DecisionProposed] = field(default_factory=list[DecisionProposed])
     questions: list[QuestionAsked] = field(default_factory=list[QuestionAsked])
 
@@ -204,7 +207,7 @@ class _Drift:
             ("exclude", Disposition.EXCLUDE),
         ):
             for name in strings(document.get(setting)):
-                key = table_key(name, self.parts)
+                key = table_key(name, self.parts, self.known)
                 if key is not None:
                     given[self.state.resolve(key)] = disposition
         return given
@@ -240,12 +243,12 @@ class _Drift:
         owned = {
             name: (table, entry)
             for name, entry in (written.items() if isinstance(written, dict) else ())
-            if (table := owned_table(name, entry, self.parts)) is not None
+            if (table := owned_table(name, entry, self.parts, self.known)) is not None
         }
         for name in written if isinstance(written, dict) else ():
             if name not in owned:
                 self.ask(
-                    table_key(name, self.parts),
+                    table_key(name, self.parts, self.known),
                     f"{file} anonymizes {name}, which a survey can't hold: it names tables in"
                     " full, one rule a column or JSON path, so it leaves these rules as"
                     " written. Should they move into the survey?",
@@ -282,7 +285,7 @@ class _Drift:
     ) -> None:
         written = lookup(document, ("verify", "pii_scan", "allow"))
         for name, value in written.items() if isinstance(written, dict) else ():
-            subject = allow_subject(name, self.parts)
+            subject = allow_subject(name, self.parts, self.known)
             kinds = allowed_kinds(value)
             if subject is None or kinds is None:
                 continue
@@ -338,7 +341,7 @@ def drift(state: State, files: Mapping[str, str]) -> list[Drift]:
     and a size that extends another names that size's file. Proposals come
     first, sizes then dispositions then handling, and questions last.
     """
-    run = _Drift(state)
+    run = _Drift(state, known_tables(state))
     pipeline = state.header.pipeline
     documents = {file: read_document(text, file) for file, text in sorted(files.items())}
     sizes: dict[str, str] = {}

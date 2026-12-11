@@ -100,7 +100,12 @@ under any of its old names.
 
 A rename keeps a subject's kind: a table is renamed to a table. The new key
 must have no history of its own, and the old key must be a subject's current
-name. A code base doesn't take renames; it moves to a new revision with
+name. A key that is only an alias has no history of its own, so a rename can
+use it again: after `crm.contacts` becomes `crm.people`, `crm.people` can
+become `crm.contacts` once more. Renaming to a key ends every alias at that
+key or inside it. So if the column `crm.people.x` became `crm.users.z`, and
+then the table `crm.old` becomes `crm.people`, the key `crm.people.x` names
+the column that came from `crm.old.x`, not `crm.users.z`. A code base doesn't take renames; it moves to a new revision with
 `code.updated`.
 
 ## Events {#events}
@@ -230,7 +235,10 @@ for it, or `keep_real` or `false_alarm`, which take no rule. `keep_real` keeps
 real values on purpose. `false_alarm` says a finding was wrong. An
 `expression` rewrites a whole column, so a JSON path can't take one, and
 `unique` fakes apply to columns only. An expression's condition goes in the
-decision's `where`, not inside its rule.
+decision's `where`, not inside its rule. Only an `expression` takes a
+`where`: a spec can limit no other rule to some rows, and `keep_real` and
+`false_alarm` render no rule at all, so the survey refuses a `where` on any
+other method.
 
 ### A decision's life {#decision-status}
 
@@ -294,11 +302,22 @@ written, without its newline. The first event's `prev` is the header's hash.
 So every line is chained to the one before, and changing, dropping or
 reordering a line breaks the chain at the next line.
 
-Writing an event appends its line and a newline, flushes the file and syncs
-it to disk before the write returns. A line without its newline was never
-acknowledged, so nobody saw it. When the log's last line has no newline,
-replay drops it and writes a message saying how many bytes it dropped and
-after which event, and opening the survey to write cuts it from the file.
+Writing an event appends its line and a newline straight to the file, with
+no buffer in between, and syncs it to disk before the write returns. A line
+without its newline was never acknowledged, so nobody saw it. When the log's
+last line has no newline, replay drops it and writes a message saying how
+many bytes it dropped and after which event, and opening the survey to write
+cuts it from the file.
+
+A write that fails is cut from the file at once, so the next event follows
+the last one acknowledged. If the file can't be cut either, the open survey
+refuses every later event, and opening it again drops what the failed write
+left.
+
+One process at a time has a survey open. Opening or creating one takes an
+exclusive lock on `events.jsonl`, and a second process that tries gets an
+error saying another process has the log open. The lock goes when the
+survey is closed or the process ends.
 
 Any other break refuses to load the survey, with a message that names the
 event where it broke:
