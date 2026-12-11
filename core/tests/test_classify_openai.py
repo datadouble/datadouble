@@ -6,6 +6,7 @@
 import http.client
 import io
 import json
+import re
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -389,7 +390,7 @@ def test_the_judge_writes_an_example_from_the_rows_without_copying_them() -> Non
     assert body["max_completion_tokens"] == 512 + 2000
     system = body["messages"][0]["content"]
     assert "Never copy" in system
-    assert "example.com" in system
+    assert re.search(r"\bexample\.com\b", system)
     question = json.loads(body["messages"][1]["content"])
     assert question["rows"] == ROWS
     assert question["explain"] == {"column": "profile", "path": "$.email", "kind": "email"}
