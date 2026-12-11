@@ -12,6 +12,7 @@ zensical.toml
   s_41bda92defa539::t_4749b5dd5c84bc 32
 skills/datadouble-discover/SKILL.md
   s_41bda92defa539::t_4749b5dd5c84bc 267,273-283
+  s_41bda92defa539::t_0ec9378cc86611 272
 CHANGELOG.md
   s_41bda92defa539::t_4749b5dd5c84bc 40-55
 core/src/datadouble/survey/drift.py
