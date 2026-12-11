@@ -3065,9 +3065,12 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 
 - fields the describe marks `calculated`: formulas and roll-up summaries, which carry no `calculatedFormula`;
 - fields it marks `autoNumber`;
-- compound fields, which carry no flag of their own: a field is compound when another field of its object names it as its `compoundFieldName`. It is derived only when the describe says it isn't `createable`. A field that names itself, as `Account.Name` does, is stored and stays.
+- compound fields, which carry no flag of their own: a field is compound when another field of its object names it as its `compoundFieldName`. It is derived only when the describe says it isn't `createable`. A field that names itself, as `Account.Name` does, is stored and stays;
+- fields that mirror another record's values, which the describe doesn't flag: a short list in the adapter (`MIRRORS`). So far that is a case's `ContactEmail`, `ContactPhone`, `ContactMobile` and `ContactFax`, which show its contact's.
 
 Read-only fields the org sets, such as `CreatedDate`, stay.
+
+Mirror fields are left out rather than pointed out by a survey. They hold another record's real values, a rule on that record can't reach them, and they can't be set, so a loader couldn't use them anyway; a warning would leave them in every copy of a spec that ignored it. The describe offers no flag to find them by: they are read-only like `CreatedDate`, which must stay. So the adapter names them, and the list grows as more are found.
 
 A compound field that can be set stays, with its parts recorded in the catalog (`Column.derived_from`). With Person Accounts on, `Account.FirstName`, `LastName` and `Salutation` name `Name` as their compound, but `Name` is `createable`: business accounts set it, and person accounts build it from the person's name. Leaving it out would drop a stored, required field from every business account. Keeping it unruled would copy person accounts' real names. So a plan that anonymizes any of a column's parts fails unless the column has a rule of its own. The check is engine-neutral: any adapter can record a stored column that some rows build from others.
 

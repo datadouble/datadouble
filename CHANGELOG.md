@@ -23,6 +23,13 @@ entry here says how to move to it.
   rule on one of them must drop the rule. Build a new image from a Salesforce
   source to replace any image built before this release.
 
+- **Salesforce copies leave out a case's contact details**
+  ([#358](https://github.com/datadouble/datadouble/issues/358), decision 338).
+  A case's `ContactEmail`, `ContactPhone`, `ContactMobile` and `ContactFax`
+  show its contact's values, so they kept the real ones after the contact was
+  anonymized. The describe doesn't flag them, so the adapter names them and
+  leaves them out. A spec with a rule on one of them must drop the rule.
+
 - **Salesforce plans require a rule on `Account.Name` when person accounts'
   name fields are anonymized**
   ([#355](https://github.com/datadouble/datadouble/issues/355), decision 338).
