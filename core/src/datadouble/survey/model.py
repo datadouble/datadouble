@@ -186,11 +186,14 @@ class ActorKind(StrEnum):
     - ``human``: a person, who may accept and reject decisions and close sessions.
     - ``agent``: a program, usually a language model, acting for a person (its sponsor).
     - ``session``: the session process itself, named ``session/<name>``.
+    - ``unknown``: someone the survey can't name, such as whoever edited a
+      spec by hand. Drift proposes its differences as this actor.
     """
 
     HUMAN = "human"
     AGENT = "agent"
     SESSION = "session"
+    UNKNOWN = "unknown"
 
 
 class Actor(_Model):
@@ -209,8 +212,8 @@ class Actor(_Model):
         if session != (self.kind is ActorKind.SESSION):
             message = "an actor's id starts with session/ exactly when its kind is session"
             raise ValueError(message)
-        if self.kind is ActorKind.HUMAN and (self.model or self.sponsor):
-            message = "a human actor has no model and no sponsor"
+        if self.kind in {ActorKind.HUMAN, ActorKind.UNKNOWN} and (self.model or self.sponsor):
+            message = f"a {self.kind} actor has no model and no sponsor"
             raise ValueError(message)
         if self.kind is ActorKind.AGENT and not (self.model and self.sponsor):
             message = "an agent names its model and its sponsor, the person it acts for"
@@ -239,7 +242,9 @@ class ScanEvidence(_Model):
     """A PII scan finding: what the scan's detector matched, and how often, never the value."""
 
     scan: Signal
-    found: Annotated[int, Field(ge=1)]
+    found: Annotated[int, Field(ge=1)] | None = None
+    """How many values the detector matched; none when it isn't known, as
+    when drift reads an allowed finding from a spec."""
 
 
 type Evidence = Annotated[
