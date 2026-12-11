@@ -59,6 +59,12 @@ class FakeField:
     """Hidden by field-level security: defined and granted, but not described or queryable."""
     internal: bool = False
     """Defined but granted to no one, like a field of a feature the org does not use."""
+    calculated: bool = False
+    """A formula or roll-up summary field."""
+    auto_number: bool = False
+    """Numbered by the org when a record is created."""
+    compound_field_name: str | None = None
+    """The compound field this field is part of."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,7 +97,8 @@ class FakeOrg:
                     queryable INTEGER, createable INTEGER);
                 CREATE TABLE IF NOT EXISTS _fields (
                     object TEXT COLLATE NOCASE, name TEXT, type TEXT, nillable INTEGER,
-                    reference_to TEXT, position INTEGER, hidden INTEGER, internal INTEGER);
+                    reference_to TEXT, position INTEGER, hidden INTEGER, internal INTEGER,
+                    calculated INTEGER, auto_number INTEGER, compound_field_name TEXT);
                 CREATE TABLE IF NOT EXISTS _packages (namespace TEXT, name TEXT, version TEXT);
                 """
             )
@@ -129,7 +136,7 @@ class FakeOrg:
                 "SELECT COUNT(*) FROM _fields WHERE object = ?", (object_name,)
             ).fetchone()[0]
             connection.execute(
-                "INSERT INTO _fields VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO _fields VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     object_name,
                     added.name,
@@ -139,6 +146,9 @@ class FakeOrg:
                     position,
                     added.hidden,
                     added.internal,
+                    added.calculated,
+                    added.auto_number,
+                    added.compound_field_name,
                 ),
             )
             if added.name != "Id":
@@ -170,11 +180,22 @@ class FakeOrg:
         with self._connect() as connection:
             rows = connection.execute("SELECT * FROM _objects ORDER BY name").fetchall()
             fields = connection.execute(
-                "SELECT object, name, type, nillable, reference_to, hidden, internal"
-                " FROM _fields ORDER BY position"
+                "SELECT object, name, type, nillable, reference_to, hidden, internal,"
+                " calculated, auto_number, compound_field_name FROM _fields ORDER BY position"
             ).fetchall()
         by_object: dict[str, list[FakeField]] = {}
-        for object_name, name, field_type, nillable, reference_to, hidden, internal in fields:
+        for (
+            object_name,
+            name,
+            field_type,
+            nillable,
+            reference_to,
+            hidden,
+            internal,
+            calculated,
+            auto_number,
+            compound,
+        ) in fields:
             by_object.setdefault(str(object_name).lower(), []).append(
                 FakeField(
                     str(name),
@@ -183,6 +204,9 @@ class FakeOrg:
                     tuple(str(reference_to).split(",")) if reference_to else (),
                     hidden=bool(hidden),
                     internal=bool(internal),
+                    calculated=bool(calculated),
+                    auto_number=bool(auto_number),
+                    compound_field_name=None if compound is None else str(compound),
                 )
             )
         return [
@@ -378,6 +402,9 @@ class FakeTransport(httpx.BaseTransport):
                     "type": f.type,
                     "nillable": f.nillable,
                     "referenceTo": list(f.reference_to),
+                    "calculated": f.calculated,
+                    "autoNumber": f.auto_number,
+                    "compoundFieldName": f.compound_field_name,
                 }
                 for f in found.fields
                 if _described(f)
@@ -470,7 +497,10 @@ def sample_org(path: Path) -> FakeOrg:
     """A small fake org with made-up records, for tests and demonstrations.
 
     Accounts (some with parent accounts), their contacts, opportunities and
-    cases; tasks whose references are polymorphic; leads; history and
+    cases; fields the org derives (a contact's compound ``Name`` and formula
+    ``Greeting__c``, and a case's auto-numbered ``CaseNumber``), which the
+    catalog leaves out; tasks whose references are
+    polymorphic; leads; history and
     non-queryable objects the catalog leaves out; and a managed package,
     ``dd_ratings``, whose object rates accounts. Phone numbers are in the
     fictional 555-01xx range and email addresses at example.com.
@@ -480,7 +510,7 @@ def sample_org(path: Path) -> FakeOrg:
     org.add_object(
         "Account",
         (
-            FakeField("Name", nillable=False),
+            FakeField("Name", nillable=False, compound_field_name="Name"),
             FakeField("Industry", "picklist"),
             FakeField("Phone", "phone"),
             FakeField("Website", "url"),
@@ -497,8 +527,10 @@ def sample_org(path: Path) -> FakeOrg:
         "Contact",
         (
             FakeField("AccountId", "reference", reference_to=("Account",)),
-            FakeField("FirstName"),
-            FakeField("LastName", nillable=False),
+            FakeField("FirstName", compound_field_name="Name"),
+            FakeField("LastName", nillable=False, compound_field_name="Name"),
+            FakeField("Name", nillable=False),
+            FakeField("Greeting__c", calculated=True),
             FakeField("Email", "email"),
             FakeField("Phone", "phone"),
             FakeField("Birthdate", "date"),
@@ -522,6 +554,7 @@ def sample_org(path: Path) -> FakeOrg:
         (
             FakeField("AccountId", "reference", reference_to=("Account",)),
             FakeField("ContactId", "reference", reference_to=("Contact",)),
+            FakeField("CaseNumber", nillable=False, auto_number=True),
             FakeField("Subject"),
             FakeField("Status", "picklist"),
             FakeField("Description", "textarea"),
@@ -583,6 +616,8 @@ def sample_org(path: Path) -> FakeOrg:
                     "AccountId": accounts[number % 30] if number % 10 else None,
                     "FirstName": first,
                     "LastName": last,
+                    "Name": f"{first} {last}",
+                    "Greeting__c": f"Dear {first}",
                     "Email": f"{first}.{last}{number}@example.com".lower(),
                     "Phone": f"312-555-01{number % 100:02d}",
                     "Birthdate": f"19{60 + number % 30}-0{1 + number % 9}-1{number % 10}",
@@ -611,6 +646,7 @@ def sample_org(path: Path) -> FakeOrg:
             {
                 "AccountId": accounts[(number * 3) % 30],
                 "ContactId": contacts[number * 2],
+                "CaseNumber": f"{number + 1:08d}",
                 "Subject": f"Question {number:02d}",
                 "Status": "New" if number % 2 else "Closed",
                 "Description": "The customer asked about an invoice.",
