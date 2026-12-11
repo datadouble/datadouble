@@ -444,10 +444,13 @@ class Anonymizer:
             self._read(model, texts)
 
     def rewrite_json(self, rule: PathsRule, value: str) -> str:
-        """``value`` with each path's values replaced; text that is not JSON stays as it is.
+        r"""``value`` with each path's values replaced; text that is not JSON stays as it is.
 
         A document no path changes keeps its exact text. One that changes is
-        written with standard spacing, its numbers as they were.
+        written with standard spacing, its numbers as they were. When the
+        document was all ASCII, as text that escapes other characters as
+        ``\uXXXX`` is, the rewritten one escapes them too, fakes included, so
+        a column whose character set holds only some characters still takes it.
         """
         try:
             document = loads(value)
@@ -459,8 +462,9 @@ class Anonymizer:
             raise AnonymizeError(message) from None
         except ValueError:
             return value
-        before = dumps(document)
-        after = dumps(self._rewrite_document(rule, document))
+        ascii_only = value.isascii()
+        before = dumps(document, ascii_only=ascii_only)
+        after = dumps(self._rewrite_document(rule, document), ascii_only=ascii_only)
         return value if after == before else after
 
     def _rewrite_document(self, rule: PathsRule, document: Json) -> Json:

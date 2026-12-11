@@ -434,7 +434,12 @@ Only the values a path finds change:
 
 A document that no rule changes keeps its exact text. A document that
 changes is written back with standard spacing (`", "` and `": "`), and its
-numbers keep their exact text. Engines that store JSON in their own form,
+numbers keep their exact text. A document that was all ASCII, because it
+escapes every other character as `\uXXXX`, stays all ASCII: the characters
+it held and any fakes put in it are escaped too, so a column whose character
+set holds only some characters, such as MySQL's latin1, still takes it. A
+document with other characters written as they are keeps them that way.
+Engines that store JSON in their own form,
 such as PostgreSQL's `jsonb` and MySQL's `JSON`, normalize it again when
 they store it.
 

@@ -180,11 +180,16 @@ def table(source: MysqlScratch, name: str) -> TableName:
 
 
 LEADS = [
-    "CREATE TABLE leads (id INT PRIMARY KEY, payload JSON, raw TEXT, notes TEXT)",
+    # raw is latin1, which holds no emoji: its documents escape what latin1 lacks.
+    (
+        "CREATE TABLE leads (id INT PRIMARY KEY, payload JSON,"
+        " raw TEXT CHARACTER SET latin1, notes TEXT)"
+    ),
     (
         "INSERT INTO leads VALUES (1, JSON_OBJECT('Email', 'Alice@Example.NET',"
         " 'Phone', '(217) 555-1234', 'Pad', REPEAT('x', 4000)),"
-        """ '{"Contact":{"Email":"alice@example.net"}}',"""
+        """ '{"Contact":{"Email":"alice@example.net","""
+        """"Note":"Caf\\\\u00e9 \\\\ud83d\\\\ude00"}}',"""
         " 'Call 2175551234 or mail ALICE@EXAMPLE.NET about order 123456789012.'),"
         " (2, NULL, 'not json', NULL)"
     ),
@@ -233,6 +238,9 @@ def test_paths_and_scrub_rewrite_values_inside_documents(
         (raw,) = raws - {"not json"}
         # The same person, written in another case in another column, gets the same fake.
         assert json.loads(str(raw))["Contact"]["Email"] == document["Email"]
+        # The rewritten document keeps its escapes, so latin1 still holds it.
+        assert str(raw).isascii()
+        assert json.loads(str(raw))["Contact"]["Note"] == "Café \U0001f600"
         # Free text keeps its words, and the same person gets the same fakes.
         (notes,) = restored.text_values(ColumnRef(table=leads, column=ColumnName("notes")))
         digits = re.sub(r"\D", "", document["Phone"])
