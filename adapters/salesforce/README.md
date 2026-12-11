@@ -88,7 +88,10 @@ computes them again when records are loaded. The catalog leaves out:
 - compound fields that can't be set, whose parts are fields too: a contact's
   or lead's `Name`, built from `FirstName` and `LastName`, and address and
   location fields. The parts name the compound field as their
-  `compoundFieldName`, and the describe says the field isn't `createable`.
+  `compoundFieldName`, and the describe says the field isn't `createable`;
+- fields that show another record's values: a case's `ContactEmail`,
+  `ContactPhone`, `ContactMobile` and `ContactFax` hold its contact's. The
+  describe doesn't flag them, so the adapter names them.
 
 A compound field that can be set is stored, and stays. An account's `Name`
 names itself. With Person Accounts on, an account's `FirstName` and

@@ -87,6 +87,7 @@ from datadouble_salesforce.soql import (
     wheres,
 )
 from datadouble_salesforce.source import (
+    MIRRORS,
     Objects,
     RecordType,
     SalesforceSource,
@@ -362,7 +363,7 @@ def test_the_committed_cassette_replays() -> None:
     columns = {t.name.name: {c.name for c in t.columns} for t in exercised.catalog.tables}
     assert "Name" not in columns["Contact"]
     assert {"FirstName", "LastName", "CreatedDate"} <= columns["Contact"]
-    assert "CaseNumber" not in columns["Case"]
+    assert columns["Case"].isdisjoint(MIRRORS["Case"] | {"CaseNumber"})
     assert "Fiscal" not in columns["Opportunity"]
     assert "Name" in columns["Account"]
 
@@ -593,7 +594,8 @@ def test_the_catalog_leaves_out_derived_fields(org: RestOrg) -> None:
     columns = {t.name.name: {c.name for c in t.columns} for t in catalog.tables}
     assert columns["Contact"].isdisjoint({"Name", "Greeting__c"})
     assert {"FirstName", "LastName", "CreatedDate"} <= columns["Contact"]
-    assert "CaseNumber" not in columns["Case"]
+    assert columns["Case"].isdisjoint({"CaseNumber", "ContactEmail"})
+    assert {"Subject", "ContactId"} <= columns["Case"]
     assert {"Name", "CreatedDate"} <= columns["Account"]
     assert "BillingAddress" not in columns["Account"]
 
