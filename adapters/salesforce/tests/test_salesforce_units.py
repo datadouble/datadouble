@@ -22,6 +22,7 @@ from datadouble.pii import Detectors
 from datadouble.planner import (
     Fixup,
     Plan,
+    PlanError,
     PlannedGroup,
     PlannedRule,
     PlanOptions,
@@ -69,7 +70,13 @@ from datadouble_salesforce.cassettes import (
     ReplayTransport,
     scrub,
 )
-from datadouble_salesforce.fake import FakeField, FakeOrg, FakeTransport, sample_org
+from datadouble_salesforce.fake import (
+    FakeField,
+    FakeOrg,
+    FakeTransport,
+    add_person_accounts,
+    sample_org,
+)
 from datadouble_salesforce.org import ObjectDescription, ObjectSummary, RestOrg
 from datadouble_salesforce.soql import (
     SoqlError,
@@ -509,7 +516,12 @@ def test_derived_fields() -> None:
                     {"name": "Id", "type": "id"},
                     {"name": "FirstName", "type": "string", "compoundFieldName": "Name"},
                     {"name": "LastName", "type": "string", "compoundFieldName": "Name"},
-                    {"name": "Name", "type": "string", "compoundFieldName": None},
+                    {
+                        "name": "Name",
+                        "type": "string",
+                        "compoundFieldName": None,
+                        "createable": False,
+                    },
                     {"name": "Score__c", "type": "double", "calculated": True},
                     {"name": "Number__c", "type": "string", "autoNumber": True},
                     {"name": "Title", "type": "string", "compoundFieldName": "Title"},
@@ -519,6 +531,59 @@ def test_derived_fields() -> None:
         )
     )
     assert derived(description) == {"Name", "Score__c", "Number__c"}
+    # A compound field the describe says can be set is stored, as an account's Name
+    # is with Person Accounts on. Without createable, as above, it counts as derived.
+    settable = ObjectDescription.model_validate_json(
+        json.dumps(
+            {
+                "name": "Account",
+                "fields": [
+                    {"name": "FirstName", "type": "string", "compoundFieldName": "Name"},
+                    {"name": "Name", "type": "string", "createable": True},
+                ],
+            }
+        )
+    )
+    assert derived(settable) == frozenset()
+
+
+def test_person_accounts_keep_the_account_name_and_need_a_rule_on_it(tmp_path: Path) -> None:
+    sample_org(tmp_path / "org.sqlite")
+    people = add_person_accounts(FakeOrg(tmp_path / "org.sqlite"))
+    with _org(tmp_path / "org.sqlite") as client:
+        source = SalesforceSource(client, "62.0", ("Account", "Contact"))
+        catalog = source.catalog()
+        account = catalog.table(ACCOUNT)
+        assert account is not None
+        name = next(c for c in account.columns if c.name == "Name")
+        assert name.derived_from == (
+            ColumnName("Salutation"),
+            ColumnName("FirstName"),
+            ColumnName("LastName"),
+        )
+        # A contact's Name can't be set, so it is still left out.
+        contact = catalog.table(CONTACT)
+        assert contact is not None
+        assert "Name" not in {c.name for c in contact.columns}
+        names = {r["Id"]: r["Name"] for r in client.query("SELECT Id, Name FROM Account")}
+        assert [names[i] for i in people] == ["Grace Hopper", "Alan Turing"]
+    sources = (SourceCatalog(name=SourceName("app"), catalog=catalog, server_version="62.0"),)
+    base = (
+        "name: crm\nsources:\n  app:\n    engine: salesforce\n    connection:\n"
+        "      fake: x\nsubset:\n  unselected: all\nstore:\n  - filesystem:\n"
+        "      path: /tmp/store\nanonymize:\n  Account:\n    FirstName:\n"
+        "      faker: first_name\n"
+    )
+    options = PlanOptions(strict=StrictOverrides(data=StrictLevel.OFF))
+    capabilities = SalesforceEngine().capabilities()
+    with pytest.raises(PlanError) as caught:
+        plan(parse_spec(base), sources, None, capabilities, options)
+    assert (
+        "Account.Name is built from FirstName on some rows, so it holds their real values"
+        " there; give it a rule too"
+    ) in caught.value.problems
+    ruled = base + "    Name:\n      faker: name\n"
+    assert plan(parse_spec(ruled), sources, None, capabilities, options).anonymization
 
 
 def test_the_catalog_leaves_out_derived_fields(org: RestOrg) -> None:

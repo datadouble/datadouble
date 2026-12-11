@@ -900,6 +900,29 @@ def test_a_column_that_becomes_generated_has_changed() -> None:
     )
 
 
+def test_a_column_built_from_anonymized_columns_needs_a_rule() -> None:
+    live = _with_column("note", derived_from=(ColumnName("email"), ColumnName("name")))
+    body = "anonymize:\n  users:\n    email:\n      faker: email\n"
+    with pytest.raises(PlanError) as caught:
+        planned(body, live=live, lock=live)
+    built = (
+        "public.users.note is built from email on some rows, so it holds their real values"
+        " there; give it a rule too"
+    )
+    assert caught.value.problems == (built,)
+    ruled = body + "    note:\n      null: {}\n"
+    assert planned(ruled, live=live, lock=live).anonymization
+    # Its parts copied as they are, it may be too.
+    assert planned(live=live, lock=live).anonymization == ()
+    # The lock says how it is built, and strict mode notices when that changes.
+    with pytest.raises(PlanError) as caught:
+        planned(live=live, lock=shop())
+    assert caught.value.problems[0] == (
+        "strict mode: column-changed public.users.note: locked as text (null), "
+        "now text (null) derived on some rows from (email, name)"
+    )
+
+
 def test_formats() -> None:
     assert planned("package: {formats: [logical]}").formats == (ImageFormat.LOGICAL,)
     override = PlanOptions(now=NOW, formats=(ImageFormat.PHYSICAL, ImageFormat.PHYSICAL))

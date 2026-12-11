@@ -1034,7 +1034,29 @@ class _Planner:
                         column=ref, kind=column.kind, type=column.type, rule=modelled, limit=limit
                     )
                 )
+        self.check_derived({rule.column for rule in planned}, excluded)
         return tuple(planned)
+
+    def check_derived(self, ruled: set[ColumnRef], excluded: frozenset[TableName]) -> None:
+        """Fail a column that some rows build from anonymized columns, but that keeps its values."""
+        for table in self.catalog.tables:
+            if table.name in excluded:
+                continue
+            for column in table.columns:
+                if column.derived_from is None:
+                    continue
+                if ColumnRef(table=table.name, column=column.name) in ruled:
+                    continue
+                parts = [
+                    part
+                    for part in column.derived_from
+                    if ColumnRef(table=table.name, column=part) in ruled
+                ]
+                if parts:
+                    self.problems.append(
+                        f"{table.name}.{column.name} is built from {', '.join(parts)} on some"
+                        " rows, so it holds their real values there; give it a rule too"
+                    )
 
     def check_rule(
         self,

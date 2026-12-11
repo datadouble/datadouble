@@ -3065,9 +3065,11 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 
 - fields the describe marks `calculated`: formulas and roll-up summaries, which carry no `calculatedFormula`;
 - fields it marks `autoNumber`;
-- compound fields, which carry no flag of their own: a field is compound when another field of its object names it as its `compoundFieldName`. A field that names itself, as `Account.Name` does, is stored and stays.
+- compound fields, which carry no flag of their own: a field is compound when another field of its object names it as its `compoundFieldName`. It is derived only when the describe says it isn't `createable`. A field that names itself, as `Account.Name` does, is stored and stays.
 
 Read-only fields the org sets, such as `CreatedDate`, stay.
+
+A compound field that can be set stays, with its parts recorded in the catalog (`Column.derived_from`). With Person Accounts on, `Account.FirstName`, `LastName` and `Salutation` name `Name` as their compound, but `Name` is `createable`: business accounts set it, and person accounts build it from the person's name. Leaving it out would drop a stored, required field from every business account. Keeping it unruled would copy person accounts' real names. So a plan that anonymizes any of a column's parts fails unless the column has a rule of its own. The check is engine-neutral: any adapter can record a stored column that some rows build from others.
 
 **Why:** The adapter copied derived fields as stored values. Their values are computed from production's records, so anonymizing their source fields left them unchanged: in a test against a development org, every contact kept its real `Name` after `FirstName` and `LastName` were anonymized, and verify passed. Leaving them out is how compound address fields were already handled. An org recomputes them when records are loaded, and auto-numbers can't be loaded at all. System fields such as `CreatedDate` aren't built from personal data, and subset seeds use them.
 

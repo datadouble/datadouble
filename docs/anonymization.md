@@ -97,6 +97,15 @@ for `$.Email` anonymizes both, because the copy computes `email_upper` from
 the anonymized document. The catalog lock records each generated column's
 sources (`generated_from`), and the plan finds them there.
 
+Some stored columns are the opposite case: they hold their own values, but
+the engine builds them from other columns on some rows. With Salesforce's
+Person Accounts on, a business account's `Name` is set by hand, while a
+person account's `Name` is built from `FirstName` and `LastName`. The copy
+never rebuilds it, so on those rows it keeps the real name whatever rules
+the parts have. The catalog records such a column's parts (`derived_from`).
+A plan that anonymizes any of them fails unless the column has a rule of its
+own.
+
 ### Faker values are deterministic
 
 A naive faker would give `alice@example.com` a different fake address every

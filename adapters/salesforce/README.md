@@ -85,10 +85,17 @@ computes them again when records are loaded. The catalog leaves out:
 
 - formula and roll-up summary fields, which the describe marks `calculated`;
 - auto-number fields, such as a case's `CaseNumber`;
-- compound fields, whose parts are fields too: a contact's or lead's `Name`,
-  built from `FirstName` and `LastName`, and address and location fields. The
-  parts name the compound field as their `compoundFieldName`. An account's
-  `Name` names itself and is stored, so it stays.
+- compound fields that can't be set, whose parts are fields too: a contact's
+  or lead's `Name`, built from `FirstName` and `LastName`, and address and
+  location fields. The parts name the compound field as their
+  `compoundFieldName`, and the describe says the field isn't `createable`.
+
+A compound field that can be set is stored, and stays. An account's `Name`
+names itself. With Person Accounts on, an account's `FirstName` and
+`LastName` name `Name` as their compound, but business accounts still set it.
+On person accounts it holds the person's name, so the catalog records its
+parts, and a plan that anonymizes `FirstName` or `LastName` fails unless
+`Account.Name` has a rule too.
 
 Base64 fields are left out too, since the Bulk API cannot export them.
 Read-only fields the org sets, such as `CreatedDate`, stay: they aren't built
