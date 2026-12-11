@@ -37,6 +37,23 @@ entry here says how to move to it.
   [inquiries](https://datadouble.tightlinesoftware.com/inquiries/) page
   describes them.
 
+- **Rendering specs from a survey, and reading drift back**
+  ([#296](https://github.com/datadouble/datadouble/issues/296)). The core
+  library's `datadouble.survey.render` renders every spec of a pipeline from
+  its survey's accepted decisions: sizes become `subset.seeds`, and a size
+  that narrows another a spec that `extends` it; dispositions become
+  `exclude` and `structure_only`; handling becomes `anonymize` rules; and
+  false alarms that a PII scan finding backs become
+  `verify.pii_scan.allow` entries. Each rendered line has a comment with
+  its decision's reasoning and id. Rendering replaces only the settings a
+  survey owns in a spec file and keeps every other line, comments included.
+  `datadouble.survey.drift` compares spec files with what the survey
+  renders and proposes each difference as a decision by a new `unknown`
+  actor, so a survey can start from specs written by hand. No command uses
+  them yet; the
+  [rendering](https://datadouble.tightlinesoftware.com/survey-rendering/)
+  page describes them.
+
 ## [0.1.4] - 2026-12-09
 
 ### Fixed

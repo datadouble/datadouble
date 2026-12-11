@@ -9,5 +9,7 @@ durable store. Its current state is built in memory by replaying the log
 written (:mod:`datadouble.survey.log`). Events and their payloads are in
 :mod:`datadouble.survey.model`, and the keys of the subjects they are about
 in :mod:`datadouble.survey.keys`. ``docs/survey-format.md`` describes the
-format.
+format. :mod:`datadouble.survey.render` renders a pipeline's specs from the
+survey, and :mod:`datadouble.survey.drift` proposes what hand-edited specs
+say that the survey doesn't (``docs/survey-rendering.md``).
 """

@@ -659,6 +659,14 @@ def test_agents_propose_and_people_decide(survey: Survey) -> None:
             survey.append(event)
 
 
+def test_an_unknown_actor_only_proposes(survey: Survey) -> None:
+    someone = Actor(id="unknown", kind=ActorKind.UNKNOWN)
+    decision = propose(survey, EMAIL, FAKE_EMAIL, actor=someone)
+    with pytest.raises(RefusedError, match="unknown unknown can't accept a decision"):
+        accept(survey, EMAIL, decision, actor=someone)
+    accept(survey, EMAIL, decision)
+
+
 @pytest.mark.parametrize(
     ("subject", "choice", "message"),
     [

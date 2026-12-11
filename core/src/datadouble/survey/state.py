@@ -585,10 +585,10 @@ class State:
                 raise RefusedError(message)
 
     def _check_decider(self, event: Event, verb: str) -> None:
-        if event.actor.kind is ActorKind.AGENT:
+        if event.actor.kind in {ActorKind.AGENT, ActorKind.UNKNOWN}:
             message = (
-                f"event {event.seq}: agent {event.actor.id} can't {verb} a decision;"
-                " agents propose, and people decide"
+                f"event {event.seq}: {event.actor.kind} {event.actor.id} can't {verb} a decision;"
+                " agents and unknown actors propose, and people decide"
             )
             raise RefusedError(message)
 

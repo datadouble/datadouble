@@ -25,7 +25,8 @@ This page describes the survey's file format. It covers, in order:
 7. why the format can't hold a real value.
 
 The `datadouble.survey` package of the core library reads and writes the
-format (decision 196). No command uses it yet.
+format (decision 196), and [rendering](survey-rendering.md) turns a survey
+into its pipeline's specs. No command uses either yet.
 
 ## The log {#log}
 
@@ -123,7 +124,9 @@ The envelope has these fields:
   place in a code base (`{"code": "code/web-app@4f2a1c", "path":
   "app/models/contact.rb", "line": 12}`), or a PII scan finding (`{"scan":
   "email", "found": 3}`), which names the detector and how many values it
-  matched, never the values.
+  matched, never the values. The count is left out when it isn't known, as
+  when [drift](survey-rendering.md#drift) reads an allowed finding from a
+  spec.
 - `prev`, the hash of the line before (see [integrity](#integrity)).
 - `type`, which says what the payload holds.
 
@@ -140,9 +143,14 @@ An **actor** is who wrote an event. It has an `id` and a `kind`:
   its `model` and its `sponsor`, the person it acts for.
 - `session`: the session process itself. Its id starts with `session/`, such
   as `session/survey`, and only a session's id does.
+- `unknown`: someone the survey can't name, such as whoever edited a spec by
+  hand. [Drift](survey-rendering.md#drift) proposes the differences it finds
+  in the specs as the actor `unknown`. Like a person, it names no model and
+  no sponsor.
 
-Agents propose; people decide. An agent can propose and amend decisions, but
-can't accept, reject or supersede one.
+Agents propose; people decide. An agent or an unknown actor can propose and
+amend decisions, and ask questions, but can't accept, reject or supersede a
+decision.
 
 ### Event types {#event-types}
 

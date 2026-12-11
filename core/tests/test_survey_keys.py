@@ -151,8 +151,10 @@ def test_actors_are_consistent() -> None:
     Actor(id="session/survey", kind=ActorKind.SESSION)
     Actor(id="ana@example.com", kind=ActorKind.HUMAN)
     Actor(id="mapper", kind=ActorKind.AGENT, model="claude-opus", sponsor="ana@example.com")
+    Actor(id="unknown", kind=ActorKind.UNKNOWN)
     for kind, extra, error in (
         (ActorKind.HUMAN, {"id": "session/x"}, "starts with session/"),
+        (ActorKind.UNKNOWN, {"id": "unknown", "sponsor": "ana"}, "no model and no sponsor"),
         (ActorKind.SESSION, {"id": "ana"}, "starts with session/"),
         (ActorKind.HUMAN, {"id": "ana", "model": "m"}, "no model and no sponsor"),
         (ActorKind.AGENT, {"id": "mapper", "model": "m"}, "names its model and its sponsor"),

@@ -269,3 +269,15 @@ The core library also has inquiries (`docs/inquiries.md`): questions about
 the data answered only in fixed shapes, including `try_rule`, which tries an
 anonymization rule on sampled values without a build. No command runs them
 yet either, so the steps above don't use them.
+
+A survey renders its pipeline's specs (`docs/survey-rendering.md`), and
+owns only some of their settings: `extends`, `name`, `subset.seeds`,
+`exclude`, `structure_only`, `anonymize` and `verify.pii_scan.allow`. The
+rest, such as `sources`, `hooks` and `subset.follow`, stays hand-written,
+and rendering leaves those lines and their comments as they are. A hand
+edit to an owned setting isn't lost: when a session opens, drift proposes
+it as a decision by the actor `unknown`, for a person to accept. Until then
+the next render undoes it, so tell the user to accept or reject drift
+proposals before rendering again. A size that extends another renders only
+its seeds; its own `exclude` or `anonymize` would go, and drift asks about
+them.
