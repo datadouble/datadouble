@@ -182,6 +182,10 @@ rest together in a refine session's web view before pulling the specs.
   `make screenshots` regenerates the documentation's images of the web
   view from an invented shop. See
   [screenshots](https://datadouble.tightlinesoftware.com/project/screenshots/).
+- **A `paths` rule keeps a document's `\uXXXX` escapes**
+  ([#288](https://github.com/datadouble/datadouble/issues/288)). A
+  document that escaped characters outside ASCII came back with them raw,
+  which a latin1 or utf8mb3 column could reject. It now stays escaped.
 
 ## [0.1.4] - 2026-12-09
 

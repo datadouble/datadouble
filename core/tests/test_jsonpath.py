@@ -82,6 +82,15 @@ def test_loads_and_dumps_keep_numbers_and_text() -> None:
         loads('{"a": NaN}')
 
 
+def test_dumps_can_escape_everything_outside_ascii() -> None:
+    document = loads('{"name": "Ren\\u00e9e \\ud83d\\ude00", "n\\u00e9": [1.0]}')
+    assert document == {"name": "Renée \U0001f600", "né": [Number("1.0")]}
+    assert dumps(document) == '{"name": "Renée \U0001f600", "né": [1.0]}'
+    escaped = dumps(document, ascii_only=True)
+    assert escaped == '{"name": "Ren\\u00e9e \\ud83d\\ude00", "n\\u00e9": [1.0]}'
+    assert loads(escaped) == document
+
+
 def test_number() -> None:
     assert number("0123", integer=True) == 123
     assert number("ab12", integer=True) == "ab12"
@@ -166,6 +175,32 @@ def test_paths_rules_on_objects_and_documents_they_do_not_change() -> None:
     assert a.rewrite_json(paths({"$": {"faker": "city"}}), '"Springfield"') == json.dumps(
         a.fake(FakerKind.CITY, "Springfield")
     )
+
+
+def test_a_rewritten_document_keeps_its_escaping(monkeypatch: pytest.MonkeyPatch) -> None:
+    a = Anonymizer(KEY)
+    rule = paths({"$.Email": {"faker": "email"}})
+    # Escaped text is all ASCII, so a column with a narrow character set holds it.
+    escaped = '{"Email": "ren\\u00e9e@example.net", "Note": "Caf\\u00e9 \\ud83d\\ude00"}'
+    out = a.rewrite_json(rule, escaped)
+    assert out.isascii()
+    assert "\\u00e9 \\ud83d\\ude00" in out
+    assert json.loads(out)["Note"] == "Café \U0001f600"
+    assert json.loads(out)["Email"] == a.fake(FakerKind.EMAIL, "renée@example.net")
+    # Characters written as they are stay that way.
+    raw = '{"Email": "renée@example.net", "Note": "Café \U0001f600"}'
+    out = a.rewrite_json(rule, raw)
+    assert '"Note": "Café \U0001f600"' in out
+
+    def accented(*_args: object) -> str:
+        return "zoë@example.com"
+
+    # A fake outside ASCII is escaped in an ASCII document, and kept in the other.
+    monkeypatch.setattr(a, "fake", accented)
+    assert '"Email": "zo\\u00eb@example.com"' in a.rewrite_json(rule, escaped)
+    assert '"Email": "zoë@example.com"' in a.rewrite_json(rule, raw)
+    # A document whose escaped values no path changes keeps its exact text.
+    assert a.rewrite_json(paths({"$.Missing": {"faker": "email"}}), escaped) == escaped
 
 
 def test_paths_refuse_objects_under_value_rules() -> None:
