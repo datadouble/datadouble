@@ -1,0 +1,619 @@
+# Copyright (c) 2026- Tight Line LLC
+# SPDX-License-Identifier: MIT
+
+"""A refine session's HTTP API: reads, writes, conflicts, the event stream, and restarts."""
+
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import threading
+from collections.abc import Generator, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+import httpx
+import pytest
+import uvicorn
+from pydantic import TypeAdapter
+from starlette.applications import Starlette
+from starlette.requests import Request
+from test_survey_inquiries import Source
+from test_survey_render import DEV, QA, as_document
+from test_survey_session import NEW, Rows
+
+from datadouble.names import SpecName
+from datadouble.survey import serve as serving
+from datadouble.survey.log import EVENTS
+from datadouble.survey.model import ActorKind
+from datadouble.survey.serve import AsOwner, AuthError, ListenError, application, parse_listen
+from datadouble.survey.session import Caller, Options, Refine
+
+type Json = dict[str, object]
+type Frame = dict[str, str]
+
+
+@pytest.fixture
+def refine(tmp_path: Path) -> Iterator[Refine]:
+    started = Refine.start(tmp_path / "state", NEW, Rows(Source()))
+    yield started
+    started.wait_for_inquiries(10)
+    started.stop()
+
+
+@contextmanager
+def served(app: Starlette) -> Generator[httpx.Client]:
+    """Serve ``app`` on a free loopback port, with a client for it."""
+    server = uvicorn.Server(uvicorn.Config(app, lifespan="off", log_config=None))
+    listening = socket.create_server(("127.0.0.1", 0))
+    port = listening.getsockname()[1]
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [listening]})
+    thread.start()
+    try:
+        with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=10) as client:
+            yield client
+    finally:
+        server.should_exit = True
+        thread.join(10)
+
+
+@pytest.fixture
+def client(refine: Refine) -> Iterator[httpx.Client]:
+    with served(application(refine)) as found:
+        yield found
+
+
+@dataclass(frozen=True, eq=False)
+class J:
+    """A value read from a JSON response, compared as the value it holds."""
+
+    value: object
+
+    def __getitem__(self, key: str) -> "J":
+        return J(_OBJECT.validate_python(self.value)[key])
+
+    def __eq__(self, other: object) -> bool:
+        return self.value == (other.value if isinstance(other, J) else other)
+
+    def __hash__(self) -> int:
+        return hash(self.value)
+
+    def __format__(self, spec: str) -> str:
+        return format(self.value, spec)
+
+
+_OBJECT = TypeAdapter(dict[str, object])
+_LIST = TypeAdapter(list[object])
+
+
+def items(found: J) -> list[J]:
+    return [J(value) for value in _LIST.validate_python(found.value)]
+
+
+def text(found: J) -> str:
+    assert isinstance(found.value, str)
+    return found.value
+
+
+def number(found: J) -> int:
+    assert isinstance(found.value, int)
+    return found.value
+
+
+def get(client: httpx.Client, path: str, status: int = 200) -> J:
+    response = client.get(path)
+    assert response.status_code == status, response.text
+    return J(response.json())
+
+
+def post(client: httpx.Client, path: str, body: Mapping[str, object], status: int = 200) -> J:
+    response = client.post(path, json=body)
+    assert response.status_code == status, response.text
+    return J(response.json())
+
+
+def version(client: httpx.Client, key: str | None) -> int:
+    if key is None:
+        return number(get(client, "/survey")["version"])
+    response = client.get(f"/subjects/{key}")
+    return number(J(response.json())["version"]) if response.status_code == 200 else 0
+
+
+def write(client: httpx.Client, path: str, key: str | None, status: int = 200, **body: object) -> J:
+    return post(
+        client,
+        path,
+        {"reasoning": "as the code shows", "if_version": version(client, key), **body},
+        status,
+    )
+
+
+def event(written: J) -> J:
+    return written["event"]
+
+
+HANDLING: Json = {"channel": "handling", "method": "fake", "rule": {"faker": "email"}}
+NULLING: Json = {"channel": "handling", "method": "null", "rule": {"null": {}}}
+EMAIL = "crm.contacts.email"
+
+
+# Reads
+
+
+def test_the_survey_and_its_subjects_read_back(client: httpx.Client) -> None:
+    survey = get(client, "/survey")
+    assert survey["pipeline"] == "crm"
+    assert survey["session"] == {
+        "opened": 1,
+        "owner": "ana@example.com",
+        "mode": "refine",
+        "at": (survey["session"])["at"],
+    }
+    assert survey["source"].value is True
+    proposed = write(client, "/decisions", EMAIL, subject=EMAIL, choice=HANDLING)
+    seq = number(event(proposed)["seq"])
+    assert proposed["version"] == seq
+    write(
+        client,
+        "/decisions",
+        "crm.leads",
+        subject="crm.leads",
+        choice={"channel": "disposition", "disposition": "keep"},
+    )
+    asked = write(client, "/inquiries", EMAIL, 202, subject=EMAIL, inquiry="distinct")
+    inquiry = number(event(asked)["seq"])
+    listed = get(client, "/subjects?unresolved=true&under=crm.contacts")
+    keys = [s["key"] for s in items(listed["subjects"])]
+    assert keys == [EMAIL]
+    everything = get(client, "/subjects")
+    assert {s["key"] for s in items(everything["subjects"])} == {EMAIL, "crm.leads"}
+    assert get(client, "/subjects?under=crm.orders") == {"subjects": []}
+    detail = get(client, f"/subjects/{EMAIL}")
+    assert detail["kind"] == "column"
+    assert detail["parent"] == "crm.contacts"
+    assert detail["proposed"] == [seq]
+    assert detail["unresolved"].value is True
+    (decision,) = items(detail["decisions"])
+    assert decision["proposed_by"] == {"id": "ana@example.com", "kind": "human"}
+    assert decision["status"] == "proposed"
+    status = get(client, f"/inquiries/{inquiry}")
+    assert status["inquiry"] == "distinct"
+    assert status["status"] in {"running", "answered"}
+
+
+def test_an_answered_inquiry_shows_its_facts_and_answer(
+    client: httpx.Client, refine: Refine
+) -> None:
+    asked = write(client, "/inquiries", EMAIL, 202, subject=EMAIL, inquiry="shape")
+    seq = number(event(asked)["seq"])
+    refine.wait_for_inquiries(10)
+    status = get(client, f"/inquiries/{seq}")
+    assert status["status"] == "answered"
+    assert status["error"].value is None
+    (fact,) = items(status["facts"])
+    assert (status["answer"])["inquiry"] == "shape"
+    detail = get(client, f"/subjects/{EMAIL}")
+    (found,) = items(detail["facts"])
+    assert found["id"] == fact
+    assert (found["fact"])["fact"] == "shape"
+    assert items(detail["inquiries"])[0]["status"] == "answered"
+    assert detail["fact_count"] == 1
+
+
+def test_events_read_since_a_sequence_number(client: httpx.Client) -> None:
+    for column in ("email", "name", "city"):
+        key = f"crm.contacts.{column}"
+        write(client, "/decisions", key, subject=key, choice=NULLING)
+    found = get(client, "/events?since=2&limit=2")
+    assert [e["seq"] for e in items(found["events"])] == [3, 4]
+    assert found["seq"] == 4
+    assert get(client, "/events")["seq"] == 4
+
+
+# Writes
+
+
+def test_a_decisions_life_through_the_api(client: httpx.Client) -> None:
+    seq = number(event(write(client, "/decisions", EMAIL, subject=EMAIL, choice=HANDLING))["seq"])
+    amended = write(client, f"/decisions/{seq}/amend", EMAIL, choice=NULLING)
+    assert event(amended)["type"] == "decision.amended"
+    write(client, f"/decisions/{seq}/accept", EMAIL)
+    resting = "crm.contacts.name"
+    other = number(
+        event(
+            write(client, "/decisions", resting, subject=resting, choice=NULLING, rests_on=[seq])
+        )["seq"]
+    )
+    rival = number(event(write(client, "/decisions", EMAIL, subject=EMAIL, choice=HANDLING))["seq"])
+    superseded = write(client, f"/decisions/{seq}/supersede", EMAIL, by=rival)
+    flagged, asked = items(superseded["also"])
+    assert (flagged["type"].value, flagged["decision"].value, flagged["cause"].value) == (
+        "decision.flagged_stale",
+        other,
+        seq,
+    )
+    assert (asked["type"].value, asked["to"].value) == ("question.asked", "ana@example.com")
+    assert event(write(client, f"/decisions/{rival}/reject", EMAIL))["type"] == "decision.rejected"
+    detail = get(client, f"/subjects/{resting}")
+    assert detail["stale"] == [other]
+    assert get(client, "/survey")["unresolved"] == {
+        "proposed": 1,
+        "stale": 1,
+        "questions": 1,
+        "unreviewed": 0,
+    }
+
+
+def test_questions_and_code_through_the_api(client: httpx.Client) -> None:
+    asked = write(client, "/questions", None, question="Which sizes do we need?")
+    seq = number(event(asked)["seq"])
+    answered = write(client, f"/questions/{seq}/answer", None, answer="QA and dev.")
+    assert event(answered)["answer"] == "QA and dev."
+    other = event(write(client, "/questions", EMAIL, subject=EMAIL, question="Sent?", to="ben"))
+    withdrawn = write(client, f"/questions/{other['seq']}/withdraw", EMAIL)
+    assert event(withdrawn)["type"] == "question.withdrawn"
+    code = write(
+        client,
+        "/code",
+        "code/web-app@4f2a1c",
+        subject="code/web-app@4f2a1c",
+        location="https://git.example.com/web-app",
+        uses=[{"subject": EMAIL, "path": "app/models/contact.rb", "line": 12, "use": "read"}],
+    )
+    assert event(code)["type"] == "code.added"
+    (use,) = items(code["also"])
+    assert (use["fact"])["fact"] == "code_use"
+    assert get(client, "/survey")["code"] == {"web-app": "4f2a1c"}
+
+
+def test_render_previews_the_specs(client: httpx.Client) -> None:
+    assert post(client, "/render", {}) == {"specs": []}
+    size = "size/qa"
+    seq = number(
+        event(
+            write(
+                client,
+                "/decisions",
+                size,
+                subject=size,
+                choice={"channel": "sizes", "seeds": {"crm.contacts": "id < 100"}},
+            )
+        )["seq"]
+    )
+    write(client, f"/decisions/{seq}/accept", size)
+    hand = "name: crm-qa\nsources: {crm: {engine: mysql}}\n"
+    (spec,) = items(post(client, "/render", {"files": {"crm-qa.yml": hand}})["specs"])
+    assert spec["file"] == "crm-qa.yml"
+    assert "crm.contacts: id < 100" in text(spec["text"])
+    response = client.post("/render")
+    assert response.status_code == 200
+
+
+def test_closing_ends_the_session_for_writes(refine: Refine) -> None:
+    closed: list[bool] = []
+    with served(application(refine, on_close=lambda: closed.append(True))) as client:
+        written = write(client, "/close", None)
+        assert event(written)["type"] == "session.closed"
+        assert closed == [True]
+        gone = write(client, "/decisions", EMAIL, 410, subject=EMAIL, choice=HANDLING)
+        assert gone["error"] == "closed"
+        assert get(client, "/survey")["closed"].value is True
+
+
+# Refusals
+
+
+def test_a_stale_write_gets_409_and_what_it_missed(client: httpx.Client) -> None:
+    seq = number(event(write(client, "/decisions", EMAIL, subject=EMAIL, choice=HANDLING))["seq"])
+    stale = post(
+        client,
+        f"/decisions/{seq}/accept",
+        {"reasoning": "fine", "if_version": 0},
+        409,
+    )
+    assert stale["error"] == "stale_version"
+    assert stale["subject"] == EMAIL
+    assert stale["version"] == seq
+    assert [e["seq"] for e in items(stale["events"])] == [seq]
+
+
+@pytest.mark.parametrize(
+    ("path", "body", "status", "error"),
+    [
+        ("/decisions/99/accept", {"reasoning": "r", "if_version": 0}, 404, "not_found"),
+        ("/decisions", {"subject": EMAIL, "choice": HANDLING}, 422, "invalid_request"),
+        (
+            "/decisions",
+            {"subject": "crm", "choice": HANDLING, "reasoning": "r", "if_version": 0},
+            422,
+            "invalid_request",
+        ),
+        ("/decisions/x/accept", {"reasoning": "r", "if_version": 0}, 422, "refused"),
+        (
+            "/inquiries",
+            {"subject": EMAIL, "inquiry": "count", "reasoning": "r", "if_version": 0},
+            422,
+            "refused",
+        ),
+    ],
+)
+def test_requests_the_api_refuses(
+    client: httpx.Client, path: str, body: Mapping[str, object], status: int, error: str
+) -> None:
+    assert post(client, path, body, status)["error"] == error
+
+
+def test_reads_the_api_refuses(client: httpx.Client) -> None:
+    assert get(client, "/subjects/crm.nowhere", 404)["error"] == "not_found"
+    assert get(client, '/subjects/crm."open', 422)["error"] == "refused"
+    assert get(client, "/inquiries/7", 404)["error"] == "not_found"
+    assert (
+        get(client, "/events?since=last", 422)["message"] == "since is a whole number, not 'last'"
+    )
+    invalid = post(client, "/decisions", {"subject": EMAIL}, 422)
+    details = items(invalid["details"])
+    assert {d["location"] for d in details} >= {"choice", "reasoning", "if_version"}
+    broken = client.post("/questions", content=b"[")
+    assert broken.status_code == 422
+    assert broken.json()["details"][0]["location"] == "(body)"
+
+
+def test_a_session_without_a_source_answers_503(tmp_path: Path) -> None:
+    refine = Refine.start(tmp_path / "state", NEW)
+    with served(application(refine)) as client:
+        body = {"subject": EMAIL, "inquiry": "shape", "reasoning": "r", "if_version": 0}
+        assert post(client, "/inquiries", body, 503)["error"] == "no_source"
+        assert get(client, "/survey")["source"].value is False
+    refine.stop()
+
+
+def test_every_request_passes_the_authorization_hook(refine: Refine) -> None:
+    seen: list[str] = []
+
+    def nobody(request: Request) -> Caller:
+        seen.append(request.url.path)
+        message = "a token is needed"
+        raise AuthError(401, message)
+
+    with served(application(refine, nobody)) as client:
+        assert get(client, "/survey", 401) == {
+            "error": "unauthorized",
+            "message": "a token is needed",
+        }
+        post(client, "/close", {"reasoning": "r", "if_version": 1}, 401)
+    assert seen == ["/survey", "/close"]
+    owner = AsOwner(refine)(Request({"type": "http"}))
+    assert (owner.actor.id, owner.actor.kind) == ("ana@example.com", ActorKind.HUMAN)
+
+
+# Listening
+
+
+@pytest.mark.parametrize(
+    ("text", "host", "port"),
+    [("127.0.0.1:8750", "127.0.0.1", 8750), ("[::1]:0", "::1", 0), ("localhost:9", "localhost", 9)],
+)
+def test_a_session_listens_on_a_loopback_address(text: str, host: str, port: int) -> None:
+    assert parse_listen(text) == (host, port)
+
+
+@pytest.mark.parametrize(
+    ("text", "error"),
+    [
+        ("8750", "--listen takes HOST:PORT"),
+        ("127.0.0.1:http", "--listen takes HOST:PORT"),
+        ("127.0.0.1:70000", "--listen takes HOST:PORT"),
+        ("0.0.0.0:8750", "loopback address only, such as 127.0.0.1, not 0.0.0.0"),
+        ("crm.example.com:8750", "not crm.example.com"),
+    ],
+)
+def test_a_session_refuses_other_addresses(text: str, error: str) -> None:
+    with pytest.raises(ListenError, match=error):
+        parse_listen(text)
+
+
+# The event stream
+
+
+def _frames(lines: Iterator[str], count: int) -> list[Frame]:
+    found: list[Frame] = []
+    frame: Frame = {}
+    for line in lines:
+        if line.startswith(":"):
+            found.append({"comment": line})
+        elif not line:
+            if frame:
+                found.append(frame)
+                frame = {}
+        else:
+            name, _, value = line.partition(": ")
+            frame[name] = value
+        if len(found) == count:
+            break
+    return found
+
+
+def test_a_closed_sessions_stream_ends_after_its_last_event(
+    client: httpx.Client, refine: Refine
+) -> None:
+    write(client, "/decisions", EMAIL, subject=EMAIL, choice=HANDLING)
+    write(client, "/close", None)
+    with client.stream("GET", "/events/stream", headers={"Last-Event-ID": "1"}) as response:
+        assert response.headers["content-type"].startswith("text/event-stream")
+        frames = _frames(response.iter_lines(), 10)
+    assert [(f["id"], f["event"]) for f in frames] == [
+        ("2", "decision.proposed"),
+        ("3", "session.closed"),
+    ]
+    assert json.loads(frames[0]["data"])["subject"] == EMAIL
+    with client.stream("GET", "/events/stream?since=2") as response:
+        assert [f["id"] for f in _frames(response.iter_lines(), 10)] == ["3"]
+    assert refine.closed
+
+
+def test_a_live_session_streams_events_as_they_are_written(
+    refine: Refine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(serving, "_QUIET", 2)
+    urls: list[str] = []
+    ready = threading.Event()
+
+    def listening(url: str) -> None:
+        urls.append(url)
+        ready.set()
+
+    server = threading.Thread(target=serving.serve, args=(refine, "127.0.0.1:0", listening))
+    server.start()
+    assert ready.wait(10)
+    (url,) = urls
+    with (
+        httpx.Client(base_url=url, timeout=10) as http,
+        http.stream("GET", "/events/stream", params={"since": 1}) as stream,
+    ):
+        lines = stream.iter_lines()
+        assert _frames(lines, 1) == [{"comment": ": the session is still here"}]
+        body = {"subject": EMAIL, "choice": HANDLING, "reasoning": "r", "if_version": 0}
+        assert http.post("/decisions", json=body).status_code == 200
+        (frame,) = _frames(lines, 1)
+        assert (frame["id"], frame["event"]) == ("2", "decision.proposed")
+        closed = http.post("/close", json={"reasoning": "done", "if_version": 1})
+        assert closed.status_code == 200
+        (last,) = _frames(lines, 1)
+        assert last["event"] == "session.closed"
+    server.join(10)
+    assert not server.is_alive()
+
+
+# A session process, killed and restarted
+
+
+def _start(state: Path, *more: str) -> tuple[subprocess.Popen[str], str, list[str]]:
+    """Start a session process; its URL, and what it wrote before it listened."""
+    command = [sys.executable, "-m", "datadouble.cli", "refine", "serve", "--state", str(state)]
+    process = subprocess.Popen(
+        [*command, "--listen", "127.0.0.1:0", *more],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    said: list[str] = []
+    assert process.stderr is not None
+    for line in process.stderr:
+        said.append(line)
+        if " at http://" in line:
+            return process, line.split(" at ")[1].split(",")[0], said
+    process.wait(10)
+    pytest.fail(f"the session didn't start: {''.join(said)}")
+
+
+def test_a_killed_session_restarts_where_its_log_ends(tmp_path: Path) -> None:
+    state = tmp_path / "state"
+    first, url, _ = _start(
+        state, "--pipeline", "crm", "--table-parts", "2", "--owner", "ana@example.com"
+    )
+    with httpx.Client(base_url=url, timeout=10) as http:
+        for column in ("email", "name"):
+            key = f"crm.contacts.{column}"
+            body: Json = {"subject": key, "choice": NULLING, "reasoning": "r", "if_version": 0}
+            assert http.post("/decisions", json=body).status_code == 200
+        seen = http.get("/events").json()["seq"]
+    second = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "datadouble.cli",
+            "refine",
+            "serve",
+            "--state",
+            str(state),
+            "--listen",
+            "127.0.0.1:0",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert second.returncode != 0
+    assert "another refine session is running on" in second.stdout
+    assert "ana@example.com's, started " in second.stdout
+    assert f" on {url} (process {first.pid})" in second.stdout
+    os.kill(first.pid, signal.SIGKILL)
+    first.wait(10)
+    # The kill came in the middle of a write: half a line, never acknowledged.
+    with (state / EVENTS).open("ab") as log:
+        log.write(b'{"seq":4,"at":"2026-12-11T09:00:00Z","actor":{"id":"ana@ex')
+    again, url, said = _start(state)
+    with httpx.Client(base_url=url, timeout=10) as http:
+        assert http.get("/survey").json()["seq"] == seen
+        with http.stream("GET", "/events/stream", headers={"Last-Event-ID": str(seen)}) as stream:
+            lines = stream.iter_lines()
+            city: Json = {
+                "subject": "crm.contacts.city",
+                "choice": NULLING,
+                "reasoning": "r",
+                "if_version": 0,
+            }
+            assert http.post("/decisions", json=city).status_code == 200
+            (frame,) = _frames(lines, 1)
+            assert frame["id"] == str(seen + 1)
+            assert (
+                http.post("/close", json={"reasoning": "done", "if_version": 1}).status_code == 200
+            )
+    output, errors = again.communicate(timeout=30)
+    assert again.returncode == 0, errors
+    assert "dropped an incomplete last line" in "".join(said)
+    assert output.strip() == f"refine session on crm closed, at event {seen + 2}"
+    written = (state / EVENTS).read_bytes().split(b"\n")
+    assert written[-1] == b""
+    assert [json.loads(line)["seq"] for line in written[1:-1]] == list(range(1, seen + 3))
+
+
+# Starting from hand-written specs
+
+
+def test_a_survey_from_hand_written_specs_renders_them_again(tmp_path: Path) -> None:
+    files = {"crm-qa.yml": QA, "crm-dev.yml": DEV}
+    (tmp_path / "specs").mkdir()
+    for name, written in files.items():
+        (tmp_path / "specs" / name).write_text(written, encoding="utf-8")
+    specs = tmp_path / "specs"
+    options = Options(owner="ana@example.com", pipeline=SpecName("crm"), table_parts=2, specs=specs)
+    refine = Refine.start(tmp_path / "state", options)
+    with served(application(refine)) as client:
+        found = get(client, "/subjects?unresolved=true")
+        subjects = items(found["subjects"])
+        assert subjects
+        assert all(s["proposed"] or s["questions"] for s in subjects)
+        for subject in subjects:
+            key = text(subject["key"])
+            for seq in map(number, items(subject["proposed"])):
+                detail = get(client, f"/subjects/{key}")
+                (decision,) = [d for d in items(detail["decisions"]) if d["id"] == seq]
+                assert decision["proposed_by"] == {"id": "unknown", "kind": "unknown"}
+                channel = (decision["choice"])["channel"]
+                current = [
+                    d["id"]
+                    for d in items(detail["decisions"])
+                    if d["status"] == "accepted" and (d["choice"])["channel"] == channel
+                ]
+                for old in current:
+                    write(client, f"/decisions/{old}/supersede", key, by=seq)
+                write(client, f"/decisions/{seq}/accept", key)
+        rendered = post(client, "/render", {"files": files})
+        assert sorted(text(spec["file"]) for spec in items(rendered["specs"])) == sorted(files)
+        for spec in items(rendered["specs"]):
+            name = text(spec["file"])
+            (tmp_path / "hand").mkdir(exist_ok=True)
+            (tmp_path / "rendered").mkdir(exist_ok=True)
+            (tmp_path / "hand" / name).write_text(files[name])
+            (tmp_path / "rendered" / name).write_text(text(spec["text"]))
+        for name in files:
+            assert as_document(tmp_path / "rendered" / name) == as_document(
+                tmp_path / "hand" / name
+            )
+    assert sorted(p.name for p in (tmp_path / "state").iterdir()) == [EVENTS, "session.lock"]
+    refine.stop()

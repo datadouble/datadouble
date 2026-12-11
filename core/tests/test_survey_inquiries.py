@@ -55,7 +55,6 @@ from datadouble.survey.inquiries import (
     ANSWER,
     Answer,
     InquiryError,
-    InquiryKind,
     Inside,
     count,
     distinct,
@@ -71,6 +70,7 @@ from datadouble.survey.log import EVENTS, Survey
 from datadouble.survey.model import (
     Actor,
     ActorKind,
+    InquiryKind,
     RuleError,
     RuleTrialFact,
     SessionMode,

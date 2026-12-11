@@ -16,7 +16,8 @@ This page explains both directions. It covers, in order:
    survey can start from specs written by hand.
 
 The core library's `datadouble.survey.render` and `datadouble.survey.drift`
-modules do both. No command calls them yet.
+modules do both. A [refine session](using/refine.md) previews the specs with
+`POST /render`, and its `--specs` option starts a survey from spec files.
 
 ## What the survey owns {#owned}
 
@@ -191,9 +192,8 @@ lets the next render take it out.
 
 People will keep editing specs by hand, and a spec may exist long before its
 survey does. **Drift** is the difference between a spec file and what the
-survey renders for it. When a session opens, it compares each spec file
-with the survey and proposes every difference as a decision, for a person to
-accept or reject.
+survey renders for it. Drift compares each spec file with the survey and
+proposes every difference as a decision, for a person to accept or reject.
 
 The proposals come from an `unknown` actor, since nobody knows who made the
 edit. An unknown actor, like an agent, can propose but can't accept, reject
@@ -229,15 +229,20 @@ a column with both a rule and an `allow` entry, and the `anonymize` tables
 that stay as written.
 
 Drift proposes nothing it has already proposed that nobody has decided yet,
-and asks nothing it has already asked that nobody has answered. Opening a
-session again doesn't repeat itself.
+and asks nothing it has already asked that nobody has answered, so running it
+again doesn't repeat itself.
+
+A [refine session](using/refine.md#from-specs) runs drift each time it
+opens with the pipeline's spec files. So a hand edit made between sessions
+becomes a proposal at the next open, and rendering keeps the edit while the
+proposal is open. A hand edit is never undone without a person deciding to.
 
 ### Starting from a hand-written spec {#from-a-spec}
 
 A spec with no survey behind it is all drift: every owned setting is a
-difference. So a survey can start from specs written by hand. Open a session
-on an empty survey, run drift over the specs, and accept the proposals. The
-survey then renders the same specs, with each rule's comment naming the
+difference. So a survey can start from specs written by hand. Start a
+refine session with `--specs` on an empty state directory, and accept the
+proposals. The survey then renders the same specs, with each rule's comment naming the
 decision it came from. Datadouble's tests check this round trip on a spec
 with sizes, excludes, structure-only tables, rules for columns and JSON
 paths, an expression with a condition, and allowed findings: the rendered

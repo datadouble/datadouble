@@ -241,6 +241,30 @@ Write CI/CD configuration for a spec's jobs.
 | `--docker-socket` `PATH` | The Docker daemon's socket on the runner, as an absolute path (default: the runner's DATADOUBLE_DOCKER_SOCKET, or /var/run/docker.sock). |
 | `--host-path` `PATH=HOST` | On docker agents, bind the spec's directory PATH, and every path under it, from HOST on the runner; jobs still see the spec's paths (repeatable). Not for paths a job hands to engine containers on the docker runtime. |
 
+## `datadouble refine`
+
+Hold a pipeline's survey and refine it with people and agents.
+
+| Argument | Description |
+|---|---|
+| `ACTION` | (one of serve) (required). |
+
+## `datadouble refine serve`
+
+Serve a refine session's HTTP API on a survey, until a person closes the session.
+
+| Argument | Description |
+|---|---|
+| `--state` `DIR` | The session's state directory, which holds the survey's events.jsonl and the session's lock. Serving it again after a stop carries the session on (required). |
+| `--pipeline` `PIPELINE` | The pipeline, to start a survey in a state directory that has none; it must match an existing survey's. |
+| `--table-parts` `N` | How many parts a table's name has for the source's engine, to start a survey: 2 for MySQL, 3 for PostgreSQL. |
+| `--spec` `SPEC` | One of the pipeline's specs, whose sources and judge model answer inquiries. Without it, the session takes no inquiries. Without --specs, drift reads the spec files beside it. |
+| `--specs` `DIR` | The directory of the pipeline's spec files, named <pipeline>-<size>.yml. Each time a session opens, it proposes every owned setting they hold that the survey doesn't, as the unknown actor (drift). |
+| `--listen` `HOST:PORT` | The loopback address and port to listen on; port 0 picks a free one (default: 127.0.0.1:8750). |
+| `--owner` `OWNER` | The person starting the session, as a login or address (default: the operating-system user). |
+| `--workers` `N` | Inquiries that run at once (default: 2). |
+| `--timeout` `SECONDS` | How long each profiling query of an inquiry may run (default: 30). |
+
 ## `datadouble api`
 
 Read a JSON request from standard input, and run it.

@@ -59,11 +59,11 @@ from datadouble.ci import (
     pipeline,
     spec_path,
 )
-from datadouble.discover import DEFAULT_WINDOWS, Bundle, DiscoverError, Level
+from datadouble.discover import DEFAULT_WINDOWS, Bundle, DiscoverError, Level, operator
 from datadouble.engine import EngineError, RequirementError
 from datadouble.images import ImageError
 from datadouble.jailer import JailerError
-from datadouble.names import Generation, GroupName
+from datadouble.names import Generation, GroupName, SpecName
 from datadouble.notify import Notification, Post, post, recall, recovered, remember, send
 from datadouble.outcome import ExitCode, Outcome
 from datadouble.planner import (
@@ -114,6 +114,10 @@ from datadouble.spec import (
 from datadouble.staging import Fetched, StagingError, activate, fetch
 from datadouble.storage import StoreError
 from datadouble.strict import StrictReport
+from datadouble.survey import session as refining
+from datadouble.survey import source as sourcing
+from datadouble.survey.serve import DEFAULT_LISTEN, parse_listen, serve
+from datadouble.survey.state import SurveyError
 
 
 class Command(StrEnum):
@@ -137,6 +141,7 @@ class Command(StrEnum):
     COPIES = "copies"
     PRUNE = "prune"
     CI_INIT = "ci.init"
+    REFINE_SERVE = "refine.serve"
 
 
 class ErrorCode(StrEnum):
@@ -166,6 +171,7 @@ class ErrorCode(StrEnum):
     CI_FAILED = "ci_failed"
     REQUIREMENT_UNMET = "requirement_unmet"
     DISCOVER_FAILED = "discover_failed"
+    SESSION_FAILED = "session_failed"
 
 
 class _Message(BaseModel):
@@ -496,6 +502,35 @@ class CiInitRequest(_Request):
     containers on the ``docker`` runtime."""
 
 
+class RefineServeRequest(_Request):
+    """Hold a pipeline's survey in a state directory, and serve its refine API until it closes."""
+
+    command: Literal[Command.REFINE_SERVE]
+    state: Path
+    """The session's state directory: the survey's ``events.jsonl`` and the session's lock."""
+    pipeline: str | None = None
+    """The pipeline, to start a survey in an empty state directory; it must match a survey's."""
+    table_parts: int | None = Field(default=None, ge=1, le=8)
+    """How many parts a table's name has for the source's engine, to start a survey: 2 for
+    MySQL, 3 for PostgreSQL."""
+    spec: Path | None = None
+    """One of the pipeline's specs, whose sources and judge model answer inquiries. Without
+    it, the session takes no inquiries. Without ``specs``, drift reads the spec files beside
+    it."""
+    specs: Path | None = None
+    """The directory of the pipeline's spec files, ``<pipeline>-<size>.yml``. Each time a
+    session opens, it proposes every owned setting they hold that the survey doesn't, as
+    the unknown actor (drift)."""
+    listen: str = DEFAULT_LISTEN
+    """The loopback address and port to listen on; port 0 picks a free one."""
+    owner: str | None = None
+    """The person starting the session (default: the operating-system user)."""
+    workers: int = Field(default=2, ge=1, le=64)
+    """Inquiries that run at once."""
+    timeout: int = Field(default=30, ge=1, le=3600)
+    """Seconds each profiling query of an inquiry may run."""
+
+
 type Request = (
     VersionRequest
     | SchemaRequest
@@ -515,6 +550,7 @@ type Request = (
     | CopiesRequest
     | PruneRequest
     | CiInitRequest
+    | RefineServeRequest
 )
 
 _REQUEST: TypeAdapter[Request] = TypeAdapter(
@@ -536,7 +572,8 @@ _REQUEST: TypeAdapter[Request] = TypeAdapter(
         | AnnounceRequest
         | CopiesRequest
         | PruneRequest
-        | CiInitRequest,
+        | CiInitRequest
+        | RefineServeRequest,
         Field(discriminator="command"),
     ]
 )
@@ -705,6 +742,19 @@ class ErrorResponse(_Message):
     """For strict-mode failures: each new object and how to resolve it."""
 
 
+class RefineServeResponse(_Message):
+    """How a refine session ended: closed by a person, or stopped with the session still open."""
+
+    command: Literal[Command.REFINE_SERVE] = Command.REFINE_SERVE
+    outcome: Literal[Outcome.SUCCESS] = Outcome.SUCCESS
+    state: str
+    pipeline: str
+    seq: int
+    """The survey's last event."""
+    closed: bool
+    """Whether a person closed the session; a stopped session carries on when served again."""
+
+
 type Response = (
     VersionResponse
     | SchemaResponse
@@ -720,6 +770,7 @@ type Response = (
     | CopiesResponse
     | PruneResponse
     | CiInitResponse
+    | RefineServeResponse
     | ErrorResponse
 )
 
@@ -746,6 +797,7 @@ _ERRORS: tuple[tuple[type[Exception], ErrorCode], ...] = (
     (BoundaryError, ErrorCode.OUTSIDE_BOUNDARY),
     (CiError, ErrorCode.CI_FAILED),
     (DiscoverError, ErrorCode.DISCOVER_FAILED),
+    (SurveyError, ErrorCode.SESSION_FAILED),
 )
 _HANDLED: tuple[type[Exception], ...] = (
     SpecError,
@@ -1150,6 +1202,55 @@ def _build(
             assert_never(request)
 
 
+def _refine_serve(request: RefineServeRequest, registry: Registry) -> RefineServeResponse:
+    """Serve a refine session until a person closes it or a signal stops it."""
+
+    def note(text: str) -> None:
+        sys.stderr.write(f"refine: {text}\n")
+        sys.stderr.flush()
+
+    parse_listen(request.listen)
+    with ExitStack() as stack:
+        inquirer = None
+        if request.spec is not None:
+            spec = load_spec(request.spec)
+            require_inside("a refine session that runs inquiries", registry)
+            judge, model = sourcing.start_judge(spec, registry, stack, work=request.state, log=note)
+            inquirer = sourcing.SpecSource(spec, registry, request.timeout, judge, model)
+        pipeline = request.pipeline
+        specs = request.specs
+        if specs is None and request.spec is not None:
+            specs = request.spec.parent
+        options = refining.Options(
+            owner=request.owner or operator(),
+            pipeline=None if pipeline is None else SpecName(pipeline),
+            table_parts=request.table_parts,
+            specs=specs,
+            listen=request.listen,
+            workers=request.workers,
+        )
+        refine = refining.Refine.start(request.state, options, inquirer, note)
+        header = refine.state.header
+
+        def ready(url: str) -> None:
+            refine.listening(url)
+            note(
+                f"serving the {header.pipeline} survey at {url}, from {request.state}"
+                f" (event {refine.state.seq}); a person ends the session with POST /close"
+            )
+
+        try:
+            serve(refine, request.listen, ready)
+        finally:
+            refine.stop()
+        return RefineServeResponse(
+            state=str(request.state),
+            pipeline=header.pipeline,
+            seq=refine.state.seq,
+            closed=refine.closed,
+        )
+
+
 def _describe(
     request: VersionRequest | SchemaRequest | SpecRequest,
 ) -> VersionResponse | SchemaResponse | SpecResponse:
@@ -1193,6 +1294,8 @@ def handle(request: Request, registry: Registry | None = None) -> Response:
                 | CiInitRequest()
             ):
                 return _operate(request, registry or installed())
+            case RefineServeRequest():
+                return _refine_serve(request, registry or installed())
             case _:
                 assert_never(request)
     except _HANDLED as error:
@@ -1339,7 +1442,7 @@ def notify(
     if request.ci is None or request.ci.job is None:
         return ()
     match request:
-        case VersionRequest() | SchemaRequest() | SpecRequest():
+        case VersionRequest() | SchemaRequest() | SpecRequest() | RefineServeRequest():
             return ()
         case _:
             path = request.spec
