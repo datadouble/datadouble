@@ -172,9 +172,10 @@ services:
     # Healthy once the export is complete (see dev/jailer/export.sh).
     healthcheck:
       test: ["CMD", "test", "-f", "/jailer-out/done"]
+      start_period: 15m
       interval: 2s
       timeout: 5s
-      retries: 150
+      retries: 3
 
   # An S3-compatible object store (SeaweedFS) for the S3 storage adapter.
   s3:
