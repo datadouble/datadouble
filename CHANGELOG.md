@@ -10,6 +10,19 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+### Security
+
+- **BREAKING: Salesforce copies leave out fields the org derives, which kept
+  their production values after anonymization**
+  ([#350](https://github.com/datadouble/datadouble/issues/350), decision 338).
+  The adapter copied formula and roll-up summary fields, auto-numbers and
+  compound fields such as a contact's `Name` as ordinary columns, with values
+  Salesforce had computed from production's records. Anonymizing `FirstName`
+  and `LastName` left `Name` unchanged, and verify passed. The catalog now
+  leaves these fields out, as it already did address fields. A spec with a
+  rule on one of them must drop the rule. Build a new image from a Salesforce
+  source to replace any image built before this release.
+
 ## [0.2.1] - 2026-12-13
 
 ### Sizes start from the core table

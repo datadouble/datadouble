@@ -52,6 +52,12 @@ class FieldDescription(_Model):
     type: str
     nillable: bool = True
     reference_to: tuple[str, ...] = Field(default=(), alias="referenceTo")
+    calculated: bool = False
+    """A formula or roll-up summary field, whose value the org computes."""
+    auto_number: bool = Field(default=False, alias="autoNumber")
+    """A field whose value the org generates when a record is created."""
+    compound_field_name: str | None = Field(default=None, alias="compoundFieldName")
+    """The compound field this field is part of, such as ``Name`` for ``FirstName``."""
 
 
 class ObjectDescription(_Model):

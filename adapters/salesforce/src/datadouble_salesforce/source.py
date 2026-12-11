@@ -10,9 +10,12 @@ custom metadata types, platform events, and external and big objects; the
 connection's ``objects`` patterns narrow it further. Fields field-level
 security hides from the connecting user are missing from an object's
 description, so the catalog finds them and fails unless the connection's
-``hidden`` setting accepts their absence. Compound fields
-(addresses and locations, whose parts are fields too) and base64 fields,
-which the Bulk API cannot export, are left out. A reference field that can
+``hidden`` setting accepts their absence. Fields the org derives are left
+out: formula and roll-up summary fields, auto-numbers, and compound fields
+(names, addresses and locations), whose parts are fields too. Their values
+would be computed from production's records and survive anonymization of the
+fields they come from. Base64 fields, which the Bulk API cannot export, are
+left out too. A reference field that can
 point at one object in the catalog is a foreign key to its ``Id``;
 polymorphic references (``WhoId``, ``WhatId``, often ``OwnerId``) are not,
 and are declared as virtual foreign keys where a subset must follow them.
@@ -55,6 +58,9 @@ ID = ColumnName("Id")
 RECORDS = "records"
 """The extract's directory of JSON lines, one file per object."""
 _SKIPPED_SUFFIXES = ("History", "Feed", "Share", "ChangeEvent", "__mdt", "__e", "__x", "__b")
+# The Bulk API exports none of these. Address and location fields are also
+# compound, but are skipped by type even when field-level security hides
+# their parts.
 _SKIPPED_TYPES = {"address", "location", "base64"}
 _KINDS = {
     "boolean": ColumnKind.BOOLEAN,
@@ -104,11 +110,32 @@ def included(summary: ObjectSummary, patterns: tuple[str, ...]) -> bool:
     return not patterns or any(fnmatch.fnmatchcase(summary.name, p) for p in patterns)
 
 
+def derived(description: ObjectDescription) -> frozenset[str]:
+    """The fields of an object whose values the org derives from other fields or itself.
+
+    Formula and roll-up summary fields are ``calculated``. A compound field,
+    such as a contact's ``Name``, carries no flag of its own: its parts name it
+    as their ``compoundFieldName``. A field naming itself, as an account's
+    ``Name`` does, is stored.
+    """
+    compounds = {
+        field.compound_field_name
+        for field in description.fields
+        if field.compound_field_name not in {None, field.name}
+    }
+    return frozenset(
+        field.name
+        for field in description.fields
+        if field.calculated or field.auto_number or field.name in compounds
+    )
+
+
 def _table(description: ObjectDescription, names: frozenset[str]) -> Table:
     columns: list[Column] = []
     keys: list[ForeignKey] = []
+    skipped = derived(description)
     for field in description.fields:
-        if field.type in _SKIPPED_TYPES:
+        if field.type in _SKIPPED_TYPES or field.name in skipped:
             continue
         columns.append(
             Column(
