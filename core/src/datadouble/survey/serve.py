@@ -58,6 +58,7 @@ from datadouble.survey.session import (
     Note,
     NotFoundError,
     Propose,
+    Pull,
     QueueFullError,
     Refine,
     Reply,
@@ -260,6 +261,7 @@ def _inquiry(record: InquiryRecord, answer: BaseModel | None) -> JsonValue:
 
 
 _LIVE = frozenset({DecisionStatus.PROPOSED, DecisionStatus.ACCEPTED})
+_TRUE = frozenset({"1", "true", "yes"})
 
 
 def _unresolved(state: State, record: SubjectRecord) -> bool:
@@ -297,6 +299,80 @@ def _summary(state: State, record: SubjectRecord) -> JsonValue:
         "inquiries": [seq for seq in record.inquiries if state.inquiries[seq].outcome is None],
         "unresolved": _unresolved(state, record),
     }
+
+
+def _held(state: State, record: SubjectRecord) -> JsonValue:
+    """What holds for a subject now: its facts, live decisions and open questions."""
+    current: dict[str, JsonValue] = {
+        str(channel): seq for (key, channel), seq in state.current.items() if key == record.key
+    }
+    return {
+        "kind": _noun(record.key),
+        "parent": _key(parent(record.key)),
+        "version": record.version,
+        "aliases": [str(alias) for alias in record.aliases],
+        "current": current,
+        "facts": [
+            _fact(state.facts[seq]) for seq in record.facts if state.facts[seq].contradicted is None
+        ],
+        "decisions": [
+            _decision(state.decisions[seq])
+            for seq in record.decisions
+            if state.decisions[seq].status in _LIVE
+        ],
+        "questions": [
+            _question(state.questions[seq])
+            for seq in record.questions
+            if state.questions[seq].status is QuestionStatus.OPEN
+        ],
+    }
+
+
+def state_document(state: State, last: str) -> bytes:
+    """``state.json``: what a survey's log says now, for readers and diffs.
+
+    It holds the header, the last event and the hash of its line (``last``),
+    the open session, the counts of what is unresolved, code revisions and
+    renderings, and for each subject its facts that aren't contradicted, its
+    proposed and accepted decisions, and its open questions. Keys are sorted
+    and lists are in log order, so the same log always gives the same bytes.
+    """
+    header = state.header
+    unresolved = state.unresolved()
+    session = state.session
+    document: JsonValue = {
+        "format_version": header.format_version,
+        "pipeline": header.pipeline,
+        "table_parts": header.table_parts,
+        "created_at": header.created_at.isoformat(),
+        "seq": state.seq,
+        "last": last,
+        "session": None
+        if session is None
+        else {
+            "opened": session.opened,
+            "owner": session.owner,
+            "mode": str(session.mode),
+            "at": session.at.isoformat(),
+        },
+        "unresolved": {
+            "proposed": unresolved.proposed,
+            "stale": unresolved.stale,
+            "questions": unresolved.questions,
+            "unreviewed": unresolved.unreviewed,
+        },
+        "code": dict(sorted(state.code.items())),
+        "rendered": {
+            str(name): {"event": event.seq, "digest": event.digest}
+            for name, event in state.rendered.items()
+        },
+        "questions": [
+            _question(record) for record in state.open_questions() if record.subject is None
+        ],
+        "subjects": {str(record.key): _held(state, record) for record in state.walk()},
+    }
+    text = json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False)
+    return f"{text}\n".encode()
 
 
 def _within(key: SubjectKey, outer: SubjectKey) -> bool:
@@ -549,12 +625,18 @@ class _Api:
                 },
                 "inquiries": [record.id for record in state.running()],
                 "source": self.refine.inquirer is not None,
+                "pulled": _pulled(self.refine.last_pull),
             }
         return JSONResponse(body)
 
+    async def log(self, request: Request, caller: Caller) -> Response:
+        del request
+        data = await run_in_threadpool(self.refine.pull, caller)
+        return Response(data, media_type="application/x-ndjson")
+
     async def subjects(self, request: Request, caller: Caller) -> Response:
         del caller
-        unresolved = request.query_params.get("unresolved") in {"1", "true", "yes"}
+        unresolved = request.query_params.get("unresolved") in _TRUE
         under_text = request.query_params.get("under")
         with self.refine.reading() as state:
             under = None
@@ -712,9 +794,26 @@ class _Api:
 
     async def close(self, request: Request, caller: Caller) -> Response:
         body = await self._body(request, Note)
-        response = await self._wrote(lambda: self.refine.close(caller, body))
+        pull = request.query_params.get("pull") in _TRUE
+
+        def closing() -> tuple[Written, bytes | None]:
+            # One hold of the session's lock: nothing is written between the close and the pull.
+            with self.refine.reading():
+                written = self.refine.close(caller, body)
+                return written, self.refine.pull(caller) if pull else None
+
+        written, log = await run_in_threadpool(closing)
+        answer = _as_dict(_written(self.refine, written))
+        if log is not None:
+            answer = {**answer, "log": log.decode()}
         self.closed()
-        return response
+        return JSONResponse(answer)
+
+
+def _pulled(pull: Pull | None) -> JsonValue:
+    if pull is None:
+        return None
+    return {"at": pull.at.isoformat(), "seq": pull.seq, "by": pull.by}
 
 
 def _as_dict(value: JsonValue) -> Mapping[str, JsonValue]:
@@ -757,6 +856,7 @@ def application(
         route("/tokens", api.issue, post, owner),
         route("/tokens/{id}/revoke", api.revoke, post, owner),
         route("/survey", api.survey, get),
+        route("/survey/events.jsonl", api.log, get),
         route("/subjects", api.subjects, get),
         route("/subjects/{key:path}", api.subject, get),
         route("/events", api.events, get),

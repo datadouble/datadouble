@@ -25,6 +25,9 @@ the caller last saw, and returns the event it wrote.
 - **Restart.** Starting on a state directory whose survey has an open session
   carries that session on: the log is replayed, a torn last line is dropped,
   and nothing is asked again by itself.
+- **Moving a survey in and out.** A session can start from a committed
+  survey (:attr:`Options.survey`), whose log seeds the state directory, and
+  :meth:`Refine.pull` hands out the log as written, for ``refine pull``.
 """
 
 import dataclasses
@@ -48,7 +51,7 @@ from datadouble.names import SpecName
 from datadouble.survey.drift import drift
 from datadouble.survey.inquiries import Answer, InquiryError, Inside, ask, events
 from datadouble.survey.keys import SubjectKey
-from datadouble.survey.log import EVENTS, Survey
+from datadouble.survey.log import EVENTS, Survey, seed
 from datadouble.survey.model import (
     Actor,
     ActorId,
@@ -191,10 +194,24 @@ class Options:
     """The directory of the pipeline's spec files, which drift compares with the survey."""
     listen: str = ""
     """Where the session listens, for the lock file."""
+    survey: Path | None = None
+    """A committed survey's directory, such as ``crm.survey``, to start the state directory
+    from (``refine open``)."""
     workers: int = 2
     """Inquiries that run at once."""
     queue: int = 100
     """Inquiries that may wait for a worker; past that, asking another is refused."""
+
+
+@dataclass(frozen=True, slots=True)
+class Pull:
+    """The last time someone pulled the survey out of the session."""
+
+    at: dt.datetime
+    seq: int
+    """The last event the pull took."""
+    by: str
+    """Who pulled it, as an actor id."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -412,6 +429,8 @@ class Refine:
         self.log = log
         self.closed = False
         self.stopped = False
+        self.last_pull: Pull | None = None
+        """The last pull of the survey, kept in memory only: a restart forgets it."""
         self._mutex = threading.RLock()
         self._owner = options.owner
         self._workers = max(options.workers, 1)
@@ -471,6 +490,10 @@ class Refine:
         holder = Holder(owner=owner, started=started, pid=os.getpid(), listen=options.listen)
         lock = SessionLock.acquire(directory, holder)
         try:
+            if options.survey is not None:
+                said = seed(options.survey / EVENTS, directory / EVENTS)
+                if said is not None:
+                    log(said)
             survey = _open_survey(directory / EVENTS, options)
             try:
                 refine = cls((directory, survey, lock), inquirer, options, log)
@@ -568,6 +591,14 @@ class Refine:
             spec_file(name): spec.text(files.get(spec_file(name)))
             for name, spec in rendered.items()
         }
+
+    def pull(self, caller: Caller) -> bytes:
+        """The log as written so far, byte for byte; records the pull as the last one."""
+        with self._mutex:
+            data = self.survey.snapshot()
+            at = dt.datetime.now(dt.UTC)
+            self.last_pull = Pull(at=at, seq=self.state.seq, by=caller.actor.id)
+        return data
 
     def subscribe(self, wake: Callable[[], None]) -> Callable[[], None]:
         """Call ``wake`` after every event written, and when the session stops; returns undo."""

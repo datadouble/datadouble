@@ -247,7 +247,7 @@ Hold a pipeline's survey and refine it with people and agents.
 
 | Argument | Description |
 |---|---|
-| `ACTION` | (one of serve) (required). |
+| `ACTION` | (one of serve, open, pull) (required). |
 
 ## `datadouble refine serve`
 
@@ -270,6 +270,41 @@ Serve a refine session's HTTP API on a survey, until a person closes the session
 | `--workers` `N` | Inquiries that run at once (default: 2). |
 | `--queue` `N` | Inquiries that may wait for a worker; asking for more answers 429 (default: 100). |
 | `--timeout` `SECONDS` | How long each profiling query of an inquiry may run (default: 30). |
+
+## `datadouble refine open`
+
+Start a refine session from a committed survey, then serve it as serve does.
+
+| Argument | Description |
+|---|---|
+| `--survey` `DIR` | The committed survey's directory, such as crm.survey, which holds its events.jsonl. Its log starts the state directory; a state directory whose survey continues it carries on instead, and one whose survey disagrees is refused (required). |
+| `--state` `DIR` | The session's state directory, which holds the survey's events.jsonl and the session's lock. Serving it again after a stop carries the session on (required). |
+| `--pipeline` `PIPELINE` | The pipeline, to start a survey in a state directory that has none; it must match an existing survey's. |
+| `--table-parts` `N` | How many parts a table's name has for the source's engine, to start a survey: 2 for MySQL, 3 for PostgreSQL. |
+| `--spec` `SPEC` | One of the pipeline's specs, whose sources and judge model answer inquiries. Without it, the session takes no inquiries. Without --specs, drift reads the spec files beside it. |
+| `--specs` `DIR` | The directory of the pipeline's spec files, named <pipeline>-<size>.yml. Each time a session opens, it proposes every owned setting they hold that the survey doesn't, as the unknown actor (drift). |
+| `--listen` `HOST:PORT` | The address and port to listen on, such as 0.0.0.0:8750; port 0 picks a free one. Every caller needs a token, on any address (default: 127.0.0.1:8750). |
+| `--tls-cert` `PEM` | A certificate to serve TLS with, and --tls-key its key. Without them, a session listening beyond loopback makes a self-signed certificate in the state directory and prints its fingerprint. |
+| `--tls-key` `PEM` | The private key of --tls-cert. |
+| `--no-tls` | Serve plain HTTP beyond loopback, with a warning: only behind a tunnel or proxy that encrypts the connection. |
+| `--allow-host` `NAME` | Another host name clients reach the session by, such as a proxy's or a tunnel's; a request whose Host the session doesn't answer to is refused. Repeat for more. |
+| `--new-owner-token` | Replace the owner's token, revoking the old one, and print the new owner URL. |
+| `--owner` `OWNER` | The person starting the session, as a login or address (default: the operating-system user). |
+| `--workers` `N` | Inquiries that run at once (default: 2). |
+| `--queue` `N` | Inquiries that may wait for a worker; asking for more answers 429 (default: 100). |
+| `--timeout` `SECONDS` | How long each profiling query of an inquiry may run (default: 30). |
+
+## `datadouble refine pull`
+
+Fetch a refine session's survey, and write it and the specs it renders into a directory.
+
+| Argument | Description |
+|---|---|
+| `--url` `URL` | The session's URL, such as http://127.0.0.1:8750 (default: the DATADOUBLE_REFINE_URL environment variable). |
+| `--token` `TOKEN` | The token to call the session with (default: the DATADOUBLE_REFINE_TOKEN environment variable). |
+| `--fingerprint` `SHA256` | The SHA-256 fingerprint of the session's TLS certificate, as the session printed it, to trust that certificate and only it, such as a self-signed one (default: the DATADOUBLE_REFINE_FINGERPRINT environment variable). |
+| `--to` `DIR` | The directory to write <pipeline>.survey/ and the rendered specs into, usually the checkout that holds the pipeline's specs (default: the current directory). |
+| `--close` `REASONING` | Close the session with this reasoning, and pull the survey as it closed. |
 
 ## `datadouble api`
 

@@ -81,6 +81,25 @@ entry here says how to move to it.
   [refine session](https://datadouble.tightlinesoftware.com/using/refine/)
   and [API](https://datadouble.tightlinesoftware.com/using/refine-api/)
   pages describe it.
+- **`datadouble refine open` and `datadouble refine pull`**
+  ([#295](https://github.com/datadouble/datadouble/issues/295), decision 198).
+  A committed survey lives beside its specs as `<pipeline>.survey/`, holding
+  the log `events.jsonl` and `state.json`, a sorted view of what the log
+  says now for readers and diffs. `refine open --survey DIR` starts a
+  session from one: it checks the log's hash chain and seeds the state
+  directory, keeps a state directory that has gone further, and refuses one
+  that disagrees. `refine pull` fetches a running session's log through the
+  new `GET /survey/events.jsonl`, checks its chain, and writes the survey and
+  the specs it renders into a checkout, keeping each spec's hand-written
+  lines; every file is replaced whole, and a pull never replaces a log that
+  the session's doesn't continue. `refine pull --close` closes the session
+  and takes the log as it closed. A pull reads the session's URL and token
+  from `--url` and `--token`, or from `DATADOUBLE_REFINE_URL` and
+  `DATADOUBLE_REFINE_TOKEN`, and trusts a session's self-signed certificate
+  by the fingerprint the session printed, `--fingerprint` or
+  `DATADOUBLE_REFINE_FINGERPRINT`. `GET /survey` reports the last pull. The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/#open-pull)
+  page explains why to pull often.
 
 ## [0.1.4] - 2026-12-09
 

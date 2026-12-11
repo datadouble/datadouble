@@ -279,6 +279,25 @@ it has no body, and reach the session by the address it printed: a request
 naming another host gets `421`, and the session's owner adds names with
 `--allow-host`.
 
+A committed survey is a directory beside the specs, `<pipeline>.survey/`,
+with `events.jsonl` and `state.json`. `datadouble refine open --survey
+specs/crm.survey --state DIR` starts a session from it, and refuses a state
+directory whose log disagrees with it rather than overwrite either.
+`datadouble refine pull --url URL --to specs` writes the session's survey
+and the specs it renders into the checkout, keeping hand-written lines; the
+URL and token can also come from `DATADOUBLE_REFINE_URL` and
+`DATADOUBLE_REFINE_TOKEN`; every pull needs a token. For a session serving a
+self-signed certificate, pass the fingerprint it printed with
+`--fingerprint` (or `DATADOUBLE_REFINE_FINGERPRINT`); never look for a way
+to turn certificate checking off. Everything since the last pull exists only in the
+state directory, so pull after each batch of decisions and tell the person
+to commit what it wrote. `state.json` is a view for reading and diffs;
+nothing reads it back, so never edit it. A pull refuses a checkout whose
+log the session's doesn't continue; don't delete that log to get past it,
+ask the person. A session's process exits when it closes, so close with
+`refine pull --close REASONING`, which takes the closed log in the same
+step, and only when the person asks to close.
+
 The core library also has inquiries (`docs/inquiries.md`): questions about
 the data answered only in fixed shapes, including `try_rule`, which tries an
 anonymization rule on sampled values without a build. A refine session

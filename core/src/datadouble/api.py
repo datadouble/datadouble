@@ -114,6 +114,7 @@ from datadouble.spec import (
 from datadouble.staging import Fetched, StagingError, activate, fetch
 from datadouble.storage import StoreError
 from datadouble.strict import StrictReport
+from datadouble.survey import pull as pulling
 from datadouble.survey import session as refining
 from datadouble.survey import source as sourcing
 from datadouble.survey.serve import DEFAULT_LISTEN, Listening, Reach, parse_listen, serve
@@ -143,6 +144,8 @@ class Command(StrEnum):
     PRUNE = "prune"
     CI_INIT = "ci.init"
     REFINE_SERVE = "refine.serve"
+    REFINE_OPEN = "refine.open"
+    REFINE_PULL = "refine.pull"
 
 
 class ErrorCode(StrEnum):
@@ -503,10 +506,9 @@ class CiInitRequest(_Request):
     containers on the ``docker`` runtime."""
 
 
-class RefineServeRequest(_Request):
-    """Hold a pipeline's survey in a state directory, and serve its refine API until it closes."""
+class _RefineSession(_Request):
+    """What every request that serves a refine session takes."""
 
-    command: Literal[Command.REFINE_SERVE]
     state: Path
     """The session's state directory: the survey's ``events.jsonl`` and the session's lock."""
     pipeline: str | None = None
@@ -549,6 +551,43 @@ class RefineServeRequest(_Request):
     """Seconds each profiling query of an inquiry may run."""
 
 
+class RefineServeRequest(_RefineSession):
+    """Hold a pipeline's survey in a state directory, and serve its refine API until it closes."""
+
+    command: Literal[Command.REFINE_SERVE]
+
+
+class RefineOpenRequest(_RefineSession):
+    """Start a state directory from a committed survey, then serve it as ``refine.serve`` does."""
+
+    command: Literal[Command.REFINE_OPEN]
+    survey: Path
+    """The committed survey's directory, such as ``crm.survey``, which holds its
+    ``events.jsonl``. Its log seeds the state directory; a state directory whose log
+    continues it carries on instead, and one whose log disagrees is refused."""
+
+
+class RefinePullRequest(_Request):
+    """Fetch a refine session's survey, and write it and the specs it renders into a directory."""
+
+    command: Literal[Command.REFINE_PULL]
+    url: str | None = None
+    """The session's URL (default: the ``DATADOUBLE_REFINE_URL`` environment variable)."""
+    token: str | None = None
+    """The token to call the session with (default: the ``DATADOUBLE_REFINE_TOKEN``
+    environment variable)."""
+    fingerprint: str | None = None
+    """The SHA-256 fingerprint of the session's TLS certificate, as the session printed it, to
+    trust that certificate and only it, such as a self-signed one (default: the
+    ``DATADOUBLE_REFINE_FINGERPRINT`` environment variable). Without one, an HTTPS session's
+    certificate must chain to an authority this machine trusts."""
+    to: Path = Path()
+    """The directory to write ``<pipeline>.survey/`` and the rendered specs into, usually
+    the checkout that holds the pipeline's specs."""
+    close: str | None = Field(default=None, min_length=1)
+    """Close the session with this reasoning, and pull the log as it closed."""
+
+
 type Request = (
     VersionRequest
     | SchemaRequest
@@ -569,6 +608,8 @@ type Request = (
     | PruneRequest
     | CiInitRequest
     | RefineServeRequest
+    | RefineOpenRequest
+    | RefinePullRequest
 )
 
 _REQUEST: TypeAdapter[Request] = TypeAdapter(
@@ -591,7 +632,9 @@ _REQUEST: TypeAdapter[Request] = TypeAdapter(
         | CopiesRequest
         | PruneRequest
         | CiInitRequest
-        | RefineServeRequest,
+        | RefineServeRequest
+        | RefineOpenRequest
+        | RefinePullRequest,
         Field(discriminator="command"),
     ]
 )
@@ -763,7 +806,7 @@ class ErrorResponse(_Message):
 class RefineServeResponse(_Message):
     """How a refine session ended: closed by a person, or stopped with the session still open."""
 
-    command: Literal[Command.REFINE_SERVE] = Command.REFINE_SERVE
+    command: Literal[Command.REFINE_SERVE, Command.REFINE_OPEN] = Command.REFINE_SERVE
     outcome: Literal[Outcome.SUCCESS] = Outcome.SUCCESS
     state: str
     pipeline: str
@@ -771,6 +814,23 @@ class RefineServeResponse(_Message):
     """The survey's last event."""
     closed: bool
     """Whether a person closed the session; a stopped session carries on when served again."""
+
+
+class RefinePullResponse(_Message):
+    """What a pull wrote."""
+
+    command: Literal[Command.REFINE_PULL] = Command.REFINE_PULL
+    outcome: Literal[Outcome.SUCCESS] = Outcome.SUCCESS
+    survey: str
+    """The survey's directory, ``<pipeline>.survey``, holding ``events.jsonl`` and
+    ``state.json``."""
+    pipeline: str
+    seq: int
+    """The last event pulled."""
+    specs: tuple[str, ...]
+    """The spec files written."""
+    closed: bool
+    """Whether the pull closed the session."""
 
 
 type Response = (
@@ -789,6 +849,7 @@ type Response = (
     | PruneResponse
     | CiInitResponse
     | RefineServeResponse
+    | RefinePullResponse
     | ErrorResponse
 )
 
@@ -1220,7 +1281,9 @@ def _build(
             assert_never(request)
 
 
-def _refine_serve(request: RefineServeRequest, registry: Registry) -> RefineServeResponse:
+def _refine_serve(
+    request: RefineServeRequest | RefineOpenRequest, registry: Registry
+) -> RefineServeResponse:
     """Serve a refine session until a person closes it or a signal stops it."""
 
     def note(text: str) -> None:
@@ -1241,6 +1304,7 @@ def _refine_serve(request: RefineServeRequest, registry: Registry) -> RefineServ
         table_parts=request.table_parts,
         specs=specs,
         listen=request.listen,
+        survey=request.survey if isinstance(request, RefineOpenRequest) else None,
         workers=request.workers,
         queue=request.queue,
     )
@@ -1284,11 +1348,34 @@ def _refine_serve(request: RefineServeRequest, registry: Registry) -> RefineServ
         reach = Reach(tls, request.new_owner_token, request.allow_hosts, note)
         serve(refine, request.listen, ready, reach)
         return RefineServeResponse(
+            command=request.command,
             state=str(request.state),
             pipeline=header.pipeline,
             seq=refine.state.seq,
             closed=refine.closed,
         )
+
+
+def _refine(
+    request: RefineServeRequest | RefineOpenRequest | RefinePullRequest, registry: Registry | None
+) -> RefineServeResponse | RefinePullResponse:
+    """Serve a refine session, or pull one's survey; only serving needs the adapters."""
+    if isinstance(request, RefinePullRequest):
+        return _refine_pull(request)
+    return _refine_serve(request, registry or installed())
+
+
+def _refine_pull(request: RefinePullRequest) -> RefinePullResponse:
+    """Pull a refine session's survey into a directory."""
+    session = pulling.Session.find(request.url, request.token, request.fingerprint)
+    pulled = pulling.pull(session, request.to, request.close)
+    return RefinePullResponse(
+        survey=str(pulled.survey),
+        pipeline=pulled.pipeline,
+        seq=pulled.seq,
+        specs=tuple(str(path) for path in pulled.specs),
+        closed=pulled.closed,
+    )
 
 
 def _describe(
@@ -1334,8 +1421,8 @@ def handle(request: Request, registry: Registry | None = None) -> Response:
                 | CiInitRequest()
             ):
                 return _operate(request, registry or installed())
-            case RefineServeRequest():
-                return _refine_serve(request, registry or installed())
+            case RefineServeRequest() | RefineOpenRequest() | RefinePullRequest():
+                return _refine(request, registry)
             case _:
                 assert_never(request)
     except _HANDLED as error:
@@ -1482,7 +1569,14 @@ def notify(
     if request.ci is None or request.ci.job is None:
         return ()
     match request:
-        case VersionRequest() | SchemaRequest() | SpecRequest() | RefineServeRequest():
+        case (
+            VersionRequest()
+            | SchemaRequest()
+            | SpecRequest()
+            | RefineServeRequest()
+            | RefineOpenRequest()
+            | RefinePullRequest()
+        ):
             return ()
         case _:
             path = request.spec

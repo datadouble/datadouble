@@ -93,6 +93,7 @@ The survey as a whole:
 | `rendered` | Each spec's last `spec.rendered` event and digest. |
 | `inquiries` | The inquiries still running. |
 | `source` | Whether the session can run inquiries. |
+| `pulled` | The last pull: `at`, `seq` (the last event it took) and `by` (who pulled); null before the first. The session keeps it in memory only, so a restart forgets it. |
 
 ### `GET /subjects` {#get-subjects}
 
@@ -122,6 +123,15 @@ subject under its new name.
 The events after sequence number `since` (default 0), at most `limit` of
 them (default 1000), and the log's last sequence number as `seq`. A client
 that reads in pages asks again from the last event it got.
+
+### `GET /survey/events.jsonl` {#get-survey-log}
+
+The survey's log, `events.jsonl`, byte for byte as the session wrote it so
+far, as `application/x-ndjson`. It ends at the last whole line. This is what
+[`datadouble refine pull`](refine.md#pull) fetches, and each call counts as a
+pull in `GET /survey`'s `pulled`. A contributor may pull; `POST
+/close?pull=true`, like any close, needs the owner. A client that writes the log anywhere
+should check its hash chain first, as `refine pull` does.
 
 ### `GET /inquiries/{id}` {#get-inquiry}
 
@@ -204,7 +214,10 @@ The session writes each use as a `code_use` fact. A code base seen before
 moves to the new revision.
 
 `POST /close` ends the session. Only a person can close it, and the process
-exits once it answers.
+exits once it answers. Since nothing can pull the survey after that,
+`POST /close?pull=true` also returns the log as it closed, as `log`, the
+text of `events.jsonl` with `session.closed` at its end, and counts as a
+pull. `refine pull --close` uses it.
 
 ### `POST /render` {#post-render}
 
