@@ -409,7 +409,10 @@ def count(inside: Inside, subject: TableKey, condition: Condition | None = None)
 
 
 def _shape(leaves: Sequence[Scalar]) -> ShapeFact:
-    """The shape of some values: classes, PII detector hits, lengths and prose, counts only."""
+    """The shape of some values: classes, PII detector hits and prose, counts only.
+
+    No lengths: the shortest or longest value's length is an exact figure from one row.
+    """
     present = [leaf for leaf in leaves if leaf is not None]
     texts = [leaf if isinstance(leaf, str) else json.dumps(leaf) for leaf in present]
     found: Counter[Signal] = Counter()
@@ -417,14 +420,11 @@ def _shape(leaves: Sequence[Scalar]) -> ShapeFact:
         if isinstance(leaf, str):
             found.update(signals(leaf))
     classes = Counter(value_class(leaf) for leaf in present)
-    lengths = [len(text) for text in texts]
     return ShapeFact(
         sampled=len(leaves),
         nulls=len(leaves) - len(present),
         classes=dict(sorted(classes.items())),
         signals=dict(sorted(found.items())),
-        shortest=min(lengths, default=None),
-        longest=max(lengths, default=None),
         prose=sum(1 for t in texts if len(t) > _SHORT_TEXT and " " in t.strip()),
     )
 
