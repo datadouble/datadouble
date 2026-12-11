@@ -303,7 +303,7 @@ class PostgresProfile:
     def count(self, table: TableName, where: str | None, as_of: dt.datetime) -> int:
         """Rows that match the driver's condition, with ``:as_of`` bound, or every row."""
         filtered = sql.SQL("") if where is None else sql.SQL(" WHERE ({})").format(native(where))
-        statement = sql.SQL("SELECT count(*) FROM {}{}").format(unqualified(table), filtered)
+        statement = sql.SQL("SELECT count(*) FROM {}{}").format(_named(*table.parts[1:]), filtered)
         found = self.fetch(database_of(table), statement, {"as_of": as_of}, f"counting {table}")
         return int(str(found[0][0]))
 
@@ -311,7 +311,7 @@ class PostgresProfile:
         self, table: TableName, column: ColumnName, rows: int, selection: Selection
     ) -> Sequence[SampleRow]:
         """The first rows that match, as text: the column, and the expression over each row."""
-        selected: list[Statement] = [sql.SQL("{}::text").format(sql.Identifier(column))]
+        selected: list[Statement] = [sql.SQL("{}::text").format(_named(column))]
         if selection.expression is not None:
             selected.append(sql.SQL("({})::text").format(native(selection.expression)))
         filtered = (
@@ -320,7 +320,7 @@ class PostgresProfile:
             else sql.SQL(" WHERE ({})").format(native(selection.where))
         )
         statement = sql.SQL("SELECT {} FROM {}{} LIMIT %(rows)s").format(
-            sql.SQL(", ").join(selected), unqualified(table), filtered
+            sql.SQL(", ").join(selected), _named(*table.parts[1:]), filtered
         )
         params = {"as_of": selection.as_of, "rows": rows}
         found = self.fetch(database_of(table), statement, params, f"reading {table}.{column}")
@@ -349,3 +349,11 @@ def prepare(
         for statement in profile.settings():
             profile.fetch(database, statement, (), f"preparing {database} for profiling")
     return profile
+
+
+def _named(*parts: str) -> sql.Identifier:
+    """An identifier in a statement with named parameters, its ``%`` escaped.
+
+    psycopg reads every ``%`` in such a statement as the start of a parameter.
+    """
+    return sql.Identifier(*(part.replace("%", "%%") for part in parts))

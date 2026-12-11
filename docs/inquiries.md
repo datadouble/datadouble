@@ -65,6 +65,12 @@ holds a string in some rows and an array in others shows as two paths,
 `$.phone` and `$.phone[*]`. That difference is what breaks a `paths` rule at
 build time, so `shape` is the first place to see it.
 
+Paths come in the order `discover` ranks them, the ones found in the most
+documents first. A subject key writes `[*]` both for an array's elements and
+for members whose keys look like data, so where a document has both at one
+place, `$.*` and `$[*]` in `discover`'s names, `shape` reports them as one
+path with the leaves of both.
+
 Asked about one JSON path, `shape` reports that path and the paths nested
 inside it.
 
@@ -86,7 +92,9 @@ of its whole table for context, and answers with a kind, such as `person`,
 `email` or `none`, and a confidence. Calls are merged as `discover` merges
 them, so `agreed` says how many calls gave the kind. Asked about a column,
 `verdict` answers for the column and each of its paths. Asked about a path,
-it answers for that path only.
+it answers for that path only. Two names for one path, as under `shape`, get
+one verdict, merged from both. The judge doesn't read binary columns, so
+`verdict` and `example` refuse one.
 
 ### example {#example}
 
@@ -141,10 +149,20 @@ from a row, such as a value that failed a cast, so an inquiry that fails
 reports only what it was doing, such as "the source refused counting
 crm.contacts", or that it ran past the time limit.
 
-A condition in `count` runs as the driver wrote it. A driver who writes
-conditions one value at a time could learn something about values from the
-counts, as with any count over real data, so a person who lets a driver ask
-inquiries should trust that driver with counts.
+### What this protects against {#threat-model}
+
+Inquiries prevent accidental exposure, by construction: a driver who asks
+ordinary questions gets answers with no real value in them, and no single
+ordinary-looking inquiry turns an answer into one. That is also why
+`try_rule` reports how many outputs are too long for the column, but not how
+long the longest output is. An expression rule could make that length out of
+a value, so one trial would give the value away.
+
+Inquiries don't defend against a driver who sets out to extract data. Conditions,
+expressions and rules are SQL the driver writes, and a driver who writes them
+to probe one row at a time, one question per bit, can learn any value from
+counts. Authorization is the control for that: give access to inquiries only
+to drivers you'd trust with the data.
 
 ## Trying a rule without a build {#try-rule}
 
@@ -171,17 +189,18 @@ holds:
 | Field | Counts |
 | --- | --- |
 | `tried`, `changed` | Values the rule ran on, and values it changed. |
-| `errors` | Values the rule failed on, by why: `holds_array` or `holds_object` (a JSON path found an array or object where the rule replaces one value), `duplicate_member`, `no_fakes` (the locale pack has no fakes of the kind), `no_model` (a span model `scrub` needs is missing), `not_unique` (a `unique` rule gave two values one fake), `engine` (the engine refused the expression or condition, or ran past the time limit), or `other`. |
+| `errors` | Values the rule failed on, by why: `holds_array` or `holds_object` (a JSON path found an array or object where the rule replaces one value), `duplicate_member`, `no_fakes` (the locale pack has no fakes of the kind), `no_model` (a span model `scrub` needs is missing), `not_unique` (a `unique` rule ran out of distinct fakes, which fails a build, so every value counts), `engine` (the engine refused the expression or condition, or ran past the time limit), or `other`. |
 | `left` | What the [PII scan](anonymization.md) still finds in the output, by detector. |
-| `limit`, `longest`, `too_long` | The most the column holds, the longest output, and outputs longer than that, which a build cuts, or fails on for a JSON document. |
-| `wrong_type` | Outputs the column's type can't hold, such as text in an integer or date column, or null in a column that takes none. |
+| `limit`, `too_long` | The most the column holds, from the schema, and outputs longer than that, which a build cuts, or fails on for a JSON document. |
+| `wrong_type` | Outputs the column's type can't hold, such as text in an integer or date column, or null in a column that takes none. A text counts only when no supported engine takes it, so `NaN` in a float column, `yes` in a boolean one and MySQL's zero date `0000-00-00` all pass. |
 | `charset`, `unstorable` | The column's character set, when it can't hold every character, and outputs with a character it can't store. |
 
 Character sets are checked when the engine reports one that can't hold every
 character: MySQL's `latin1`, `ascii`, `utf8mb3` (and `utf8`, its old name)
 and `ucs2`, and PostgreSQL databases encoded `LATIN1`, `LATIN9` or `WIN1252`.
 `utf8mb3` holds no character outside the Basic Multilingual Plane, such as
-an emoji, and MySQL's `latin1` holds only Windows-1252. For example, trying
+an emoji. MySQL's `latin1` holds Windows-1252, plus the five characters
+Windows-1252 leaves undefined. For example, trying
 this rule on a `utf8mb3` column reports every output as unstorable:
 
 ```yaml

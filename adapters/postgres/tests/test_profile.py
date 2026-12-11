@@ -240,7 +240,9 @@ def test_inquiries_count_read_rows_and_name_narrow_encodings(prefix: str) -> Non
                 trusted(
                     "CREATE TABLE public.notes (id integer PRIMARY KEY, body text,"
                     " code varchar(8), doc jsonb, n integer);"
-                    " INSERT INTO public.notes VALUES (1, 'café', 'a', '{}', 1)"
+                    " INSERT INTO public.notes VALUES (1, 'café', 'a', '{}', 1);"
+                    ' CREATE TABLE public."odd%name" ("pct%col" text);'
+                    " INSERT INTO public.\"odd%name\" VALUES ('a'), ('b')"
                 )
             )
         with (
@@ -268,6 +270,14 @@ def test_inquiries_count_read_rows_and_name_narrow_encodings(prefix: str) -> Non
             assert profile.charsets(contacts) == {}
             notes = TableName.of(latin, "public", "notes")
             assert profile.charsets(notes) == {"body": "LATIN1", "code": "LATIN1", "doc": "LATIN1"}
+            # A % in a name is no parameter.
+            odd = TableName.of(latin, "public", "odd%name")
+            assert profile.count(odd, "\"pct%col\" LIKE 'a%'", as_of) == 1
+            column = ColumnName("pct%col")
+            assert sorted(profile.matching(odd, column, 5, Selection(as_of, where="true"))) == [
+                ("a",),
+                ("b",),
+            ]
     finally:
         with psycopg.connect(admin, autocommit=True) as connection:
             connection.execute(
