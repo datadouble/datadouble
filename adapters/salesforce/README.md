@@ -41,6 +41,20 @@ The token is an OAuth access token for a user who can read the objects and
 the Tooling API (the "View Setup and Configuration" permission), which lists
 the installed packages and every field of each object.
 
+To try the adapter with your own login, log in with the Salesforce CLI and
+read the token and instance URL from it:
+
+```sh
+sf org login web --alias my-org
+sf org auth show-access-token --target-org my-org --json   # the token
+sf org display --target-org my-org --json                  # the instance URL
+```
+
+Recent CLI versions (2.153, for one) mask the token in `sf org display`, so
+take it from `sf org auth show-access-token`. A token from a CLI login
+expires with the session; a build that runs unattended needs a connected
+app's token instead.
+
 ## Fields field-level security hides
 
 Salesforce leaves fields that field-level security hides from the user out of
