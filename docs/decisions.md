@@ -2819,6 +2819,21 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 
 **Why:** Refining a survey is many people and agents working at once, and each of them writes after reading and thinking. A version per subject lets them work on different tables without waiting, and refuses a write built on something that changed, handing back exactly what changed. A file lock is released by the operating system when its process dies, so a crashed session never blocks the next one, and the lock file can name who holds it. Starlette and uvicorn are small, pure-Python and maintained; their own dependencies, anyio and h11, were already in the lock file, and Starlette's server-sent events need no extra package. Recording inquiries as events keeps the log the only store, so a restart knows which inquiries never finished.
 
+### 198. A survey moves between a session and its repository by open and pull {#decision-198}
+
+**Decided:** A committed survey is a directory beside the pipeline's specs, `<pipeline>.survey/`, holding `events.jsonl` and `state.json`. `datadouble refine open --survey DIR` starts a session from it and then serves as `refine serve` does, and `datadouble refine pull` fetches a running session's log over its API and writes it, `state.json` and the rendered specs into the driver's checkout. The [refine session](using/refine.md#open-pull) page documents both.
+
+- **`open` is its own command.** It takes every option `serve` takes, plus a required `--survey`. Seeding a state directory has refusals of its own, and `serve` keeps meaning "carry on with what the state directory holds".
+- **A log replaces only a log it continues.** `open` copies the committed log into an empty state directory, or over a log the committed one continues, and keeps a state directory whose log continues the committed one. `pull` writes over a log only when the session's log continues it. Logs that disagree are refused, so neither command throws events away.
+- **The pull checks and renders locally.** The session sends its log as written, `GET /survey/events.jsonl`; the client checks the hash chain, builds the state and renders the specs from that state, so the log, `state.json` and the specs always describe the same event.
+- **`state.json` is a view, never read back.** It holds what holds now, sorted, so that a pull request shows the change in decisions as a readable diff. The log stays the only store.
+- **Pulls aren't events.** A pull changes nothing in the survey, so pulling again gives the same bytes, and the session keeps the time of the last pull in memory for `GET /survey`.
+- **Closing is the last pull.** A closed session's process exits, so `POST /close?pull=true` returns the closed log in the same answer, and `refine pull --close` uses it.
+- **Every file is written whole.** Each goes to a temporary file, is synced, and is renamed into place.
+- **A pull pins a self-signed certificate by its fingerprint.** `--fingerprint` trusts exactly the certificate the session printed, and nothing turns certificate checking off.
+
+**Why:** The state directory sits wherever the session runs, often inside the privacy boundary, and the survey's home is the repository where its reasoning is reviewed beside the specs. The session must never hold git credentials, so the driver moves the survey and commits it. Checking the chain on both ends means a damaged copy is noticed before it is committed or served. A pull that wrote an event would make every pull a change to commit; keeping the last pull in memory gives the UI its warning without that.
+
 ### 199. A refine session needs a token on every address, checks where each request comes from, and encrypts beyond loopback {#decision-199}
 
 **Decided:** A refine session listens on any address, on one port, and every request carries a token, on loopback too. The [refine session](using/refine.md#reach) and [API](using/refine-api.md#auth) pages document it.

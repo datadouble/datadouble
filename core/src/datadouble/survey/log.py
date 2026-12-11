@@ -55,8 +55,8 @@ class LogLockedError(SurveyError):
 class BrokenLogError(SurveyError):
     """A log whose hash chain is broken, or whose events the rules don't allow."""
 
-    def __init__(self, path: Path, seq: int, reason: str) -> None:
-        """A break at event ``seq`` (0 for the header) of the log at ``path``."""
+    def __init__(self, path: Path | str, seq: int, reason: str) -> None:
+        """A break at event ``seq`` (0 for the header) of the log at ``path``, a file or URL."""
         self.path = path
         self.seq = seq
         where = "its header" if seq == 0 else f"event {seq}"
@@ -85,7 +85,7 @@ class _Versioned(BaseModel):
     format_version: int | str | None = None
 
 
-def _header(path: Path, line: bytes) -> Header:
+def _header(path: Path | str, line: bytes) -> Header:
     try:
         version = _Versioned.model_validate_json(line).format_version
     except ValidationError as error:
@@ -117,9 +117,14 @@ class Replay:
     """What replay dropped from the end of the file and why, or None."""
 
 
-def replay(path: Path) -> Replay:
-    """Read the log at ``path`` and build its state, changing nothing on disk."""
-    data = path.read_bytes()
+def replay(path: Path | str, data: bytes | None = None) -> Replay:
+    """Read the log at ``path`` and build its state, changing nothing on disk.
+
+    With ``data``, replay those bytes instead, naming ``path``, a file or a URL,
+    in any error.
+    """
+    if data is None:
+        data = Path(path).read_bytes()
     *lines, torn = data.split(b"\n")
     if not lines:
         message = f"survey log {path} has no complete header"
@@ -152,6 +157,75 @@ def replay(path: Path) -> Replay:
             f" event {state.seq}; it was never acknowledged"
         )
     return Replay(state, tuple(events), last, len(data) - len(torn), dropped)
+
+
+def write_atomically(path: Path, data: bytes) -> None:
+    """Replace ``path`` with ``data`` all at once: a reader sees the old file or the new one.
+
+    The data goes to a new file beside ``path``, is synced, and is renamed over it.
+    """
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        with temporary.open("wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        temporary.replace(path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+    _sync_directory(path.parent)
+
+
+def _sync_directory(path: Path) -> None:
+    directory = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def seed(survey: Path, path: Path) -> str | None:
+    """Start the log at ``path`` from a committed survey's log at ``survey``.
+
+    The committed log's chain is checked first, and a log that ends in an
+    incomplete line is refused, since a pull never writes one. When ``path``
+    holds a log already, one must continue the other: if ``path``'s log goes
+    further, it is kept; if the committed one does, it replaces it. Logs that
+    disagree are refused. Returns what happened, for the session's output, or
+    None when the two logs were already the same.
+    """
+    try:
+        data = survey.read_bytes()
+    except FileNotFoundError:
+        message = f"{survey.parent} holds no survey: it has no {survey.name}"
+        raise SurveyError(message) from None
+    done = replay(survey, data)
+    if done.dropped is not None:
+        message = (
+            f"survey log {survey} ends in an incomplete line, which a pull never writes;"
+            " pull the survey again"
+        )
+        raise SurveyError(message)
+    held = path.read_bytes() if path.exists() else b""
+    held = held[: held.rfind(b"\n") + 1]
+    if held == data:
+        return None
+    if held.startswith(data):
+        last = held.count(b"\n") - 1
+        return (
+            f"the state directory's survey continues {survey} to event {last}; carrying on"
+            " from the state directory's"
+        )
+    if not data.startswith(held):
+        message = (
+            f"the survey in {path.parent} and the one in {survey.parent} disagree: neither"
+            " continues the other. Use an empty state directory, or open the survey the state"
+            " directory was started from"
+        )
+        raise SurveyError(message)
+    write_atomically(path, data)
+    return f"started the state directory from {survey}, at event {done.state.seq}"
 
 
 def _locked(path: Path, handle: BinaryIO) -> BinaryIO:
@@ -207,11 +281,7 @@ class Survey:
         handle = _locked(path, path.open("xb", buffering=0))
         _write(handle.fileno(), line + b"\n")
         os.fsync(handle.fileno())
-        directory = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
+        _sync_directory(path.parent)
         done = Replay(State(header), (), digest(line), len(line) + 1, None)
         return cls(path, handle, done)
 
@@ -277,6 +347,12 @@ class Survey:
             self.events.append(written)
             self._last = digest(line)
             return written
+
+    def snapshot(self) -> bytes:
+        """The log's bytes as written so far, ending at its last whole line."""
+        with self._lock:
+            data = self.path.read_bytes()
+        return data[: data.rfind(b"\n") + 1]
 
     def since(self, seq: int) -> list[Event]:
         """The events after sequence number ``seq``."""

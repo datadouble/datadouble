@@ -106,6 +106,7 @@ class _Arguments(argparse.Namespace):
     listen: str | None
     workers: int | None
     queue: int | None
+    survey: str
 
 
 class UsageError(Exception):
@@ -188,6 +189,55 @@ def _refine_parsers(add: _Add) -> None:
     summary = "serve a refine session's HTTP API on a survey, until a person closes the session"
     serving = actions.add_parser("serve", help=summary, description=summary)
     refine.commands["serve"] = serving
+    _session_arguments(serving)
+    summary = "start a refine session from a committed survey, then serve it as serve does"
+    opening = actions.add_parser("open", help=summary, description=summary)
+    refine.commands["open"] = opening
+    opening.add_argument(
+        "--survey",
+        required=True,
+        metavar="DIR",
+        help="the committed survey's directory, such as crm.survey, which holds its"
+        " events.jsonl. Its log starts the state directory; a state directory whose survey"
+        " continues it carries on instead, and one whose survey disagrees is refused",
+    )
+    _session_arguments(opening)
+    summary = (
+        "fetch a refine session's survey, and write it and the specs it renders into a directory"
+    )
+    pulling = actions.add_parser("pull", help=summary, description=summary)
+    refine.commands["pull"] = pulling
+    pulling.add_argument(
+        "--url",
+        help="the session's URL, such as http://127.0.0.1:8750 (default: the"
+        " DATADOUBLE_REFINE_URL environment variable)",
+    )
+    pulling.add_argument(
+        "--token",
+        help="the token to call the session with (default: the DATADOUBLE_REFINE_TOKEN"
+        " environment variable)",
+    )
+    pulling.add_argument(
+        "--fingerprint",
+        metavar="SHA256",
+        help="the SHA-256 fingerprint of the session's TLS certificate, as the session printed"
+        " it, to trust that certificate and only it, such as a self-signed one (default: the"
+        " DATADOUBLE_REFINE_FINGERPRINT environment variable)",
+    )
+    pulling.add_argument(
+        "--to",
+        metavar="DIR",
+        help="the directory to write <pipeline>.survey/ and the rendered specs into, usually"
+        " the checkout that holds the pipeline's specs (default: the current directory)",
+    )
+    pulling.add_argument(
+        "--close",
+        metavar="REASONING",
+        help="close the session with this reasoning, and pull the survey as it closed",
+    )
+
+
+def _session_arguments(serving: argparse.ArgumentParser) -> None:
     serving.add_argument(
         "--state",
         required=True,
@@ -300,6 +350,14 @@ def _refine_serve_fields(arguments: _Arguments) -> dict[str, JsonValue]:
         "timeout",
     )
     return _set(fields, arguments, *names)
+
+
+def _refine_open_fields(arguments: _Arguments) -> dict[str, JsonValue]:
+    return {"survey": arguments.survey, **_refine_serve_fields(arguments)}
+
+
+def _refine_pull_fields(arguments: _Arguments) -> dict[str, JsonValue]:
+    return _set({}, arguments, "url", "token", "fingerprint", "to", "close")
 
 
 def _discover_parser(add: _Add) -> None:
@@ -942,6 +1000,8 @@ _FIELDS: dict[str, Callable[[_Arguments], dict[str, JsonValue]]] = {
     api.Command.PRUNE: _prune_fields,
     api.Command.CI_INIT: _ci_init_fields,
     api.Command.REFINE_SERVE: _refine_serve_fields,
+    api.Command.REFINE_OPEN: _refine_open_fields,
+    api.Command.REFINE_PULL: _refine_pull_fields,
 }
 
 
@@ -1152,7 +1212,9 @@ def _simple(
             assert_never(response)
 
 
-def _ended(response: api.ImportJailerResponse | api.RefineServeResponse) -> str:
+def _ended(
+    response: api.ImportJailerResponse | api.RefineServeResponse | api.RefinePullResponse,
+) -> str:
     match response:
         case api.ImportJailerResponse():
             lines = [f"wrote {response.output} and {response.lock}"]
@@ -1166,8 +1228,20 @@ def _ended(response: api.ImportJailerResponse | api.RefineServeResponse) -> str:
                 " carry on"
             )
             return f"refine session on {response.pipeline} {ended}, at event {response.seq}"
+        case api.RefinePullResponse():
+            return _pulled(response)
         case _:
             assert_never(response)
+
+
+def _pulled(response: api.RefinePullResponse) -> str:
+    lines = [
+        f"pulled the {response.pipeline} survey at event {response.seq} into {response.survey}"
+    ]
+    lines.extend(f"wrote {spec}" for spec in response.specs)
+    if response.closed:
+        lines.append("the session is closed; commit what the pull wrote")
+    return "\n".join(lines)
 
 
 def summarize(response: api.Response) -> str:
@@ -1182,7 +1256,7 @@ def summarize(response: api.Response) -> str:
             | api.CiInitResponse()
         ):
             return _simple(response)
-        case api.ImportJailerResponse() | api.RefineServeResponse():
+        case api.ImportJailerResponse() | api.RefineServeResponse() | api.RefinePullResponse():
             return _ended(response)
         case api.PlanResponse():
             return "\n".join(_plan_lines(response))

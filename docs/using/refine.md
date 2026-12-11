@@ -20,8 +20,9 @@ every change in the log as it happens. This page covers:
 4. how writes avoid trampling each other;
 5. inquiries, and what happens to decisions when the ground under them moves;
 6. previewing the specs;
-7. stopping, crashing and carrying on;
-8. what a session doesn't do yet.
+7. moving a survey in and out: `refine open` and `refine pull`;
+8. stopping, crashing and carrying on;
+9. what a session doesn't do yet.
 
 The [refine session API](refine-api.md) page documents every endpoint.
 
@@ -296,6 +297,137 @@ file's name and text. It writes nothing. Send the current spec files' texts
 in the request, and each spec is rendered into its file, keeping every line
 the survey doesn't own.
 
+## Moving a survey in and out {#open-pull}
+
+A session's state directory lives wherever the session runs, often a
+machine inside the privacy boundary. The survey's home is the pipeline's
+repository, beside its specs, where a pull request shows the spec changes
+and the reasoning behind them together. Two commands move the survey
+between the two. The session itself never holds git credentials and never
+touches the repository: the driver, the person or agent working from their
+own checkout, pulls the survey and commits it.
+
+A committed survey is a directory named after its pipeline, such as
+`crm.survey`, beside the spec files:
+
+```text
+specs/
+  crm-qa.yml
+  crm-dev.yml
+  crm.survey/
+    events.jsonl
+    state.json
+```
+
+`events.jsonl` is the survey's log, byte for byte as the session wrote it.
+`state.json` says what the log says now, for people reading the repository
+and for reviewing a diff, since a diff of the log only shows new lines at
+its end. It holds the header, the last event and the hash of its line, the
+open session, how much is unresolved, code revisions and renderings, the
+open questions about the survey as a whole, and for each subject its facts
+that aren't contradicted, its proposed and accepted decisions, and its open
+questions. Its keys are sorted and its lists are in log order, so the same
+log always gives the same file. Nothing reads `state.json` back: the log is
+the survey, and `state.json` is a view of it.
+
+### Opening a committed survey {#open}
+
+`datadouble refine open` starts a session from a committed survey. It takes
+every option `refine serve` takes, plus `--survey`:
+
+```console
+$ datadouble refine open --survey specs/crm.survey --state surveys/crm --spec specs/crm-qa.yml
+refine: started the state directory from specs/crm.survey/events.jsonl, at event 412
+refine: serving the crm survey at http://127.0.0.1:8750, from surveys/crm (event 413); a person ends the session with POST /close
+```
+
+It checks the committed log's hash chain first, and refuses a log that is
+broken or that ends in an incomplete line, since a pull never writes one.
+Then it compares the log with the state directory's:
+
+- A state directory with no survey yet gets a copy of the committed log.
+- A state directory whose log the committed one continues, because someone
+  pulled and committed after this directory was last served, gets the
+  committed log in place of its own.
+- A state directory whose log continues the committed one, because it was
+  served after the last pull, keeps its own log and carries on. Nothing in
+  it is lost.
+- A state directory whose log disagrees with the committed one, so that
+  neither continues the other, is refused. Use an empty state directory, or
+  open the survey the directory was started from.
+
+Tokens belong to the state directory, not to the survey, so a state
+directory that `refine open` starts makes a new owner token and prints its
+owner URL, as a first `refine serve` does.
+
+A survey pulled while its session was open carries that session on, as a
+restart does, with the same owner. A survey whose session was closed opens a
+new one, owned by whoever runs `refine open`.
+
+### Pulling {#pull}
+
+`datadouble refine pull` fetches the survey from a running session and
+writes it into a directory, usually the checkout that holds the pipeline's
+specs:
+
+```console
+$ export DATADOUBLE_REFINE_TOKEN=ddr_5f0c2a9e41b7d368_...
+$ datadouble refine pull --url http://127.0.0.1:8750 --to specs
+pulled the crm survey at event 431 into specs/crm.survey
+wrote specs/crm-qa.yml
+wrote specs/crm-dev.yml
+```
+
+A pull fetches the log as the session wrote it, checks its hash chain
+locally, and writes `<pipeline>.survey/events.jsonl` and `state.json`. Then
+it renders every spec from the pulled survey into the file already in the
+directory, as [previewing](#render) does, so every line the survey doesn't
+own, comments included, stays as it was. A spec with no file yet gets a new
+one. Each file is written to a temporary file first and renamed into place,
+so a reader sees either the old file or the new one, never part of one.
+
+A pull never throws away events. If the directory already holds a survey
+log that the session's log doesn't continue, the pull is refused and writes
+nothing. That happens when the session didn't start from the committed
+survey; commit or move the old one aside first.
+
+The options are:
+
+- `--url URL`, the session's address. Without it, a pull reads the
+  `DATADOUBLE_REFINE_URL` environment variable.
+- `--token TOKEN`, the [token](#tokens) to call the session with, sent as a
+  bearer token. Without it, a pull reads `DATADOUBLE_REFINE_TOKEN`. Every
+  session needs one. A contributor's token can pull; only the owner's can
+  close.
+- `--fingerprint SHA256`, the SHA-256 fingerprint the session printed for
+  its TLS certificate. Without it, a pull reads
+  `DATADOUBLE_REFINE_FINGERPRINT`. With a fingerprint, the pull trusts the
+  certificate with that fingerprint and no other, which is how it reaches a
+  session serving a [self-signed certificate](#tls). Colons and case don't
+  matter. Without one, an HTTPS session's certificate must chain to an
+  authority the machine trusts, and a self-signed one is refused. Neither
+  case turns checking off.
+- `--to DIR`, where to write. The default is the current directory.
+- `--close REASONING`, which closes the session with that reasoning and
+  pulls the survey as it closed (next section).
+
+### Pull often {#pull-often}
+
+The state directory is the only copy of everything since the last pull.
+Losing it, with the machine it is on or by deleting it, loses every
+decision, question and answer since then. So pull often, and commit what
+each pull writes: after a batch of decisions, before a break, and whenever
+the work would hurt to redo. A pull changes nothing in the session, so
+pulling more often costs nothing. `GET /survey` reports the last pull as
+`pulled`, with its time, the last event it took and who pulled, so a tool
+can show how long ago it was. The session keeps that in memory only, so
+after a restart it reports no pull until the next one.
+
+Closing a session is its last pull. A session's process exits once it is
+closed, so `refine pull --close REASONING` closes the session and takes the
+log as it closed in one step, `session.closed` included. Commit what it
+wrote, and the next `refine open` starts a new session from there.
+
 ## Stopping and carrying on {#restart}
 
 A session that stops leaves its survey open: Ctrl-C, a signal or a crash all
@@ -335,6 +467,7 @@ yet:
 - No web interface or MCP server comes with Datadouble yet. Clients use the
   HTTP API directly.
 - An inquiry's whole answer is kept in memory only. After a restart, its facts
-  are in the survey but the answer itself is gone.
+  are in the survey but the answer itself is gone. So is the time of the last
+  pull.
 - A session starts no span models, so a `try_rule` inquiry on a `scrub` rule
   counts each value it tries under the `no_model` error.
