@@ -3072,6 +3072,12 @@ Read-only fields the org sets, such as `CreatedDate`, stay.
 **Why:** The adapter copied derived fields as stored values. Their values are computed from production's records, so anonymizing their source fields left them unchanged: in a test against a development org, every contact kept its real `Name` after `FirstName` and `LastName` were anonymized, and verify passed. Leaving them out is how compound address fields were already handled. An org recomputes them when records are loaded, and auto-numbers can't be loaded at all. System fields such as `CreatedDate` aren't built from personal data, and subset seeds use them.
 
 Amends [decision 111](#decision-111).
+
+### 339. `fetch` takes the format an engine makes when the spec names none {#decision-339}
+
+**Decided:** `fetch.format` has no fixed default. When the spec leaves it out, `fetch` takes `physical` if the engine makes physical images (`Capabilities.formats`), and `logical` otherwise. A format the spec names must be in the image, as before, or `fetch` fails. Signature, hash and channel handling are the same for both formats.
+
+**Why:** The default was `physical`, so `fetch` failed on every Salesforce image with "has no physical archive": the adapter makes only logical images. Nothing on the non-production side could take a promoted Salesforce image in, and reading the export store directly skips fetch's checks. Choosing from the engine, not from each image, keeps the choice fixed for a spec: an image that lacks the format its engine's default names still fails loudly.
 ## Open
 
 No questions are open at present.

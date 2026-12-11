@@ -73,6 +73,10 @@ working server's, so it moves when the source moves to a new line, or when
 the spec's working `image` is of a newer line than the source. When it moves,
 say so: consumers serving copies need a server of that line.
 
+`fetch.format` defaults to `physical`, or to `logical` for an engine that
+makes only logical images, such as Salesforce. Set it only to fetch logical
+images of an engine that makes both.
+
 With a `files` section, each group also has a files line (`files-1`) in the
 same generation. `fetch` stages both or neither: it fails if their export
 channels name different generations (a `promote` still copying; the next

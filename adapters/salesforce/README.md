@@ -116,9 +116,11 @@ upgraded.
 
 ## Images
 
-Images are `logical` only, and there is no server to start, so they cannot be
-replicated as running databases yet. Loading an image's records into an org
-(a sandbox or scratch org) is planned.
+Images are `logical` only. `fetch` stages them on the non-production side, with
+the same signature and hash checks as other engines' images: `fetch.format`
+defaults to `logical` for Salesforce. There is no server to start, so they
+cannot be replicated as running databases. Loading a staged image's records
+into an org (a sandbox or scratch org) is planned.
 
 ## The fake org
 
