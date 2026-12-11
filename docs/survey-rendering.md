@@ -44,7 +44,8 @@ A size that only narrows another renders as a spec that
 own seeds. Dispositions and handling are decided once for the whole pipeline,
 so they render into the specs that extend nothing, and the narrower sizes
 inherit them. If a size that extends another has its own `exclude`,
-`structure_only`, `anonymize` or `allow`, rendering takes it out.
+`structure_only`, `anonymize` or `allow`, drift asks about it, and rendering
+takes it out once nobody has a question or proposal about that size open.
 
 ## How decisions render {#decisions}
 
@@ -75,10 +76,11 @@ A column's handling becomes its rule under `anonymize`, keyed by its table's
 full name and then the column. The decision's rule is the spec's rule, so
 `fake` with `{faker: email}` renders `email: {faker: email}`.
 
-A decision's `where` condition renders only for an `expression`, which is the
-one rule a spec can limit to some rows. It becomes the expression's `where`.
-Any other method with a condition fails to render, and the message names the
-decision.
+Only an `expression` decision takes a `where` condition, since it is the one
+rule a spec can limit to some rows. The condition becomes the expression's
+`where`. The survey refuses a decision that sets `where` on any other method,
+`keep_real` and `false_alarm` included, so such a decision never reaches
+rendering.
 
 JSON paths inside a column render as the column's `paths` rule, one entry a
 path, under the path's normal form, such as `$.items[*].sku`. A column can
@@ -113,22 +115,33 @@ the decision's id. A decision only a session accepted says so, as in
 request that changes a spec shows why each line is there, and which lines no
 person has looked at.
 
+A comment is always one line. A name can hold a line break, since quoted
+identifiers in SQL and member names in JSON allow one, so every character a
+comment can't show is escaped, as in `crm.contacts."a\nb"`. A name used as a
+key, or any value with such a character, is written in double quotes with
+YAML's escapes. Nothing a name
+holds can start a line of its own in the spec.
+
 ## Writing into an existing spec file {#writing}
 
 A rendered spec has only the owned settings, but its file has the rest too:
 the sources, the hooks, and the comments that explain them. Rendering keeps
 all of it. It reads the file, replaces the lines of each owned setting with
-the rendered ones, and leaves every other line as it was, byte for byte. An
-owned setting the file lacks goes where a spec usually writes it, such as
-`subset.seeds` before `subset.follow`. Comments above an owned setting stay;
-comments inside one are replaced with the rendered comments.
+the rendered ones, and leaves every other line as it was, byte for byte. A
+file with Windows line endings keeps them, and its new lines get them too.
+An owned setting the file lacks goes where a spec usually writes it, such as
+`subset.seeds` before `subset.follow`. Comments above an owned setting stay,
+except an earlier rendering's comment, which the new one replaces. Comments
+inside an owned setting are replaced with the rendered comments.
 
 Rendering then reads the result back and checks that it holds exactly the
 settings it should. A file whose layout it can't follow fails that check:
 a spec written as JSON or in flow style, a file with several documents, an
 alias of an anchor inside a replaced setting, or a key written twice. Such a
 file is written out again whole, in block style. Its settings are kept, but
-its own comments are lost.
+its own comments are lost. The whole file goes through the same check, and
+if it still doesn't read back as the settings it should hold, rendering
+fails and names the file instead of writing it.
 
 Some entries in the owned settings are things a survey can't hold. Rendering
 leaves those as written:
@@ -144,6 +157,35 @@ leaves those as written:
   value its detector flags.
 
 An entry the survey renders replaces a written entry of the same name.
+
+A spec has no quotes for table names: it joins a table's parts with dots and
+matches them from the right, so the MongoDB collection `fs.files` in the
+database `app` is `app.fs.files`. A name with more dots than a table has
+parts looks like a short name or a pattern, so rendering and drift take it
+as one of the survey's tables only when the survey already knows that
+table.
+
+### While a decision is open {#open}
+
+Rendering runs on accepted decisions, but it never takes protection away
+before anyone has decided to. When a subject has a proposal nobody has
+accepted or rejected, or a question nobody has answered, the spec file keeps
+what it says about that subject, and the survey's own entry for it waits:
+
+- a table in `exclude` or `structure_only` stays in the list it is in;
+- a column's rule under `anonymize` stays as written, whole, when the
+  column or a JSON path inside it has one open, with the comment
+  `as written: a proposal or question about it is open`;
+- an `allow` entry for the column or path stays.
+
+Where the file says nothing about such a subject, the accepted decision, if
+there is one, renders as usual. A size that extends another keeps its own
+`exclude`, `structure_only`, `anonymize` and `allow` while a question or
+proposal about the size is open.
+
+So drift's proposals are safe to leave for later. A hand edit that added a
+rule stays in the spec until a person decides, and only a rejected proposal
+lets the next render take it out.
 
 ## Drift {#drift}
 

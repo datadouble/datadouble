@@ -8,15 +8,20 @@ each line after it is one event. Each event's ``prev`` is the SHA-256 of the
 line before it, as written, so changing, dropping or reordering a line breaks
 the chain at the next one.
 
-An append writes the line and its newline, flushes it and syncs the file to
-disk before it returns. A line that doesn't end in a newline was never
-acknowledged, so a log whose last line is cut short lost nothing anyone saw:
-replay drops that line and says so. Any other break, such as a line that
-isn't an event, a gap in the sequence numbers, a hash that doesn't match, or
-an event the rules don't allow, refuses the whole log and names the event.
+An append writes the line and its newline straight to the file, with no
+buffer in between, and syncs the file to disk before it returns. One process
+at a time has a log open: opening it takes an exclusive lock on the file,
+and a second process that tries gets :class:`LogLockedError`.
+
+A line that doesn't end in a newline was never acknowledged, so a log whose
+last line is cut short lost nothing anyone saw: replay drops that line and
+says so. Any other break, such as a line that isn't an event, a gap in the
+sequence numbers, a hash that doesn't match, or an event the rules don't
+allow, refuses the whole log and names the event.
 """
 
 import datetime as dt
+import fcntl
 import hashlib
 import os
 import threading
@@ -41,6 +46,10 @@ EVENT: TypeAdapter[Event] = TypeAdapter(Event)
 
 class FormatVersionError(SurveyError):
     """A log written in a format this release doesn't read."""
+
+
+class LogLockedError(SurveyError):
+    """A log another process has open."""
 
 
 class BrokenLogError(SurveyError):
@@ -145,15 +154,36 @@ def replay(path: Path) -> Replay:
     return Replay(state, tuple(events), last, len(data) - len(torn), dropped)
 
 
+def _locked(path: Path, handle: BinaryIO) -> BinaryIO:
+    """``handle``, with an exclusive lock on its file; refuse a file another process holds."""
+    try:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.close()
+        message = (
+            f"survey log {path} is open in another process; one process at a time writes to"
+            " a survey"
+        )
+        raise LogLockedError(message) from None
+    return handle
+
+
+def _write(descriptor: int, data: bytes) -> None:
+    """Write all of ``data`` at the file's offset, however many writes it takes."""
+    view = memoryview(data)
+    while view:
+        view = view[os.write(descriptor, view) :]
+
+
 class Survey:
     """A survey's log open for appending, and the state it builds.
 
     Use :meth:`create` for a new survey and :meth:`open` for one that exists.
-    One process at a time appends to a log.
+    One process at a time has a log open; the lock goes when the log is closed.
     """
 
     def __init__(self, path: Path, handle: BinaryIO, done: Replay) -> None:
-        """Wrap an open log; use :meth:`create` or :meth:`open`."""
+        """Wrap an open, locked, unbuffered log; use :meth:`create` or :meth:`open`."""
         self.path = path
         self.state = done.state
         self.events = list(done.events)
@@ -161,6 +191,8 @@ class Survey:
         self._last = done.last
         self._handle = handle
         self._lock = threading.Lock()
+        self._torn: str | None = None
+        """Why the file may hold bytes of a failed write, if it may."""
 
     @classmethod
     def create(cls, path: Path, pipeline: SpecName, table_parts: int) -> Self:
@@ -172,9 +204,8 @@ class Survey:
             created_at=dt.datetime.now(dt.UTC),
         )
         line = encode(header)
-        handle = path.open("xb")
-        handle.write(line + b"\n")
-        handle.flush()
+        handle = _locked(path, path.open("xb", buffering=0))
+        _write(handle.fileno(), line + b"\n")
         os.fsync(handle.fileno())
         directory = os.open(path.parent, os.O_RDONLY)
         try:
@@ -191,8 +222,12 @@ class Survey:
         An incomplete last line is cut from the file, with a progress note and
         the reason in :attr:`dropped`.
         """
-        done = replay(path)
-        handle = path.open("r+b")
+        handle = _locked(path, path.open("r+b", buffering=0))
+        try:
+            done = replay(path)
+        except BaseException:
+            handle.close()
+            raise
         if done.dropped is not None:
             progress.note(done.dropped)
             handle.truncate(done.length)
@@ -205,8 +240,17 @@ class Survey:
 
         The log sets the event's sequence number, time and ``prev``. An event
         the state can't take raises :class:`RefusedError` and writes nothing.
+        A write that fails is cut from the file again. If even that fails,
+        the survey refuses every later append; open it again, and replay
+        drops what the failed write left.
         """
         with self._lock:
+            if self._torn is not None:
+                message = (
+                    f"survey log {self.path} may end in part of a failed write ({self._torn});"
+                    " open it again"
+                )
+                raise SurveyError(message)
             stamped = event.model_copy(
                 update={
                     "seq": self.state.seq + 1,
@@ -217,14 +261,17 @@ class Survey:
             line = encode(stamped)
             written = EVENT.validate_json(line, context=KeyContext(self.state.header.table_parts))
             self.state.check(written)
-            size = self._handle.tell()
+            descriptor = self._handle.fileno()
+            size = os.lseek(descriptor, 0, os.SEEK_END)
             try:
-                self._handle.write(line + b"\n")
-                self._handle.flush()
-                os.fsync(self._handle.fileno())
-            except OSError:
-                self._handle.truncate(size)
-                self._handle.seek(size)
+                _write(descriptor, line + b"\n")
+                os.fsync(descriptor)
+            except OSError as error:
+                try:
+                    os.ftruncate(descriptor, size)
+                    os.lseek(descriptor, size, os.SEEK_SET)
+                except OSError:
+                    self._torn = str(error)
                 raise
             self.state.apply(written)
             self.events.append(written)

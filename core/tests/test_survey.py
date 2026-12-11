@@ -6,7 +6,7 @@ import io
 import os
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -28,6 +28,7 @@ from datadouble.survey.log import (
     EVENTS,
     BrokenLogError,
     FormatVersionError,
+    LogLockedError,
     Survey,
     digest,
     encode,
@@ -212,6 +213,65 @@ def test_a_failed_write_leaves_the_log_as_it_was(
     assert survey.state.seq == 1
     observe(survey, EMAIL)
     assert replay(path).state.seq == 2
+
+
+def _short_writes() -> Callable[[int, bytes], int]:
+    """An ``os.write`` that writes five bytes, then fails as a full disk does."""
+    write = os.write
+    calls: list[int] = []
+
+    def short(descriptor: int, data: bytes) -> int:
+        calls.append(len(data))
+        if len(calls) == 1:
+            return write(descriptor, bytes(data[:5]))
+        raise OSError(28, "no space left")
+
+    return short
+
+
+def test_a_write_cut_short_leaves_the_log_as_it_was(
+    survey: Survey, path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    size = path.stat().st_size
+    monkeypatch.setattr(os, "write", _short_writes())
+    with pytest.raises(OSError, match="no space left"):
+        observe(survey, EMAIL)
+    monkeypatch.undo()
+    assert path.stat().st_size == size
+    assert observe(survey, EMAIL) == 2
+    assert replay(path).state.seq == 2
+
+
+def test_a_failed_write_that_cannot_be_undone_stops_the_survey(
+    survey: Survey, path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    size = path.stat().st_size
+
+    def stuck(_descriptor: int, _length: int) -> None:
+        raise OSError(5, "read-only file system")
+
+    monkeypatch.setattr(os, "write", _short_writes())
+    monkeypatch.setattr(os, "ftruncate", stuck)
+    with pytest.raises(OSError, match="no space left"):
+        observe(survey, EMAIL)
+    monkeypatch.undo()
+    assert path.stat().st_size == size + 5
+    with pytest.raises(SurveyError, match=r"part of a failed write \(\[Errno 28\] no space left"):
+        observe(survey, EMAIL)
+    assert path.stat().st_size == size + 5
+    survey.close()
+    with Survey.open(path) as reopened:
+        assert reopened.dropped is not None
+        assert path.stat().st_size == size
+        assert observe(reopened, EMAIL) == 2
+
+
+def test_one_process_at_a_time_has_a_log_open(survey: Survey, path: Path) -> None:
+    with pytest.raises(LogLockedError, match="is open in another process"):
+        Survey.open(path)
+    survey.close()
+    with Survey.open(path) as reopened:
+        assert reopened.state.seq == 1
 
 
 # Integrity
@@ -516,8 +576,37 @@ def test_an_old_name_is_not_renamed_again(survey: Survey) -> None:
     survey.append(SubjectRenamed(actor=ANA, subject=PEOPLE, old=CONTACTS))
     with pytest.raises(RefusedError, match=r"crm.contacts was renamed crm.people; rename that"):
         survey.append(SubjectRenamed(actor=ANA, subject=LEADS, old=CONTACTS))
-    with pytest.raises(RefusedError, match=r"crm.contacts already has history"):
-        survey.append(SubjectRenamed(actor=ANA, subject=CONTACTS, old=LEADS))
+
+
+def test_a_name_that_is_only_an_alias_can_be_used_again(survey: Survey) -> None:
+    fact = observe(survey, EMAIL)
+    survey.append(SubjectRenamed(actor=ANA, subject=PEOPLE, old=CONTACTS))
+    survey.append(SubjectRenamed(actor=ANA, subject=CONTACTS, old=PEOPLE))
+    state = survey.state
+    assert state.resolve(CONTACTS) == CONTACTS
+    assert state.resolve(PEOPLE) == CONTACTS
+    assert state.resolve(EMAIL) == EMAIL
+    assert state.facts[fact].subject == EMAIL
+    record = state.subject(CONTACTS)
+    assert record is not None
+    assert record.aliases == [CONTACTS, PEOPLE]
+    assert state.aliases == {PEOPLE: CONTACTS}
+
+
+def test_reusing_a_name_drops_the_aliases_under_it(survey: Survey) -> None:
+    old = TableKey(("crm", "old"))
+    moved = ColumnKey(LEADS, ColumnName("z"))
+    observe(survey, ColumnKey(PEOPLE, ColumnName("x")))
+    old_x = observe(survey, ColumnKey(old, ColumnName("x")))
+    survey.append(SubjectRenamed(actor=ANA, subject=moved, old=ColumnKey(PEOPLE, ColumnName("x"))))
+    survey.append(SubjectRenamed(actor=ANA, subject=PEOPLE, old=old))
+    state = survey.state
+    assert state.resolve(ColumnKey(old, ColumnName("x"))) == ColumnKey(PEOPLE, ColumnName("x"))
+    assert state.facts[old_x].subject == ColumnKey(PEOPLE, ColumnName("x"))
+    assert observe(survey, ColumnKey(old, ColumnName("x"))) in (
+        state.subjects[ColumnKey(PEOPLE, ColumnName("x"))].facts
+    )
+    assert state.resolve(moved) == moved
 
 
 # Decisions

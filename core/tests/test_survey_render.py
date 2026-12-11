@@ -25,6 +25,7 @@ from datadouble.spec import (
     Spec,
     read_spec,
 )
+from datadouble.survey import render as render_module
 from datadouble.survey.drift import UNKNOWN, drift
 from datadouble.survey.keys import ColumnKey, PathKey, SizeKey, SubjectKey, TableKey
 from datadouble.survey.log import EVENTS, Survey
@@ -236,33 +237,55 @@ def test_each_method_renders_its_rule(
     assert "    # looks right (decision 4)\n    email:" in text
 
 
-def test_a_rule_with_a_condition_must_be_an_expression(survey: Survey) -> None:
-    sized(survey)
-    where = HandlingChoice(
-        method=Method.FAKE, rule=FakerRule(faker=FakerKind.EMAIL), where="country = 'US'"
-    )
-    decide(survey, EMAIL, where)
-    with pytest.raises(RenderError, match="a spec can limit only an expression to some rows"):
-        render(survey.state)
-
-
 def test_real_values_and_false_alarms_render_comments(survey: Survey) -> None:
     sized(survey)
     decide(
         survey,
         NOTES,
-        HandlingChoice(method=Method.KEEP_REAL, where="kind =\n 'internal'"),
+        HandlingChoice(method=Method.KEEP_REAL),
         "Staff notes,\nwritten by our own people.",
     )
     decide(survey, EMAIL, HandlingChoice(method=Method.FALSE_ALARM), "The judge was wrong.")
     text = render(survey.state)[CRM_QA].text()
     assert text.endswith(
         "# crm.contacts.email is a false alarm: The judge was wrong. (decision 6)\n"
-        "# crm.contacts.notes keeps real values where kind = 'internal': Staff notes, written by"
+        "# crm.contacts.notes keeps real values: Staff notes, written by"
         " our own people. (decision 4)\n"
         "anonymize: {}\n"
     )
     assert "allow" not in text
+
+
+BREAKS = "\n\r\x85\u2028\u2029\x0b\x0c\x1c\x1d\x1e\x00\x7f\x9f\ufeff"
+
+
+def test_names_with_line_breaks_stay_on_their_lines(survey: Survey) -> None:
+    sized(survey)
+    odd = ColumnName("a" + "\nanonymize: {}\n".join(BREAKS) + "z")
+    kept = ColumnKey(CONTACTS, odd)
+    faked = ColumnKey(TableKey(("crm", "x\ny")), odd)
+    decide(survey, kept, HandlingChoice(method=Method.KEEP_REAL), "reasoning\x00with\x85breaks")
+    decide(survey, faked, FAKE_EMAIL)
+    spec = render(survey.state)[CRM_QA]
+    text = spec.text()
+    assert text.splitlines() == text.split("\n")[:-1]
+    assert "\\nanonymize: {}\\n" in text
+    assert yaml.safe_load(text)["anonymize"] == {"crm.x\ny": {odd: {"faker": "email"}}}
+    assert spec.text(text) == text
+    assert drift(survey.state, {"crm-qa.yml": text}) == []
+
+
+def test_a_rewrite_that_does_not_read_back_is_refused(
+    survey: Survey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sized(survey)
+
+    def never(_text: str, _expected: JsonValue) -> bool:
+        return False
+
+    monkeypatch.setattr(render_module, "_reads_as", never)
+    with pytest.raises(RenderError, match=r"crm-qa\.yml: the rendered spec doesn't read back"):
+        render(survey.state)[CRM_QA].text("name: crm-qa\n")
 
 
 def test_a_false_alarm_from_a_scan_finding_renders_an_allow_entry(survey: Survey) -> None:
@@ -529,6 +552,183 @@ def test_entries_the_survey_cannot_hold_stay_as_written(survey: Survey) -> None:
     }
 
 
+def test_a_file_keeps_its_line_endings_and_its_own_comments(survey: Survey) -> None:
+    sized(survey)
+    decide(survey, AUDIT, DispositionChoice(disposition=Disposition.EXCLUDE))
+    spec = render(survey.state)[CRM_QA]
+    written = "# Hand-written.\r\nname: crm-qa\r\nsubset:\r\n  # Ours.\r\n  seeds: {}\r\n"
+    text = spec.text(written)
+    assert text == (
+        "# Hand-written.\r\n"
+        "name: crm-qa\r\n"
+        "exclude:\r\n"
+        "  # looks right (decision 4)\r\n"
+        "  - crm.audit_log\r\n"
+        "subset:\r\n"
+        "  # Ours.\r\n"
+        "  # looks right (decision 2)\r\n"
+        "  seeds:\r\n"
+        "    crm.contacts: id < 100\r\n"
+    )
+    assert spec.text(text) == text
+    mixed = "name: crm-qa\r\nsources: {}\n"
+    assert yaml.safe_load(spec.text(mixed))["sources"] == {}
+
+
+def test_tables_whose_parts_hold_dots_are_the_survey_s(survey: Survey) -> None:
+    files = TableKey(("crm", "fs.files"))
+    sized(survey)
+    decide(survey, files, DispositionChoice(disposition=Disposition.EXCLUDE))
+    decide(survey, ColumnKey(files, ColumnName("owner")), FAKE_EMAIL)
+    decide(
+        survey,
+        ColumnKey(files, ColumnName("note")),
+        HandlingChoice(method=Method.FALSE_ALARM),
+        evidence=(ScanEvidence(scan=Signal.EMAIL),),
+    )
+    spec = render(survey.state)[CRM_QA]
+    text = spec.text()
+    document = yaml.safe_load(text)
+    assert document["exclude"] == ["crm.fs.files"]
+    assert document["anonymize"] == {"crm.fs.files": {"owner": {"faker": "email"}}}
+    assert document["verify"]["pii_scan"]["allow"] == {"crm.fs.files.note": {"email": ["%"]}}
+    assert spec.text(text) == text
+    assert drift(survey.state, {"crm-qa.yml": text}) == []
+
+
+# Open proposals and questions
+
+
+def _propose(survey: Survey, subject: SubjectKey, choice: Choice) -> int:
+    event = DecisionProposed(actor=UNKNOWN, subject=subject, choice=choice, reasoning="drift")
+    return survey.append(event).seq
+
+
+GUARDED = """\
+name: crm-qa
+exclude:
+  - crm.audit_log
+anonymize:
+  crm.contacts:
+    email: {hash: {}}
+    notes: {scrub: [email]}
+  crm.leads:
+    payload:
+      paths:
+        $.consumer.phone: {hash: {length: 12}}
+verify:
+  pii_scan:
+    allow:
+      crm.users.email: {email: ['%']}
+"""
+
+
+def test_written_entries_stay_while_drift_waits_for_a_decision(survey: Survey) -> None:
+    sized(survey)
+    for event in drift(survey.state, {"crm-qa.yml": GUARDED}):
+        survey.append(event)
+    text = render(survey.state)[CRM_QA].text(GUARDED)
+    assert yaml.safe_load(text) == yaml.safe_load(GUARDED) | {
+        "subset": {"seeds": {"crm.contacts": "id < 100"}}
+    }
+    assert "    # as written: a proposal or question about it is open\n    email:" in text
+
+
+def test_written_entries_win_over_decisions_they_would_change(survey: Survey) -> None:
+    sized(survey)
+    decide(survey, AUDIT, DispositionChoice(disposition=Disposition.STRUCTURE_ONLY))
+    decide(survey, EMAIL, HandlingChoice(method=Method.KEEP_REAL))
+    decide(survey, NOTES, HandlingChoice(method=Method.KEEP_REAL))
+    decide(survey, PHONE, HASHED)
+    decide(survey, PathKey(PAYLOAD, "$.consumer.id"), HASHED)
+    users = ColumnKey(TableKey(("crm", "users")), ColumnName("email"))
+    decide(survey, users, HASHED)
+    _propose(survey, AUDIT, DispositionChoice(disposition=Disposition.EXCLUDE))
+    _propose(survey, EMAIL, HASHED)
+    _propose(survey, PHONE, HandlingChoice(method=Method.NULL, rule=NullRule(null=NullOptions())))
+    survey.append(QuestionAsked(actor=UNKNOWN, subject=users, question="Rule or allow?"))
+    document = yaml.safe_load(render(survey.state)[CRM_QA].text(GUARDED))
+    assert document["exclude"] == ["crm.audit_log"]
+    assert "structure_only" not in document
+    assert document["anonymize"] == {
+        "crm.contacts": {"email": {"hash": {}}},
+        "crm.leads": {"payload": {"paths": {"$.consumer.phone": {"hash": {"length": 12}}}}},
+        "crm.users": {"email": {"hash": {}}},
+    }
+    assert document["verify"]["pii_scan"]["allow"] == {"crm.users.email": {"email": ["%"]}}
+
+
+def test_decisions_render_where_nothing_is_written(survey: Survey) -> None:
+    sized(survey)
+    decide(survey, AUDIT, DispositionChoice(disposition=Disposition.EXCLUDE))
+    decide(survey, EMAIL, FAKE_EMAIL)
+    _propose(survey, AUDIT, DispositionChoice(disposition=Disposition.KEEP))
+    _propose(survey, EMAIL, HandlingChoice(method=Method.KEEP_REAL))
+    document = yaml.safe_load(render(survey.state)[CRM_QA].text("name: crm-qa\n"))
+    assert document["exclude"] == ["crm.audit_log"]
+    assert document["anonymize"] == {"crm.contacts": {"email": {"faker": "email"}}}
+
+
+def test_renamed_subjects_hold_their_written_entries(survey: Survey) -> None:
+    sized(survey)
+    decide(survey, AUDIT, DispositionChoice(disposition=Disposition.STRUCTURE_ONLY))
+    audit = TableKey(("crm", "audit"))
+    survey.append(SubjectRenamed(actor=ANA, subject=audit, old=AUDIT, reasoning="moved"))
+    _propose(survey, audit, DispositionChoice(disposition=Disposition.EXCLUDE))
+    decide(survey, EMAIL, FAKE_EMAIL)
+    people = TableKey(("crm", "people"))
+    survey.append(SubjectRenamed(actor=ANA, subject=people, old=CONTACTS, reasoning="moved"))
+    _propose(survey, ColumnKey(people, ColumnName("email")), HASHED)
+    written = (
+        "name: crm-qa\nexclude: [crm.audit_log]\nanonymize: {crm.contacts: {email: {hash: {}}}}\n"
+    )
+    document = yaml.safe_load(render(survey.state)[CRM_QA].text(written))
+    assert document["exclude"] == ["crm.audit_log"]
+    assert "structure_only" not in document
+    assert document["anonymize"] == {"crm.contacts": {"email": {"hash": {}}}}
+
+
+def test_survey_entries_replace_written_ones_of_the_same_name(survey: Survey) -> None:
+    sized(survey)
+    decide(survey, PHONE, HASHED)
+    decide(
+        survey,
+        EMAIL,
+        HandlingChoice(method=Method.FALSE_ALARM),
+        evidence=(ScanEvidence(scan=Signal.EMAIL),),
+    )
+    written = (
+        "name: crm-qa\n"
+        "anonymize:\n"
+        "  crm.leads:\n"
+        "    payload: {paths: {$.raw: {paths: {$.email: {faker: email}}}}}\n"
+        "verify: {pii_scan: {allow: {crm.contacts.email: ['%@example.com']}}}\n"
+    )
+    document = yaml.safe_load(render(survey.state)[CRM_QA].text(written))
+    assert document["anonymize"] == {
+        "crm.leads": {"payload": {"paths": {"$.consumer.phone": {"hash": {}}}}}
+    }
+    assert document["verify"]["pii_scan"]["allow"] == {"crm.contacts.email": {"email": ["%"]}}
+
+
+def test_a_narrower_size_keeps_its_own_settings_while_asked(survey: Survey) -> None:
+    sized(survey, "qa")
+    decide(survey, SizeKey("dev"), SizesChoice(extends="qa", seeds={"crm.contacts": "id < 5"}))
+    written = (
+        "extends: crm-qa.yml\n"
+        "name: crm-dev\n"
+        "exclude: [crm.audit_log]\n"
+        "anonymize: {crm.contacts: {email: {hash: {}}}}\n"
+    )
+    for event in drift(survey.state, {"crm-qa.yml": "name: crm-qa\n", "crm-dev.yml": written}):
+        if isinstance(event, QuestionAsked):
+            survey.append(event)
+    document = yaml.safe_load(render(survey.state)[CRM_DEV].text(written))
+    assert document["exclude"] == ["crm.audit_log"]
+    assert document["anonymize"] == {"crm.contacts": {"email": {"hash": {}}}}
+    assert document["subset"] == {"seeds": {"crm.contacts": "id < 5"}}
+
+
 def test_names_and_entries_the_survey_reads() -> None:
     assert size_of("crm", "crm-qa") == "qa"
     assert size_of("crm", "crm") is None
@@ -542,6 +742,15 @@ def test_names_and_entries_the_survey_reads() -> None:
     assert allow_subject("crm.leads.payload$.a[x", 2) is None
     assert allow_subject("contacts.email", 2) is None
     assert allow_subject("crm.contacts.", 2) is None
+    objects = TableKey(("sys", "obj$"))
+    assert allow_subject("sys.obj$.name", 2) == ColumnKey(objects, ColumnName("name"))
+    assert allow_subject("sys.obj$.data$.a", 2) == PathKey(
+        ColumnKey(objects, ColumnName("data")), "$.a"
+    )
+    assert allow_subject("crm.t.amount$$.x", 2) == PathKey(
+        ColumnKey(TableKey(("crm", "t")), ColumnName("amount$")), "$.x"
+    )
+    assert allow_subject("crm.fs.files.note", 2, {"crm.fs.files": TableKey(("crm", "fs.files"))})
     assert allowed_kinds({"email": ["%"], "phone": ["%"]}) == ("email", "phone")
     assert allowed_kinds({"email": ["%", "x"]}) is None
     assert allowed_kinds({"iban": ["%"]}) is None

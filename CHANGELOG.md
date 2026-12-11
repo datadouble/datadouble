@@ -17,7 +17,7 @@ entry here says how to move to it.
   A survey keeps what is known and decided about a pipeline's source in one
   append-only, hash-chained log of events, `events.jsonl`, with no real
   values in it. The core library's `datadouble.survey` package reads, writes
-  and replays it. No command uses it yet; the
+  and replays it, one process at a time. No command uses it yet; the
   [survey format](https://datadouble.tightlinesoftware.com/survey-format/)
   page describes it.
 - **Inquiries**
@@ -49,8 +49,10 @@ entry here says how to move to it.
   survey owns in a spec file and keeps every other line, comments included.
   `datadouble.survey.drift` compares spec files with what the survey
   renders and proposes each difference as a decision by a new `unknown`
-  actor, so a survey can start from specs written by hand. No command uses
-  them yet; the
+  actor, so a survey can start from specs written by hand. Until someone
+  decides a proposal or answers a question, rendering keeps what the spec
+  file says about its subject, so it never takes protection away. No
+  command uses them yet; the
   [rendering](https://datadouble.tightlinesoftware.com/survey-rendering/)
   page describes them.
 

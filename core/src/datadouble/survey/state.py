@@ -12,7 +12,7 @@ hand can't put the state somewhere the rules don't allow.
 """
 
 import datetime as dt
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING
@@ -219,13 +219,29 @@ def _noun(key: SubjectKey) -> str:
     return type(key).__name__.removesuffix("Key").lower()
 
 
-def _within(key: SubjectKey, outer: SubjectKey) -> bool:
+def within(key: SubjectKey, outer: SubjectKey) -> bool:
+    """Whether ``key`` is ``outer`` or sits inside it, as a column sits in its table."""
     current: SubjectKey | None = key
     while current is not None:
         if current == outer:
             return True
         current = parent(current)
     return False
+
+
+def resolve_key(key: SubjectKey, aliases: Mapping[SubjectKey, SubjectKey]) -> SubjectKey:
+    """The subject's current name under ``aliases``: renames of it and of what holds it."""
+    target = aliases.get(key)
+    if target is not None:
+        return target
+    outer = parent(key)
+    if outer is None:
+        return key
+    moved = resolve_key(outer, aliases)
+    if moved == outer:
+        return key
+    rebuilt = with_parent(key, moved)
+    return aliases.get(rebuilt, rebuilt)
 
 
 class State:
@@ -255,17 +271,12 @@ class State:
 
     def resolve(self, key: SubjectKey) -> SubjectKey:
         """The subject's current name, following renames of it and of what holds it."""
-        target = self._aliases.get(key)
-        if target is not None:
-            return target
-        outer = parent(key)
-        if outer is None:
-            return key
-        moved = self.resolve(outer)
-        if moved == outer:
-            return key
-        rebuilt = with_parent(key, moved)
-        return self._aliases.get(rebuilt, rebuilt)
+        return resolve_key(key, self._aliases)
+
+    @property
+    def aliases(self) -> Mapping[SubjectKey, SubjectKey]:
+        """Each old name a rename left, and the current name it resolves to."""
+        return dict(self._aliases)
 
     def subject(self, key: SubjectKey) -> SubjectRecord | None:
         """What is filed under ``key``, by its current name; None if nothing is."""
@@ -516,7 +527,9 @@ class State:
         if self.resolve(old) != old:
             message = f"event {event.seq}: {old} was renamed {self.resolve(old)}; rename that"
             raise RefusedError(message)
-        if self.resolve(new) != new or any(_within(key, new) for key in self.subjects):
+        # An old name at or under the new one stops being an alias: the name is reused.
+        kept = {key: value for key, value in self._aliases.items() if not within(key, new)}
+        if resolve_key(new, kept) != new or any(within(key, new) for key in self.subjects):
             message = (
                 f"event {event.seq}: {new} already has history, so nothing can be renamed to it"
             )
@@ -524,14 +537,11 @@ class State:
 
         def change() -> None:
             self._aliases = {
-                **{
-                    rebase(key, old, new): rebase(value, old, new)
-                    for key, value in self._aliases.items()
-                },
-                **{key: rebase(value, old, new) for key, value in self._aliases.items()},
+                **{rebase(key, old, new): rebase(value, old, new) for key, value in kept.items()},
+                **{key: rebase(value, old, new) for key, value in kept.items()},
                 old: new,
             }
-            for key in [key for key in self.subjects if _within(key, old)]:
+            for key in [key for key in self.subjects if within(key, old)]:
                 self._move(key, rebase(key, old, new))
             record = self._touch(new, event.seq)
             if old not in record.aliases:
