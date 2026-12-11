@@ -720,6 +720,22 @@ def json_paths(values: Sequence[str]) -> tuple[JsonPath, ...]:
     )
 
 
+def path_values(values: Sequence[str]) -> dict[str, list[Scalar]]:
+    """Each JSON path's leaf values in the sampled documents.
+
+    Paths are named as :func:`json_paths` names them. Values that are not
+    JSON objects or arrays are ignored. An array's elements are leaves of
+    the path that ends in ``[*]``.
+    """
+    documents = _documents(values)
+    shown = _namer(documents)
+    found: dict[str, list[Scalar]] = {}
+    for leaves in documents:
+        for parts, leaf in leaves:
+            found.setdefault(shown(parts), []).append(leaf)
+    return found
+
+
 def _namer(documents: Sequence[Sequence[tuple[_Parts, Scalar]]]) -> Callable[[_Parts], str]:
     """How :func:`json_paths` shows a leaf's path, given every sampled document."""
     in_documents: Counter[tuple[_Parts, str]] = Counter()
@@ -1449,7 +1465,7 @@ class _Discovery:
 
     def references(self, profile: Profile, tables: Sequence[Table]) -> list[InferredReference]:
         """Undeclared references whose names suggest them, measured on a sample."""
-        parents = _Parents(tuple(t for t in tables if self.treatments[t.name] is Treatment.COPIED))
+        parents = Parents(tuple(t for t in tables if self.treatments[t.name] is Treatment.COPIED))
         found: list[InferredReference] = []
         for table in tables:
             if self.treatments[table.name] is not Treatment.COPIED:
@@ -1481,10 +1497,11 @@ class _Discovery:
         return found
 
 
-class _Parents:
+class Parents:
     """Tables with a single-column primary key, by name and by key name."""
 
     def __init__(self, tables: Sequence[Table]) -> None:
+        """Index ``tables`` that have a single-column primary key."""
         self.by_name: dict[str, list[tuple[Table, Column]]] = {}
         self.by_key: dict[str, list[tuple[Table, Column]]] = {}
         for table in tables:

@@ -192,10 +192,13 @@ which kind it is:
 | `example` | column, JSON path | A synthetic example a judge model wrote to explain a verdict. |
 | `reference` | column | Another column, and how many sampled values matched it. |
 | `code_use` | table, column, JSON path | A place in a code base that reads, writes, filters on or joins on the subject. |
+| `rule_trial` | column, JSON path | A rule tried on sampled values without a build, and the problems it would hit, as counts: errors by kind, PII scan findings left, outputs too long, of the wrong type or with characters the column's character set can't store. |
 
 The value classes, detectors and verdict kinds are the ones
 [`discover`](using/discover.md) and
 [AI-assisted discovery](using/ai-assisted-discovery.md) report.
+[Inquiries](inquiries.md) are how drivers ask for most of these facts, and
+that page describes what each `rule_trial` field counts.
 
 A fact is never changed or removed. When a newer one says otherwise,
 `fact.contradicted` marks the old one, which stays in the history.
@@ -310,11 +313,11 @@ field holds a sampled value, and no field is named for one.
 The format has a few fields of free text, and each has a known author:
 
 - reasoning, questions and answers, which actors write in their own words;
-- conditions and expressions in decisions and count facts, which drivers
-  write, without seeing values;
+- conditions and expressions in decisions, count facts and rule trials,
+  which drivers write, without seeing values;
 - examples in `example` facts, which a judge model writes to be synthetic;
-- type names, file paths in code bases, and model, actor, size and spec
-  names.
+- type and character set names, file paths in code bases, and model,
+  actor, size and spec names.
 
 A test lists every text field in the format and fails when one is added, so
 each new one gets a reviewer's check that no value can reach it.

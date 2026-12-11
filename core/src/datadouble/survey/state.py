@@ -207,6 +207,7 @@ _FACT_SUBJECTS: dict[str, tuple[type, ...]] = {
     "example": (ColumnKey, PathKey),
     "reference": (ColumnKey,),
     "code_use": (TableKey, ColumnKey, PathKey),
+    "rule_trial": (ColumnKey, PathKey),
 }
 
 _LIVE = frozenset({DecisionStatus.PROPOSED, DecisionStatus.ACCEPTED})

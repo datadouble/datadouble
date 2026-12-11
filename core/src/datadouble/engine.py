@@ -481,6 +481,50 @@ class Profile(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class Selection:
+    """Which rows an inquiry reads, and what it computes from each."""
+
+    as_of: dt.datetime
+    """The time ``:as_of`` stands for."""
+    where: str | None = None
+    """Only rows that match this condition; every row without it."""
+    expression: str | None = None
+    """An expression over each row, read beside the column."""
+
+
+@runtime_checkable
+class Inquiring(Profile, Protocol):
+    """A profile that also answers inquiries (``datadouble.survey.inquiries``).
+
+    Conditions and expressions are SQL a driver wrote, in the engine's own
+    language, with ``:as_of`` bound to ``as_of``, as in a spec's seeds. They
+    run in the profile's read-only, time-limited session.
+    """
+
+    def count(self, table: TableName, where: str | None, as_of: dt.datetime) -> int:
+        """How many rows of ``table`` match ``where``, or every row without it."""
+        ...
+
+    def matching(
+        self, table: TableName, column: ColumnName, rows: int, selection: "Selection"
+    ) -> Sequence[SampleRow]:
+        """At most ``rows`` rows that match the selection's condition, read as text.
+
+        Each row is ``column``'s value, then the selection's expression over
+        the same row when it has one.
+        """
+        ...
+
+    def charsets(self, table: TableName) -> Mapping[ColumnName, str]:
+        """The character set of each of ``table``'s text columns, as the engine names it.
+
+        Columns the engine stores in a character set that holds every
+        character may be left out.
+        """
+        ...
+
+
 @runtime_checkable
 class Profiling(Protocol):
     """A source session that ``discover`` can profile."""

@@ -4,6 +4,7 @@
 """Profiling a MySQL source for ``datadouble discover``."""
 
 import datetime as dt
+import json
 from collections.abc import Generator
 from pathlib import Path
 
@@ -14,13 +15,18 @@ from test_mysql import registry
 from datadouble.discover import Options, discover
 from datadouble.engine import (
     EngineError,
+    Inquiring,
     Profile,
     ProfileTimeoutError,
     Profiling,
     SampleMethod,
+    Selection,
 )
 from datadouble.names import ColumnName, TableName
-from datadouble.spec import parse_spec
+from datadouble.spec import ExpressionRule, FakerKind, FakerRule, parse_spec
+from datadouble.survey.inquiries import Inside, count, shape, try_rule
+from datadouble.survey.keys import ColumnKey, PathKey, TableKey
+from datadouble.survey.model import RuleError
 from datadouble_mysql import MysqlEngine
 from datadouble_mysql.profile import MysqlProfile, lost
 from test_mysql_conformance import MysqlScratch, scratch
@@ -226,3 +232,87 @@ def test_lost_connections_are_recognized() -> None:
 def _connection_id(profile: MysqlProfile) -> object:
     ((found,),) = profile.fetch("SELECT CONNECTION_ID()", (), "asking for the connection")
     return found
+
+
+INQUIRED = [
+    """CREATE TABLE people (
+        id INT PRIMARY KEY,
+        nickname VARCHAR(40) CHARACTER SET utf8mb3,
+        city VARCHAR(40) CHARACTER SET latin1,
+        email VARCHAR(80),
+        payload JSON
+    )""",
+    """INSERT INTO people
+        WITH RECURSIVE seq (g) AS (SELECT 1 UNION ALL SELECT g + 1 FROM seq WHERE g < 12)
+        SELECT g, CONCAT('Zeb', g), CONCAT('Quarrington', g),
+               CONCAT('zeb', g, '@quarrington-mail.net'),
+               IF(g % 2 = 0,
+                  JSON_OBJECT('phone', CONCAT('(415) 867-53', LPAD(g, 2, '0'))),
+                  JSON_OBJECT('phone', JSON_ARRAY(CONCAT('(415) 867-53', LPAD(g, 2, '0')))))
+        FROM seq""",
+]
+
+
+def test_inquiries_run_against_a_mysql_source(source: MysqlScratch) -> None:
+    for statement in INQUIRED:
+        source.execute(statement)
+    db = source.database
+    people = TableName.of(db, "people")
+    table = TableKey((db, "people"))
+    nickname = ColumnKey(table, ColumnName("nickname"))
+    payload = ColumnKey(table, ColumnName("payload"))
+    as_of = dt.datetime.now(dt.UTC)
+    engine = MysqlEngine()
+    with engine.connect(source.connection) as session:
+        assert isinstance(session, Profiling)
+        with session.profile(10) as profile:
+            assert isinstance(profile, Inquiring)
+            assert profile.count(people, None, as_of) == 12
+            assert profile.count(people, "id <= 5 AND email LIKE 'zeb%'", as_of) == 5
+            assert profile.count(people, ":as_of > '2000-01-01'", as_of) == 12
+            selection = Selection(as_of=as_of, where="id <= 2", expression="UPPER(nickname)")
+            assert sorted(profile.matching(people, ColumnName("nickname"), 5, selection)) == [
+                ("Zeb1", "ZEB1"),
+                ("Zeb2", "ZEB2"),
+            ]
+            only = Selection(as_of=as_of, where="id = 3")
+            assert profile.matching(people, ColumnName("city"), 5, only) == [("Quarrington3",)]
+            with pytest.raises(EngineError):
+                profile.matching(
+                    people, ColumnName("city"), 5, Selection(as_of, expression="nope()")
+                )
+            assert profile.charsets(people) == {"nickname": "utf8mb3", "city": "latin1"}
+
+            inside = Inside(
+                profile=profile, catalog=session.catalog(), capabilities=engine.capabilities()
+            )
+            assert count(inside, table, "id > 6").fact.rows == 6
+            shown = shape(inside, payload)
+            assert sorted(str(p.subject) for p in shown.paths) == [
+                f"{db}.people.payload:$.phone",
+                f"{db}.people.payload:$.phone[*]",
+            ]
+            # A JSON path rule fails on the rows whose path holds an array.
+            phone = PathKey(payload, "$.phone")
+            tried = try_rule(inside, phone, FakerRule(faker=FakerKind.PHONE_NUMBER)).fact
+            assert (tried.errors, tried.changed) == ({RuleError.HOLDS_ARRAY: 6}, 6)
+            # MySQL refuses to mix the column's character set with a 4-byte character's.
+            mixed = ExpressionRule(expression="CONCAT(nickname, _utf8mb4 0xF09F9880)")
+            tried = try_rule(inside, nickname, mixed).fact
+            assert (tried.errors, tried.charset) == ({RuleError.ENGINE: 1}, "utf8mb3")
+            # Converted first, the rewrite has a 4-byte character, which utf8mb3 can't store.
+            emoji = ExpressionRule(
+                expression="CONCAT(CONVERT(nickname USING utf8mb4), _utf8mb4 0xF09F9880)"
+            )
+            tried = try_rule(inside, nickname, emoji).fact
+            assert (tried.charset, tried.unstorable, tried.changed) == ("utf8mb3", 12, 12)
+            # And one with a character latin1 lacks.
+            city = ColumnKey(table, ColumnName("city"))
+            omega = ExpressionRule(
+                expression="CONCAT(CONVERT(UPPER(city) USING utf8mb4), _utf8mb4 0xCEA9)"
+            )
+            tried = try_rule(inside, city, omega, where="id <= 4").fact
+            assert (tried.charset, tried.tried, tried.unstorable) == ("latin1", 4, 4)
+            written = json.dumps([shown.model_dump(mode="json"), tried.model_dump(mode="json")])
+            assert "Quarrington" not in written
+            assert "867-53" not in written

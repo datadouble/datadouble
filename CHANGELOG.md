@@ -20,6 +20,22 @@ entry here says how to move to it.
   and replays it. No command uses it yet; the
   [survey format](https://datadouble.tightlinesoftware.com/survey-format/)
   page describes it.
+- **Inquiries**
+  ([#291](https://github.com/datadouble/datadouble/issues/291)).
+  An inquiry asks about a source's data from inside the privacy boundary and
+  answers only in fixed shapes, whose types have no field a sampled value
+  could reach: `count`, `shape`, `distinct`, `verdict`, `example` (a value
+  the judge invents), `try_rule` and `references`. `try_rule` applies a
+  proposed anonymization rule to sampled rows without a build, and counts
+  the problems a build would hit: failures such as a JSON path that holds an
+  array in some rows, PII the scan still finds, outputs too long or of the
+  wrong type, and characters the column's character set can't store. Its
+  results are a new survey fact, `rule_trial`. The core library's
+  `datadouble.survey.inquiries` module implements them; no command runs
+  them yet. The MySQL and PostgreSQL adapters answer the counts and reads
+  they need. The
+  [inquiries](https://datadouble.tightlinesoftware.com/inquiries/) page
+  describes them.
 
 ## [0.1.4] - 2026-12-09
 
