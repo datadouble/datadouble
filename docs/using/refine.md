@@ -64,6 +64,9 @@ The options are:
 - `--workers N`, how many inquiries run at once (default 2), and `--timeout
   SECONDS`, how long each of an inquiry's profiling queries may run (default
   30).
+- `--queue N`, how many more inquiries may wait for a worker (default 100).
+  Past that, asking another gets `429 Too Many Requests`, and the caller asks
+  again once some have ended.
 
 A session listens on a loopback address only, such as `127.0.0.1`, `[::1]`
 or `localhost`. Sessions don't check who calls them yet, so anyone who could
@@ -112,8 +115,13 @@ rendering keeps what the file says, so the edit is never undone without
 someone choosing to undo it.
 
 Drift proposes nothing that already has an open proposal with the same
-choice, and asks no question that is already open, so opening a session
-again on unchanged files writes nothing new. A directory that holds none of
+choice, and asks no question that is already open. Nor does it propose again
+a value a person turned down: when a file still says what drift last
+proposed for a setting, and a person rejected that proposal or superseded
+it, the file hasn't changed since, and drift leaves it. A file that changes
+to another value, or back to an older one, is proposed again. So opening a
+session again on unchanged files writes nothing new, even when the survey
+has moved on from what the files say. A directory that holds none of
 the pipeline's spec files is refused.
 
 ## Writing without trampling {#versions}
@@ -193,7 +201,9 @@ and writes the next event in its place.
 The restart also tidies what the crash interrupted:
 
 - An inquiry that was running ends as `interrupted`. Nothing runs it again on
-  its own; whoever asked can ask again.
+  its own; whoever asked can ask again. Facts it had already written stay,
+  and an older fact one of them disagrees with is marked contradicted, as
+  the answer would have done.
 - A decision whose ground changed, but which the crash left unflagged, is
   flagged stale and its decider asked, as above.
 

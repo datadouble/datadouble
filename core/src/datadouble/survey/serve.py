@@ -48,6 +48,7 @@ from datadouble.survey.session import (
     Note,
     NotFoundError,
     Propose,
+    QueueFullError,
     Refine,
     Reply,
     SessionError,
@@ -271,6 +272,7 @@ _FAILURES: tuple[tuple[type[Exception], int, str], ...] = (
     (NotFoundError, 404, "not_found"),
     (ClosedError, 410, "closed"),
     (NoSourceError, 503, "no_source"),
+    (QueueFullError, 429, "too_many_inquiries"),
     (RefusedError, 422, "refused"),
     (SubjectKeyError, 422, "refused"),
     (RenderError, 422, "refused"),
@@ -475,10 +477,13 @@ class _Api:
         try:
             while True:
                 wake.clear()
+                # Read the stop first: close writes its last events before it sets closed, so
+                # the events read after a stop is seen include them.
+                ending = self.refine.closed or self.refine.stopped or self.stopping()
                 for event in self.refine.since(sent):
                     yield _sse(event)
                     sent = event.seq
-                if self.refine.closed or self.refine.stopped or self.stopping():
+                if ending:
                     return
                 try:
                     await asyncio.wait_for(wake.wait(), timeout=1)

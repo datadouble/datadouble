@@ -32,8 +32,9 @@ import datetime as dt
 import fcntl
 import json
 import os
+import queue
+import sys
 import threading
-import time
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
@@ -149,6 +150,10 @@ class NoSourceError(SessionError):
     """An inquiry asked of a session that has no source to ask."""
 
 
+class QueueFullError(SessionError):
+    """An inquiry asked while as many are running or waiting as the session takes."""
+
+
 class Inquirer(Protocol):
     """Where a session's inquiries run: a source's read-only profiling session, inside."""
 
@@ -188,6 +193,8 @@ class Options:
     """Where the session listens, for the lock file."""
     workers: int = 2
     """Inquiries that run at once."""
+    queue: int = 100
+    """Inquiries that may wait for a worker; past that, asking another is refused."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -407,8 +414,13 @@ class Refine:
         self.stopped = False
         self._mutex = threading.RLock()
         self._owner = options.owner
-        self._slots = threading.BoundedSemaphore(max(options.workers, 1))
-        self._threads: set[threading.Thread] = set()
+        self._workers = max(options.workers, 1)
+        self._queue = max(options.queue, 0)
+        self._waiting: queue.SimpleQueue[tuple[Inquirer, InquiryAsked] | None] = queue.SimpleQueue()
+        self._pending = 0
+        """Inquiries this process has queued or is running."""
+        self._idle = threading.Condition(self._mutex)
+        self._pool: list[threading.Thread] = []
         self._listeners: list[Callable[[], None]] = []
         self._answers: dict[int, Answer] = {}
         self._loose = 0
@@ -485,6 +497,9 @@ class Refine:
                 )
                 self._append(opened)
             for record in self.state.running():
+                # A crash may have come between an answer's facts and their contradictions.
+                for seq in self._facts_of(record.id):
+                    self._contradict_older(seq, self.state.facts[seq].fact)
                 self._append(
                     InquiryEnded(
                         actor=ACTOR,
@@ -498,6 +513,15 @@ class Refine:
                 self._flag(cause)
             for found in drift(self.state, specs):
                 self._append(found)
+
+    def _facts_of(self, inquiry: int) -> list[int]:
+        """The facts written as the answer to ``inquiry``, which name it as their evidence."""
+        cited = EventEvidence(event=inquiry)
+        return [
+            event.seq
+            for event in self.survey.since(inquiry)
+            if isinstance(event, FactObserved) and cited in event.evidence
+        ]
 
     def _changed(self) -> list[int]:
         """Facts that were contradicted and decisions that were superseded, in log order."""
@@ -683,13 +707,18 @@ class Refine:
             parents=request.parents,
         )
         with self._mutex:
+            if self._pending >= self._workers + self._queue:
+                message = (
+                    f"{self._pending} inquiries are running or waiting, as many as this session"
+                    f" takes ({self._workers} workers and a queue of {self._queue}); ask again"
+                    " once some have ended"
+                )
+                raise QueueFullError(message)
             written = self._write(request.subject, request.if_version, event)
             asked = self.state.inquiries[written.event.seq].asked
-            thread = threading.Thread(
-                target=self._run, args=(inquirer, asked), name=f"inquiry-{asked.seq}", daemon=True
-            )
-            self._threads.add(thread)
-            thread.start()
+            self._pending += 1
+            self._fill()
+            self._waiting.put((inquirer, asked))
         return written
 
     def add_code(self, caller: Caller, request: AddCode) -> Written:
@@ -761,6 +790,8 @@ class Refine:
             if self.stopped:
                 return
             self.stopped = True
+            for _ in self._pool:
+                self._waiting.put(None)
             self._notify()
             self.survey.close()
             self._lock.release()
@@ -772,16 +803,8 @@ class Refine:
 
     def wait_for_inquiries(self, timeout: float | None = None) -> bool:
         """Wait until no inquiry is running in this process; False if ``timeout`` passed first."""
-        deadline = None if timeout is None else time.monotonic() + timeout
-        while True:
-            with self._mutex:
-                threads = list(self._threads)
-            if not threads:
-                return True
-            left = None if deadline is None else deadline - time.monotonic()
-            if left is not None and left <= 0:
-                return False
-            threads[0].join(left)
+        with self._idle:
+            return self._idle.wait_for(lambda: self._pending == 0, timeout)
 
     # Inside writes
 
@@ -914,23 +937,46 @@ class Refine:
 
     # Inquiries
 
+    def _work(self) -> None:
+        """Run queued inquiries, one at a time, until the session stops."""
+        while (item := self._waiting.get()) is not None:
+            inquirer, asked = item
+            try:
+                self._run(inquirer, asked)
+            finally:
+                with self._idle:
+                    self._pending -= 1
+                    self._idle.notify_all()
+                    if sys.exc_info()[0] is not None:
+                        # The inquiry failed in a way nobody explained: the exception ends
+                        # this worker, so another takes its place.
+                        self._pool.remove(threading.current_thread())
+                        self._fill()
+
+    def _fill(self) -> None:
+        """Start workers until there are as many as the session runs."""
+        while len(self._pool) < self._workers and not self.stopped:
+            worker = threading.Thread(target=self._work, name="inquiries", daemon=True)
+            self._pool.append(worker)
+            worker.start()
+
     def _run(self, inquirer: Inquirer, asked: InquiryAsked) -> None:
+        with self._mutex:
+            if not self._live(asked):
+                return
         ended = False
         try:
-            with self._slots:
-                try:
-                    with inquirer.inside(asked.subject) as inside:
-                        answer = ask(inside, asked)
-                except InquiryError as error:
-                    self._end(asked, InquiryOutcome.FAILED, str(error))
-                else:
-                    self._answered(asked, answer)
-                ended = True
+            try:
+                with inquirer.inside(asked.subject) as inside:
+                    answer = ask(inside, asked)
+            except InquiryError as error:
+                self._end(asked, InquiryOutcome.FAILED, str(error))
+            else:
+                self._answered(asked, answer)
+            ended = True
         finally:
             if not ended:
                 self._end(asked, InquiryOutcome.FAILED, _UNEXPECTED)
-            with self._mutex:
-                self._threads.discard(threading.current_thread())
 
     def _live(self, asked: InquiryAsked) -> bool:
         record = self.state.inquiries.get(asked.seq)

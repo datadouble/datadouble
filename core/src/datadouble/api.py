@@ -527,6 +527,8 @@ class RefineServeRequest(_Request):
     """The person starting the session (default: the operating-system user)."""
     workers: int = Field(default=2, ge=1, le=64)
     """Inquiries that run at once."""
+    queue: int = Field(default=100, ge=0, le=10000)
+    """Inquiries that may wait for a worker; asking past that gets 429."""
     timeout: int = Field(default=30, ge=1, le=3600)
     """Seconds each profiling query of an inquiry may run."""
 
@@ -1210,26 +1212,30 @@ def _refine_serve(request: RefineServeRequest, registry: Registry) -> RefineServ
         sys.stderr.flush()
 
     parse_listen(request.listen)
+    spec = None
+    if request.spec is not None:
+        spec = load_spec(request.spec)
+        require_inside("a refine session that runs inquiries", registry)
+    specs = request.specs
+    if specs is None and request.spec is not None:
+        specs = request.spec.parent
+    options = refining.Options(
+        owner=request.owner or operator(),
+        pipeline=None if request.pipeline is None else SpecName(request.pipeline),
+        table_parts=request.table_parts,
+        specs=specs,
+        listen=request.listen,
+        workers=request.workers,
+        queue=request.queue,
+    )
     with ExitStack() as stack:
-        inquirer = None
-        if request.spec is not None:
-            spec = load_spec(request.spec)
-            require_inside("a refine session that runs inquiries", registry)
+        # The session takes its directory's lock first: a second session on a busy directory
+        # fails before it starts a model there.
+        refine = refining.Refine.start(request.state, options, None, note)
+        stack.callback(refine.stop)
+        if spec is not None:
             judge, model = sourcing.start_judge(spec, registry, stack, work=request.state, log=note)
-            inquirer = sourcing.SpecSource(spec, registry, request.timeout, judge, model)
-        pipeline = request.pipeline
-        specs = request.specs
-        if specs is None and request.spec is not None:
-            specs = request.spec.parent
-        options = refining.Options(
-            owner=request.owner or operator(),
-            pipeline=None if pipeline is None else SpecName(pipeline),
-            table_parts=request.table_parts,
-            specs=specs,
-            listen=request.listen,
-            workers=request.workers,
-        )
-        refine = refining.Refine.start(request.state, options, inquirer, note)
+            refine.inquirer = sourcing.SpecSource(spec, registry, request.timeout, judge, model)
         header = refine.state.header
 
         def ready(url: str) -> None:
@@ -1239,10 +1245,7 @@ def _refine_serve(request: RefineServeRequest, registry: Registry) -> RefineServ
                 f" (event {refine.state.seq}); a person ends the session with POST /close"
             )
 
-        try:
-            serve(refine, request.listen, ready)
-        finally:
-            refine.stop()
+        serve(refine, request.listen, ready)
         return RefineServeResponse(
             state=str(request.state),
             pipeline=header.pipeline,

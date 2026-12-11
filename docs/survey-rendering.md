@@ -229,8 +229,14 @@ a column with both a rule and an `allow` entry, and the `anonymize` tables
 that stay as written.
 
 Drift proposes nothing it has already proposed that nobody has decided yet,
-and asks nothing it has already asked that nobody has answered, so running it
-again doesn't repeat itself.
+and asks nothing it has already asked that nobody has answered. It also
+leaves a value a person turned down: when a file still says what drift last
+proposed for a subject's channel, and that proposal was rejected or
+superseded, the file hasn't changed since. Where drift never proposed
+anything for the channel, a value a person's own decision had there and that
+was turned down is left too. A file that changes to another value is
+proposed again. So running drift again on unchanged files doesn't repeat
+itself.
 
 A [refine session](using/refine.md#from-specs) runs drift each time it
 opens with the pipeline's spec files. So a hand edit made between sessions

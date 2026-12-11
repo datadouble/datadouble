@@ -3,6 +3,7 @@
 
 """A refine session's HTTP API: reads, writes, conflicts, the event stream, and restarts."""
 
+import dataclasses
 import json
 import os
 import signal
@@ -28,9 +29,9 @@ from test_survey_session import NEW, Rows
 from datadouble.names import SpecName
 from datadouble.survey import serve as serving
 from datadouble.survey.log import EVENTS
-from datadouble.survey.model import ActorKind
+from datadouble.survey.model import Actor, ActorKind, Event
 from datadouble.survey.serve import AsOwner, AuthError, ListenError, application, parse_listen
-from datadouble.survey.session import Caller, Options, Refine
+from datadouble.survey.session import Caller, Note, Options, Refine
 
 type Json = dict[str, object]
 type Frame = dict[str, str]
@@ -138,6 +139,7 @@ def event(written: J) -> J:
 HANDLING: Json = {"channel": "handling", "method": "fake", "rule": {"faker": "email"}}
 NULLING: Json = {"channel": "handling", "method": "null", "rule": {"null": {}}}
 EMAIL = "crm.contacts.email"
+ANA = Caller(Actor(id="ana@example.com", kind=ActorKind.HUMAN))
 
 
 # Reads
@@ -452,6 +454,44 @@ def test_a_closed_sessions_stream_ends_after_its_last_event(
     with client.stream("GET", "/events/stream?since=2") as response:
         assert [f["id"] for f in _frames(response.iter_lines(), 10)] == ["3"]
     assert refine.closed
+
+
+def test_a_stream_sends_what_a_close_wrote_while_it_read(
+    refine: Refine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads = 0
+    since = refine.since
+
+    def closing(seq: int, limit: int | None = None) -> list[Event]:
+        nonlocal reads
+        found = since(seq, limit)
+        reads += 1
+        if reads == 1:
+            # A person closes the session just after the stream read the log.
+            refine.close(ANA, Note(reasoning="done", if_version=refine.version(None)))
+        return found
+
+    monkeypatch.setattr(refine, "since", closing)
+    with (
+        served(application(refine)) as client,
+        client.stream("GET", "/events/stream", params={"since": 1}) as response,
+    ):
+        frames = _frames(response.iter_lines(), 10)
+    assert [f["event"] for f in frames] == ["session.closed"]
+
+
+def test_too_many_inquiries_get_429(tmp_path: Path) -> None:
+    rows = Rows(gate=threading.Event())
+    options = dataclasses.replace(NEW, workers=1, queue=0)
+    refine = Refine.start(tmp_path / "state", options, rows)
+    with served(application(refine)) as client:
+        write(client, "/inquiries", EMAIL, 202, subject=EMAIL, inquiry="shape")
+        refused = write(client, "/inquiries", EMAIL, 429, subject=EMAIL, inquiry="shape")
+        assert refused["error"] == "too_many_inquiries"
+    assert rows.gate is not None
+    rows.gate.set()
+    refine.wait_for_inquiries(10)
+    refine.stop()
 
 
 def test_a_live_session_streams_events_as_they_are_written(
