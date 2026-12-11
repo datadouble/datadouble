@@ -1377,7 +1377,7 @@ Every other adapter's `close()` does nothing.
 - **The fake org.** The fake org ([decision 11](#decision-11)) is a SQLite file served over the same HTTP APIs, chosen by `connection: {fake: path}`. Tests, the conformance suite (including its CLI subprocess) and demonstrations run the whole adapter offline with it. A `fake` connection is accepted in any spec.
 - **Cassettes.** Cassettes record that client's interactions. They are scrubbed of credentials, cookies, tokens, session IDs, instance URLs and other Salesforce hosts, and org IDs. They replay interactions in order, repeating the last response.
 - **Recording.** `make record-salesforce ORG=<alias>` records a cassette from an org logged in with `sf org login web`. The committed cassette was first recorded from the fake.
-- **Limits.** Polymorphic references are not foreign keys, so declare them as virtual ones. Compound and base64 fields are left out. Subsets use only the keys strategy, with long `IN` lists split across queries. Hooks and expression rules are not offered.
+- **Limits.** Polymorphic references are not foreign keys, so declare them as virtual ones. Compound and base64 fields are left out ([decision 338](#decision-338) adds the other fields the org derives). Subsets use only the keys strategy, with long `IN` lists split across queries. Hooks and expression rules are not offered.
 - **Packages.** Installed packages are `package` requirements, by namespace and version. `WorkingDatabases.available()` may answer None, meaning the working copies need no add-ons, so the build skips the check. Local copies hold a package's objects as ordinary tables.
 - **Loading.** Loading records into an org (`bulk_load`) waits until seeding an org is designed.
 
@@ -3059,6 +3059,19 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 
 **Why:** After a survey of a large database most subjects wait for a click, and a click per row buys no more review than one over a table the person has read. Writing one event per subject keeps history, locks, stale flags and rendering working as they do, and naming the batch keeps "a person read this column" apart from "a person accepted the pass over this schema". Confirming rather than accepting again keeps the decider on record and gives the confirmation an undo, which an acceptance of an accepted decision has never had. Typing the name for a whole database adds a pause where one click would decide the most.
 
+### 338. The Salesforce catalog leaves out fields the org derives {#decision-338}
+
+**Decided:** The Salesforce catalog, and so every copy and image, leaves out the fields whose values the org derives:
+
+- fields the describe marks `calculated`: formulas and roll-up summaries, which carry no `calculatedFormula`;
+- fields it marks `autoNumber`;
+- compound fields, which carry no flag of their own: a field is compound when another field of its object names it as its `compoundFieldName`. A field that names itself, as `Account.Name` does, is stored and stays.
+
+Read-only fields the org sets, such as `CreatedDate`, stay.
+
+**Why:** The adapter copied derived fields as stored values. Their values are computed from production's records, so anonymizing their source fields left them unchanged: in a test against a development org, every contact kept its real `Name` after `FirstName` and `LastName` were anonymized, and verify passed. Leaving them out is how compound address fields were already handled. An org recomputes them when records are loaded, and auto-numbers can't be loaded at all. System fields such as `CreatedDate` aren't built from personal data, and subset seeds use them.
+
+Amends [decision 111](#decision-111).
 ## Open
 
 No questions are open at present.

@@ -59,9 +59,23 @@ Each object is a table, its fields the columns and `Id` the key. The catalog
 lists the objects that can be queried, read, created and replicated. It leaves
 out history, feed, share and change-event objects, custom metadata types,
 platform events, and external and big objects; `objects` narrows it further,
-with `*`, `?` and `[...]` patterns. Compound address and location fields are
-left out, since their parts are fields too, and so are base64 fields, which
-the Bulk API cannot export.
+with `*`, `?` and `[...]` patterns.
+
+Fields whose values the org derives are left out of the catalog, and so out of
+copies and images. Their values are computed from production's records, so
+anonymizing the fields they come from would leave them unchanged. An org
+computes them again when records are loaded. The catalog leaves out:
+
+- formula and roll-up summary fields, which the describe marks `calculated`;
+- auto-number fields, such as a case's `CaseNumber`;
+- compound fields, whose parts are fields too: a contact's or lead's `Name`,
+  built from `FirstName` and `LastName`, and address and location fields. The
+  parts name the compound field as their `compoundFieldName`. An account's
+  `Name` names itself and is stored, so it stays.
+
+Base64 fields are left out too, since the Bulk API cannot export them.
+Read-only fields the org sets, such as `CreatedDate`, stay: they aren't built
+from other fields, and subset seeds use them.
 
 A reference field that points at one object in the catalog is a foreign key
 to its `Id`. Polymorphic references, such as a task's `WhoId` and `WhatId`,

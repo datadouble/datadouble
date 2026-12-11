@@ -70,7 +70,7 @@ from datadouble_salesforce.cassettes import (
     scrub,
 )
 from datadouble_salesforce.fake import FakeField, FakeOrg, FakeTransport, sample_org
-from datadouble_salesforce.org import ObjectSummary, RestOrg
+from datadouble_salesforce.org import ObjectDescription, ObjectSummary, RestOrg
 from datadouble_salesforce.soql import (
     SoqlError,
     datetime_literal,
@@ -82,6 +82,7 @@ from datadouble_salesforce.soql import (
 from datadouble_salesforce.source import (
     SalesforceSource,
     StoredColumn,
+    derived,
     hidden_fields,
     included,
     kind,
@@ -348,6 +349,13 @@ def test_the_committed_cassette_replays() -> None:
     assert {(r.kind, r.name) for r in exercised.catalog.requirements} >= {
         (RequirementKind.PACKAGE, PACKAGE)
     }
+    # Fields the org derives are left out; an account's Name names itself and is kept.
+    columns = {t.name.name: {c.name for c in t.columns} for t in exercised.catalog.tables}
+    assert "Name" not in columns["Contact"]
+    assert {"FirstName", "LastName", "CreatedDate"} <= columns["Contact"]
+    assert "CaseNumber" not in columns["Case"]
+    assert "Fiscal" not in columns["Opportunity"]
+    assert "Name" in columns["Account"]
 
 
 def test_the_hidden_cassette_fails() -> None:
@@ -489,6 +497,38 @@ def test_catalog_choices() -> None:
     assert not included(ObjectSummary(name="Setting__mdt", **every), ())
     assert included(ObjectSummary(name="Acme__Thing__c", **every), ("Acme__*",))
     assert not included(ObjectSummary(name="Account", **every), ("Acme__*",))
+
+
+def test_derived_fields() -> None:
+    # As Salesforce answers: JSON, which the strict model reads.
+    description = ObjectDescription.model_validate_json(
+        json.dumps(
+            {
+                "name": "Contact",
+                "fields": [
+                    {"name": "Id", "type": "id"},
+                    {"name": "FirstName", "type": "string", "compoundFieldName": "Name"},
+                    {"name": "LastName", "type": "string", "compoundFieldName": "Name"},
+                    {"name": "Name", "type": "string", "compoundFieldName": None},
+                    {"name": "Score__c", "type": "double", "calculated": True},
+                    {"name": "Number__c", "type": "string", "autoNumber": True},
+                    {"name": "Title", "type": "string", "compoundFieldName": "Title"},
+                    {"name": "CreatedDate", "type": "datetime", "nillable": False},
+                ],
+            }
+        )
+    )
+    assert derived(description) == {"Name", "Score__c", "Number__c"}
+
+
+def test_the_catalog_leaves_out_derived_fields(org: RestOrg) -> None:
+    catalog = SalesforceSource(org, "62.0", ("Account", "Contact", "Case")).catalog()
+    columns = {t.name.name: {c.name for c in t.columns} for t in catalog.tables}
+    assert columns["Contact"].isdisjoint({"Name", "Greeting__c"})
+    assert {"FirstName", "LastName", "CreatedDate"} <= columns["Contact"]
+    assert "CaseNumber" not in columns["Case"]
+    assert {"Name", "CreatedDate"} <= columns["Account"]
+    assert "BillingAddress" not in columns["Account"]
 
 
 def test_exported_values_are_typed() -> None:
