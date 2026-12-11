@@ -187,7 +187,7 @@ Where `fetch` reads images from, and where it keeps them.
 | `staging` (required) | string |  | The staging directory that `fetch` unpacks images into, for `replicate` to copy from. |
 | `channel` | string | `"latest"` | The export stores' channel to fetch. A channel name is 1 to 63 lowercase letters, digits, `-` or `_`, starting with a letter or digit. |
 | `staging_channel` | string | `"active"` | The channel in staging that `fetch` points at each new image. `replicate` copies from it, and `activate` moves it. It follows the same naming rules as `channel`. |
-| `format` | [ImageFormat](#imageformat) | `"physical"` | Which image format to fetch: `physical` or `logical`. |
+| `format` | [ImageFormat](#imageformat) |  | Which image format to fetch: `physical` or `logical`. Defaults to `physical`, or to `logical` for an engine that makes only logical images, such as `salesforce`. |
 | `engine_version` | string |  | Which compatibility line's images to fetch, such as `8.4` (not `8.4.13`). Defaults to the newest line. |
 | `keep` | integer | `3` | How many generations staging keeps, so `activate` can roll back to them. At least 1. |
 

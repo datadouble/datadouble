@@ -1270,8 +1270,10 @@ class Fetch(_Model):
     """The channel in staging that ``fetch`` points at each new image.
     ``replicate`` copies from it, and ``activate`` moves it. It follows the
     same naming rules as ``channel``."""
-    format: ImageFormat = ImageFormat.PHYSICAL
-    """Which image format to fetch: ``physical`` or ``logical``."""
+    format: ImageFormat | None = None
+    """Which image format to fetch: ``physical`` or ``logical``. Defaults to
+    ``physical``, or to ``logical`` for an engine that makes only logical
+    images, such as ``salesforce``."""
     engine_version: str | None = None
     """Which compatibility line's images to fetch, such as ``8.4`` (not
     ``8.4.13``). Defaults to the newest line."""

@@ -23,6 +23,16 @@ entry here says how to move to it.
   rule on one of them must drop the rule. Build a new image from a Salesforce
   source to replace any image built before this release.
 
+### Fixed
+
+- **`fetch` stages Salesforce images**
+  ([#351](https://github.com/datadouble/datadouble/issues/351), decision 339).
+  `fetch.format` defaulted to `physical`, so fetching an image of an engine
+  that makes only logical images failed with "has no physical archive". When
+  the spec names no format, `fetch` now takes `physical` if the engine makes
+  physical images, and `logical` otherwise, with the same signature and hash
+  checks.
+
 ## [0.2.1] - 2026-12-13
 
 ### Sizes start from the core table
