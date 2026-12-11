@@ -568,18 +568,18 @@ def test_shape_classes_a_columns_values() -> None:
 def test_shape_shows_each_json_path_and_its_nesting() -> None:
     found = shape(inside(), PROFILE)
     assert [str(p.subject.path) for p in found.paths if isinstance(p.subject, PathKey)] == [
-        "$.contact.phones[*]",
         "$.contact.email",
+        "$.contact.phones[*]",
         "$.motto",
     ]
-    phones = found.paths[0].fact
+    phones = found.paths[1].fact
     assert (phones.sampled, phones.classes) == (24, {"phone": 12, "short-text": 12})
     one = shape(inside(), CONTACT_EMAIL)
     assert one.fact.classes == {"email": 12}
     assert one.paths == ()
     nested = shape(inside(), PathKey(PROFILE, "$.contact"))
     assert nested.fact.sampled == 0
-    assert [p.subject for p in nested.paths] == [PHONES, CONTACT_EMAIL]
+    assert [p.subject for p in nested.paths] == [CONTACT_EMAIL, PHONES]
     assert shape(inside(), PathKey(PROFILE, "$.cont")).paths == ()
 
 
@@ -619,6 +619,47 @@ def test_distinct_counts_values_never_says_which() -> None:
 
 
 # verdict and example
+
+
+TAGS = [{"id": str(n), "payload": json.dumps({"tags": ["a", "b"]})} for n in range(6)] + [
+    {"id": str(n), "payload": json.dumps({"tags": {f"p{n}@example.com": "v"}})}
+    for n in range(6, 12)
+]
+"""Documents where ``$.tags`` holds an array in some rows and data-like keys in others, two
+paths to ``discover`` (``$.tags[*]`` and ``$.tags.*``) that share one normal form."""
+
+
+@dataclass
+class EveryPathJudge:
+    """Calls each JSON path a person, more surely the more stars its name has."""
+
+    def judge(
+        self, brief: Brief, rows: Sequence[Row], more: Mapping[str, Sequence[str]]
+    ) -> Judgement:
+        return Judgement(
+            verdicts=[
+                Verdict(item.name, path, Judged.PERSON, 0.5 + 0.1 * path.count("*"))
+                for item in brief.columns
+                for path in [*item.paths, "$.never_asked"]
+            ]
+        )
+
+
+def test_two_names_for_one_path_give_one_shape_and_one_verdict() -> None:
+    source = Source(rows={**ROWS, LEADS: TAGS})
+    tags = PathKey(PAYLOAD, "$.tags[*]")
+    (found,) = shape(inside(source), PAYLOAD).paths
+    assert (found.subject, found.fact.sampled) == (tags, 18)
+    (judged,) = verdict(inside(source, EveryPathJudge()), PAYLOAD).verdicts
+    assert (judged.subject, judged.fact.kind, judged.fact.confidence) == (tags, Judged.PERSON, 0.6)
+
+
+def test_the_judge_reads_no_binary_column() -> None:
+    photo = key(CONTACTS_KEY, "photo")
+    with pytest.raises(InquiryError, match="binary"):
+        verdict(inside(), photo)
+    with pytest.raises(InquiryError, match="binary"):
+        example(inside(), photo, Judged.PERSON)
 
 
 def test_verdicts_cover_a_column_and_its_paths() -> None:
@@ -699,7 +740,6 @@ def test_a_rule_that_works_has_no_problems() -> None:
     assert (found.errors, found.left, found.wrong_type, found.too_long) == ({}, {}, 0, 0)
     assert found.limit is not None
     assert str(found.limit) == "80 characters"
-    assert found.longest is not None
     assert found.charset is None
 
 
@@ -727,6 +767,19 @@ def test_output_a_narrow_character_set_cant_store_is_counted(charset: str, added
     assert (plain.charset, plain.unstorable) == (charset, 0)
 
 
+@pytest.mark.parametrize(
+    ("charset", "added", "stored"),
+    [("latin1", "\x81\x8d\x8f\x90\x9d", True), ("latin1", "\x80", False), ("LATIN1", "\x81", True)],
+)
+def test_latin1_is_checked_as_each_engine_stores_it(charset: str, added: str, stored: bool) -> None:
+    source = Source(
+        expressions={"decorated": lambda row: f"{row['nickname']}{added}"},
+        charset={CONTACTS: {ColumnName("nickname"): charset}},
+    )
+    found = trial(NICKNAME, ExpressionRule(expression="decorated"), source)
+    assert found.unstorable == (0 if stored else len(PEOPLE))
+
+
 def test_character_sets_that_hold_everything_are_not_checked() -> None:
     source = Source(
         expressions={"decorated": lambda row: f"{row['nickname']}\U0001f600"},
@@ -739,8 +792,7 @@ def test_character_sets_that_hold_everything_are_not_checked() -> None:
 def test_outputs_longer_than_the_column_are_counted() -> None:
     found = trial(SHORT, FakerRule(faker=FakerKind.EMAIL))
     assert found.too_long == len(PEOPLE)
-    assert found.longest is not None
-    assert found.longest > 6
+    assert "longest" not in found.model_dump()
 
 
 def test_outputs_the_columns_type_cant_hold_are_counted() -> None:
@@ -758,8 +810,17 @@ def test_outputs_the_columns_type_cant_hold_are_counted() -> None:
         (ColumnKind.DECIMAL, "12.50", True),
         (ColumnKind.FLOAT, "1e5", True),
         (ColumnKind.FLOAT, "many", False),
+        (ColumnKind.FLOAT, "NaN", True),
+        (ColumnKind.FLOAT, "-Infinity", True),
+        (ColumnKind.DECIMAL, "NaN", False),
         (ColumnKind.BOOLEAN, "TRUE", True),
-        (ColumnKind.BOOLEAN, "yes", False),
+        (ColumnKind.BOOLEAN, " yes", True),
+        (ColumnKind.BOOLEAN, "off", True),
+        (ColumnKind.BOOLEAN, "maybe", False),
+        (ColumnKind.DATE, "0000-00-00", True),
+        (ColumnKind.DATE, "infinity", True),
+        (ColumnKind.DATE, "soon", False),
+        (ColumnKind.TIMESTAMP, "0000-00-00 00:00:00", True),
         (ColumnKind.TIMESTAMP, "2026-01-02 03:04:05", True),
         (ColumnKind.TIME, "03:04:05", True),
         (ColumnKind.TIME, "noon", False),
@@ -827,17 +888,29 @@ def test_a_unique_rule_with_too_few_fakes_fails() -> None:
     found = trial(
         CITY,
         FakerRule(faker=FakerKind.IPV4, unique=True),
-        Source(rows={**ROWS, CONTACTS: rows}),
+        Source(rows={**ROWS, CONTACTS: [*rows, {"id": "x", "city": None}]}),
+        rows=301,
+    )
+    assert found.errors == {RuleError.NOT_UNIQUE: 300}
+    assert (found.tried, found.changed, found.wrong_type) == (301, 0, 0)
+    assert trial(CITY, FakerRule(faker=FakerKind.EMAIL, unique=True)).errors == {}
+
+
+def test_a_unique_rule_finds_a_fake_for_every_value_as_a_build_does() -> None:
+    rows = [{"id": str(n), "city": f"place-{n}"} for n in range(200)]
+    found = trial(
+        CITY,
+        FakerRule(faker=FakerKind.FIRST_NAME, unique=True),
+        Source(rows={**ROWS, CONTACTS: [*rows, {"id": "x", "city": None}]}),
         rows=300,
     )
-    assert found.errors[RuleError.NOT_UNIQUE] >= 300 - 254
-    assert trial(CITY, FakerRule(faker=FakerKind.EMAIL, unique=True)).errors == {}
+    assert (found.errors, found.tried, found.changed) == ({}, 201, 200)
 
 
 def test_nulls_stay_null() -> None:
     rows = [{**row, "city": None} for row in ROWS[CONTACTS]]
     found = trial(CITY, FakerRule(faker=FakerKind.CITY), Source(rows={**ROWS, CONTACTS: rows}))
-    assert (found.tried, found.changed, found.longest, found.wrong_type) == (12, 0, None, 0)
+    assert (found.tried, found.changed, found.wrong_type) == (12, 0, 0)
 
 
 def test_null_on_a_path_runs_as_a_paths_rule() -> None:

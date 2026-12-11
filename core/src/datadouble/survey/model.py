@@ -425,10 +425,9 @@ class RuleTrialFact(_Model):
     """What the PII scan still finds in the rule's output, by detector."""
     limit: Limit | None = None
     """The most the column holds, as its engine counts it; none when it has no limit."""
-    longest: Count | None = None
-    """The longest output's length, in the limit's unit, or in characters without one."""
     too_long: Count = 0
-    """Outputs longer than the limit: a build cuts them, or fails for a JSON document."""
+    """Outputs longer than the limit: a build cuts them, or fails for a JSON document. Only
+    the count: an output's own length is a figure an expression rule could make of a value."""
     wrong_type: Count = 0
     """Outputs the column's type can't hold, such as text in a number column or null
     in a column that takes none."""

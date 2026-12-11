@@ -321,7 +321,7 @@ class MysqlProfile:
     def count(self, table: TableName, where: str | None, as_of: dt.datetime) -> int:
         """Rows that match the driver's condition, with ``:as_of`` bound, or every row."""
         filtered = "" if where is None else compose(" WHERE ({})", native(where))
-        statement = compose("SELECT COUNT(*) FROM {}{}", qualified(table), filtered)
+        statement = compose("SELECT COUNT(*) FROM {}{}", _named(qualified(table)), filtered)
         found = self.fetch(statement, {"as_of": _naive(as_of)}, f"counting {table}")
         return int(str(found[0][0]))
 
@@ -329,14 +329,14 @@ class MysqlProfile:
         self, table: TableName, column: ColumnName, rows: int, selection: Selection
     ) -> Sequence[SampleRow]:
         """The first rows that match, as text: the column, and the expression over each row."""
-        selected = compose("CAST({} AS CHAR)", quote(column))
+        selected = compose("CAST({} AS CHAR)", _named(quote(column)))
         if selection.expression is not None:
             selected += compose(", CAST(({}) AS CHAR)", native(selection.expression))
         filtered = (
             "" if selection.where is None else compose(" WHERE ({})", native(selection.where))
         )
         statement = compose(
-            "SELECT {} FROM {}{} LIMIT %(rows)s", selected, qualified(table), filtered
+            "SELECT {} FROM {}{} LIMIT %(rows)s", selected, _named(qualified(table)), filtered
         )
         params = {"as_of": _naive(selection.as_of), "rows": rows}
         return _text(self.fetch(statement, params, f"reading {table}.{column}"))
@@ -351,6 +351,14 @@ class MysqlProfile:
             for name, charset in found
             if str(charset) not in _UNICODE
         }
+
+
+def _named(identifier: str) -> str:
+    """A quoted identifier in a statement with named parameters, its ``%`` escaped.
+
+    PyMySQL reads every ``%`` in such a statement as the start of a parameter.
+    """
+    return identifier.replace("%", "%%")
 
 
 def _naive(moment: dt.datetime) -> dt.datetime:

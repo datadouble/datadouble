@@ -250,6 +250,8 @@ INQUIRED = [
                   JSON_OBJECT('phone', CONCAT('(415) 867-53', LPAD(g, 2, '0'))),
                   JSON_OBJECT('phone', JSON_ARRAY(CONCAT('(415) 867-53', LPAD(g, 2, '0')))))
         FROM seq""",
+    "CREATE TABLE `odd%name` (`pct%col` VARCHAR(10))",
+    "INSERT INTO `odd%name` VALUES ('a'), ('b')",
 ]
 
 
@@ -282,6 +284,14 @@ def test_inquiries_run_against_a_mysql_source(source: MysqlScratch) -> None:
                     people, ColumnName("city"), 5, Selection(as_of, expression="nope()")
                 )
             assert profile.charsets(people) == {"nickname": "utf8mb3", "city": "latin1"}
+            # A % in a name is no parameter.
+            odd = TableName.of(db, "odd%name")
+            assert profile.count(odd, "`pct%col` LIKE 'a%'", as_of) == 1
+            every = Selection(as_of=as_of, where="TRUE")
+            assert sorted(profile.matching(odd, ColumnName("pct%col"), 5, every)) == [
+                ("a",),
+                ("b",),
+            ]
 
             inside = Inside(
                 profile=profile, catalog=session.catalog(), capabilities=engine.capabilities()
@@ -313,6 +323,9 @@ def test_inquiries_run_against_a_mysql_source(source: MysqlScratch) -> None:
             )
             tried = try_rule(inside, city, omega, where="id <= 4").fact
             assert (tried.charset, tried.tried, tried.unstorable) == ("latin1", 4, 4)
+            # MySQL's latin1 stores the five characters Windows-1252 leaves undefined.
+            gaps = ExpressionRule(expression="CONCAT(CONVERT(city USING utf8mb4), _utf8mb4 0xC281)")
+            assert try_rule(inside, city, gaps).fact.unstorable == 0
             written = json.dumps([shown.model_dump(mode="json"), tried.model_dump(mode="json")])
             assert "Quarrington" not in written
             assert "867-53" not in written

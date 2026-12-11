@@ -34,7 +34,7 @@ import uuid
 from collections import Counter
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Annotated, Literal
 
@@ -372,14 +372,21 @@ def _sample(inside: Inside, table: Table, column: Column) -> list[str | None]:
 
 
 def _paths(values: Sequence[str]) -> dict[str, list[Scalar]]:
-    """Each JSON path's leaves, keyed by the path's normal form; paths that have none left out."""
+    """Each JSON path's leaves, keyed by the path's normal form, ranked as ``discover`` ranks them.
+
+    The paths seen in the most documents come first. Paths whose names have
+    no normal form are left out. A member whose key looks like data
+    (``$.*``) and an array's element (``$[*]``) share a normal form, so
+    their leaves are merged under it.
+    """
+    leaves = path_values(values)
     found: dict[str, list[Scalar]] = {}
-    for shown, leaves in path_values(values).items():
+    for seen in json_paths(values):
         try:
-            path = normal_path(shown)
+            path = normal_path(seen.path)
         except SubjectKeyError:
             continue
-        found.setdefault(path, []).extend(leaves)
+        found.setdefault(path, []).extend(leaves[seen.path])
     return found
 
 
@@ -422,10 +429,6 @@ def _shape(leaves: Sequence[Scalar]) -> ShapeFact:
     )
 
 
-def _ranked(paths: dict[str, list[Scalar]]) -> list[str]:
-    return sorted(paths, key=lambda p: (-len(paths[p]), p))[:_PATHS]
-
-
 def shape(inside: Inside, subject: ColumnKey | PathKey) -> ShapeAnswer:
     """What a column or JSON path holds, and the shape of each JSON path inside it.
 
@@ -440,10 +443,10 @@ def shape(inside: Inside, subject: ColumnKey | PathKey) -> ShapeAnswer:
     paths = _paths(present) if column.kind in {ColumnKind.TEXT, ColumnKind.JSON} else {}
     if path is None:
         fact = _shape(values)
-        inside_of = _ranked(paths)
+        inside_of = list(paths)[:_PATHS]
     else:
         fact = _shape(paths.get(path, []))
-        inside_of = [p for p in _ranked(paths) if p.startswith((f"{path}.", f"{path}["))]
+        inside_of = [p for p in paths if p.startswith((f"{path}.", f"{path}["))][:_PATHS]
     return ShapeAnswer(
         subject=subject,
         fact=fact,
@@ -482,6 +485,9 @@ def _judging(
     are cut as ``discover`` cuts them. Also each path's normal form, by the
     name the judge knows it by.
     """
+    if column.kind is ColumnKind.BINARY:
+        message = f"{table.name}.{column.name} holds binary data, which the judge doesn't read"
+        raise InquiryError(message)
     columns = tuple(c for c in table.columns if c.kind is not ColumnKind.BINARY)
     names = tuple(c.name for c in columns)
     with _engine(f"sampling {table.name}"):
@@ -509,6 +515,19 @@ def _judging(
         primary_key=tuple(str(k) for k in table.primary_key),
     )
     return brief, rows, normal
+
+
+def _normalized(answer: Judgement, normal: dict[str, str]) -> Judgement:
+    """A call's verdicts with each path in its normal form, so two names for one path merge.
+
+    Verdicts on paths the judge wasn't asked about are dropped.
+    """
+    verdicts = [
+        replace(v, path=None if v.path is None else normal[v.path])
+        for v in answer.verdicts
+        if v.path is None or v.path in normal
+    ]
+    return replace(answer, verdicts=verdicts)
 
 
 def _judge(inside: Inside) -> tuple[Judge, str]:
@@ -540,13 +559,13 @@ def verdict(inside: Inside, subject: ColumnKey | PathKey) -> VerdictAnswer:
         if answer.unreadable:
             unreadable += 1
         else:
-            answers.append(answer)
+            answers.append(_normalized(answer, normal))
     found: list[Judgment] = []
-    for (_, shown), merged_verdict in sorted(
+    for (_, found_path), merged_verdict in sorted(
         merged(answers).items(), key=lambda item: item[0][1] or ""
     ):
         key: ColumnKey | PathKey = (
-            column_key if shown is None else PathKey(column_key, normal[shown])
+            column_key if found_path is None else PathKey(column_key, found_path)
         )
         if path is not None and key != subject:
             continue
@@ -590,6 +609,7 @@ def example(inside: Inside, subject: ColumnKey | PathKey, kind: Judged) -> Examp
 # try_rule
 
 _REASONS = (
+    ("unique replacement", RuleError.NOT_UNIQUE),
     ("holds an object", RuleError.HOLDS_OBJECT),
     ("holds an array", RuleError.HOLDS_ARRAY),
     ("same member twice", RuleError.DUPLICATE_MEMBER),
@@ -601,7 +621,10 @@ rule, never goes into an answer."""
 
 _INTEGER = re.compile(r"^[+-]?\d+$")
 _DECIMAL = re.compile(r"^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$")
-_BOOLEAN = frozenset({"0", "1", "true", "false", "t", "f"})
+_FLOAT = re.compile(r"^([+-]?(inf|infinity)|nan)$", re.IGNORECASE)
+_BOOLEAN = frozenset({"0", "1", "true", "false", "t", "f", "yes", "no", "y", "n", "on", "off"})
+_ZERO_DATE = "0000-00-00"
+_FOREVER = frozenset({"infinity", "-infinity"})
 
 _BMP = 0xFFFF
 
@@ -619,19 +642,29 @@ def _parses(read: Callable[[str], object], text: str) -> bool:
     return True
 
 
+def _dated(read: Callable[[str], object], text: str) -> bool:
+    """Whether a date or timestamp column takes ``text``.
+
+    An ISO date or time, MySQL's zero date or PostgreSQL's infinities.
+    """
+    return text.startswith(_ZERO_DATE) or text in _FOREVER or _parses(read, text)
+
+
 _TYPES: dict[ColumnKind, Callable[[str], bool]] = {
     ColumnKind.INTEGER: lambda t: bool(_INTEGER.match(t)),
     ColumnKind.DECIMAL: lambda t: bool(_DECIMAL.match(t)),
-    ColumnKind.FLOAT: lambda t: bool(_DECIMAL.match(t)),
-    ColumnKind.BOOLEAN: lambda t: t.lower() in _BOOLEAN,
-    ColumnKind.DATE: lambda t: _parses(dt.date.fromisoformat, t),
-    ColumnKind.TIMESTAMP: lambda t: _parses(dt.datetime.fromisoformat, t),
+    ColumnKind.FLOAT: lambda t: bool(_DECIMAL.match(t) or _FLOAT.match(t)),
+    ColumnKind.BOOLEAN: lambda t: t.strip().lower() in _BOOLEAN,
+    ColumnKind.DATE: lambda t: _dated(dt.date.fromisoformat, t),
+    ColumnKind.TIMESTAMP: lambda t: _dated(dt.datetime.fromisoformat, t),
     ColumnKind.TIME: lambda t: _parses(dt.time.fromisoformat, t),
     ColumnKind.JSON: lambda t: _parses(json.loads, t),
     ColumnKind.UUID: lambda t: _parses(uuid.UUID, t),
 }
 """What text each kind of column can hold, as its engine reads text; kinds not listed
-(text, binary, arrays and the engine's own types) aren't checked."""
+(text, binary, arrays and the engine's own types) aren't checked. Each check takes what
+any supported engine takes, so it can miss text one engine refuses but never counts text
+an engine takes."""
 
 
 def _fits(column: Column, output: str | None) -> bool:
@@ -656,9 +689,19 @@ def _codec(name: str) -> Callable[[str], bool]:
     return stores
 
 
+_cp1252 = _codec("cp1252")
+_LATIN1_EXTRA = frozenset("\x81\x8d\x8f\x90\x9d")
+"""The five characters MySQL's latin1 stores that Windows-1252 leaves undefined."""
+
+
+def _latin1(text: str) -> bool:
+    """Whether MySQL's latin1 stores ``text``: Windows-1252, with its five gaps filled."""
+    return all(char in _LATIN1_EXTRA or _cp1252(char) for char in text)
+
+
 _CHARSETS: dict[str, Callable[[str], bool]] = {
     # MySQL, in its lower case. Its latin1 is Windows-1252, and its utf8 is utf8mb3.
-    "latin1": _codec("cp1252"),
+    "latin1": _latin1,
     "ascii": _codec("ascii"),
     "utf8mb3": _bmp,
     "utf8": _bmp,
@@ -726,12 +769,21 @@ def _apply(
         found.errors[RuleError.ENGINE] += 1
         return found
     anonymizer = Anonymizer(inside.key, inside.locales, inside.models)
-    made: dict[str, str] = {}
+    unique: dict[str, str] | RuleError | None = None
+    if isinstance(rule, FakerRule) and rule.unique:
+        unique = _unique(anonymizer, rule, column.kind, rows)
     for row in rows:
         found.tried += 1
         original = row[0]
         if isinstance(rule, ExpressionRule):
             output = row[1]
+        elif isinstance(unique, RuleError):
+            if original is not None:
+                found.errors[unique] += 1
+                continue
+            output = None
+        elif unique is not None:
+            output = None if original is None else unique[original]
         else:
             try:
                 output = _replace(anonymizer, rule, path, column.kind, original)
@@ -740,13 +792,21 @@ def _apply(
                 continue
         found.changed += output != original
         found.outputs.append(output)
-        if original is not None and output is not None:
-            made.setdefault(original, output)
-    if isinstance(rule, FakerRule) and rule.unique:
-        collided = len(made) - len(set(made.values()))
-        if collided:
-            found.errors[RuleError.NOT_UNIQUE] += collided
     return found
+
+
+def _unique(
+    anonymizer: Anonymizer, rule: FakerRule, kind: ColumnKind, rows: Sequence[SampleRow]
+) -> dict[str, str] | RuleError:
+    """A unique rule's replacements for every distinct value, made at once as a build makes them.
+
+    Or why that failed: a build fails the whole column when it can't find enough fakes.
+    """
+    values = [row[0] for row in rows if row[0] is not None]
+    try:
+        return anonymizer.replacements(rule, kind, values, unique=True, limit=None).values
+    except AnonymizeError as error:
+        return _reason(error)
 
 
 def try_rule(
@@ -785,7 +845,6 @@ def try_rule(
     for (_, detector), hits in scan.findings().items():
         left[detector] += hits
     limit: Limit | None = inside.capabilities.limit(column)
-    lengths = [limit.length(o) if limit else len(o) for o in present]
     with _engine(f"reading the character sets of {table.name}"):
         charset = inside.profile.charsets(table.name).get(column.name)
     stores = _CHARSETS.get(charset or "")
@@ -797,7 +856,6 @@ def try_rule(
         errors=dict(sorted(outputs.errors.items())),
         left=dict(sorted(left.items())),
         limit=limit,
-        longest=max(lengths, default=None),
         too_long=sum(1 for o in present if limit is not None and not limit.fits(o)),
         wrong_type=sum(1 for o in outputs.outputs if not _fits(column, o)),
         charset=charset if stores is not None else None,
