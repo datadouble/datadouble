@@ -10,6 +10,17 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A `paths` rule keeps a document's `\uXXXX` escapes**
+  ([#288](https://github.com/datadouble/datadouble/issues/288)).
+  A document that escapes every character outside ASCII, as many JSON
+  writers do, was written back with those characters raw, so a column whose
+  character set can't hold them (MySQL's latin1, or utf8mb3 for emoji)
+  rejected the rewrite and failed the run. A document that was all ASCII
+  now stays all ASCII, its fakes escaped too. One with raw characters keeps
+  them raw.
+
 ## [0.1.4] - 2026-12-09
 
 ### Fixed

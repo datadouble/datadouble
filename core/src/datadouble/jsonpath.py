@@ -123,16 +123,24 @@ def _refuse_constant(name: str) -> None:
     raise ValueError(message)
 
 
-def dumps(value: Json) -> str:
-    """Write a document with standard spacing (``", "`` and ``": "``), numbers as read."""
+def dumps(value: Json, *, ascii_only: bool = False) -> str:
+    r"""Write a document with standard spacing (``", "`` and ``": "``), numbers as read.
+
+    With ``ascii_only``, characters outside ASCII are written as ``\uXXXX``
+    escapes, a character beyond the first 65,536 as a pair of them, so the
+    text stays ASCII. Otherwise they are written as they are.
+    """
     if isinstance(value, Number):
         return value.text
     if isinstance(value, list):
-        return "[" + ", ".join(dumps(item) for item in value) + "]"
+        return "[" + ", ".join(dumps(item, ascii_only=ascii_only) for item in value) + "]"
     if isinstance(value, dict):
-        members = (f"{dumps(name)}: {dumps(item)}" for name, item in value.items())
+        members = (
+            f"{dumps(name, ascii_only=ascii_only)}: {dumps(item, ascii_only=ascii_only)}"
+            for name, item in value.items()
+        )
         return "{" + ", ".join(members) + "}"
-    return json.dumps(value, ensure_ascii=False)
+    return json.dumps(value, ensure_ascii=ascii_only)
 
 
 def number(text: str, *, integer: bool) -> Json:

@@ -229,11 +229,17 @@ class PlanError(Exception):
     """A spec that cannot be planned against the catalog."""
 
     def __init__(self, problems: tuple[str, ...], strict: StrictReport | None = None) -> None:
-        """Keep every problem, and the strict-mode report if it failed."""
+        """Keep every problem, and the strict-mode report if it failed.
+
+        Each problem is a note too, so a traceback, such as a failing test's,
+        says what they were.
+        """
         count = len(problems)
         super().__init__(f"the plan has {count} problem{'s' if count != 1 else ''}")
         self.problems = problems
         self.strict = strict
+        for problem in problems:
+            self.add_note(problem)
 
 
 class _Model(BaseModel):

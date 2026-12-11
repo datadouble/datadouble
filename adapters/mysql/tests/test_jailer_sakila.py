@@ -83,8 +83,10 @@ def datadouble_keys(catalog: Catalog, extract: Path) -> KeySets:
 
 def test_jailer_and_datadouble_choose_the_same_rows(tmp_path: Path) -> None:
     """Sakila's store and staff refer to each other, so the closure needs the keys strategy."""
-    if not (JAILER / "export.json").is_file():
-        pytest.skip("no Jailer export; run in the Compose default group")
+    # Outside Compose there is no Jailer volume. Inside, the jailer service
+    # is healthy only once its export is complete, so a missing file fails.
+    if not JAILER.is_dir():
+        pytest.skip("no Jailer volume; run in the Compose mysql group")
     spec = parse_spec(
         "name: sakila\n"
         "sources: {app: {engine: mysql, connection: {url: {env: DATADOUBLE_TEST_MYSQL_URL}}}}\n"

@@ -928,6 +928,7 @@ def test_plan_error_message() -> None:
     error = PlanError(("one",))
     assert str(error) == "the plan has 1 problem"
     assert str(PlanError(("a", "b"))) == "the plan has 2 problems"
+    assert PlanError(("a", "b")).__notes__ == ["a", "b"]
 
 
 def test_omitted_requirements() -> None:
