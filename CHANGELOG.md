@@ -35,6 +35,14 @@ entry here says how to move to it.
   their names must add a rule on `Account.Name`. The rule applies to every
   account, so business accounts get fake names too.
 
+### Added
+
+- **Salesforce images name their record types**
+  ([#356](https://github.com/datadouble/datadouble/issues/356), decision 341).
+  Records keep the source org's `RecordTypeId`, which means nothing in another
+  org. `objects.json` now lists each record type of the image's objects by Id,
+  object and developer name, so a loader can map them to the target org's.
+
 ### Fixed
 
 - **`fetch` stages Salesforce images**

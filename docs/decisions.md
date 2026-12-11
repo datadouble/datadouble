@@ -3086,6 +3086,12 @@ Amends [decision 111](#decision-111).
 **Decided:** An engine adapter's capabilities say whether it runs software in containers (`containers`, true by default). For one that doesn't, such as Salesforce, a spec may leave out `runtime`. The build then gets a runtime that starts nothing: anything that still needs a container, such as a model server, fails saying the spec has no runtime. Releasing it does nothing, so the build never touches a Docker socket.
 
 **Why:** A Salesforce spec had to declare `runtime: {docker: {}}`, and the run needed the Docker socket, although nothing was started. That's a needless requirement on whoever runs the build, and a needless privilege on the machine. Failing when something does need a container keeps the error as clear as before.
+
+### 341. Salesforce images name their record types {#decision-341}
+
+**Decided:** A Salesforce extract reads the record types of the objects it extracts (`RecordType`: `Id`, `SobjectType`, `DeveloperName`), and `objects.json` carries them, in the extract and in each image, as `record_types`. Each group's working copy and image keep only their own objects' record types. Records keep the source's `RecordTypeId`. The list is metadata, outside the catalog: no rules, strict mode or subsets apply to it, and an image without it still reads.
+
+**Why:** Record type Ids are per org, so a loader putting an image's records into a sandbox or scratch org couldn't map `RecordTypeId` to anything, and every record would get the default record type. Page layouts, picklists and automation often depend on record types, so the copy would behave differently from production. The object and developer name identify a record type across orgs. Record types are configuration, not records, so they belong beside the records rather than among them.
 ## Open
 
 No questions are open at present.

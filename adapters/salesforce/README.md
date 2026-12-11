@@ -140,6 +140,13 @@ upgraded.
 
 ## Images
 
+Each image's `objects.json` lists the record types of its objects, as
+`record_types`: each one's Id in the source org, its object and its
+developer name. Records keep the source's `RecordTypeId`, which means
+nothing in another org, so a loader maps each Id to the target org's record
+type of the same object and developer name. Record types are configuration,
+read once during the extract and never anonymized or subset.
+
 Images are `logical` only. `fetch` stages them on the non-production side, with
 the same signature and hash checks as other engines' images: `fetch.format`
 defaults to `logical` for Salesforce. There is no server to start, so they

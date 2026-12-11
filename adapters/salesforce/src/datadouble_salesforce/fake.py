@@ -40,7 +40,14 @@ _PAGE = 2000
 _BOOLEAN = {"boolean"}
 _INTEGER = {"int", "long"}
 _NUMBER = {"double", "currency", "percent"}
-_PREFIXES = {"Account": "001", "Contact": "003", "Opportunity": "006", "User": "005", "Case": "500"}
+_PREFIXES = {
+    "Account": "001",
+    "Contact": "003",
+    "Opportunity": "006",
+    "User": "005",
+    "Case": "500",
+    "RecordType": "012",
+}
 _VERSION_PATH = re.compile(r"^/services/data/v(?P<version>\d+\.\d+)(?P<rest>/.*)$")
 _FIELD_DEFINITIONS = re.compile(r"^SELECT .* FROM FieldDefinition WHERE ", re.IGNORECASE)
 _FIELD_PERMISSIONS = re.compile(r"^SELECT .* FROM FieldPermissions WHERE ", re.IGNORECASE)
@@ -508,7 +515,7 @@ def sample_org(path: Path) -> FakeOrg:
     cases; fields the org derives (a contact's compound ``Name`` and formula
     ``Greeting__c``, and a case's auto-numbered ``CaseNumber``), which the
     catalog leaves out; tasks whose references are
-    polymorphic; leads; history and
+    polymorphic; leads; record types of accounts and leads; history and
     non-queryable objects the catalog leaves out; and a managed package,
     ``dd_ratings``, whose object rates accounts. Phone numbers are in the
     fictional 555-01xx range and email addresses at example.com.
@@ -528,9 +535,21 @@ def sample_org(path: Path) -> FakeOrg:
             FakeField("BillingCity"),
             FakeField("CompareName", internal=True),
             FakeField("ParentId", "reference", reference_to=("Account",)),
+            FakeField("RecordTypeId", "reference", reference_to=("RecordType",)),
             FakeField("CreatedDate", "datetime", nillable=False),
         ),
     )
+    # Configuration, not records: queryable, but not created through the data APIs.
+    org.add_object(
+        "RecordType",
+        (FakeField("SobjectType", nillable=False), FakeField("DeveloperName", nillable=False)),
+        createable=False,
+    )
+    record_types = {
+        name: org.insert("RecordType", {"SobjectType": "Account", "DeveloperName": name})
+        for name in ("Customer", "Partner")
+    }
+    org.insert("RecordType", {"SobjectType": "Lead", "DeveloperName": "Inbound"})
     org.add_object(
         "Contact",
         (
@@ -610,6 +629,7 @@ def sample_org(path: Path) -> FakeOrg:
                     "NumberOfEmployees": 10 * number,
                     "BillingCity": "Springfield",
                     "ParentId": accounts[number // 4 - 1] if number and number % 4 == 0 else None,
+                    "RecordTypeId": record_types["Partner" if number % 5 == 0 else "Customer"],
                     "CreatedDate": created + dt.timedelta(days=number),
                 },
             )
