@@ -462,7 +462,9 @@ class Anonymizer:
             raise AnonymizeError(message) from None
         except ValueError:
             return value
-        ascii_only = value.isascii()
+        # A document that escapes any character keeps every character escaped, so a
+        # writer that escapes only some of them still gets text its column can store.
+        ascii_only = value.isascii() or "\\u" in value
         before = dumps(document, ascii_only=ascii_only)
         after = dumps(self._rewrite_document(rule, document), ascii_only=ascii_only)
         return value if after == before else after

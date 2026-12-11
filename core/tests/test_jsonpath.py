@@ -191,6 +191,11 @@ def test_a_rewritten_document_keeps_its_escaping(monkeypatch: pytest.MonkeyPatch
     raw = '{"Email": "renée@example.net", "Note": "Café \U0001f600"}'
     out = a.rewrite_json(rule, raw)
     assert '"Note": "Café \U0001f600"' in out
+    # A document that escapes some characters escapes them all.
+    mixed = '{"Email": "renée@example.net", "Note": "\\ud83d\\ude00"}'
+    out = a.rewrite_json(rule, mixed)
+    assert out.isascii()
+    assert json.loads(out)["Note"] == "\U0001f600"
 
     def accented(*_args: object) -> str:
         return "zoë@example.com"
