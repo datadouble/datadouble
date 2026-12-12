@@ -51,6 +51,7 @@ from datadouble.survey.keys import (
     CodeKey,
     ColumnKey,
     PathKey,
+    PatternKey,
     SizeKey,
     SourceKey,
     SubjectKey,
@@ -64,7 +65,7 @@ from datadouble.survey.profiling import Signal, ValueClass
 FORMAT_VERSION: Literal[1] = 1
 """The format this release writes, and the only one it reads."""
 
-_SUBJECT_TYPES = (SourceKey, TableKey, ColumnKey, PathKey, SizeKey, CodeKey)
+_SUBJECT_TYPES = (SourceKey, TableKey, ColumnKey, PathKey, SizeKey, CodeKey, PatternKey)
 
 
 class _Model(BaseModel):

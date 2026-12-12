@@ -74,10 +74,15 @@ names that thing in a form a person can read and type.
 | JSON path | a column's key, `:`, and a path | `crm.leads.payload:$.consumer.phone` |
 | size | `size/` and the size's name | `size/qa` |
 | code base | `code/`, a name, `@` and a revision | `code/web-app@4f2a1c` |
+| table pattern | `pattern/` and the glob | `pattern/tmp_*` |
 
 A size is one of the specs the survey renders, such as the `qa` size of the
 `crm` pipeline. A code base is a repository whose code uses the source, at
-one revision.
+one revision. A table pattern is a glob a spec's `exclude` or
+`structure_only` lists, such as `"tmp_*"` or `"TABLE *"`, written after the
+prefix exactly as the spec writes it, spaces and all. It matches tables as a
+build matches them, part by part from the right, and with the spec's
+`case_sensitive` setting.
 
 Every table key in one survey has the same number of parts, so the key
 `crm.contacts.email` is a column in a survey that names tables in two parts
@@ -254,7 +259,7 @@ current decision.
 | Channel | Subject | Choice |
 | --- | --- | --- |
 | `sizes` | size | The size's `seeds`, and the size it `extends`, if it only narrows another. |
-| `disposition` | table | `keep`, `structure_only` or `exclude`. |
+| `disposition` | table, table pattern | `keep`, `structure_only` or `exclude`. A pattern's `keep` means no spec lists it. |
 | `handling` | column, JSON path | A `method`, its `rule`, and an optional `where` condition. |
 | `relations` | column | The column it references, and an optional `when` condition; or none. |
 

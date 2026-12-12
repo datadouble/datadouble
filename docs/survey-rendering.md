@@ -32,7 +32,7 @@ describe it:
 | --- | --- |
 | `extends`, `name` | the size |
 | `subset.seeds` | the size's seeds |
-| `exclude`, `structure_only` | table dispositions |
+| `exclude`, `structure_only` | the dispositions of tables and table patterns |
 | `anonymize` | column and JSON path handling |
 | `verify.pii_scan.allow` | false alarms that a PII scan finding backs |
 | `subset.virtual_fks` | the references columns make |
@@ -71,6 +71,15 @@ A table decided `exclude` goes into `exclude`, and one decided
 `structure_only` into `structure_only`, by its full name, such as
 `crm.audit_log`. A table decided `keep` renders nothing, since the spec copies
 a table unless it says otherwise.
+
+A table pattern, such as `"tmp_*"`, is a subject of its own
+([`pattern/tmp_*`](survey-format.md#keys)), with a disposition like a
+table's. Decided `exclude` or `structure_only`, it renders into that list as
+the glob itself, so a spec that excludes hundreds of scratch tables by one
+pattern still has one line for them. Decided `keep`, it renders nothing: no
+spec names it any more. Each table the pattern matches takes its disposition
+without a decision of its own, as a build applies the pattern, and the
+[web view](using/refine.md#web-unresolved) shows the table as decided by it.
 
 ### Handling {#handling}
 
@@ -201,8 +210,9 @@ fails and names the file instead of writing it.
 Some entries in the owned settings are things a survey can't hold. Rendering
 leaves those as written:
 
-- patterns and short names in `exclude` and `structure_only`, such as
-  `"*.archived_*"`, since a disposition is about one table;
+- short names in `exclude` and `structure_only`, such as `archived_logs`,
+  since a survey names every table in full, and a pattern no key can hold,
+  such as one with a space at either end;
 - a `structure_only` entry for a table the survey excludes, since a table in
   both lists is excluded either way;
 - `anonymize` tables named by a pattern or a short name, such as
@@ -277,9 +287,11 @@ Drift reads each difference this way:
 
 - A size's `extends` and seeds that differ from its decision propose a new
   sizes decision.
-- A table in `exclude` or `structure_only` proposes that disposition. A
-  table the survey excludes or keeps without rows, and no spec lists,
-  proposes `keep`. A table in both lists is excluded.
+- A table or table pattern in `exclude` or `structure_only` proposes that
+  disposition. A table or pattern the survey excludes or keeps without rows,
+  and no spec lists, proposes `keep`. One in both lists is excluded. So a
+  pattern changed from `"temp_*"` to `"tmp_*"` proposes `keep` for the old
+  one and `exclude` for the new.
 - A rule under `anonymize` proposes that handling. An expression's `where`
   moves to the handling's `where`, and each path of a `paths` rule is its own
   proposal.

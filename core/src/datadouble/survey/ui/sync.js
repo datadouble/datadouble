@@ -20,7 +20,7 @@ import { ApiError, subjectPath } from "./api.js";
 export async function readAll(get) {
   const survey = await get("survey");
   const listed = await get("subjects");
-  return { survey, subjects: listed.subjects };
+  return { survey, subjects: listed.subjects, covered: listed.covered };
 }
 
 /**

@@ -191,7 +191,13 @@ entry here says how to move to it.
   model that goes away, carries on after a restart from the tables it
   hasn't finished without writing a fact twice, and runs the detectors
   alone when there is no judge model. A new survey's first open is written
-  whole or not at all, so a session killed partway starts it over. `GET /survey` reports its progress as
+  whole or not at all, so a session killed partway starts it over. A table
+  pattern in `exclude` or `structure_only`, such as `"tmp_*"`, is a subject
+  of its own, `pattern/tmp_*`, adopted, rendered and drifted like a table's
+  disposition. Each table it matches takes its disposition with no decision
+  of its own: `GET /subjects` and `GET /subjects/{key}` report it as
+  `covered`, and the web view shows such a table as decided, naming the
+  pattern. `GET /survey` reports its progress as
   `judge_pass`, which the MCP server's `get_survey` passes on, and the web
   view shows it as a line that updates as the pass goes. `GET
   /subjects/{key}` now answers for a table or column with no history of its

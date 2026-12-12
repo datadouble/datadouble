@@ -12,7 +12,8 @@ A survey owns only some of a spec's settings:
 
 - ``extends`` and ``name``, from the size;
 - ``subset.seeds``, from the size's seeds;
-- ``exclude`` and ``structure_only``, from table dispositions;
+- ``exclude`` and ``structure_only``, from the dispositions of tables and of
+  table patterns;
 - ``anonymize``, from column and JSON path handling;
 - ``verify.pii_scan.allow``, from false alarms that a PII scan finding backs;
 - ``subset.virtual_fks``, from the references columns are decided to make.
@@ -28,8 +29,8 @@ whose layout it can't follow, such as a spec written as JSON, is written out
 again whole instead, which keeps its settings but loses its comments.
 
 Within the owned settings, entries the survey can't hold stay as written:
-patterns and short table names in ``exclude``, ``structure_only`` and
-``anonymize``, ``anonymize`` tables that rewrite JSON inside JSON,
+short table names in ``exclude`` and ``structure_only``, patterns and short
+table names in ``anonymize``, ``anonymize`` tables that rewrite JSON inside JSON,
 ``allow`` entries with patterns of their own, and virtual references that
 name a parent table without its column, or several columns. The survey names tables in
 full, and its entries replace written ones of the same name.
@@ -55,8 +56,10 @@ from datadouble.locales.base import Detector
 from datadouble.names import ColumnName, SpecName, check_name
 from datadouble.spec import EXTENDS, ExpressionRule, PiiScan, Rule, Spec, Subset, Verify
 from datadouble.survey.keys import (
+    GLOB,
     ColumnKey,
     PathKey,
+    PatternKey,
     SizeKey,
     SubjectKey,
     SubjectKeyError,
@@ -96,7 +99,6 @@ SCAN_KINDS: Final = frozenset(str(kind) for kind in Signal) & frozenset(
 ALLOW_ALL: Final = "%"
 """The ``LIKE`` pattern that allows every value a detector flags."""
 
-_GLOB = frozenset("*?[")
 _JSON: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
 _RULE: TypeAdapter[Rule] = TypeAdapter(Rule)
 _ALLOW_PATH = re.compile(r"\$[.\[]")
@@ -155,12 +157,26 @@ def table_key(text: str, table_parts: int, known: Known | None = None) -> TableK
     A name with more dots than a table has parts is a table whose parts hold
     dots only if the survey knows that table, in ``known``.
     """
-    if _GLOB.intersection(text):
+    if GLOB.intersection(text):
         return None
     pieces = text.split(".")
     if len(pieces) == table_parts and all(pieces):
         return TableKey(tuple(pieces))
     return None if known is None else known.get(text)
+
+
+def listed(text: str, table_parts: int, known: Known | None = None) -> TableKey | PatternKey | None:
+    """The table or table pattern an ``exclude`` or ``structure_only`` entry names.
+
+    None for a short name, or a pattern no key can hold, which stay as written.
+    """
+    found = table_key(text, table_parts, known)
+    if found is not None or not GLOB.intersection(text):
+        return found
+    try:
+        return PatternKey(text)
+    except SubjectKeyError:
+        return None
 
 
 def allow_name(key: ColumnKey | PathKey) -> str:
@@ -602,11 +618,11 @@ class RenderedSpec:
         )
 
     def _written_tables(self, document: Mapping[str, JsonValue]) -> dict[SubjectKey, list[str]]:
-        """The tables ``exclude`` and ``structure_only`` name in full, by their current names."""
+        """The tables and patterns ``exclude`` and ``structure_only`` name, by current names."""
         found: dict[SubjectKey, list[str]] = {}
         for setting in ("exclude", "structure_only"):
             for name in strings(document.get(setting)):
-                key = table_key(name, self.table_parts, self.known)
+                key = listed(name, self.table_parts, self.known)
                 if key is not None:
                     found.setdefault(self._resolve(key), []).append(name)
         return found
@@ -623,7 +639,7 @@ class RenderedSpec:
         kept = [
             Item(None, name)
             for name in strings(document.get(key))
-            if (table := table_key(name, self.table_parts, self.known)) is None
+            if (table := listed(name, self.table_parts, self.known)) is None
             or self._resolve(table) in held | excluded
         ]
         items = (*kept, *(item for item in rendered if item.subject not in held))
@@ -789,7 +805,9 @@ class RenderedSpec:
         """
         found: SubjectKey | None = None
         match where:
-            case ("exclude",) | ("structure_only",) | ("anonymize",):
+            case ("exclude",) | ("structure_only",):
+                found = listed(name, self.table_parts, self.known)
+            case ("anonymize",):
                 found = table_key(name, self.table_parts, self.known)
             case ("anonymize", _, _, "paths"):
                 try:
@@ -1034,16 +1052,21 @@ def _dispositions(state: State) -> dict[Disposition, tuple[Item, ...]]:
     records = [
         (record.subject, record, record.choice.disposition)
         for record in state.accepted(Channel.DISPOSITION)
-        if isinstance(record.subject, TableKey) and isinstance(record.choice, DispositionChoice)
+        if isinstance(record.subject, TableKey | PatternKey)
+        and isinstance(record.choice, DispositionChoice)
     ]
     return {
         disposition: tuple(
-            Item(None, table_name(table), (_line(record),), table, told=_told(record))
-            for table, record, given in records
+            Item(None, _listed_name(subject), (_line(record),), subject, told=_told(record))
+            for subject, record, given in records
             if given is disposition
         )
         for disposition in Disposition
     }
+
+
+def _listed_name(subject: TableKey | PatternKey) -> str:
+    return subject.glob if isinstance(subject, PatternKey) else table_name(subject)
 
 
 def _relations(state: State) -> tuple[Item, ...]:

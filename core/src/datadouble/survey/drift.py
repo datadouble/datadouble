@@ -63,6 +63,7 @@ from datadouble.survey.render import (
     allow_subject,
     allowed_kinds,
     known_tables,
+    listed,
     lookup,
     owned_table,
     read_document,
@@ -233,14 +234,14 @@ class _Drift:
     # Dispositions
 
     def given(self, document: Mapping[str, JsonValue]) -> dict[SubjectKey, Disposition]:
-        """The dispositions a spec file gives the tables it names in full."""
+        """The dispositions a spec file gives the tables it names in full, and its patterns."""
         given: dict[SubjectKey, Disposition] = {}
         for setting, disposition in (
             ("structure_only", Disposition.STRUCTURE_ONLY),
             ("exclude", Disposition.EXCLUDE),
         ):
             for name in strings(document.get(setting)):
-                key = table_key(name, self.parts, self.known)
+                key = listed(name, self.parts, self.known)
                 if key is not None:
                     given[self.state.resolve(key)] = disposition
         return given

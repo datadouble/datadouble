@@ -6,15 +6,17 @@
 import shutil
 from collections.abc import Iterator
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
+from test_survey_serve import served
 
 from datadouble.catalog import Catalog, ColumnKind
 from datadouble.engine import EngineError
 from datadouble.names import ColumnName, EngineName, FileDigest, SpecName, TableName
 from datadouble.survey import adopt as adopting
 from datadouble.survey.drift import UNKNOWN, drift
-from datadouble.survey.keys import ColumnKey, PathKey, SizeKey, TableKey
+from datadouble.survey.keys import ColumnKey, PathKey, PatternKey, SizeKey, TableKey
 from datadouble.survey.log import EVENTS, Survey
 from datadouble.survey.model import (
     Actor,
@@ -37,8 +39,9 @@ from datadouble.survey.model import (
     StructureFact,
 )
 from datadouble.survey.render import render
-from datadouble.survey.session import Options, Refine, SessionError
-from datadouble.survey.state import RefusedError, State
+from datadouble.survey.serve import AsOwner, application
+from datadouble.survey.session import ACTOR, Options, Refine, SessionError
+from datadouble.survey.state import Coverage, RefusedError, State
 from fakes import table
 
 FIXTURES = Path(__file__).parent / "fixtures" / "survey"
@@ -96,6 +99,8 @@ SHOP = Catalog(
         table("support_tickets", ("id", "body"), namespace="shop"),
         table("zz_misc", ("id",), namespace="shop"),
         table("warehouses", ("id", "city"), namespace="shop"),
+        table("TABLE 43", ("id", "notes"), namespace="shop"),
+        table("log_2026", ("id", "line"), namespace="shop"),
     ),
 )
 
@@ -222,6 +227,60 @@ def test_what_the_specs_name_keeps_its_own_decisions(started: Refine) -> None:
     assert agent.choice == HandlingChoice(method=Method.FALSE_ALARM)
     # A JSON column with rules for paths has no column default.
     assert state.decision(PAYLOAD, Channel.HANDLING) is None
+
+
+def test_tables_a_pattern_covers_read_as_decided(started: Refine) -> None:
+    state = started.state
+    backup = state.decision(PatternKey("*_backup"), Channel.DISPOSITION)
+    assert backup is not None
+    assert backup.choice == DispositionChoice(disposition=Disposition.EXCLUDE)
+    assert (backup.proposed_by, backup.reviewed) == (UNKNOWN, True)
+    backups = TableKey(("orders_backup",))
+    assert state.covering(backups, case_sensitive=False) == Coverage(
+        PatternKey("*_backup"), Disposition.EXCLUDE, backup.id
+    )
+    assert state.covering(WAREHOUSES, case_sensitive=False) is None
+    spaced = state.covering(TableKey(("TABLE 43",)), case_sensitive=False)
+    assert spaced is not None
+    assert (spaced.pattern, spaced.disposition) == (PatternKey("TABLE *"), Disposition.EXCLUDE)
+    logs = state.covering(TableKey(("log_2026",)), case_sensitive=False)
+    assert logs is not None
+    assert (logs.pattern, logs.disposition) == (
+        PatternKey("log_*"),
+        Disposition.STRUCTURE_ONLY,
+    )
+    # Covered tables get no keep of their own, and their columns no keep_real.
+    for covered in ("TABLE 43", "log_2026"):
+        key = TableKey((covered,))
+        assert state.decision(key, Channel.DISPOSITION) is None
+        assert state.decision(ColumnKey(key, ColumnName("id")), Channel.HANDLING) is None
+    imports = TableKey(("tmp_import",))
+    started.record(QuestionAsked(actor=ACTOR, subject=imports, question="Is it still used?"))
+    with served(application(started, AsOwner(started))) as client:
+        listed = client.get("/subjects").json()
+        assert sorted(listed["covered"]) == [
+            '"TABLE 43"',
+            "log_2026",
+            "orders_backup",
+            "tmp_import",
+        ]
+        assert listed["covered"]["orders_backup"] == {
+            "pattern": "pattern/*_backup",
+            "glob": "*_backup",
+            "disposition": "exclude",
+            "decision": backup.id,
+        }
+        # A table only its columns name, and one with history of its own.
+        assert client.get("/subjects/orders_backup").json()["covered"]["glob"] == "*_backup"
+        assert client.get("/subjects/tmp_import").json()["covered"]["glob"] == "tmp_*"
+        assert client.get("/subjects/tmp_import.id").json()["covered"] is None
+        assert client.get("/subjects/warehouses").json()["covered"] is None
+        under = client.get("/subjects", params={"under": "warehouses"}).json()
+        assert under["covered"] == {}
+        # The pattern is a subject of its own, read like any other.
+        pattern = client.get(f"/subjects/{quote('pattern/TABLE *', safe='')}").json()
+        assert (pattern["kind"], pattern["covered"]) == ("pattern", None)
+        assert "disposition" in pattern["current"]
 
 
 def test_a_later_open_only_drifts(tmp_path: Path, specs: Path) -> None:

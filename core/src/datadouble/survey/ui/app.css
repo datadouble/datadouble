@@ -135,7 +135,8 @@ header p {
   color: var(--warn);
 }
 
-.badge.below {
+.badge.below,
+.badge.covered {
   color: var(--muted);
 }
 

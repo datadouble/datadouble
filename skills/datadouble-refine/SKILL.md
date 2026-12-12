@@ -145,7 +145,7 @@ A `choice` names its channel:
 
 | Channel | Subject | Choice |
 | --- | --- | --- |
-| `disposition` | table | `{"channel": "disposition", "disposition": "keep"}`, or `structure_only`, or `exclude` |
+| `disposition` | table, or a table pattern such as `pattern/tmp_*` | `{"channel": "disposition", "disposition": "keep"}`, or `structure_only`, or `exclude` |
 | `handling` | column, JSON path | `{"channel": "handling", "method": "fake", "rule": {"faker": "email"}}` |
 | `relations` | column | `{"channel": "relations", "parent": "crm.accounts.id"}`, optionally with `when`; no `parent` says it references nothing |
 | `sizes` | size, such as `size/qa` | `{"channel": "sizes", "seeds": {"crm.contacts": "created_at >= :as_of - INTERVAL 90 DAY"}}` |

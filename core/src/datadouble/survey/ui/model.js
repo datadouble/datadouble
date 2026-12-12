@@ -101,10 +101,26 @@ function makeNode(id, level, name, fullName) {
     summary: null,
     parent: null,
     children: [],
+    covered: null,
     unresolved: false,
     reasons: [],
     below: 0,
   };
+}
+
+const STRENGTH = ["exclude", "structure_only", "keep"];
+
+/**
+ * A table node's disposition as a build applies it: its own accepted decision,
+ * or the table pattern that covers it, whichever copies less. A build excludes
+ * a table that both an exclude pattern and its own keep name.
+ */
+export function dispositionOf(table) {
+  const own = currentChoice(table, "disposition")?.disposition;
+  const pattern = table?.covered?.disposition;
+  const found = [own, pattern].filter((each) => each !== undefined);
+  found.sort((a, b) => STRENGTH.indexOf(a) - STRENGTH.indexOf(b));
+  return found[0];
 }
 
 function hasCurrent(summary, channel) {
@@ -128,7 +144,7 @@ function needsHandling(node) {
   }
   const column = node.level === "path" ? node.parent : node;
   const table = column?.parent;
-  const disposition = table?.level === "table" ? currentChoice(table, "disposition")?.disposition : undefined;
+  const disposition = table?.level === "table" ? dispositionOf(table) : undefined;
   if (disposition === "exclude" || disposition === "structure_only") {
     return false;
   }
@@ -141,7 +157,8 @@ function needsHandling(node) {
 /**
  * Why a node is unresolved: each question about it that has no answer yet.
  *
- * - A table needs an accepted disposition: keep, structure_only or exclude.
+ * - A table needs an accepted disposition: keep, structure_only or exclude,
+ *   its own or a table pattern's that covers it.
  * - A column or JSON path of a kept table needs an accepted handling. A
  *   column whose JSON paths are in the tree is answered through them, and a
  *   JSON path is answered by its column's handling when it has none of its
@@ -155,7 +172,7 @@ function needsHandling(node) {
 export function reasonsOf(node) {
   const summary = node.summary;
   const reasons = [];
-  if (node.level === "table" && !hasCurrent(summary, "disposition")) {
+  if (node.level === "table" && !hasCurrent(summary, "disposition") && node.covered === null) {
     reasons.push("no disposition");
   }
   if (needsHandling(node) && !hasCurrent(summary, "handling")) {
@@ -180,14 +197,15 @@ export function reasonsOf(node) {
  *
  * Tables sit under their database and, for engines with three-part names,
  * their schema; columns under their table; JSON paths under their column.
- * Sources, sizes and code bases sit in a group of their own. A table or
+ * Sources, sizes, table patterns and code bases sit in a group of their own. A table or
  * column with no history of its own still gets a node when something under
  * it has history. Each node knows whether it is unresolved, and `below`
- * counts the unresolved nodes under it.
+ * counts the unresolved nodes under it. `covered` is GET /subjects' map from
+ * a table's key to the table pattern it takes its disposition from.
  */
-export function buildTree(summaries, tableParts) {
+export function buildTree(summaries, tableParts, covered = {}) {
   const root = makeNode("root", "root", "", "");
-  const other = makeNode("group:other", "other", "Sources, sizes and code", "Sources, sizes and code");
+  const other = makeNode("group:other", "other", "Sources, sizes, table patterns and code", "Sources, sizes, table patterns and code");
   const nodes = new Map();
 
   function attach(parentNode, child) {
@@ -241,6 +259,12 @@ export function buildTree(summaries, tableParts) {
 
   for (const summary of summaries) {
     subject(summary.key, summary.kind, summary.parent).summary = summary;
+  }
+  for (const [key, coverage] of Object.entries(covered)) {
+    const table = nodes.get(key);
+    if (table !== undefined) {
+      table.covered = coverage;
+    }
   }
   if (other.children.length > 0) {
     root.children.unshift(other);
@@ -559,6 +583,15 @@ export function describeFact(fact) {
   }
 }
 
+/** What a table pattern gives a table, as its detail says it, or null. */
+export function describeCoverage(covered) {
+  if (covered === null || covered === undefined) {
+    return null;
+  }
+  const what = covered.disposition === "exclude" ? "Excluded" : "Copied without rows (structure_only)";
+  return `${what} by the table pattern ${covered.glob} (${covered.pattern}, decision ${covered.decision})`;
+}
+
 /** One piece of evidence: another event, a place in code, or a scan finding's count. */
 export function describeEvidence(item) {
   if (item.event !== undefined) {
@@ -601,6 +634,10 @@ export function touched(events, most = 40) {
     }
     if (typeof event.subject === "string") {
       keys.add(event.subject);
+      // A table pattern's decision reaches every table it matches.
+      if (event.subject.startsWith("pattern/")) {
+        everything = true;
+      }
     }
   }
   return { keys: [...keys], everything: everything || keys.size > most };

@@ -26,7 +26,7 @@ from datadouble.spec import (
 )
 from datadouble.survey import render as render_module
 from datadouble.survey.drift import UNKNOWN, drift
-from datadouble.survey.keys import ColumnKey, PathKey, SizeKey, SubjectKey, TableKey
+from datadouble.survey.keys import ColumnKey, PathKey, PatternKey, SizeKey, SubjectKey, TableKey
 from datadouble.survey.log import EVENTS, Survey
 from datadouble.survey.model import (
     Actor,
@@ -499,6 +499,7 @@ def test_a_file_in_another_layout_is_written_out_again(survey: Survey) -> None:
 )
 def test_unusual_layouts_still_render_the_same_settings(survey: Survey, written: str) -> None:
     sized(survey)
+    decide(survey, PatternKey("*.tmp"), DispositionChoice(disposition=Disposition.EXCLUDE))
     decide(
         survey,
         EMAIL,
@@ -510,6 +511,7 @@ def test_unusual_layouts_still_render_the_same_settings(survey: Survey, written:
     document = yaml.safe_load(spec.text(written))
     assert document["subset"]["seeds"] == {"crm.contacts": "id < 100"}
     assert document["verify"]["pii_scan"]["allow"] == {"crm.contacts.email": {"email": ["%"]}}
+    assert "*.tmp" in document["exclude"]
 
 
 def test_written_spellings_and_order_stay(survey: Survey) -> None:
@@ -525,6 +527,7 @@ def test_written_spellings_and_order_stay(survey: Survey) -> None:
     decide(
         survey, TableKey(("crm", "sessions")), DispositionChoice(disposition=Disposition.EXCLUDE)
     )
+    decide(survey, PatternKey("*.tmp"), DispositionChoice(disposition=Disposition.EXCLUDE))
     written = (
         "name: crm-qa\n"
         "exclude:\n"
@@ -663,10 +666,12 @@ def test_a_spec_file_must_be_a_mapping(survey: Survey) -> None:
 def test_entries_the_survey_cannot_hold_stay_as_written(survey: Survey) -> None:
     sized(survey)
     decide(survey, AUDIT, DispositionChoice(disposition=Disposition.EXCLUDE))
+    decide(survey, PatternKey("*.archived_*"), DispositionChoice(disposition=Disposition.EXCLUDE))
     written = (
         "name: crm-qa\n"
         "exclude:\n"
         "- '*.archived_*'\n"
+        "- archived_sessions\n"
         "- crm.sessions\n"
         "structure_only: [crm.events]\n"
         "anonymize:\n"
@@ -682,7 +687,8 @@ def test_entries_the_survey_cannot_hold_stay_as_written(survey: Survey) -> None:
         "      tickets.body: {email: ['%']}\n"
     )
     document = yaml.safe_load(render(survey.state)[CRM_QA].text(written))
-    assert document["exclude"] == ["*.archived_*", "crm.audit_log"]
+    # A short name stays; the survey names tables in full, and holds patterns.
+    assert document["exclude"] == ["*.archived_*", "archived_sessions", "crm.audit_log"]
     assert "structure_only" not in document
     assert document["anonymize"] == {"tickets": {"body": {"scrub": ["email"]}}}
     assert document["verify"]["pii_scan"]["allow"] == {

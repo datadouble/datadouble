@@ -16,6 +16,7 @@ const state = {
   me: null,
   survey: null,
   summaries: new Map(),
+  covered: new Map(),
   tree: null,
   view: model.parseHash(location.hash),
   open: new Set(),
@@ -81,16 +82,17 @@ function notify(text, tone = "info") {
 
 function rebuild() {
   const summaries = [...state.summaries.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-  state.tree = model.buildTree(summaries, state.survey.table_parts);
+  state.tree = model.buildTree(summaries, state.survey.table_parts, Object.fromEntries(state.covered));
   renderHeader();
   render();
 }
 
 async function loadAll() {
-  const { survey, subjects } = await readAll(get);
+  const { survey, subjects, covered } = await readAll(get);
   state.survey = survey;
   state.seq = Math.max(state.seq, survey.seq);
   state.summaries = new Map(subjects.map((summary) => [summary.key, summary]));
+  state.covered = new Map(Object.entries(covered));
   rebuild();
   // Open panels keep showing what they had until their subjects are read again.
   await reloadDetails();
@@ -113,9 +115,19 @@ async function reloadDetails() {
       state.details.add(detail.key);
     }
     state.detailData.set(detail.key, detail);
-    state.summaries.set(detail.key, detail);
+    remember(detail);
   }
   render();
+}
+
+/** Keep a subject read on its own, and the table pattern that covers it, if it is a table. */
+function remember(detail) {
+  state.summaries.set(detail.key, detail);
+  if (detail.covered) {
+    state.covered.set(detail.key, detail.covered);
+  } else {
+    state.covered.delete(detail.key);
+  }
 }
 
 async function refreshSubjects(keys) {
@@ -123,7 +135,7 @@ async function refreshSubjects(keys) {
     keys.map(async (key) => {
       try {
         const detail = await get(subjectPath(key));
-        state.summaries.set(detail.key, detail);
+        remember(detail);
         if (state.details.has(detail.key)) {
           state.detailData.set(detail.key, detail);
         }
@@ -143,7 +155,7 @@ async function loadDetail(key) {
   try {
     const detail = await get(subjectPath(key));
     state.detailData.set(key, detail);
-    state.summaries.set(detail.key, detail);
+    remember(detail);
   } catch (error) {
     state.details.delete(key);
     if (error instanceof ApiError && error.status === 401) {
@@ -496,6 +508,7 @@ function nodeRow(row) {
       label,
       node.unresolved ? el("span", { class: "badge unresolved", title: "What has no answer yet" }, `unresolved: ${node.reasons.join(", ")}`) : null,
       !row.open && node.below > 0 ? el("span", { class: "badge below" }, `${node.below} unresolved below`) : null,
+      node.covered ? el("span", { class: "badge covered", title: model.describeCoverage(node.covered) }, `${node.covered.disposition} by ${node.covered.glob}`) : null,
       ...(node.summary?.live ?? []).map(chip),
     ),
     row.depth,
@@ -518,9 +531,11 @@ function detailPanel(key) {
   if (data === undefined) {
     return el("div", { class: "details" }, "Reading…");
   }
+  const covered = model.describeCoverage(data.covered);
   return el(
     "div",
     { class: "details" },
+    covered === null ? null : el("p", { class: "covered" }, covered),
     section("Decisions", [...data.decisions].reverse().map((decision) => decisionItem(decision, data))),
     section(
       "Evidence: facts",

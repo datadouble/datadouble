@@ -513,7 +513,8 @@ class Refine:
         self._flagged: set[tuple[int, int]] = set()
         self._asked: set[tuple[int, int]] = set()
         self._catalog = options.catalog
-        self._case_sensitive = options.case_sensitive
+        self.case_sensitive = options.case_sensitive
+        """Whether the spec matches names case-sensitively, as its table patterns do."""
         self.background: Background | None = None
         """The session's own work in the background, such as its judge pass, if it has any."""
         for event in self.survey.events:
@@ -651,7 +652,7 @@ class Refine:
         for fact in catalog_facts(catalog, keys):
             self._append(fact)
         drifted = [self._append(found) for found in drift(self.state, specs)]
-        start = Start(catalog, keys, specs, owner, case_sensitive=self._case_sensitive)
+        start = Start(catalog, keys, specs, owner, case_sensitive=self.case_sensitive)
         adopted = adopt(self.state, self._append, start, drifted)
         self.log(
             f"started the survey from {len(specs)} spec files and the catalog's"

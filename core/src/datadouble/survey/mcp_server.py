@@ -94,8 +94,8 @@ _Subject = Annotated[
     Field(
         min_length=1,
         description="A subject key: a table (crm.contacts), a column (crm.contacts.email),"
-        " a JSON path (crm.contacts.profile:$.address.city), a size (size/qa) or a code base"
-        " (code/web-app@4f2a1c).",
+        " a JSON path (crm.contacts.profile:$.address.city), a size (size/qa), a code base"
+        " (code/web-app@4f2a1c) or a table pattern a spec lists (pattern/tmp_*).",
     ),
 ]
 _Id = Annotated[int, Field(ge=1)]
@@ -249,8 +249,10 @@ class Tools:
         """Summaries of the survey's subjects, in key order; by default only the unresolved ones.
 
         Each has its key, kind, version, current decision on each channel, the ids of its
-        proposed, stale and unreviewed decisions, and its open questions. Start each round
-        here.
+        proposed, stale and unreviewed decisions, and its open questions. "covered" maps
+        each table a spec's pattern (a "pattern" subject, such as pattern/tmp_*) excludes or
+        copies without rows to that pattern: such a table is decided, though it has no
+        disposition of its own. Start each round here.
         """
         query = {"unresolved": "true"} if unresolved else {}
         if under is not None:
@@ -261,7 +263,8 @@ class Tools:
     def get_subject(self, key: _Subject) -> dict[str, JsonValue]:
         """One subject in full: its facts, decisions, questions, inquiries and events.
 
-        Its "version" is the if_version for writes about it. Facts are counts, shapes,
+        Its "version" is the if_version for writes about it; for a table, "covered" names
+        the pattern it takes its disposition from, if any. Facts are counts, shapes,
         verdicts and invented examples, never real values; a contradicted fact no longer
         holds. Read this before proposing anything about the subject.
         """

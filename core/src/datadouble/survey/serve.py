@@ -25,7 +25,7 @@ import contextlib
 import ipaddress
 import json
 import socket
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from hashlib import sha256
 from http import HTTPStatus
@@ -51,7 +51,7 @@ from datadouble.survey.access import (
     Tokens,
     cookie_name,
 )
-from datadouble.survey.keys import SubjectKey, SubjectKeyError, parent, parse_key
+from datadouble.survey.keys import SubjectKey, SubjectKeyError, TableKey, parent, parse_key
 from datadouble.survey.model import DecisionStatus, Event, KeyContext
 from datadouble.survey.render import RenderError, SpecFileError
 from datadouble.survey.session import (
@@ -76,6 +76,7 @@ from datadouble.survey.session import (
     json_of,
 )
 from datadouble.survey.state import (
+    Coverage,
     DecisionRecord,
     FactRecord,
     InquiryRecord,
@@ -358,6 +359,36 @@ def _summary(
         "unresolved": _unresolved(state, record),
         "live": [_brief(d, when(d.version)) for d in decisions if d.status in _LIVE],
     }
+
+
+def _coverage(found: Coverage | None) -> JsonValue:
+    """The table pattern a table takes its disposition from, if any."""
+    if found is None:
+        return None
+    return {
+        "pattern": str(found.pattern),
+        "glob": found.pattern.glob,
+        "disposition": str(found.disposition),
+        "decision": found.decision,
+    }
+
+
+def _table_of(key: SubjectKey) -> TableKey | None:
+    """The table a subject is, or is in; None for a subject outside the data."""
+    current: SubjectKey | None = key
+    while current is not None and not isinstance(current, TableKey):
+        current = parent(current)
+    return current
+
+
+def _covered(state: State, keys: Iterable[SubjectKey], *, case_sensitive: bool) -> JsonValue:
+    """Each table of ``keys``, or that holds one, that a table pattern covers."""
+    found: dict[str, JsonValue] = {}
+    for table in sorted({t for key in keys if (t := _table_of(key)) is not None}):
+        coverage = state.covering(table, case_sensitive=case_sensitive)
+        if coverage is not None:
+            found[str(table)] = _coverage(coverage)
+    return found
 
 
 def _unrecorded(key: SubjectKey) -> JsonValue:
@@ -818,27 +849,43 @@ class _Api:
             if under_text is not None:
                 under = state.resolve(parse_key(under_text, state.header.table_parts))
             currents = _currents(state)
+            inside = [
+                record for record in state.walk() if under is None or _within(record.key, under)
+            ]
             found = [
                 _summary(state, record, currents, self._when)
-                for record in state.walk()
-                if (under is None or _within(record.key, under))
-                and (not unresolved or _unresolved(state, record))
+                for record in inside
+                if not unresolved or _unresolved(state, record)
             ]
-        return JSONResponse({"subjects": found})
+            covered = _covered(
+                state,
+                (record.key for record in inside),
+                case_sensitive=self.refine.case_sensitive,
+            )
+        return JSONResponse({"subjects": found, "covered": covered})
 
     async def subject(self, request: Request, caller: Caller) -> Response:
         del caller
         key = self._subject(request)
         with self.refine.reading() as state:
             record = state.subject(key)
+            resolved = state.resolve(key)
+            table = resolved if isinstance(resolved, TableKey) else None
+            covered = (
+                None
+                if table is None
+                else state.covering(table, case_sensitive=self.refine.case_sensitive)
+            )
             if record is None:
-                resolved = state.resolve(key)
                 if not any(_within(other, resolved) for other in state.subjects):
                     message = f"{key} has no history in the survey"
                     raise NotFoundError(message)
-                return JSONResponse(_unrecorded(resolved))
+                return JSONResponse(
+                    {**_as_dict(_unrecorded(resolved)), "covered": _coverage(covered)}
+                )
             body: JsonValue = {
                 **_as_dict(_summary(state, record, _current_of(state, record), self._when)),
+                "covered": _coverage(covered),
                 "events": [json_of(self.refine.event(seq)) for seq in record.events],
                 "facts": [_fact(state.facts[seq]) for seq in record.facts],
                 "decisions": [_decision(state.decisions[seq]) for seq in record.decisions],
