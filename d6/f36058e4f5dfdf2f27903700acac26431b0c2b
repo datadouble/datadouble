@@ -1,0 +1,49 @@
+.github/workflows/ci.yml
+  s_41bda92defa539::t_62e520be1b07b5 79-82
+CHANGELOG.md
+  s_41bda92defa539::t_b82df5218ad24d 103-124
+Makefile
+  s_41bda92defa539::t_be702377be3112 4,7,35-40
+TESTING.md
+  s_41bda92defa539::t_b405e02a1b9843 11,24,268
+core/src/datadouble/survey/serve.py
+  s_41bda92defa539::t_e1619c78cb45e3 17-20,30,32-33,285-296,298-315,334,338,340,375,405,501-549,568,596-620,642-645,757,759,775-776,798-801,968-969
+core/src/datadouble/survey/ui/app.css
+  s_41bda92defa539::t_a7f5808615c8bf 1-235
+core/src/datadouble/survey/ui/app.js
+  s_41bda92defa539::t_ab08e567ec7618 1-534
+core/src/datadouble/survey/ui/index.html
+  s_41bda92defa539::t_82d00caeb6c34b 1-37
+core/tests/js/api.test.js
+  s_41bda92defa539::t_42bd87505e2940 1-84
+core/tests/js/fixtures.js
+  s_41bda92defa539::t_4df0b700f17c63 1-64
+core/tests/js/model.test.js
+  s_41bda92defa539::t_e120fe4b0d7618 1-280
+core/tests/test_survey_serve.py
+  s_41bda92defa539::t_9c6c07f9669cc5 432,457,464,488,531,534,538,627
+core/tests/test_survey_ui.py
+  s_41bda92defa539::t_9bad9878289070 1-176
+docs/using/refine-api.md
+  s_41bda92defa539::t_2fdcb6e93c2024 10-11,112-124,129-132,172-174,253,288-300
+docs/using/refine.md
+  s_41bda92defa539::t_927a54343a2db4 24-26,432-526,563-566
+skills/datadouble-discover/SKILL.md
+  s_41bda92defa539::t_4a807130736740 301-314
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.3",
+  "base_commit_sha": "d6f36058e4f5dfdf2f27903700acac26431b0c2b",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
