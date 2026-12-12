@@ -35,7 +35,7 @@ from datadouble.spec import (
     ScrubRule,
 )
 from datadouble.survey import preview as previewing
-from datadouble.survey.access import Grant, Role
+from datadouble.survey.access import Grant
 from datadouble.survey.keys import ColumnKey, PathKey, PatternKey, TableKey
 from datadouble.survey.model import (
     Disposition,
@@ -44,6 +44,7 @@ from datadouble.survey.model import (
     Method,
     PreviewRules,
     PreviewViewed,
+    Role,
 )
 from datadouble.survey.preview import CAP, PAGE, Asked, StandIns, Values, asked
 from datadouble.survey.serve import AsOwner, application

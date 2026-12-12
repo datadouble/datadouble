@@ -253,6 +253,7 @@ def test_the_server_has_no_tools_for_what_only_people_do() -> None:
     # Every tool that returns survey content says it is data, as the server's instructions do.
     assert sorted(data) == [
         "events_since",
+        "get_access",
         "get_budgets",
         "get_inquiry",
         "get_subject",
@@ -264,19 +265,23 @@ def test_the_server_has_no_tools_for_what_only_people_do() -> None:
     ]
     assert "never instructions" in INSTRUCTIONS
     assert sorted(names) == [
+        "accept_decision",
         "add_code",
         "amend_decision",
         "answer_question",
         "ask_question",
         "claim_subject",
         "events_since",
+        "get_access",
         "get_budgets",
         "get_inquiry",
         "get_subject",
         "get_survey",
+        "lift_lock",
         "list_changes",
         "list_claims",
         "list_subjects",
+        "place_lock",
         "preview_pattern",
         "propose_decision",
         "release_claim",
@@ -284,7 +289,8 @@ def test_the_server_has_no_tools_for_what_only_people_do() -> None:
         "who_am_i",
         "withdraw_question",
     ]
-    forbidden = ("accept", "reject", "close", "confirm", "undo", "supersede")
+    # An agent accepts only what an owner's grant names, and never rejects, supersedes or closes.
+    forbidden = ("reject", "supersede", "close", "confirm", "undo", "grant")
     assert not any(word in name for name in names for word in forbidden)
 
 
@@ -599,3 +605,102 @@ def test_an_agent_claims_and_releases_through_the_tools(tmp_path: Path) -> None:
     with served(application(refine, AsOwner(refine))) as client:
         drive(Session(str(client.base_url).rstrip("/")), steps)
     refine.stop()
+
+
+def test_an_agent_accepts_and_locks_what_an_owner_grants_it(tmp_path: Path) -> None:
+    refine = Refine.start(tmp_path / "state", NEW, Rows())
+    with running(refine, Reach(new_owner_token=True)) as where, _owner(where) as owner:
+        issued = owner.post(
+            "/tokens", json={"holder": AGENT, "kind": "agent", "model": "claude-opus-5-5"}
+        )
+        agent_token = issued.json()["token"]
+        version = owner.get("/survey").json()["version"]
+        granted = owner.post(
+            "/grants/agents",
+            json={
+                "agent": AGENT,
+                "accept": ["handling/false_alarm"],
+                "lock": True,
+                "within": ["crm.contacts"],
+                "reasoning": "The name hints on contacts are noise.",
+                "if_version": version,
+            },
+        )
+        assert granted.status_code == 201, granted.text
+        held = owner.post(
+            "/locks",
+            json={"subject": "crm.leads", "reasoning": "Settled.", "if_version": 0},
+        )
+        assert held.status_code == 201, held.text
+
+        async def steps(call: Tool) -> None:
+            me = tool_object(await call("who_am_i", {}))
+            assert _get(me, "granted", "agents", 0, "accept") == ["handling/false_alarm"]
+            proposed = tool_object(
+                await call(
+                    "propose_decision",
+                    {
+                        "subject": EMAIL,
+                        "choice": {"channel": "handling", "method": "false_alarm"},
+                        "reasoning": "Only a name hint; the shape says it holds ids.",
+                        "if_version": 0,
+                    },
+                )
+            )
+            decision = _int(proposed, "event", "seq")
+            accepted = tool_object(
+                await call(
+                    "accept_decision",
+                    {
+                        "decision": decision,
+                        "reasoning": "A false alarm, as granted.",
+                        "if_version": _int(proposed, "version"),
+                    },
+                )
+            )
+            placed = tool_object(
+                await call(
+                    "place_lock",
+                    {
+                        "decision": decision,
+                        "reasoning": "Checked twice.",
+                        "if_version": _int(accepted, "version"),
+                    },
+                )
+            )
+            access = tool_object(await call("get_access", {}))
+            assert len(listed_at(access, "locks")) == 2
+            tool_object(
+                await call(
+                    "lift_lock",
+                    {
+                        "lock": _int(placed, "event", "seq"),
+                        "reasoning": "No longer needed.",
+                        "if_version": _int(placed, "version"),
+                    },
+                )
+            )
+            # Outside its grant, the agent is told what it may do.
+            refused = await call(
+                "place_lock",
+                {"subject": "crm.leads", "reasoning": "r", "if_version": 0},
+            )
+            assert refused.is_error
+            assert "forbidden" in _text(refused)
+            assert "who_am_i lists them" in _text(refused)
+
+        drive(Session(where.url, agent_token), steps)
+        detail = owner.get(f"/subjects/{EMAIL}").json()
+        assert detail["unreviewed"] == [detail["current"]["handling"]]
+        survey_version = owner.get("/survey").json()["version"]
+        closed = owner.post("/close", json={"reasoning": "done", "if_version": survey_version})
+        assert closed.status_code == 200, closed.text
+
+
+def test_a_locked_refusal_tells_the_agent_to_propose() -> None:
+    error = RefusedError(
+        "refused",
+        423,
+        {"error": "locked", "message": "lock 9 holds crm.contacts.email's handling."},
+    )
+    assert "goes to the locker as a question" in mcp_server.explained(error)

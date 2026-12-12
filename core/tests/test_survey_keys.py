@@ -285,6 +285,11 @@ TEXT_FIELDS = {
     "SpecAdopted.file": "a spec file's name, with no directory",
     "SpecAdopted.digest": "a hash",
     "BudgetSet.holder": "an actor's name",
+    "RoleGranted.holder": "a person's name",
+    "RoleGranted.within": "subject keys and globs an owner wrote",
+    "AgentGranted.agent": "an agent's name",
+    "AgentGranted.within": "subject keys and globs an owner wrote",
+    "LockPlaced.policy": "a policy's id",
     "Header.pipeline": "a pipeline's name",
 }
 

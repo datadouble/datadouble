@@ -1,0 +1,328 @@
+# Copyright (c) 2026- Tight Line LLC
+# SPDX-License-Identifier: MIT
+
+"""Who may decide what in a survey, as its log records it: role grants, agents' grants and locks.
+
+These are events like any other, so they travel with the survey and hold in
+every session that opens it. :class:`Authority` is the part of a survey's
+:class:`~datadouble.survey.state.State` that keeps them. It checks what the log
+alone can tell: that only a person grants, that an agent accepts or locks only
+what a grant lets it, and that a lock names a decision that is accepted. What
+a caller's token or sign-in gives them is not in the log, so the session
+checks the rest (:mod:`datadouble.survey.rights`).
+"""
+
+import datetime as dt
+import fnmatch
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from datadouble.survey.keys import SubjectKey, parent
+from datadouble.survey.model import (
+    Actor,
+    ActorKind,
+    AgentGranted,
+    Channel,
+    Choice,
+    DecisionKind,
+    DecisionStatus,
+    GrantRevoked,
+    LockLifted,
+    LockPlaced,
+    Role,
+    RoleGranted,
+)
+
+if TYPE_CHECKING:
+    from datadouble.survey.state import State
+
+type _Change = Callable[[], None]
+type AccessEvent = RoleGranted | AgentGranted | GrantRevoked | LockPlaced | LockLifted
+"""The events :class:`Authority` keeps."""
+
+
+class AuthorityError(Exception):
+    """An access event the log can't take; the state turns it into a refusal."""
+
+
+def covers(within: Iterable[str], key: SubjectKey | None) -> bool:
+    """Whether a grant that holds ``within`` some scopes holds for ``key``.
+
+    No scopes means the whole survey, and only that holds for the survey as a
+    whole (``key`` None). A scope is a subject key or a glob of keys; it holds
+    for each subject it matches and for everything inside one, so ``crm.leads``
+    holds for the table and its columns, and ``crm.leads.*`` for its columns only.
+    """
+    scopes = tuple(within)
+    if not scopes:
+        return True
+    current = key
+    while current is not None:
+        text = str(current)
+        if any(fnmatch.fnmatchcase(text, scope) for scope in scopes):
+            return True
+        current = parent(current)
+    return False
+
+
+@dataclass(slots=True)
+class RoleRecord:
+    """A role a person holds, in the whole survey or within some subjects."""
+
+    id: int
+    holder: str
+    role: Role
+    within: tuple[str, ...]
+    by: Actor
+    at: dt.datetime
+    revoked: int | None = None
+    """The ``grant.revoked`` event that ended it."""
+
+
+@dataclass(slots=True)
+class AgentRecord:
+    """What an agent may accept or lock, within some subjects."""
+
+    id: int
+    agent: str
+    accept: tuple[DecisionKind, ...]
+    lock: bool
+    within: tuple[str, ...]
+    by: Actor
+    at: dt.datetime
+    revoked: int | None = None
+
+
+@dataclass(slots=True)
+class LockRecord:
+    """A lock: on a decision, a subject and what is inside it, or a policy."""
+
+    id: int
+    subject: SubjectKey | None
+    """The subject the lock covers, with all inside it, or the locked decision's subject."""
+    decision: int | None
+    policy: str | None
+    by: Actor
+    reasoning: str
+    at: dt.datetime
+    lifted: int | None = None
+    """The ``lock.lifted`` event that ended it."""
+
+    @property
+    def agents(self) -> bool:
+        """Whether an agent placed it, so any person who decides there may lift it."""
+        return self.by.kind is ActorKind.AGENT
+
+
+class Authority:
+    """The role grants, agents' grants and locks a survey's log holds."""
+
+    def __init__(self) -> None:
+        """No grants and no locks."""
+        self.roles: dict[int, RoleRecord] = {}
+        self.agents: dict[int, AgentRecord] = {}
+        self.locks: dict[int, LockRecord] = {}
+
+    # Reading
+
+    def role_at(self, person: str, base: Role, key: SubjectKey | None) -> Role:
+        """The strongest role ``person`` holds at ``key``: ``base``, or a live grant's there."""
+        best = base
+        for record in self.roles.values():
+            if (
+                record.revoked is None
+                and record.holder == person
+                and covers(record.within, key)
+                and record.role.covers(best)
+            ):
+                best = record.role
+        return best
+
+    def granted(self, holder: str) -> tuple[list[RoleRecord], list[AgentRecord]]:
+        """The live role grants and agents' grants that name ``holder``."""
+        roles = [r for r in self.roles.values() if r.holder == holder and r.revoked is None]
+        agents = [r for r in self.agents.values() if r.agent == holder and r.revoked is None]
+        return roles, agents
+
+    def accepting(self, agent: str, key: SubjectKey, choice: Choice) -> AgentRecord | None:
+        """The live grant that lets ``agent`` accept ``choice`` on ``key``, if one does."""
+        for record in self.agents.values():
+            if (
+                record.revoked is None
+                and record.agent == agent
+                and covers(record.within, key)
+                and any(kind.covers(choice) for kind in record.accept)
+            ):
+                return record
+        return None
+
+    def locking(self, agent: str, key: SubjectKey | None) -> AgentRecord | None:
+        """The live grant that lets ``agent`` place a lock at ``key``, if one does."""
+        for record in self.agents.values():
+            if (
+                record.revoked is None
+                and record.agent == agent
+                and record.lock
+                and covers(record.within, key)
+            ):
+                return record
+        return None
+
+    def live_locks(self) -> list[LockRecord]:
+        """Locks not lifted, oldest first."""
+        return [record for record in self.locks.values() if record.lifted is None]
+
+    def locks_on(self, state: "State", key: SubjectKey, channel: Channel) -> list[LockRecord]:
+        """The live locks that hold a subject's channel as it is, oldest first.
+
+        A subject's lock holds every channel of the subject and of each subject
+        inside it. A decision's lock holds its channel while the decision is the
+        accepted one there. A policy's lock holds no subject's channel.
+        """
+        resolved = state.resolve(key)
+        found: list[LockRecord] = []
+        for record in self.live_locks():
+            if record.decision is not None:
+                if state.current.get((resolved, channel)) == record.decision:
+                    found.append(record)
+            elif record.subject is not None and _inside(state, resolved, record.subject):
+                found.append(record)
+        return found
+
+    def locks_at(self, state: "State", key: SubjectKey) -> list[LockRecord]:
+        """The live locks that hold anything of ``key``: its own, and those of what holds it."""
+        resolved = state.resolve(key)
+        found: list[LockRecord] = []
+        for record in self.live_locks():
+            if record.subject is None:
+                continue
+            if record.decision is not None:
+                if state.resolve(record.subject) == resolved:
+                    found.append(record)
+            elif _inside(state, resolved, record.subject):
+                found.append(record)
+        return found
+
+    # Changing
+
+    def plan(self, event: AccessEvent, state: "State") -> _Change:
+        """Check ``event`` against the log, and return the change it makes."""
+        if isinstance(event, LockPlaced):
+            return self._placed(event, state)
+        if isinstance(event, LockLifted):
+            return self._lifted(event, state)
+        return self._grant(event)
+
+    def _grant(self, event: RoleGranted | AgentGranted | GrantRevoked) -> _Change:
+        if event.actor.kind is not ActorKind.HUMAN:
+            message = (
+                f"event {event.seq}: only a person grants and revokes roles and agents' rights,"
+                f" not {event.actor.id}"
+            )
+            raise AuthorityError(message)
+        if event.subject is not None:
+            message = f"event {event.seq}: a grant is about the survey as a whole, not a subject"
+            raise AuthorityError(message)
+        if isinstance(event, GrantRevoked):
+            return self._revoked(event)
+        if isinstance(event, RoleGranted):
+            record = RoleRecord(
+                event.seq, event.holder, event.role, event.within, event.actor, event.at
+            )
+            return lambda: self.roles.__setitem__(event.seq, record)
+        agent = AgentRecord(
+            event.seq, event.agent, event.accept, event.lock, event.within, event.actor, event.at
+        )
+        return lambda: self.agents.__setitem__(event.seq, agent)
+
+    def _revoked(self, event: GrantRevoked) -> _Change:
+        granted = self.roles.get(event.grant) or self.agents.get(event.grant)
+        if granted is None:
+            message = f"event {event.seq}: {event.grant} is not a grant"
+            raise AuthorityError(message)
+        if granted.revoked is not None:
+            message = f"event {event.seq}: grant {event.grant} was revoked by {granted.revoked}"
+            raise AuthorityError(message)
+
+        def change() -> None:
+            granted.revoked = event.seq
+
+        return change
+
+    def _placed(self, event: LockPlaced, state: "State") -> _Change:
+        actor = event.actor
+        subject = None if event.subject is None else state.resolve(event.subject)
+        if actor.kind not in {ActorKind.HUMAN, ActorKind.AGENT}:
+            message = f"event {event.seq}: a person or an agent places a lock, not {actor.id}"
+            raise AuthorityError(message)
+        if actor.kind is ActorKind.AGENT and self.locking(actor.id, subject) is None:
+            where = "the survey as a whole" if subject is None else str(subject)
+            message = f"event {event.seq}: no grant lets agent {actor.id} lock {where}"
+            raise AuthorityError(message)
+        if event.decision is not None:
+            decision = state.decisions.get(event.decision)
+            if decision is None or decision.status is not DecisionStatus.ACCEPTED:
+                message = (
+                    f"event {event.seq}: {event.decision} is not an accepted decision; a lock"
+                    " settles a decision that is accepted"
+                )
+                raise AuthorityError(message)
+            if decision.subject != subject:
+                message = (
+                    f"event {event.seq} names subject {subject} but decision {decision.id} is"
+                    f" filed under {decision.subject}"
+                )
+                raise AuthorityError(message)
+            held = [lock.id for lock in self.live_locks() if lock.decision == event.decision]
+            if held:
+                message = (
+                    f"event {event.seq}: decision {event.decision} is already locked by {held[0]}"
+                )
+                raise AuthorityError(message)
+        record = LockRecord(
+            event.seq,
+            subject,
+            event.decision,
+            event.policy,
+            actor,
+            event.reasoning or "",
+            event.at,
+        )
+        return lambda: self.locks.__setitem__(event.seq, record)
+
+    def _lifted(self, event: LockLifted, state: "State") -> _Change:
+        record = self.locks.get(event.lock)
+        if record is None:
+            message = f"event {event.seq}: {event.lock} is not a lock"
+            raise AuthorityError(message)
+        if record.lifted is not None:
+            message = f"event {event.seq}: lock {record.id} was lifted by {record.lifted}"
+            raise AuthorityError(message)
+        given = None if event.subject is None else state.resolve(event.subject)
+        held = None if record.subject is None else state.resolve(record.subject)
+        if given != held:
+            message = f"event {event.seq} names subject {given} but lock {record.id} is on {held}"
+            raise AuthorityError(message)
+        actor = event.actor
+        if actor.kind not in {ActorKind.HUMAN, ActorKind.AGENT}:
+            message = f"event {event.seq}: a person or an agent lifts a lock, not {actor.id}"
+            raise AuthorityError(message)
+        if actor.kind is ActorKind.AGENT and actor.id != record.by.id:
+            message = f"event {event.seq}: agent {actor.id} lifts only its own locks"
+            raise AuthorityError(message)
+
+        def change() -> None:
+            record.lifted = event.seq
+
+        return change
+
+
+def _inside(state: "State", key: SubjectKey, outer: SubjectKey) -> bool:
+    current: SubjectKey | None = key
+    target = state.resolve(outer)
+    while current is not None:
+        if current == target:
+            return True
+        current = parent(current)
+    return False

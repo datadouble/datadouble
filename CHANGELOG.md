@@ -246,6 +246,28 @@ entry here says how to move to it.
   `preview_pattern`, and no tool to decide. The
   [refine session](https://datadouble.tightlinesoftware.com/using/refine/#change)
   page describes it.
+- **Deciders, scoped roles and sign-in through a provider**
+  ([#304](https://github.com/datadouble/datadouble/issues/304), decision 250).
+  A refine session has a third role, `decider`, who accepts, rejects and
+  supersedes decisions, answers questions addressed to `role/decider`, and
+  places locks. An owner gives a person a role within part of a survey,
+  such as decider within `crm.leads`, with `POST /grants/roles`. Role grants
+  are events in the survey, so they hold in every later session.
+  `refine serve --oidc FILE` lets people sign in through the organization's
+  OpenID Connect provider, as the actor and role the file gives them.
+- **Decision locks**
+  ([#299](https://github.com/datadouble/datadouble/issues/299), decision 250).
+  Deciders and owners lock an accepted decision, a subject and everything
+  inside it, or a policy, with a reason, through `POST /locks`. Only the
+  locker and owners change what a lock holds; anyone else's proposal there
+  becomes a question to the locker. An owner can let an agent lock within
+  some subjects, and any person who decides there may lift an agent's lock.
+- **Agents accept what an owner grants them**
+  ([#305](https://github.com/datadouble/datadouble/issues/305), decision 250).
+  `POST /grants/agents` lets an agent accept named kinds of decision, such
+  as `handling/false_alarm`, within some subjects. Its acceptances are
+  marked as the agent's and stay unreviewed by a human. The MCP server
+  gains `accept_decision`, `place_lock`, `lift_lock` and `get_access`.
 
 - **A refine session previews a table's rows**
   ([#317](https://github.com/datadouble/datadouble/issues/317), decision 240).

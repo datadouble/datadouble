@@ -43,24 +43,32 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
+from starlette.responses import (
+    HTMLResponse,
+    JSONResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from starlette.routing import Route
 
+from datadouble.survey import rights
 from datadouble.survey.access import (
     AuthError,
     Authorize,
     Grant,
     Issue,
-    Role,
     TokenAuth,
     Tokens,
     cookie_name,
 )
+from datadouble.survey.authority import AgentRecord, LockRecord, RoleRecord
 from datadouble.survey.budgets import WINDOW, OverBudgetError, Spend
 from datadouble.survey.changes import Change
 from datadouble.survey.claims import Claim, ClaimedError
 from datadouble.survey.keys import SubjectKey, SubjectKeyError, TableKey, parent, parse_key
-from datadouble.survey.model import DecisionStatus, Event, KeyContext
+from datadouble.survey.model import ActorKind, DecisionStatus, Event, KeyContext, Role
+from datadouble.survey.oidc import Oidc, OidcError, Settings
 from datadouble.survey.patterns import Matched, preview
 from datadouble.survey.preview import Previews, Values, asked
 from datadouble.survey.render import RenderError, SpecFileError
@@ -76,8 +84,10 @@ from datadouble.survey.session import (
     ClaimSubject,
     ClosedError,
     Decide,
-    ForbiddenError,
+    GrantAgent,
+    GrantRole,
     Inquire,
+    Lock,
     NoSourceError,
     Note,
     NotFoundError,
@@ -359,6 +369,59 @@ def _budgets(refine: Refine) -> JsonValue:
     }
 
 
+def _role_grant(record: RoleRecord) -> JsonValue:
+    return {
+        "id": record.id,
+        "holder": record.holder,
+        "role": str(record.role),
+        "within": list(record.within),
+        "by": _dump(record.by),
+        "at": record.at.isoformat(),
+        "revoked": record.revoked,
+    }
+
+
+def _agent_grant(record: AgentRecord) -> JsonValue:
+    return {
+        "id": record.id,
+        "agent": record.agent,
+        "accept": [str(kind) for kind in record.accept],
+        "lock": record.lock,
+        "within": list(record.within),
+        "by": _dump(record.by),
+        "at": record.at.isoformat(),
+        "revoked": record.revoked,
+    }
+
+
+def _lock(record: LockRecord) -> JsonValue:
+    return {
+        "id": record.id,
+        "subject": _key(record.subject),
+        "decision": record.decision,
+        "policy": record.policy,
+        "by": _dump(record.by),
+        "agents": record.agents,
+        "reasoning": record.reasoning,
+        "at": record.at.isoformat(),
+        "lifted": record.lifted,
+    }
+
+
+def _access(state: State, *, live: bool) -> JsonValue:
+    """The survey's role grants, agents' grants and locks; only those that hold, with ``live``."""
+    authority = state.authority
+    return {
+        "roles": [
+            _role_grant(r) for r in authority.roles.values() if not live or r.revoked is None
+        ],
+        "agents": [
+            _agent_grant(r) for r in authority.agents.values() if not live or r.revoked is None
+        ],
+        "locks": [_lock(r) for r in authority.locks.values() if not live or r.lifted is None],
+    }
+
+
 _LIVE = frozenset({DecisionStatus.PROPOSED, DecisionStatus.ACCEPTED})
 _TRUE = frozenset({"1", "true", "yes"})
 
@@ -434,6 +497,7 @@ def _summary(
         "inquiries": [seq for seq in record.inquiries if state.inquiries[seq].outcome is None],
         "unresolved": _unresolved(state, record),
         "live": [_brief(d, when(d.version)) for d in decisions if d.status in _LIVE],
+        "locks": [lock.id for lock in state.authority.locks_at(state, record.key)],
     }
 
 
@@ -485,6 +549,7 @@ def _unrecorded(key: SubjectKey) -> JsonValue:
         "inquiries": [],
         "unresolved": False,
         "live": [],
+        "locks": [],
         "events": [],
         "facts": [],
         "decisions": [],
@@ -560,6 +625,7 @@ def state_document(state: State, last: str) -> bytes:
             _question(record) for record in state.open_questions() if record.subject is None
         ],
         "subjects": {str(record.key): _held(state, record, currents) for record in state.walk()},
+        "access": _access(state, live=True),
     }
     text = json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False)
     return f"{text}\n".encode()
@@ -592,8 +658,9 @@ def _sse(event: Event) -> str:
 
 
 _FAILURES: tuple[tuple[type[Exception], int, str], ...] = (
+    (rights.ForbiddenError, 403, "forbidden"),
+    (rights.LockedError, 423, "locked"),
     (NotFoundError, 404, "not_found"),
-    (ForbiddenError, 403, "forbidden"),
     (ClosedError, 410, "closed"),
     (NoSourceError, 503, "no_source"),
     (QueueFullError, 429, "too_many_inquiries"),
@@ -618,7 +685,7 @@ def _held_back(error: ClaimedError | OverBudgetError) -> JSONResponse:
 
 def _failed(error: Exception) -> JSONResponse:
     """The response for a request that failed in a way the API explains."""
-    if isinstance(error, GuardError):
+    if isinstance(error, GuardError | OidcError):
         return _error(error.status, error.code, str(error))
     if isinstance(error, AuthError):
         unknown = error.status == HTTPStatus.UNAUTHORIZED
@@ -653,6 +720,7 @@ def _failed(error: Exception) -> JSONResponse:
 
 _EXPLAINED: tuple[type[Exception], ...] = (
     GuardError,
+    OidcError,
     AuthError,
     StaleVersionError,
     ClaimedError,
@@ -726,6 +794,25 @@ _NO_TOKENS = "this session has no tokens: every caller acts as its owner"
 _NOT_KEPT = {"Cache-Control": "no-store", "Pragma": "no-cache", "Expires": "0"}
 """Headers that tell a browser and any proxy not to keep a response: a real preview's."""
 
+_CALLBACK = "/oidc/callback"
+"""Where the organization's provider sends a browser back."""
+
+_OIDC_SECONDS = 600
+"""How long the cookie that ties a provider's sign-in to its browser lasts."""
+
+_SIGNED_IN = (
+    '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+    '<meta http-equiv="refresh" content="0; url=/"><title>Signed in</title></head>'
+    '<body><p>Signed in. <a href="/">Open the survey</a>.</p></body></html>'
+)
+
+type _Page = Callable[[Request], Awaitable[Response]]
+
+
+def _oidc_cookie(request: Request) -> str:
+    """The cookie that ties a sign-in through the provider to the browser that started it."""
+    return f"{cookie_name(request)}_oidc"
+
 
 class _Api:
     def __init__(
@@ -737,6 +824,7 @@ class _Api:
         stopping: Callable[[], bool],
     ) -> None:
         self.refine = refine
+        self.oidc = authorize.oidc if isinstance(authorize, TokenAuth) else None
         self.authorize = authorize
         self.guard = guard
         self.tokens = tokens
@@ -758,14 +846,17 @@ class _Api:
                 if request.method == "GET" and "token" in request.query_params:
                     return self._welcome(request)
                 grant = self.authorize(request)
-                if not grant.role.covers(needs):
+                caller = Caller(grant.caller.actor, grant.role)
+                with self.refine.reading() as state:
+                    role = rights.role_at(state, caller, None)
+                if not role.covers(needs):
                     message = (
-                        f"{grant.caller.actor.id} is a {grant.role}, and only an {needs} may"
+                        f"{grant.caller.actor.id} is a {role}, and only an {needs} may"
                         f" {request.method} {request.url.path}"
                     )
                     raise AuthError(403, message)
                 request.state.grant = grant
-                return await handler(request, grant.caller)
+                return await handler(request, caller)
             except _EXPLAINED as error:
                 return _failed(error)
 
@@ -806,11 +897,17 @@ class _Api:
         credential, ends = self.tokens.sign_in(request.query_params["token"])
         url = request.url.remove_query_params("token")
         target = url.path + (f"?{url.query}" if url.query else "")
-        response = RedirectResponse(target, status_code=303)
+        return self._signed_in(request, RedirectResponse(target, status_code=303), credential, ends)
+
+    def _signed_in(
+        self, request: Request, response: Response, credential: str, ends: dt.datetime
+    ) -> Response:
+        """``response``, setting the cookie that holds a browser's sign-in ``credential``."""
+        tokens = self._tokens()
         response.set_cookie(
             cookie_name(request),
             credential,
-            max_age=max(int((ends - self.tokens.now()).total_seconds()), 0),
+            max_age=max(int((ends - tokens.now()).total_seconds()), 0),
             path="/",
             httponly=True,
             secure=request.url.scheme == "https" or self.guard.behind_proxy(request),
@@ -819,6 +916,66 @@ class _Api:
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
         return response
+
+    # Signing in through the organization's provider
+
+    def _oidc(self) -> Oidc:
+        if self.oidc is None:
+            message = "this session takes no sign-in through a provider; sign in with a token"
+            raise NotFoundError(message)
+        return self.oidc
+
+    def oidc_page(self, step: Callable[[Request], Awaitable[Response]]) -> _Page:
+        """An endpoint of the provider's sign-in: it needs no token, only the guard."""
+
+        async def answered(request: Request) -> Response:
+            try:
+                self.guard(request)
+                return await step(request)
+            except _EXPLAINED as error:
+                return _failed(error)
+
+        return answered
+
+    async def oidc_start(self, request: Request) -> Response:
+        """Send the browser to the provider, with a cookie that ties the sign-in to it."""
+        oidc = self._oidc()
+        scheme = "https" if self.guard.behind_proxy(request) else request.url.scheme
+        own = f"{scheme}://{request.headers.get('host', '')}{_CALLBACK}"
+        url, binding = await run_in_threadpool(oidc.begin, oidc.redirect_url(own))
+        response = RedirectResponse(url, status_code=303)
+        # Lax, not strict: the provider sends the browser back from its own site.
+        response.set_cookie(
+            _oidc_cookie(request),
+            binding,
+            max_age=_OIDC_SECONDS,
+            path=_CALLBACK,
+            httponly=True,
+            secure=scheme == "https",
+            samesite="lax",
+        )
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    async def oidc_back(self, request: Request) -> Response:
+        """The provider sends the browser back: check who it is, and sign the browser in."""
+        oidc = self._oidc()
+        query = request.query_params
+        if "error" in query:
+            message = f"the provider refused the sign-in: {query['error'][:100]}"
+            raise OidcError(401, "unauthorized", message)
+        state, code = query.get("state"), query.get("code")
+        if not state or not code:
+            message = "the provider sent the browser back with no code or no state"
+            raise OidcError(400, "invalid_request", message)
+        binding = request.cookies.get(_oidc_cookie(request))
+        person = await run_in_threadpool(oidc.finish, state, code, binding)
+        credential, ends = self._tokens().sign_in_as(person.acts_as, person.role)
+        # A page that moves on by itself, not a redirect: the browser arrived from the
+        # provider's site, and the strict cookie goes along only with a move from this one.
+        page = HTMLResponse(_SIGNED_IN, headers={"Cache-Control": "no-store"})
+        page.delete_cookie(_oidc_cookie(request), path=_CALLBACK)
+        return self._signed_in(request, page, credential, ends)
 
     def _when(self, seq: int) -> str:
         """The time of event ``seq``."""
@@ -847,11 +1004,19 @@ class _Api:
     # Callers and tokens
 
     async def me(self, request: Request, caller: Caller) -> Response:
-        del caller
         grant: Grant = request.state.grant
+        with self.refine.reading() as state:
+            role = rights.role_at(state, caller, None)
+            roles, agents = state.authority.granted(caller.actor.id)
+            human = caller.actor.kind is ActorKind.HUMAN
+            granted: JsonValue = {
+                "roles": [_role_grant(record) for record in roles] if human else [],
+                "agents": [_agent_grant(record) for record in agents],
+            }
         body: JsonValue = {
             "actor": _dump(grant.caller.actor),
-            "role": str(grant.role),
+            "role": str(role),
+            "granted": granted,
             "token": None if grant.token is None else grant.token.shown(self._tokens().now()),
         }
         return JSONResponse(body)
@@ -1264,6 +1429,34 @@ class _Api:
             raise NotFoundError(message)
         return Response(text, media_type="text/markdown; charset=utf-8")
 
+    async def access(self, request: Request, caller: Caller) -> Response:
+        del request, caller
+        with self.refine.reading() as state:
+            body = _access(state, live=False)
+        return JSONResponse(body)
+
+    async def grant_role(self, request: Request, caller: Caller) -> Response:
+        body = await self._body(request, GrantRole)
+        return await self._wrote(lambda: self.refine.grant_role(caller, body), status=201)
+
+    async def grant_agent(self, request: Request, caller: Caller) -> Response:
+        body = await self._body(request, GrantAgent)
+        return await self._wrote(lambda: self.refine.grant_agent(caller, body), status=201)
+
+    async def revoke_grant(self, request: Request, caller: Caller) -> Response:
+        seq = self._number(request, "id")
+        body = await self._body(request, Note)
+        return await self._wrote(lambda: self.refine.revoke_grant(caller, seq, body))
+
+    async def lock(self, request: Request, caller: Caller) -> Response:
+        body = await self._body(request, Lock)
+        return await self._wrote(lambda: self.refine.lock(caller, body), status=201)
+
+    async def lift(self, request: Request, caller: Caller) -> Response:
+        seq = self._number(request, "id")
+        body = await self._body(request, Note)
+        return await self._wrote(lambda: self.refine.lift(caller, seq, body))
+
     async def close(self, request: Request, caller: Caller) -> Response:
         body = await self._body(request, Note)
         pull = request.query_params.get("pull") in _TRUE
@@ -1354,7 +1547,8 @@ def application(
     checks every request first, whatever ``authorize`` is; by default it
     accepts the loopback names only. ``stopping`` tells event streams the
     server is shutting down, and ``on_close`` runs after a person closes the
-    session.
+    session. A :class:`TokenAuth` with ``oidc`` also signs people in through
+    the organization's provider.
     """
     tokens = authorize.tokens if isinstance(authorize, TokenAuth) else None
     api = _Api(refine, authorize, tokens, guard or Guard(), stopping)
@@ -1370,6 +1564,8 @@ def application(
     routes = [
         Route("/", api.page("index.html"), methods=get),
         Route("/ui/{name}", api.page(), methods=get),
+        Route("/oidc/sign-in", api.oidc_page(api.oidc_start), methods=get),
+        Route(_CALLBACK, api.oidc_page(api.oidc_back), methods=get),
         route("/me", api.me, get),
         route("/sign-out", api.sign_out, post),
         route("/tokens", api.list_tokens, get, owner),
@@ -1383,10 +1579,10 @@ def application(
         route("/events/stream", api.stream, get),
         route("/decisions", api.propose, post),
         route("/decisions/{id}/amend", api.amend, post),
-        route("/decisions/{id}/accept", api.accept, post, owner),
-        route("/decisions/{id}/confirm", api.confirm, post, owner),
-        route("/decisions/{id}/reject", api.reject, post, owner),
-        route("/decisions/{id}/supersede", api.supersede, post, owner),
+        route("/decisions/{id}/accept", api.accept, post),
+        route("/decisions/{id}/confirm", api.confirm, post),
+        route("/decisions/{id}/reject", api.reject, post),
+        route("/decisions/{id}/supersede", api.supersede, post),
         route("/questions", api.ask, post),
         route("/questions/{id}/answer", api.answer, post),
         route("/questions/{id}/withdraw", api.withdraw, post),
@@ -1400,14 +1596,20 @@ def application(
         route("/budgets", api.set_budget, post, owner),
         route("/render", api.render, post),
         route("/preview/{key:path}", api.preview, get),
+        route("/access", api.access, get),
+        route("/grants/roles", api.grant_role, post, owner),
+        route("/grants/agents", api.grant_agent, post, owner),
+        route("/grants/{id}/revoke", api.revoke_grant, post, owner),
+        route("/locks", api.lock, post),
+        route("/locks/{id}/lift", api.lift, post),
         route("/close", api.close, post, owner),
-        route("/changes", api.choose, post, owner),
+        route("/changes", api.choose, post),
         route("/changes", api.changes, get),
-        route("/changes/{id}/undo", api.undo, post, owner),
-        route("/sizes", api.add_size, post, owner),
-        route("/sizes/remove", api.remove_size, post, owner),
-        route("/patterns", api.add_pattern, post, owner),
-        route("/patterns/remove", api.remove_pattern, post, owner),
+        route("/changes/{id}/undo", api.undo, post),
+        route("/sizes", api.add_size, post),
+        route("/sizes/remove", api.remove_size, post),
+        route("/patterns", api.add_pattern, post),
+        route("/patterns/remove", api.remove_pattern, post),
         route("/patterns/preview", api.pattern_preview, get),
         route("/restart-help", api.restart_help, get),
     ]
@@ -1461,6 +1663,8 @@ class Reach:
     """More names clients may reach the session by, such as a proxy's or a tunnel's."""
     say: Callable[[str], None] = lambda _: None
     """Where warnings go."""
+    oidc: Settings | None = None
+    """How people sign in through the organization's provider, if they may."""
 
 
 def serve(
@@ -1494,7 +1698,7 @@ def serve(
 
     app = application(
         refine,
-        TokenAuth(tokens),
+        TokenAuth(tokens, None if reach.oidc is None else Oidc(reach.oidc)),
         guard=guard_for(host, reach.allow_hosts),
         stopping=stopping,
         on_close=closed,

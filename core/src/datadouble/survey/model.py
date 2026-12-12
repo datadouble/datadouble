@@ -225,6 +225,38 @@ class Actor(_Model):
         return self
 
 
+class Role(StrEnum):
+    """What a person may do in a survey, from least to most.
+
+    - ``contributor``: read, propose and amend, ask and answer, run inquiries
+      and add code.
+    - ``decider``: also accept, reject and supersede decisions, answer
+      questions addressed to deciders, and place locks.
+    - ``owner``: everything, including changing a locked decision, granting
+      roles and agents' rights, closing the session and issuing tokens.
+
+    A role holds in the whole survey, or within some subjects only
+    (:class:`RoleGranted`).
+    """
+
+    CONTRIBUTOR = "contributor"
+    DECIDER = "decider"
+    OWNER = "owner"
+
+    def covers(self, needed: "Role") -> bool:
+        """Whether this role may do what ``needed`` may."""
+        order = list(Role)
+        return order.index(self) >= order.index(needed)
+
+
+Scope = Annotated[str, Field(min_length=1, max_length=500, pattern=r"^\S+$")]
+"""Subjects a grant holds within: a subject key, or a glob of keys such as ``crm.leads.*``.
+It covers each subject it matches and everything inside one."""
+
+PolicyRef = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9._/-]{0,199}$")]
+"""A policy's id, as a lock names it."""
+
+
 # Evidence
 
 
@@ -576,6 +608,65 @@ type Choice = Annotated[
     SizesChoice | DispositionChoice | HandlingChoice | RelationsChoice,
     Field(discriminator="channel"),
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionKind:
+    """A kind of decision an owner may let an agent accept, such as ``handling/false_alarm``.
+
+    It names a channel, and for ``handling`` a method or for ``disposition`` a
+    disposition; a bare channel, such as ``relations``, covers every decision on it.
+    """
+
+    channel: Channel
+    variant: Method | Disposition | None = None
+
+    def __str__(self) -> str:
+        """The kind as written."""
+        return str(self.channel) if self.variant is None else f"{self.channel}/{self.variant}"
+
+    def covers(self, choice: "Choice") -> bool:
+        """Whether a decision that chooses ``choice`` is of this kind."""
+        if choice.channel != self.channel:
+            return False
+        match choice:
+            case HandlingChoice():
+                return self.variant in (None, choice.method)
+            case DispositionChoice():
+                return self.variant in (None, choice.disposition)
+            case _:
+                return True
+
+
+_VARIANTS: dict[Channel, type[Method] | type[Disposition]] = {
+    Channel.HANDLING: Method,
+    Channel.DISPOSITION: Disposition,
+}
+
+
+def _decision_kind(value: object) -> DecisionKind:
+    if isinstance(value, DecisionKind):
+        return value
+    # Anything but a string fails as an unknown channel does, with the same message.
+    channel, slash, variant = (value if isinstance(value, str) else "").partition("/")
+    try:
+        found = Channel(channel)
+        if not slash:
+            return DecisionKind(found)
+        return DecisionKind(found, _VARIANTS[found](variant))
+    except (KeyError, ValueError):
+        message = (
+            f"{value!r} is not a decision kind: a channel (sizes, disposition, handling or"
+            " relations), or handling/METHOD or disposition/DISPOSITION, such as"
+            " handling/false_alarm"
+        )
+        raise ValueError(message) from None
+
+
+KindRef = Annotated[
+    DecisionKind, PlainValidator(_decision_kind), PlainSerializer(str, return_type=str)
+]
+"""A decision kind, written as a string such as ``handling/false_alarm``."""
 
 
 class DecisionStatus(StrEnum):
@@ -962,6 +1053,48 @@ class BudgetSet(_Free):
         return self
 
 
+class RoleGranted(_Free):
+    """An owner gives a person a role, in the whole survey or within some subjects.
+
+    The grant's id is this event's sequence number. A role only adds to what
+    the person's token or sign-in gives: a contributor made a decider within
+    ``crm.leads`` decides there and contributes elsewhere.
+    """
+
+    type: Literal["role.granted"] = "role.granted"
+    holder: ActorId
+    """The person, by the actor id their token or sign-in gives them."""
+    role: Role
+    within: tuple[Scope, ...] = ()
+    """The subjects it holds within; none means the whole survey."""
+
+
+class AgentGranted(_Free):
+    """An owner lets an agent accept some kinds of decision, or place locks, within some subjects.
+
+    What the agent accepts or locks is marked as an agent's: its acceptances
+    stay unreviewed by a person, and any person who decides there may lift its
+    locks.
+    """
+
+    type: Literal["agent.granted"] = "agent.granted"
+    agent: ActorId
+    """The agent, by the name its token gives it."""
+    accept: tuple[KindRef, ...] = ()
+    """The kinds of decision it may accept."""
+    lock: bool = False
+    """Whether it may place locks."""
+    within: tuple[Scope, ...] = ()
+    """The subjects it holds within; none means the whole survey."""
+
+    @model_validator(mode="after")
+    def _grants_something(self) -> Self:
+        if not self.accept and not self.lock:
+            message = "an agent's grant names kinds it may accept, or lets it lock, or both"
+            raise ValueError(message)
+        return self
+
+
 class PreviewViewed(_About):
     """A person saw real rows of the subject table in a row preview.
 
@@ -973,6 +1106,48 @@ class PreviewViewed(_About):
     type: Literal["preview.viewed"] = "preview.viewed"
     rules: PreviewRules
     rows: Count
+
+
+class GrantRevoked(_Free):
+    """An owner revokes a role or an agent's grant."""
+
+    type: Literal["grant.revoked"] = "grant.revoked"
+    grant: Seq
+
+
+class LockPlaced(_Free):
+    """A decision, a subject and everything inside it, or a policy, is settled.
+
+    Changing what a lock covers takes its locker or an owner; anyone else's
+    proposal there becomes a question to the locker. The lock's id is this
+    event's sequence number. A decision's lock names the decision and its
+    subject; a subject's names the subject alone; a policy's names the policy
+    and no subject.
+    """
+
+    type: Literal["lock.placed"] = "lock.placed"
+    decision: Seq | None = None
+    policy: PolicyRef | None = None
+
+    @model_validator(mode="after")
+    def _one_scope(self) -> Self:
+        if self.reasoning is None:
+            message = "a lock says why the decision is settled"
+            raise ValueError(message)
+        if self.policy is not None and (self.subject is not None or self.decision is not None):
+            message = "a policy's lock names the policy alone, with no subject or decision"
+            raise ValueError(message)
+        if self.policy is None and self.subject is None:
+            message = "a lock names a decision and its subject, a subject, or a policy"
+            raise ValueError(message)
+        return self
+
+
+class LockLifted(_Free):
+    """A lock no longer holds."""
+
+    type: Literal["lock.lifted"] = "lock.lifted"
+    lock: Seq
 
 
 type Event = Annotated[
@@ -1001,7 +1176,12 @@ type Event = Annotated[
     | SpecRendered
     | SpecAdopted
     | BudgetSet
-    | PreviewViewed,
+    | PreviewViewed
+    | RoleGranted
+    | AgentGranted
+    | GrantRevoked
+    | LockPlaced
+    | LockLifted,
     Field(discriminator="type"),
 ]
 """Any event."""

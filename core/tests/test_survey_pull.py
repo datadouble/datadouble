@@ -26,9 +26,9 @@ from datadouble import api, cli
 from datadouble.names import SpecName
 from datadouble.outcome import ExitCode
 from datadouble.survey import serve as serving
-from datadouble.survey.access import AuthError, Grant, Role
+from datadouble.survey.access import AuthError, Grant
 from datadouble.survey.log import EVENTS, BrokenLogError, Survey, replay, write_atomically
-from datadouble.survey.model import ActorKind
+from datadouble.survey.model import ActorKind, Role
 from datadouble.survey.pull import STATE, PullError, Session, parse_fingerprint, pull
 from datadouble.survey.pull import write as write_survey
 from datadouble.survey.serve import AsOwner, Listening, Reach, application, state_document

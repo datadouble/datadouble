@@ -9,14 +9,15 @@ boundary, and talks to the session the way ``refine pull`` does, through
 :class:`~datadouble.survey.pull.Session`: the same bearer token, the same
 certificate pinning and the same checks.
 
-There is one tool per resource or action a contributor may use. A tool that
+There is one tool per resource or action an agent may use. A tool that
 reads the events since a sequence number stands in for the event stream.
-There is no tool to accept, reject, supersede, change or confirm a decision,
-to undo a change, or to close the session: agents propose, and people
-decide. An agent can still read people's changes and preview a table
-pattern, to propose one. The server holds one token and
-acts with that token's role only. No tool's output, error or description
-quotes the token.
+Agents propose, and people decide: there is no tool to reject, supersede,
+change or confirm a decision, to undo a change, or to close the session. An
+agent accepts a decision, or places a lock, only where an owner's grant lets
+it, and the session checks that. An agent can still read people's changes and
+preview a table pattern, to propose one. The server holds one token and acts
+with that token's role only. No tool's output, error or description quotes
+the token.
 
 The server needs the ``mcp`` package, the ``datadouble[mcp]`` extra. Only
 this module imports it, and only ``refine mcp`` imports this module.
@@ -44,6 +45,15 @@ decided about one pipeline's source database. You are a contributor. You read \
 the survey, ask inquiries about the data, propose decisions with your \
 reasoning, and ask and answer questions. People accept or reject what you \
 propose; never present a proposal as decided.
+
+An owner may grant you the right to accept some kinds of decision, such as \
+handling/false_alarm, or to place locks, within some subjects; who_am_i lists \
+your grants under "granted". Use them only for what they name: what you \
+accept stays marked as yours and unreviewed until a person accepts it again.
+
+A lock holds a decision, or a subject and all inside it, as it is. A proposal \
+where a lock holds goes to its locker as a question instead; read the reply \
+before proposing again.
 
 The loop: call who_am_i once, then list_subjects for what is unresolved. For \
 each subject, claim it with claim_subject, so others leave it to you; if \
@@ -165,8 +175,11 @@ _ADVICE = {
     " Only the session's owner can raise a budget.",
     "too_many_inquiries": "Nothing was written. Wait for running inquiries to end (get_inquiry,"
     " or events_since for inquiry.ended events) before asking again; don't retry at once.",
-    "forbidden": "This server acts with its token's role; accepting, rejecting, superseding,"
-    " changing, confirming, undoing and closing are for people.",
+    "forbidden": "This server acts with its token's role and the grants an owner gave its"
+    " agent (who_am_i lists them); rejecting, superseding, changing, confirming, undoing"
+    " and closing are for people.",
+    "locked": "A lock holds this as it is. Propose the change instead: it goes to the locker"
+    " as a question.",
     "unauthorized": "The server's token is wrong, expired or revoked, or its sponsor holds"
     " none; ask the person who set the server up for a new one.",
 }
@@ -220,10 +233,12 @@ class Tools:
     # Reading
 
     def who_am_i(self) -> dict[str, JsonValue]:
-        """Who this server acts as: its actor, its role and its token's record, never the token.
+        """Who this server acts as: its actor, role, grants and token's record, never the token.
 
-        Questions addressed to you name your actor id in their "to". Call this once at the
-        start.
+        Questions addressed to you name your actor id in their "to". "granted"."agents" lists
+        what an owner lets you accept ("accept", decision kinds such as handling/false_alarm)
+        or lock ("lock"), within which subjects ("within"; empty means everywhere). Call this
+        once at the start.
         """
         return self._call("/me")
 
@@ -309,6 +324,15 @@ class Tools:
         wrote are what to cite in rests_on.
         """
         return self._call(_path("inquiries", inquiry))
+
+    def get_access(self) -> dict[str, JsonValue]:
+        """The survey's role grants, agents' grants and locks, revoked and lifted ones included.
+
+        A lock with a "decision" holds that decision while it is accepted; one with only a
+        "subject" holds every decision on the subject and inside it; one with a "policy"
+        names a policy. A proposal where a lock holds becomes a question to its locker.
+        """
+        return self._call("/access")
 
     def events_since(
         self,
@@ -411,6 +435,53 @@ class Tools:
             rests_on=rests_on,
             evidence=evidence,
         )
+
+    def accept_decision(
+        self,
+        *,
+        decision: Annotated[_Id, Field(description="The decision's id.")],
+        reasoning: _Reasoning,
+        if_version: _IfVersion,
+    ) -> dict[str, JsonValue]:
+        """Accept a proposed decision of a kind an owner lets you accept, within your grant.
+
+        Only for the decision kinds and subjects who_am_i lists under "granted"; anything
+        else fails as forbidden. Your acceptance is marked as yours and stays unreviewed
+        until a person accepts the decision again. if_version is the decision's subject's
+        version.
+        """
+        return self._write(_path("decisions", decision, "accept"), reasoning, if_version)
+
+    def place_lock(
+        self,
+        *,
+        reasoning: _Reasoning,
+        if_version: _IfVersion,
+        decision: Annotated[
+            int | None, Field(ge=1, description="An accepted decision to hold as it is.")
+        ] = None,
+        subject: Annotated[
+            str | None,
+            Field(description="A subject to hold, with everything inside it, as it is."),
+        ] = None,
+    ) -> dict[str, JsonValue]:
+        """Lock an accepted decision, or a subject and everything inside it, where you may lock.
+
+        Only where an owner's grant lets you lock (who_am_i, "granted"). A person who
+        decides there may lift your lock. Say why it is settled in reasoning. if_version is
+        the subject's version.
+        """
+        return self._write("/locks", reasoning, if_version, decision=decision, subject=subject)
+
+    def lift_lock(
+        self,
+        *,
+        lock: Annotated[_Id, Field(description="The lock's id: the seq of its lock.placed.")],
+        reasoning: _Reasoning,
+        if_version: _IfVersion,
+    ) -> dict[str, JsonValue]:
+        """Lift a lock you placed. if_version is the version of the lock's subject."""
+        return self._write(_path("locks", lock, "lift"), reasoning, if_version)
 
     def ask_question(
         self,
@@ -615,6 +686,7 @@ def server(session: Session) -> MCPServer:
         tools.list_subjects,
         tools.get_subject,
         tools.get_inquiry,
+        tools.get_access,
         tools.events_since,
         tools.list_changes,
         tools.preview_pattern,
@@ -631,6 +703,9 @@ def server(session: Session) -> MCPServer:
         tools.claim_subject,
         tools.release_claim,
         tools.add_code,
+        tools.accept_decision,
+        tools.place_lock,
+        tools.lift_lock,
     ):
         found.add_tool(write, annotations=_WRITES)
     return found

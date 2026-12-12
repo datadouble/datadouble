@@ -30,12 +30,11 @@ from datadouble.survey.access import (
     TOKENS,
     AuthError,
     Grant,
-    Role,
     TokenAuth,
     TokenError,
     Tokens,
 )
-from datadouble.survey.model import Actor, ActorKind
+from datadouble.survey.model import Actor, ActorKind, Role
 from datadouble.survey.serve import AsOwner, Listening, application
 from datadouble.survey.session import Caller, Refine
 from datadouble.survey.tls import TlsError, TlsOptions, encryption, fingerprint, generated
@@ -218,7 +217,9 @@ def test_a_contributor_proposes_but_doesnt_decide(session: Session) -> None:
     for path in (f"/decisions/{seq}/accept", f"/decisions/{seq}/reject"):
         refused = session.write(path, ben, version, 403)
         assert refused["error"] == "forbidden"
-        assert "is a contributor, and only an owner may POST" in _text(refused["message"])
+        assert "is a contributor at crm.contacts.email, and only a decider may" in _text(
+            refused["message"]
+        )
     session.write(f"/decisions/{seq}/supersede", ben, version, 403)
     session.write("/close", ben, 1, 403)
     assert session.call("GET", "/tokens", ben).status_code == 403
@@ -344,6 +345,7 @@ def test_an_embedded_api_without_tokens_has_no_token_endpoints(refine: Refine) -
         assert http.get("/me").json() == {
             "actor": {"id": "ana@example.com", "kind": "human"},
             "role": "owner",
+            "granted": {"roles": [], "agents": []},
             "token": None,
         }
         for response in (
