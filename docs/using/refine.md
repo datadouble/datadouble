@@ -36,7 +36,11 @@ The [refine session API](refine-api.md) page documents every endpoint.
 `datadouble refine serve` starts a session on a **state directory**. The
 directory holds the survey's `events.jsonl` and the session's lock file,
 `session.lock`, and nothing else. A new survey needs its pipeline's name and
-how many parts its tables' names have, 2 for MySQL and 3 for PostgreSQL:
+how many parts its tables' names have. That follows how the pipeline's
+specs name tables: 1 for bare names, such as `contacts`, within the one
+database or schema a source connects to, 2 for `crm.contacts`, and so on.
+With 2, a spec that names tables bare gives drift nothing it can hold, so
+every rule becomes a question:
 
 ```console
 $ datadouble refine serve --state surveys/crm --pipeline crm --table-parts 2 \

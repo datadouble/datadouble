@@ -325,8 +325,19 @@ def events(
 # Finding subjects in the catalog
 
 
+def find_table(catalog: Catalog, key: TableKey) -> Table | None:
+    """The catalog's table ``key`` names, matching its parts from the right, as a spec does.
+
+    A survey names tables the way its pipeline's specs do, so a survey of a
+    MySQL source whose URL names the database calls ``shop.users`` just
+    ``users``. A key that fits more than one table names none of them.
+    """
+    found = [table for table in catalog.tables if table.name.parts[-len(key.parts) :] == key.parts]
+    return found[0] if len(found) == 1 else None
+
+
 def _table(inside: Inside, key: TableKey) -> Table:
-    found = inside.catalog.table(TableName.of(*key.parts))
+    found = find_table(inside.catalog, key)
     if found is None:
         message = f"{key} is not a table of the source"
         raise InquiryError(message)
@@ -867,7 +878,8 @@ def references(
         checked, matched = measured
         found.append(
             ReferenceFact(
-                parent=ColumnKey(TableKey(parent.parts), key),
+                # The survey's key names the parent with as many parts as the column's table.
+                parent=ColumnKey(TableKey(parent.parts[-len(subject.table.parts) :]), key),
                 checked=checked,
                 matched=matched,
                 declared=declared,

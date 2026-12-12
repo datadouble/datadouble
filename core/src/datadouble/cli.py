@@ -270,8 +270,9 @@ def _session_arguments(serving: argparse.ArgumentParser) -> None:
         "--table-parts",
         type=int,
         metavar="N",
-        help="how many parts a table's name has for the source's engine, to start a survey:"
-        " 2 for MySQL, 3 for PostgreSQL",
+        help="how many parts the pipeline's specs name a table with, to start a survey: 1 for"
+        " bare names within the one database or schema a source connects to, 2 for"
+        " database.table, and so on",
     )
     serving.add_argument(
         "--spec",

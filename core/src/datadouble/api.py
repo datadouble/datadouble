@@ -507,8 +507,9 @@ class _RefineSession(_Request):
     pipeline: str | None = None
     """The pipeline, to start a survey in an empty state directory; it must match a survey's."""
     table_parts: int | None = Field(default=None, ge=1, le=8)
-    """How many parts a table's name has for the source's engine, to start a survey: 2 for
-    MySQL, 3 for PostgreSQL."""
+    """How many parts the pipeline's specs name a table with, to start a survey: 1 for bare
+    names within the one database or schema a source connects to, 2 for ``database.table``,
+    and so on."""
     spec: Path | None = None
     """One of the pipeline's specs, whose sources and judge model answer inquiries. Without
     it, the session takes no inquiries. Without ``specs``, drift reads the spec files beside

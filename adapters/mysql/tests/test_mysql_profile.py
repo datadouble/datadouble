@@ -24,9 +24,10 @@ from datadouble.engine import (
 from datadouble.names import ColumnName, TableName
 from datadouble.spec import ExpressionRule, FakerKind, FakerRule, parse_spec
 from datadouble.survey import profiling
-from datadouble.survey.inquiries import Inside, count, shape, try_rule
+from datadouble.survey.inquiries import Inside, count, references, shape, try_rule
 from datadouble.survey.keys import ColumnKey, PathKey, TableKey
 from datadouble.survey.model import RuleError
+from datadouble.survey.source import SpecSource
 from datadouble_mysql import MysqlEngine
 from datadouble_mysql.profile import MysqlProfile, lost
 from test_mysql_conformance import MysqlScratch, scratch
@@ -329,3 +330,21 @@ def test_inquiries_run_against_a_mysql_source(source: MysqlScratch) -> None:
             written = json.dumps([shown.model_dump(mode="json"), tried.model_dump(mode="json")])
             assert "Quarrington" not in written
             assert "867-53" not in written
+
+
+def test_inquiries_find_tables_a_survey_names_bare() -> None:
+    """A source URL that names its database lets specs, and so surveys, name tables bare."""
+    spec = parse_spec(
+        "name: sakila\n"
+        "sources: {app: {engine: mysql, connection: {url: {env: DATADOUBLE_TEST_MYSQL_URL}}}}\n"
+    )
+    source = SpecSource(spec, registry())
+    customer = TableKey(("customer",))
+    store_id = ColumnKey(customer, ColumnName("store_id"))
+    with source.inside(store_id) as inside:
+        assert count(inside, customer).fact.rows == 599
+        found = references(inside, store_id)
+    # The declared parent, then any the column's name suggests, all named bare like the survey.
+    parents = [(str(r.parent), r.declared) for r in found.references]
+    assert parents[0] == ("store.store_id", True)
+    assert all(len(r.parent.table.parts) == 1 for r in found.references)

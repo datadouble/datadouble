@@ -46,9 +46,14 @@ The first line is the **header**:
   version it found.
 - `pipeline` is the pipeline's name. Specs rendered from the survey are named
   from it.
-- `table_parts` is how many parts a table's name has for the source's engine:
-  2 for MySQL (database and table), 3 for PostgreSQL (database, schema and
-  table). The next section explains why the log needs it.
+- `table_parts` is how many parts the survey names a table with, which
+  follows how the pipeline's specs name tables. Specs whose MySQL source URL
+  names a database can name tables bare, `contacts`, so their survey takes 1.
+  Specs that write `crm.contacts` take 2, and PostgreSQL's
+  `crm.public.contacts` takes 3. A survey that `datadouble survey` starts
+  takes every part the source's catalog gives a table, 2 for MySQL and 3 for
+  PostgreSQL, and its rendered specs name tables in full. The next section
+  explains why the log needs it.
 - `created_at` is when the survey was started.
 
 Every line after the header is one **event**. An event records one thing that
@@ -74,10 +79,13 @@ A size is one of the specs the survey renders, such as the `qa` size of the
 `crm` pipeline. A code base is a repository whose code uses the source, at
 one revision.
 
-A table's name has a fixed number of parts for each engine, so the key
-`crm.contacts.email` is a column for MySQL and a table for PostgreSQL. That
-is why the header records `table_parts`: with it, a key's number of parts says
-whether it names a table or a column.
+Every table key in one survey has the same number of parts, so the key
+`crm.contacts.email` is a column in a survey that names tables in two parts
+and a table in one that names them in three. That is why the header records
+`table_parts`: with it, a key's number of parts says whether it names a table
+or a column. An inquiry finds a key's table in the source the way a spec
+does, matching its parts from the right, so `contacts` finds
+`crm.contacts` in a source that has one table of that name.
 
 A JSON path uses the same small subset of JSONPath as anonymization's
 `paths` rules: `.name` or `["name"]` for a member, `[0]` for an element, and

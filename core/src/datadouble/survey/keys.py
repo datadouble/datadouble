@@ -10,14 +10,16 @@ and type:
 - a table, ``crm.contacts``, its namespaces and then its name;
 - a column, ``crm.contacts.email``, its table and then its name;
 - a JSON path inside a column, ``crm.leads.payload:$.consumer.phone``, with
-  ``[*]`` for every element or member and ``[0]`` for one element;
+  ``[*]`` for every element or member (``.*`` means the same) and ``[0]`` for
+  one element;
 - a size, ``size/qa``, one of the specs the survey renders;
 - a code base at a revision, ``code/web-app@4f2a1c``.
 
-A table's name has as many parts as the engine has namespaces, plus one, so
-``crm.contacts.email`` is a column for MySQL (database and table) and a table
-for PostgreSQL (database, schema and table). Parsing a key needs that number,
-which the survey's header records. A part that holds anything besides
+Every table of a survey has the same number of parts, the number its
+pipeline's specs name tables with, so ``crm.contacts.email`` is a column in a
+survey of two-part names (database and table) and a table in one of
+three-part names (database, schema and table). Parsing a key needs that
+number, which the survey's header records. A part that holds anything besides
 letters, digits, ``_``, ``$``, ``#`` and ``-`` is written in double quotes,
 with a quote inside it doubled: ``crm."order items".id``.
 """
@@ -143,7 +145,11 @@ type SubjectKey = SourceKey | TableKey | ColumnKey | PathKey | SizeKey | CodeKey
 
 
 def normal_path(text: str) -> str:
-    """A JSON path in its normal form, so two spellings of one path make one key."""
+    """A JSON path in its normal form, so two spellings of one path make one key.
+
+    ``.*`` and ``[*]`` are the same step, every member or element, so both
+    become ``[*]``. Rendering writes a path as the spec file spells it.
+    """
     try:
         steps = parse_path(text)
     except PathError as error:

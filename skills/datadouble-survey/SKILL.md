@@ -175,7 +175,11 @@ revocation or expiry; ask the owner for a new token rather than retrying.
 
 Each time a session opens with the pipeline's spec files (`--specs DIR`, or
 the files beside `--spec`), drift compares them with the survey and
-proposes each hand edit made since as a decision by `unknown`.
+proposes each hand edit made since as a decision by `unknown`. A survey
+started this way from hand-written specs needs `--table-parts` to match how
+those specs name tables: 1 when they name tables bare (a MySQL URL that
+names the database), 2 for `database.table`, and so on. With the wrong
+number every rule becomes a question instead of a proposal.
 
 A session also serves a web view at `/` (`docs/using/refine.md#web-view`),
 where a person reviews the survey as a tree and accepts or rejects
