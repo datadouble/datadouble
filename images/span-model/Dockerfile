@@ -1,7 +1,7 @@
 # Copyright (c) 2026- Tight Line LLC
 # SPDX-License-Identifier: MIT
 
-# The span-model server that discover's builtin classifier starts (decision 181).
+# The span-model server that a survey's builtin classifier starts (decision 181).
 # It holds one GLiNER model's weights, tokenizer and configuration, and serves
 # POST /classify on port 8080. It answers with offsets, kinds and scores, never
 # text, and it never logs a request. The model is fetched at build time, so the

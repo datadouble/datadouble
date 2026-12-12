@@ -33,6 +33,7 @@ the caller last saw, and returns the event it wrote.
 import dataclasses
 import datetime as dt
 import fcntl
+import getpass
 import json
 import os
 import queue
@@ -110,6 +111,11 @@ LOCK = "session.lock"
 
 ACTOR = Actor(id="session/refine", kind=ActorKind.SESSION)
 """Who a refine session writes as: the events it writes itself, such as stale flags."""
+
+SURVEY_ACTOR = Actor(id="session/survey", kind=ActorKind.SESSION)
+"""Who a survey session writes as: its facts, decisions and questions, and its close."""
+
+_ACTORS = {SessionMode.REFINE: ACTOR, SessionMode.SURVEY: SURVEY_ACTOR}
 
 _INTERRUPTED = "the session stopped before the inquiry finished; ask it again to rerun it"
 _UNEXPECTED = (
@@ -201,6 +207,8 @@ class Options:
     """Inquiries that run at once."""
     queue: int = 100
     """Inquiries that may wait for a worker; past that, asking another is refused."""
+    mode: SessionMode = SessionMode.REFINE
+    """Which command opens the session: ``refine``, or ``survey``, which closes itself."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -390,6 +398,25 @@ class AddCode(Note):
     uses: tuple[CodeUseFound, ...] = ()
 
 
+def operator() -> str:
+    """The operating-system user running Datadouble: who owns a session by default."""
+    try:
+        return getpass.getuser()
+    except (KeyError, OSError):
+        return f"uid {os.getuid()}"
+
+
+def pipeline_files(directory: Path, pipeline: str) -> dict[str, str]:
+    """The texts of a pipeline's spec files in ``directory``, by name: ``<pipeline>-*``."""
+    return {
+        path.name: path.read_text(encoding="utf-8")
+        for path in sorted(directory.iterdir())
+        if path.name.startswith(f"{pipeline}-")
+        and path.suffix in {".yml", ".yaml", ".json"}
+        and path.is_file()
+    }
+
+
 def spec_files(directory: Path, survey: Survey) -> dict[str, str]:
     """The texts of the survey's pipeline's spec files in ``directory``, by name.
 
@@ -397,13 +424,7 @@ def spec_files(directory: Path, survey: Survey) -> dict[str, str]:
     with none of them is refused, since drift would then propose nothing.
     """
     pipeline = survey.state.header.pipeline
-    found = {
-        path.name: path.read_text(encoding="utf-8")
-        for path in sorted(directory.iterdir())
-        if path.name.startswith(f"{pipeline}-")
-        and path.suffix in {".yml", ".yaml", ".json"}
-        and path.is_file()
-    }
+    found = pipeline_files(directory, pipeline)
     if not found:
         message = f"{directory} has no spec files named {pipeline}-<size>.yml"
         raise SessionError(message)
@@ -433,6 +454,8 @@ class Refine:
         """The last pull of the survey, kept in memory only: a restart forgets it."""
         self._mutex = threading.RLock()
         self._owner = options.owner
+        self.mode = options.mode
+        self.actor = _ACTORS[options.mode]
         self._workers = max(options.workers, 1)
         self._queue = max(options.queue, 0)
         self._waiting: queue.SimpleQueue[tuple[Inquirer, InquiryAsked] | None] = queue.SimpleQueue()
@@ -511,12 +534,19 @@ class Refine:
         with self._mutex:
             if self.survey.dropped is not None:
                 self.log(self.survey.dropped)
-            if self.state.session is None:
+            session = self.state.session
+            if session is not None and session.mode is not self.mode:
+                message = (
+                    f"the survey in {self.directory} has an open {session.mode} session, which"
+                    f" stopped before it finished; a {self.mode} session can't carry it on"
+                )
+                raise SessionError(message)
+            if session is None:
                 opened = SessionOpened(
-                    actor=ACTOR,
-                    mode=SessionMode.REFINE,
+                    actor=self.actor,
+                    mode=self.mode,
                     owner=owner,
-                    reasoning=f"{owner} started a refine session",
+                    reasoning=f"{owner} started a {self.mode} session",
                 )
                 self._append(opened)
             for record in self.state.running():
@@ -525,7 +555,7 @@ class Refine:
                     self._contradict_older(seq, self.state.facts[seq].fact)
                 self._append(
                     InquiryEnded(
-                        actor=ACTOR,
+                        actor=self.actor,
                         subject=record.subject,
                         inquiry=record.id,
                         outcome=InquiryOutcome.INTERRUPTED,
@@ -799,7 +829,7 @@ class Refine:
             ended = [
                 self._append(
                     InquiryEnded(
-                        actor=ACTOR,
+                        actor=self.actor,
                         subject=record.subject,
                         inquiry=record.id,
                         outcome=InquiryOutcome.INTERRUPTED,
@@ -811,6 +841,28 @@ class Refine:
             closed = self._append(SessionClosed(actor=caller.actor, reasoning=request.reasoning))
             self.closed = True
             return Written(closed, tuple(ended))
+
+    def record(self, event: Event) -> Event:
+        """Write an event the session makes as itself, such as a survey's facts and decisions."""
+        with self._mutex:
+            self._writable()
+            if event.actor != self.actor:
+                message = (
+                    f"a {self.mode} session records only its own events, not {event.actor.id}'s"
+                )
+                raise RefusedError(message)
+            return self._append(event)
+
+    def finish(self, reasoning: str) -> Event:
+        """Close a survey session as itself, once its work is written."""
+        with self._mutex:
+            self._writable()
+            if self.mode is not SessionMode.SURVEY:
+                message = "only a survey session closes itself; a person closes a refine session"
+                raise RefusedError(message)
+            closed = self._append(SessionClosed(actor=self.actor, reasoning=reasoning))
+            self.closed = True
+            return closed
 
     def stop(self) -> None:
         """Stop serving: wake every watcher, and release the survey and the lock.
@@ -884,7 +936,7 @@ class Refine:
         match event:
             case DecisionFlaggedStale():
                 self._flagged.add((event.decision, event.cause))
-            case QuestionAsked(about=(decision, cause)) if event.actor == ACTOR:
+            case QuestionAsked(about=(decision, cause)) if event.actor.kind is ActorKind.SESSION:
                 self._asked.add((decision, cause))
             case _:
                 pass
@@ -945,7 +997,7 @@ class Refine:
             if pair not in self._flagged:
                 self._append(
                     DecisionFlaggedStale(
-                        actor=ACTOR,
+                        actor=self.actor,
                         subject=dependent.subject,
                         decision=dependent.id,
                         cause=cause,
@@ -955,7 +1007,7 @@ class Refine:
             if pair not in self._asked:
                 self._append(
                     QuestionAsked(
-                        actor=ACTOR,
+                        actor=self.actor,
                         subject=dependent.subject,
                         to=self._decider(dependent),
                         about=pair,
@@ -1021,7 +1073,7 @@ class Refine:
             record = self.state.inquiries[asked.seq]
             self._append(
                 InquiryEnded(
-                    actor=ACTOR,
+                    actor=self.actor,
                     subject=record.subject,
                     inquiry=asked.seq,
                     outcome=outcome,
@@ -1043,7 +1095,7 @@ class Refine:
             record = self.state.inquiries[asked.seq]
             self._append(
                 InquiryEnded(
-                    actor=ACTOR,
+                    actor=self.actor,
                     subject=record.subject,
                     inquiry=asked.seq,
                     outcome=InquiryOutcome.ANSWERED,
@@ -1068,7 +1120,7 @@ class Refine:
             ):
                 self._append(
                     FactContradicted(
-                        actor=ACTOR,
+                        actor=self.actor,
                         subject=older.subject,
                         fact=seq,
                         by=newer,

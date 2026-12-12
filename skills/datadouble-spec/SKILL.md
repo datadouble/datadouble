@@ -10,10 +10,11 @@ Follow `../RULES.md` throughout.
 ## Start from what exists
 
 - **A first spec for a large or unfamiliar database** starts with the
-  `datadouble-discover` skill: `datadouble discover` profiles the source and
-  suggests excludes, sizes and anonymization rules, without values. With
-  AI-assisted discovery, a model inside the boundary also judges which
-  columns hold personal data.
+  `datadouble-survey` skill: `datadouble survey` profiles the source, makes
+  a first, unreviewed pass at excludes, sizes and anonymization rules
+  without values, and renders the specs for the person to review. In an
+  AI-assisted survey, a model inside the boundary also judges which columns
+  hold personal data.
 - `datadouble schema` prints the JSON Schema every spec is checked against;
   read it rather than guessing field names.
 - A Jailer extraction model translates with `datadouble import-jailer --spec
@@ -217,10 +218,10 @@ strategy. Points people miss:
   get `name` and `street_address` fakes (the same fake a `faker: name` rule
   gives the same name). The model reads about 6,000 characters a second on a
   CPU, so suggest them only for columns that hold names or addresses, such
-  as ones discover labelled `person` or `address`, and tell the person the
+  as ones a survey labelled `person` or `address`, and tell the person the
   build will take longer. The model comes from the machine's model list
   (`DATADOUBLE_MODELS`), never the spec: by default the entry
-  `discover.model` names, or the list's first. A rule may name another
+  `survey.model` names, or the list's first. A rule may name another
   listed entry with `model: <name>`, and only a rule listing `person` or
   `address` may. Never invent a name or add an entry to the list; if the
   text isn't English, or the plan fails with `this machine's model list

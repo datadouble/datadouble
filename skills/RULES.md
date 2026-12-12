@@ -40,7 +40,6 @@ stops and tells the person why.
    if the person chooses that. Every other secret, including any source,
    store or signing credential, stays a reference.
    Production data has one carve-out too: real values, such as the
-   `samples.json` that `datadouble discover --level sample` writes or the
    values a PII scan flagged in an image, may be read only as
    `datadouble-sensitive-data` allows. It asks the person whether the model
    endpoint this conversation runs on is approved for that data; without a

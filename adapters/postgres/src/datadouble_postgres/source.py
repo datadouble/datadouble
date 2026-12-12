@@ -398,7 +398,7 @@ class PostgresSession:
 
     @contextmanager
     def profile(self, timeout: int) -> Generator[Profile]:
-        """Profile for ``discover``: every connection read-only, each query time-limited.
+        """Profile for surveys and inquiries: every connection read-only, each query time-limited.
 
         A connection opened to replace a lost one is closed when profiling ends.
         """

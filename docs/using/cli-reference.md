@@ -72,21 +72,21 @@ Plan a build without extracting anything.
 | `--strategy` `STRATEGY` | Override the spec's subset strategy (one of auto, nested, keys). |
 | `--format` `FORMATS` | An image format to produce, in place of the spec's package.formats (repeatable) (one of physical, logical). |
 
-## `datadouble discover`
+## `datadouble survey`
 
-Profile a spec's sources and write evidence for deciding what the spec should say.
+Profile a pipeline's source, start its survey with what was found, and render its specs.
 
 | Argument | Description |
 |---|---|
-| `--spec` `SPEC` | The spec file, in YAML or JSON (required). |
-| `--output` `OUTPUT` | The directory to write bundle.json, summary.md, suggested.yml, sizes/ and, at the sample level, samples.json into (required). |
-| `--level` `LEVEL` | Profile (the default) writes counts, classes and shapes only; sample also writes a few rows per table to samples.json (one of profile, sample). |
-| `--acknowledge-destination` `TEXT` | Where the sampled values will go, such as the AI endpoint a reviewer uses. Required by --level sample, and recorded with who ran discover and when. |
+| `--spec` `SPEC` | One of the pipeline's specs, whose sources are profiled. A new size that extends no other starts from its text (required). |
+| `--state` `DIR` | The new survey's state directory, which must hold no survey yet (required). |
+| `--pipeline` `PIPELINE` | The pipeline the survey describes; its specs are named <pipeline>-<size>.yml (required). |
+| `--specs` `DIR` | The directory of the pipeline's spec files, which drift reads and the rendered specs are written to (default: the spec's directory). |
+| `--owner` `OWNER` | The person running the survey, as a login or address (default: the operating-system user). |
 | `--sample-rows` `N` | Rows sampled per table, and values checked per inferred reference (default: 1000). |
-| `--sample-values` `N` | Rows per table written to samples.json at the sample level (default: 5). |
-| `--timeout` `SECONDS` | How long each profiling query may run before discover moves on without it (default: 30). |
-| `--windows` `DAYS` | The time windows to count rows and estimate sizes for, comma-separated (default: 7,30,90,365). |
-| `--quiet` | Write no progress lines to standard error while discover works. |
+| `--timeout` `SECONDS` | How long each profiling query may run before the survey moves on without it (default: 30). |
+| `--windows` `DAYS` | The time windows to count rows and render sizes for, comma-separated (default: 7,30,90,365). |
+| `--quiet` | Write no progress lines to standard error while the survey works. |
 
 ## `datadouble run`
 

@@ -214,9 +214,9 @@ table without rows are dropped. MySQL does not check what a routine body
 calls, so one the catalog only inferred is not stopped from being dropped;
 the plan warns about those.
 
-## Discover
+## Survey
 
-`datadouble discover` profiles a MySQL source with read-only queries, each
+`datadouble survey` profiles a MySQL source with read-only queries, each
 limited by `max_execution_time`, in a session whose time zone is UTC. Row
 and size estimates and the last write time come from `information_schema`,
 read fresh from the storage engine (`information_schema_stats_expiry = 0`).
@@ -226,4 +226,4 @@ a sample reads the newest rows by a single-column primary key, or the first
 rows of a table without one; estimates from such a sample lean towards
 recent rows. Window counts and newest values are read only for columns
 that lead a B-tree index. See
-[discovering what to copy](https://datadouble.tightlinesoftware.com/using/discover/).
+[surveying a pipeline's source](https://datadouble.tightlinesoftware.com/using/survey/).

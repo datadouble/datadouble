@@ -1088,8 +1088,8 @@ class _Planner:
         except ClassifyError as error:
             self.problems.append(f"{ref}: scrub lists {kinds}, so it needs a model: {error}")
             return None
-        named = rule.model or self.spec.discover.model
-        where = "its model" if rule.model is not None else "the spec's discover.model"
+        named = rule.model or self.spec.survey.model
+        where = "its model" if rule.model is not None else "the spec's survey.model"
         entry: ModelEntry | None
         if named is None:
             if not self.listed:

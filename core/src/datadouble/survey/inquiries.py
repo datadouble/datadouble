@@ -24,7 +24,7 @@ function here and an answer type, and :func:`ask` runs the one an
 No value read from the source can reach an answer, by construction: the
 answer types hold only counts, enums, keys, the driver's own conditions and
 rules, model names and the judge's synthetic examples. The work reuses
-``discover``'s sampling and classes, the judge, the anonymizer and the PII
+the survey's profiling: its sampling and classes, the judge, the anonymizer and the PII
 scan. Errors are value-free too: an engine's own message can quote a row, so
 an :class:`InquiryError` says only what was being done.
 """
@@ -52,17 +52,6 @@ from datadouble.classify import (
     Judged,
     Judgement,
     Row,
-)
-from datadouble.discover import (
-    Parents,
-    Scalar,
-    Signal,
-    json_paths,
-    merged,
-    path_values,
-    signals,
-    slices,
-    value_class,
 )
 from datadouble.engine import EngineError, Inquiring, ProfileTimeoutError, SampleRow, Selection
 from datadouble.locales import Detector, packs
@@ -107,11 +96,20 @@ from datadouble.survey.model import (
     TriedRule,
     VerdictFact,
 )
+from datadouble.survey.profiling import (
+    Parents,
+    Scalar,
+    json_paths,
+    merged,
+    normal_paths,
+    slices,
+)
+from datadouble.survey.profiling import (
+    shape as shape_of,
+)
 
-_SHORT_TEXT = 32
-"""A value longer than this, with a space, reads as prose, as ``discover`` counts it."""
 _PATHS = 200
-"""JSON paths a shape reports at most, the most often seen first, as ``discover`` keeps."""
+"""JSON paths a shape reports at most, the most often seen first, as profiling keeps."""
 
 
 class InquiryError(Exception):
@@ -146,7 +144,7 @@ class Inside:
     frequencies: int = 20
     """How many of the most common values' counts a ``distinct`` answer gives."""
     judge_characters: int = 500
-    """Characters of each value the judge reads, as ``discover`` cuts them."""
+    """Characters of each value the judge reads, as the survey's profiling cuts them."""
     judge_call_characters: int = 100_000
     """Characters of rows in one call to the judge."""
     judge_calls: int = 1
@@ -354,31 +352,12 @@ def _target(
 
 
 def _sample(inside: Inside, table: Table, column: Column) -> list[str | None]:
-    """One column's sampled values as text, nulls included, as ``discover`` samples them."""
+    """One column's sampled values as text, nulls included, as profiling samples them."""
     with _engine(f"sampling {table.name}.{column.name}"):
         taken = inside.profile.sample(
             table.name, (column.name,), inside.rows, inside.estimate(table.name)
         )
     return [row[0] for row in taken.rows]
-
-
-def _paths(values: Sequence[str]) -> dict[str, list[Scalar]]:
-    """Each JSON path's leaves, keyed by the path's normal form, ranked as ``discover`` ranks them.
-
-    The paths seen in the most documents come first. Paths whose names have
-    no normal form are left out. A member whose key looks like data
-    (``$.*``) and an array's element (``$[*]``) share a normal form, so
-    their leaves are merged under it.
-    """
-    leaves = path_values(values)
-    found: dict[str, list[Scalar]] = {}
-    for seen in json_paths(values):
-        try:
-            path = normal_path(seen.path)
-        except SubjectKeyError:
-            continue
-        found.setdefault(path, []).extend(leaves[seen.path])
-    return found
 
 
 # count
@@ -400,30 +379,14 @@ def count(inside: Inside, subject: TableKey, condition: Condition | None = None)
 
 
 def _shape(leaves: Sequence[Scalar]) -> ShapeFact:
-    """The shape of some values: classes, PII detector hits and prose, counts only.
-
-    No lengths: the shortest or longest value's length is an exact figure from one row.
-    """
-    present = [leaf for leaf in leaves if leaf is not None]
-    texts = [leaf if isinstance(leaf, str) else json.dumps(leaf) for leaf in present]
-    found: Counter[Signal] = Counter()
-    for leaf in present:
-        if isinstance(leaf, str):
-            found.update(signals(leaf))
-    classes = Counter(value_class(leaf) for leaf in present)
-    return ShapeFact(
-        sampled=len(leaves),
-        nulls=len(leaves) - len(present),
-        classes=dict(sorted(classes.items())),
-        signals=dict(sorted(found.items())),
-        prose=sum(1 for t in texts if len(t) > _SHORT_TEXT and " " in t.strip()),
-    )
+    """The shape of some values, as the survey's profiling counts it; never a length."""
+    return ShapeFact(**shape_of(leaves).model_dump())
 
 
 def shape(inside: Inside, subject: ColumnKey | PathKey) -> ShapeAnswer:
     """What a column or JSON path holds, and the shape of each JSON path inside it.
 
-    A column's values are classed as ``discover`` classes them; a JSON
+    A column's values are classed as the survey's profiling classes them; a JSON
     column's documents give a shape for every path, so a path that holds an
     array in some rows and a string in others shows as two paths, one ending
     in ``[*]``. A path's shape counts its leaves.
@@ -431,7 +394,7 @@ def shape(inside: Inside, subject: ColumnKey | PathKey) -> ShapeAnswer:
     table, column, column_key, path = _target(inside, subject)
     values = _sample(inside, table, column)
     present = [v for v in values if v is not None]
-    paths = _paths(present) if column.kind in {ColumnKind.TEXT, ColumnKind.JSON} else {}
+    paths = normal_paths(present) if column.kind in {ColumnKind.TEXT, ColumnKind.JSON} else {}
     if path is None:
         fact = _shape(values)
         inside_of = list(paths)[:_PATHS]
@@ -454,7 +417,7 @@ def distinct(inside: Inside, subject: ColumnKey | PathKey) -> DistinctAnswer:
     """How many distinct non-null values a column or JSON path holds, and the commonest's counts."""
     table, column, _, path = _target(inside, subject)
     values = [v for v in _sample(inside, table, column) if v is not None]
-    leaves: Sequence[Scalar] = values if path is None else _paths(values).get(path, [])
+    leaves: Sequence[Scalar] = values if path is None else normal_paths(values).get(path, [])
     counted = Counter(json.dumps(leaf) for leaf in leaves if leaf is not None)
     fact = DistinctFact(
         sampled=sum(counted.values()),
@@ -473,7 +436,7 @@ def _judging(
     """What the judge reads: the column's schema and paths, and rows of the whole table.
 
     The rows give context; only the subject's column is asked about. Values
-    are cut as ``discover`` cuts them. Also each path's normal form, by the
+    are cut as the survey's profiling cuts them. Also each path's normal form, by the
     name the judge knows it by.
     """
     if column.kind is ColumnKind.BINARY:
@@ -533,7 +496,7 @@ def verdict(inside: Inside, subject: ColumnKey | PathKey) -> VerdictAnswer:
 
     The judge reads the column's schema and paths and sampled rows of its
     whole table, in up to ``judge_calls`` calls, and the calls' verdicts are
-    merged as ``discover`` merges them.
+    merged as the survey's profiling merges them.
     """
     judge, model = _judge(inside)
     table, column, column_key, path = _target(inside, subject)
@@ -864,7 +827,7 @@ def _candidates(
     """The columns to check, and whether the schema declares each reference.
 
     Without ``parents``, the declared references and the tables the column's
-    name suggests, as ``discover`` finds them.
+    name suggests, as the survey's profiling finds them.
     """
     declared = {
         (fk.target, fk.target_columns[0])

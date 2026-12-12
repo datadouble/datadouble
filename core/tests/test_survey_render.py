@@ -8,7 +8,6 @@ import pytest
 import yaml
 from pydantic import JsonValue
 
-from datadouble.discover import Signal
 from datadouble.names import ColumnName, SpecName
 from datadouble.spec import (
     ExpressionRule,
@@ -49,6 +48,7 @@ from datadouble.survey.model import (
     SizesChoice,
     SubjectRenamed,
 )
+from datadouble.survey.profiling import Signal
 from datadouble.survey.render import (
     Item,
     RenderError,

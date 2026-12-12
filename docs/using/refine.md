@@ -9,7 +9,10 @@ question, proposes a rule, and a person accepts it or asks something back.
 All of them need to see the same survey, and their writes must not trample
 each other.
 
-A **refine session** is the process that makes this work. It holds one
+A pipeline's survey usually starts with
+[`datadouble survey`](survey.md), which records what profiling the source
+found and makes a first, unreviewed pass at the decisions. A **refine
+session** is the process that carries the work on from there. It holds one
 survey's log, serves an HTTP API that people's tools and agents call, runs
 [inquiries](../inquiries.md) against the source in the background, and keeps
 every change in the log as it happens. This page covers:
@@ -55,10 +58,10 @@ The options are:
   none. For an existing survey they may be left out; if given, they must
   match the survey's header.
 - `--spec SPEC`, one of the pipeline's specs. Its sources answer inquiries,
-  and the judge model its `discover.model` names answers `verdict` and
+  and the judge model its `survey.model` names answers `verdict` and
   `example` inquiries. Without it, the session takes no inquiries. Running
   inquiries reads real data, so a session with a spec runs only on a machine
-  inside the privacy boundary, like `discover`.
+  inside the privacy boundary, like `datadouble survey`.
 - `--specs DIR`, the directory of the pipeline's spec files, which the
   session compares with the survey each time it opens (next section).
   Without it, a session given `--spec` reads the spec files beside that
@@ -491,7 +494,10 @@ A person closes the session with `POST /close`. The session ends any
 inquiries still running as `interrupted`, writes `session.closed`, and the
 process exits. Serving the directory again then opens a new session, owned by
 whoever starts it. Only a person can close a session; an agent's request is
-refused.
+refused. The one exception is the session `datadouble survey` runs, in
+`survey` mode, which closes itself when it has rendered the specs. A survey
+session that stopped before that can't be carried on by a refine session:
+delete its state directory and run the survey again.
 
 ## Limits {#limits}
 

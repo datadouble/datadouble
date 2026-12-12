@@ -1,7 +1,7 @@
 # Copyright (c) 2026- Tight Line LLC
 # SPDX-License-Identifier: MIT
 
-"""Profiling a MySQL source for ``datadouble discover``."""
+"""Profiling a MySQL source for ``datadouble survey``."""
 
 import datetime as dt
 import json
@@ -12,7 +12,6 @@ import pymysql
 import pytest
 from test_mysql import registry
 
-from datadouble.discover import Options, discover
 from datadouble.engine import (
     EngineError,
     Inquiring,
@@ -24,6 +23,7 @@ from datadouble.engine import (
 )
 from datadouble.names import ColumnName, TableName
 from datadouble.spec import ExpressionRule, FakerKind, FakerRule, parse_spec
+from datadouble.survey import profiling
 from datadouble.survey.inquiries import Inside, count, shape, try_rule
 from datadouble.survey.keys import ColumnKey, PathKey, TableKey
 from datadouble.survey.model import RuleError
@@ -78,10 +78,10 @@ def source() -> Generator[MysqlScratch]:
         yield made
 
 
-def test_discover_profiles_a_mysql_source(source: MysqlScratch, tmp_path: Path) -> None:
+def test_survey_profiles_a_mysql_source(source: MysqlScratch, tmp_path: Path) -> None:
     spec = parse_spec(SPEC.replace("VARIABLE", source.variable))
-    options = Options(output=tmp_path / "out", sample_rows=50, timeout=10)
-    bundle = discover(spec, registry(), options).bundle
+    options = profiling.Options(work=tmp_path / "state", sample_rows=50, timeout=10)
+    bundle = profiling.profile(spec, registry(), options).bundle
     tables = {t.table: t for t in bundle.tables}
 
     contacts = tables[f"{source.database}.contacts"]

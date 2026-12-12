@@ -26,7 +26,6 @@ from typing import Final
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
-from datadouble.discover import Signal
 from datadouble.names import ColumnName
 from datadouble.spec import (
     EXTENDS,
@@ -56,6 +55,7 @@ from datadouble.survey.model import (
     ScanEvidence,
     SizesChoice,
 )
+from datadouble.survey.profiling import Signal
 from datadouble.survey.render import (
     Known,
     SpecFileError,
@@ -107,7 +107,7 @@ class _Found:
     """What the file does, as reasoning says it."""
 
 
-def _choice(rule: Rule) -> HandlingChoice:
+def handling_of(rule: Rule) -> HandlingChoice:
     """The handling a spec's rule makes; an expression's condition moves to the handling."""
     where = rule.where if isinstance(rule, ExpressionRule) else None
     bare = rule.model_copy(update={"where": None}) if isinstance(rule, ExpressionRule) else rule
@@ -288,9 +288,9 @@ class _Drift:
                 key = ColumnKey(owned[name][0], ColumnName(column))
                 if isinstance(rule, PathsRule):
                     for path, inner in rule.paths.items():
-                        self.found(found, PathKey(key, normal_path(path)), _choice(inner), file)
+                        self.found(found, PathKey(key, normal_path(path)), handling_of(inner), file)
                 else:
-                    self.found(found, key, _choice(rule), file)
+                    self.found(found, key, handling_of(rule), file)
         return found
 
     def found(

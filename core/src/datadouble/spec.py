@@ -602,7 +602,7 @@ class ScrubRule(_Model):
     them only for columns that hold names or addresses."""
     model: str | None = Field(default=None, min_length=1)
     """The name of the model, in the machine's model list, that finds
-    ``person`` and ``address``. By default the one ``discover.model`` names,
+    ``person`` and ``address``. By default the one ``survey.model`` names,
     or else the list's first entry. It must be a span model, such as one of
     kind ``builtin``. A name the machine doesn't list fails the plan;
     Datadouble never falls back to another model. Only a rule that lists
@@ -1028,16 +1028,17 @@ class Assertion(_Model):
     verification."""
 
 
-class Discover(_Model):
-    """How ``discover`` labels personal data with a model (decision 181)."""
+class SurveySettings(_Model):
+    """Which model a survey and refine sessions judge or label values with (decision 181)."""
 
     model: str | None = Field(default=None, min_length=1)
-    """The name of the model, in the machine's model list, that labels sampled
-    values. ``scrub`` rules that list ``person`` or ``address`` use it too,
-    unless they name their own ``model``. The list is the file
+    """The name of the model, in the machine's model list, that judges or labels sampled
+    values when a survey profiles the source, and answers a refine session's
+    ``verdict`` and ``example`` inquiries. ``scrub`` rules that list ``person`` or
+    ``address`` use it too, unless they name their own ``model``. The list is the file
     ``DATADOUBLE_MODELS`` names, never the spec, so the spec only names an
     entry and the machine decides what it is. By
-    default ``discover`` uses the list's first entry, and without a list the
+    default the list's first entry is used, and without a list the
     built-in model. A name the machine doesn't list fails the run; Datadouble
     never falls back to another model."""
 
@@ -1549,8 +1550,8 @@ class Spec(_Model):
     scan's allowed values and the assertions. Allowed values under ``files.``
     and assertions with ``files: true`` apply to the spec's ``files``, and
     the rest to its sources."""
-    discover: Discover = Discover()
-    """How ``discover`` labels personal data with a model. Only ``discover`` reads it."""
+    survey: SurveySettings = SurveySettings()
+    """Which model a survey, and a refine session's inquiries, judge or label values with."""
     runtime: AdapterSettings | None = None
     """Where engine software runs, from extract on: ``{docker: {...}}`` or
     ``{kubernetes: {...}}``. Extract and the stages after it need it. The

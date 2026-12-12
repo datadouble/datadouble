@@ -37,7 +37,6 @@ from pydantic import (
 
 from datadouble.catalog import ColumnKind, Limit
 from datadouble.classify import Judged, Kind
-from datadouble.discover import Signal, ValueClass
 from datadouble.locales import Detector
 from datadouble.names import FileDigest, SpecName, check_name
 from datadouble.spec import (
@@ -60,6 +59,7 @@ from datadouble.survey.keys import (
     column_key,
     parse_key,
 )
+from datadouble.survey.profiling import Signal, ValueClass
 
 FORMAT_VERSION: Literal[1] = 1
 """The format this release writes, and the only one it reads."""

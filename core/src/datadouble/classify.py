@@ -3,7 +3,7 @@
 
 """Labelling personal data with a model, inside the privacy boundary.
 
-``discover`` sends sampled values only to a model the machine lists, and only
+``datadouble survey`` sends sampled values only to a model the machine lists, and only
 labels come back (decision 181). The list is a YAML file named by
 ``DATADOUBLE_MODELS``, set beside ``DATADOUBLE_BOUNDARY`` by whoever configures
 the machine; it is never part of a spec. Each entry names a model:
@@ -16,7 +16,7 @@ the machine; it is never part of a spec. Each entry names a model:
       languages: [en]
 
 Without the variable, the list is one ``builtin`` entry running the default
-model. A spec chooses an entry by name with ``discover.model``; a name the
+model. A spec chooses an entry by name with ``survey.model``; a name the
 machine doesn't list fails the run, and nothing ever falls back to another model.
 
 Classifier adapters register under ``datadouble.classifiers``; the entry point
@@ -105,7 +105,7 @@ class ModelEntry(BaseModel):
     key: SecretRef | None = None
     """For ``openai``: the API key, as ``{env: NAME}`` or ``{file: PATH}``, never the key itself."""
     concurrency: int = Field(default=1, ge=1, le=32)
-    """How many calls its server takes at once; discover judges that many tables together."""
+    """How many calls its server takes at once; a survey judges that many tables together."""
     retries: int = Field(default=5, ge=0, le=20)
     """How many more times a call that fails in transit is tried; 0 tries each call once."""
     retry_wait: float = Field(default=5.0, gt=0, le=600)
@@ -196,7 +196,7 @@ def select(entries: Sequence[ModelEntry], name: str | None) -> ModelEntry | None
             return entry
     listed = ", ".join(e.name for e in entries) or "none"
     message = (
-        f"the spec's discover.model names {name!r}, which this machine's model list doesn't"
+        f"the spec's survey.model names {name!r}, which this machine's model list doesn't"
         f" hold (listed: {listed}); add it to the file {VARIABLE} names, or choose a listed one."
         " Datadouble never falls back to another model"
     )
@@ -255,7 +255,7 @@ PERSONAL = frozenset(Judged) - {Judged.LOCATION, Judged.NONE}
 
 @dataclass(frozen=True, slots=True)
 class BriefColumn:
-    """One column as the judge sees it: its schema, and the JSON paths discover found in it."""
+    """One column as the judge sees it: its schema, and the JSON paths profiling found in it."""
 
     name: str
     type: str
@@ -332,7 +332,7 @@ def judged(brief: Brief, raw: object) -> Judgement:
     """``raw``, a judge's list of verdicts, kept only where it names the brief's columns and paths.
 
     ``path`` is empty for the column's own values. A column the table doesn't
-    have, a path discover didn't find in it, a kind outside :class:`Judged` or a
+    have, a path profiling didn't find in it, a kind outside :class:`Judged` or a
     confidence outside 0 to 1 is dropped and counted.
     """
     items = _as_list(raw)
@@ -603,7 +603,7 @@ def builtin_classifier(
     try:
         with runtime.serve(container) as server:
             endpoint = server.endpoint
-            # The container discover just started, reached by loopback or the pod network.
+            # The container the survey just started, reached by loopback or the pod network.
             url = f"http://{endpoint.host}:{endpoint.port}"  # NOSONAR - see the comment above
             yield _matching(entry, HttpClassifier(url=url, retry=Retry.of(entry)))
     except ContainerError as error:

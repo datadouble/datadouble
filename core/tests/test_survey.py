@@ -14,7 +14,6 @@ import pytest
 from datadouble import progress
 from datadouble.catalog import ColumnKind
 from datadouble.classify import Judged
-from datadouble.discover import Signal
 from datadouble.names import ColumnName, FileDigest, SpecName
 from datadouble.spec import (
     ExpressionRule,
@@ -82,6 +81,7 @@ from datadouble.survey.model import (
     VerdictFact,
     VolumeFact,
 )
+from datadouble.survey.profiling import Signal
 from datadouble.survey.state import QuestionStatus, RefusedError, State, SurveyError
 
 ANA = Actor(id="ana@example.com", kind=ActorKind.HUMAN)

@@ -104,7 +104,7 @@ anonymize:
 A `false_alarm` whose evidence includes a PII scan finding also renders an
 entry in `verify.pii_scan.allow`, so the scan accepts every value its
 detector flags in that column or path: `crm.contacts.email: {email: ["%"]}`.
-A scan finding from discover's own `ipv4` detector renders no entry, since
+A scan finding from the survey's own `ipv4` detector renders no entry, since
 the PII scan doesn't look for it.
 
 ### Comments {#comments}
