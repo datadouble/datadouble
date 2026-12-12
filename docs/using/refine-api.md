@@ -186,6 +186,83 @@ or `interrupted`), the `inquiry.ended` event as `ended`, the `facts` it
 wrote, its `error` when it failed, and its whole `answer`. The answer is
 kept only while the session that ran the inquiry is running.
 
+### `GET /preview/{table}` {#get-preview}
+
+A table's rows, sampled from the source, with rules applied. Deciding a
+table's rules is easier with whole rows in view, and this is what the web
+view's row preview shows. The session samples up to 50 rows, inside the
+boundary as an [inquiry](../inquiries.md) does, and keeps the sample in
+memory so a person can page through it. Four query parameters say what to
+send:
+
+| Parameter | Holds |
+| --- | --- |
+| `values` | `synthetic` (the default) or `real`. |
+| `rules` | `none`, `spec` (the default) or `proposals`. |
+| `sample` | A sample an earlier preview took, to page through or to see under other rules. Without it, the session takes a new sample. |
+| `offset` | The first row of the sample to send, from 0. |
+
+The rules say what each column gets. `none` applies no rule at all. `spec`
+applies the accepted decisions, as the spec stands. `proposals` applies the
+accepted decisions with each open proposal accepted on top, the newest on a
+subject winning. The rules run as the [`try_rule`](../inquiries.md#try-rule) inquiry
+runs them, in the anonymizer with a key made for the sample, so a cell shows
+what a build makes, though never the same fake or hash. A rule on a whole
+column wins over rules on its JSON paths. An `expression` rule runs in the
+source's engine, which a preview doesn't ask, so its cells come back
+withheld.
+
+The values say what a person may see. With `synthetic`, no real value
+leaves the session. A value no rule replaces whole is swapped for a
+stand-in: a made-up value in the same shape, chosen from the value's class
+as the survey's profiling classes it. An email gets a fake email from the
+locale pack, a date a valid date, short text a fake the column's name
+suggests when it suggests one, and other text the same characters with each
+letter and digit replaced. A JSON document keeps its structure and its
+keys, except keys that look like data, and gets a stand-in for every value
+in it. `scrub` and `paths` rules then run on the stand-in, since they leave
+part of what they read in place. `faker`, `hash` and `null` rules read the
+real value, as a build does, because nothing of it is left. A value keeps
+its stand-in across pages and rule modes.
+
+With `real`, the cells are the values as the rules leave them. Real values
+are an exception to the survey's rule that drivers never see a real value,
+so a session sends them only when started with `--allow-real-preview`, only
+to its owner, and only while it is open. Every other caller gets 403. Each
+real response writes a [`preview.viewed`](../survey-format.md#event-types)
+event, the table, the rule mode and the row count, before it is sent, and
+carries `Cache-Control: no-store`, `Pragma: no-cache` and `Expires: 0`.
+[The web view](refine.md#web-preview) explains what a person agrees to
+first.
+
+The answer:
+
+| Field | Holds |
+| --- | --- |
+| `table`, `values`, `rules` | What was asked. |
+| `real_preview` | Whether this caller may ask for real values, so a client knows whether to offer them. |
+| `sample`, `method`, `sampled` | The sample's id, how the engine chose its rows, and how many it holds. |
+| `offset`, `next` | The first row sent, and the offset to ask for next; null when the sample has no more rows. |
+| `disposition` | The table's disposition under the rules, `keep`, `structure_only` or `exclude`, perhaps through a table pattern; null when nothing decides it, or under `none`. |
+| `columns` | Each column's `name`, `kind` and `type`, its `method` and `rule` in words under the rules, whether a proposal changes it (`proposed`), and whether the engine computes it (`generated`). |
+| `rows` | At most five rows, each its `row` number in the sample and its `cells`, one per column. |
+
+A cell holds its `value`, which is null for a null. It also says
+`stand_in: true` when any of the value is a stand-in, `error` with one of
+`try_rule`'s [reasons](../inquiries.md#try-rule) when the rule failed on it, and
+`withheld: "expression"` for an expression's cell. Under `proposals`, each
+cell of a column a proposal changes has `before`: the cell as the spec
+stands, so a client can show what the proposal does.
+
+A preview never cuts a value short, however large. Instead one response
+holds at most 4 MiB of rows. A row that would pass the limit waits for the
+next request, and a row too large to send at all comes back as `omitted:
+true`, with no cells, so paging carries on past it.
+
+The session keeps the 16 samples used most recently. Asking for an older
+one, or for a sample of another table, gets 404, and the client takes a
+new sample.
+
 ## Following changes {#stream}
 
 ### `GET /events/stream` {#get-events-stream}
@@ -417,18 +494,18 @@ that explains it:
 | Status | `error` | When |
 | --- | --- | --- |
 | 401 | `unauthorized` | The request has no token, or one that is unknown, expired or revoked, or an agent's whose sponsor holds no live token. The response has a `WWW-Authenticate: Bearer` header. |
-| 403 | `forbidden` | The caller's role doesn't allow the endpoint, the `Origin` is another site's, or a write carried only the cookie and no `Origin`. |
-| 404 | `not_found` | No decision, question, inquiry, subject or token has that id or key. |
+| 403 | `forbidden` | The caller's role doesn't allow the endpoint, the `Origin` is another site's, a write carried only the cookie and no `Origin`, or a real preview was asked of a session that doesn't serve one, or by someone other than its owner. |
+| 404 | `not_found` | No decision, question, inquiry, subject, token or preview sample has that id or key. |
 | 409 | `claimed` | A claim on a subject another actor holds a live claim on, or on one inside or around it. The body also has their `claim`. |
 | 409 | `stale_version` | `if_version` is not the subject's version. The body also has the `subject`, its `version`, and the `events` the caller missed. |
-| 410 | `closed` | The session is closed and takes no more writes. |
+| 410 | `closed` | The session is closed and takes no more writes, or sends no real preview. |
 | 415 | `unsupported_media_type` | A `POST` without `Content-Type: application/json`. |
 | 421 | `misdirected` | The `Host` doesn't name the session. |
 | 422 | `invalid_request` | The body doesn't fit the endpoint. `details` lists each problem's `location` and `problem`. |
-| 422 | `refused` | The survey's rules refuse the write, or a key or a spec file can't be read. |
+| 422 | `refused` | The survey's rules refuse the write, a key or a spec file can't be read, or a preview's parameters, table or sample can't be used. |
 | 429 | `over_budget` | An inquiry while one of its actor's budget limits is used up. The body also has the `actor`, the `limit`, how much is `allowed` and `used`, and `resets_at`, when it frees up, or null for a limit of 0. A `Retry-After` header gives the seconds to wait. |
 | 429 | `too_many_inquiries` | An inquiry, while as many are running or waiting as the session takes (`--workers` plus `--queue`). Ask again once some have ended. |
-| 503 | `no_source` | An inquiry, in a session started without a spec. |
+| 503 | `no_source` | An inquiry or a preview, in a session started without a spec. |
 
 A 409 is not a failure to report: the caller reads the missed events, decides
 again whether the write still makes sense, and retries it with the new

@@ -237,7 +237,7 @@ _NO_HINTS = frozenset(
     {ColumnKind.BOOLEAN, ColumnKind.INTEGER, ColumnKind.DECIMAL, ColumnKind.FLOAT}
 )
 
-_FAKERS: Mapping[Signal | Hint, FakerKind] = {
+FAKERS: Mapping[Signal | Hint, FakerKind] = {
     Signal.EMAIL: FakerKind.EMAIL,
     Signal.PHONE: FakerKind.PHONE_NUMBER,
     Signal.IPV4: FakerKind.IPV4,
@@ -253,6 +253,7 @@ _FAKERS: Mapping[Signal | Hint, FakerKind] = {
     Hint.BIRTH_DATE: FakerKind.DATE_OF_BIRTH,
     Hint.IP: FakerKind.IPV4,
 }
+"""The faker each finding suggests, for the findings a faker fits."""
 
 _WORD = re.compile(
     r"(^|_)(bak|backup|old|tmp|temp|test|copy|archive|deleted|dup|scratch)(_|\d|$)", re.IGNORECASE
@@ -859,8 +860,8 @@ def suggest_rule(
     """The first rule the findings suggest that fits the column."""
     for item in found:
         candidates: list[Rule] = []
-        if item in _FAKERS:
-            candidates.append(FakerRule(faker=_FAKERS[item]))
+        if item in FAKERS:
+            candidates.append(FakerRule(faker=FAKERS[item]))
         # The fakers make values the PII scan accepts (#238): cards that
         # fail Luhn, national IDs from never-issued ranges. A numeric column can't hold
         # them, and the scan reads only text and JSON, so format_preserving is safe there.

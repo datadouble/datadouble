@@ -84,6 +84,9 @@ The options are:
   ([tokens](#tokens)).
 - `--owner`, the person starting the session. It defaults to the
   operating-system user.
+- `--allow-real-preview`, to let the owner see a table's real rows in the
+  web view's [row preview](#web-preview). Without it, a preview shows only
+  made-up values.
 - `--workers N`, how many inquiries run at once (default 2), and `--timeout
   SECONDS`, how long each of an inquiry's profiling queries may run (default
   30).
@@ -780,6 +783,53 @@ subject in the meantime, the session refuses with `409`, and the page reads
 the subject again, shows what changed and keeps the reason typed. Read the
 change, then decide again.
 
+### Previewing rows {#web-preview}
+
+A rule is easier to judge with whole rows in view than one column at a
+time. A table's details have a row preview: five of the table's rows, with
+more on request, sampled from the source by the session, inside the
+boundary. Two switches say what it shows.
+
+**Rules** chooses which rules the rows go through: **With no masking**,
+**As the spec stands**, the accepted decisions, or **With proposals
+accepted**, which puts every open proposal on top. Each column's header
+shows its rule, and a column a proposal changes is marked. The rules run as
+a build runs them, so a preview shows what a copy of the table would hold.
+The one exception is an `expression` rule, which runs in the source's
+engine: its cells stay empty, and a `try_rule` inquiry shows what it makes.
+
+**Values** chooses between **Synthetic**, the default, and **Real**. In
+Synthetic, every value that would be real, because no rule touches it, a
+rule keeps it real, or no masking applies, is a made-up value in the same
+shape, in italic. An email is a fake email, a date a valid date, a phone
+number a fake phone number in the same layout, and other text the same
+characters with each letter and digit replaced. A value a rule makes, such
+as a fake, a hash or a null, shows as the rule makes it. No real value
+leaves the session in Synthetic, so anyone with a token may use it. A
+stand-in made from the same characters keeps what its shape needs: a text's length and where its
+letters, digits, spaces and punctuation fall, as a `format_preserving` rule
+keeps them, and the same value gets the same stand-in throughout a sample.
+
+Real values in a browser break the survey's rule that drivers never see a
+real value, so the Real switch is an exception, off unless the owner turns
+it on:
+
+- The session must be started with `--allow-real-preview`. Without it, the
+  page shows no Real switch, and the session refuses a real preview.
+- Only the session's owner sees real values, never a contributor or an
+  agent.
+- The first time in a session, the page asks the owner to affirm that the
+  browser and its machine count as inside the privacy boundary for this
+  data, and that they answer for leaks through screen sharing,
+  screenshots, caches, browser extensions or an unlocked machine.
+- The session tells the browser and any proxy not to keep a real response.
+  The page holds real rows in memory only, and drops them when the switch
+  goes back to Synthetic.
+- Each real preview writes a `preview.viewed` event: the table, the rules
+  and how many rows, never a value. The survey keeps a record of who saw
+  which table's real rows and when, and a pull takes it into the committed
+  survey.
+
 ## Agents and MCP {#mcp}
 
 An agent drives a session the way a person does, with a token of its own.
@@ -940,6 +990,11 @@ yet:
 
 - Two roles only. Roles scoped to part of a survey, sign-in through an
   identity provider, and agents allowed to accept decisions come later.
+- A row preview shows at most the 50 rows the session samples at once, five
+  at a time. Asking again takes a new sample.
+- The web view doesn't show the row preview yet. The session serves it at
+  [`GET /preview/{table}`](refine-api.md#get-preview), and the page's grid
+  for it comes next.
 - The web view reads, accepts and rejects. Proposing, amending, asking and
   running inquiries from it come later; agents do those through the API
   or the [MCP server](#mcp-server). It doesn't show claims or budgets yet.

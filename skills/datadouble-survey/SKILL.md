@@ -205,7 +205,14 @@ where a person reviews the survey as a tree and accepts or rejects
 proposals. Point people at the session's address, never at a URL holding a
 token. It shows a column with no handling decision as unresolved, so propose
 `keep_real` or `false_alarm`, with your reasoning, for a column that needs
-no rule.
+no rule. A table's details there have a row preview
+(`docs/using/refine.md#web-preview`): sampled rows under no rules, the
+spec's rules or the open proposals, with made-up values in place of real
+ones. Suggest it when a person wants to see what a rule does to whole rows.
+Real values in it need the session started with `--allow-real-preview` and
+go only to the owner, who must agree that their browser is inside the
+privacy boundary. Never add that flag yourself; only the owner decides it,
+and each real view is recorded in the survey.
 
 Go through it with the person in this order, and wait for answers:
 

@@ -326,6 +326,13 @@ def _session_arguments(serving: argparse.ArgumentParser) -> None:
         help="replace the owner's token, revoking the old one, and print the new owner URL",
     )
     serving.add_argument(
+        "--allow-real-preview",
+        action="store_true",
+        default=None,
+        help="let the session's owner preview a table's real rows in the web view, each view"
+        " recorded in the survey; the browser must count as inside the privacy boundary",
+    )
+    serving.add_argument(
         "--owner",
         help="the person starting the session, as a login or address (default: the"
         " operating-system user)",
@@ -363,6 +370,7 @@ def _refine_serve_fields(arguments: _Arguments) -> dict[str, JsonValue]:
         "no_tls",
         "new_owner_token",
         "allow_hosts",
+        "allow_real_preview",
         "owner",
         "workers",
         "queue",
