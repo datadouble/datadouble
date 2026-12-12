@@ -124,7 +124,24 @@ a self-signed certificate, the fingerprint.
 7. **Answer questions addressed to you** with `answer_question`, and ask your
    own with `ask_question` when only a person, or the application's code,
    can settle something. Withdraw a question you no longer need answered.
-8. **Catch up.** `events_since` with the last sequence number you saw shows
+8. **Use the code and the hooks.** `list_code_bases` lists the code bases a
+   person added, the uses the session's scan found in them, and their
+   `coverage`: kept tables no code uses, and excluded tables some code
+   uses, both worth a question. A scan reads plain SQL only; when you read
+   the code and find a use it missed, such as an ORM query, record it with
+   `record_code_uses`, citing the code base at its current revision, and
+   cite the fact in what you propose. `rescan_code` reads a code base again
+   after it moved. Only a person adds or removes one: ask them with
+   `ask_question` when the application's code isn't there.
+   `list_hooks` shows how the session checked each hook of the specs
+   (`docs/using/refine.md#hooks`). A hook that `writes_undeclared` or is
+   `unanalyzed` is worth a question to a person; the judge model's reading
+   under `judge` is a guess, never a fact. The rules the session proposed
+   for constant `UPDATE`s come from `session/refine`, citing the statement.
+   A column whose subject lists a hook under `rewritten_by` is handled by
+   that hook, and the judge pass skips it; don't propose a rule for it
+   unless you propose taking it out of the hook too, and say so.
+9. **Catch up.** `events_since` with the last sequence number you saw shows
    what others did: proposals accepted or rejected, new questions, ended
    inquiries, locks placed and lifted. It stands in for the session's event
    stream. `list_changes` lists what people changed in the session, newest
@@ -132,9 +149,9 @@ a self-signed certificate, the fingerprint.
    outright, or take back an acceptance or a rejection: don't propose again
    what a person just changed or undid unless new facts say otherwise, and
    then say why.
-9. **Repeat** until `list_subjects` is empty or holds only proposals waiting
-   for a person. Then tell the person what you proposed and what is waiting
-   for them.
+10. **Repeat** until `list_subjects` is empty or holds only proposals
+    waiting for a person. Then tell the person what you proposed and what is
+    waiting for them.
 
 ## Grants and locks
 

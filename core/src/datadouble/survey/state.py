@@ -44,6 +44,7 @@ from datadouble.survey.model import (
     Choice,
     CodeAdded,
     CodeEvidence,
+    CodeRemoved,
     CodeUpdated,
     CodeUseFact,
     DecisionAccepted,
@@ -105,6 +106,18 @@ class QuestionStatus(StrEnum):
     OPEN = "open"
     ANSWERED = "answered"
     WITHDRAWN = "withdrawn"
+
+
+@dataclass(slots=True)
+class CodeRecord:
+    """A code base in the survey: where it lives, how it is read, and its current revision."""
+
+    added: CodeAdded
+    """The event that added it, which says where it lives and how to scan it."""
+    key: CodeKey
+    """Its current revision."""
+    scanned: dt.datetime
+    """When it moved to that revision: when it was added, or last moved."""
 
 
 @dataclass(slots=True)
@@ -377,6 +390,8 @@ class State:
         """Each code base's current revision."""
         self.revisions: set[CodeKey] = set()
         """Every code base revision the survey has known."""
+        self.bases: dict[str, CodeRecord] = {}
+        """Each code base in the survey, by name."""
         self.session: SessionRecord | None = None
         self.rendered: dict[SpecName, SpecRendered] = {}
         """The last rendering of each spec."""
@@ -536,7 +551,7 @@ class State:
                 change = self._renamed(event)
             case QuestionAsked() | QuestionAnswered() | QuestionWithdrawn():
                 change = self._question(event)
-            case CodeAdded() | CodeUpdated():
+            case CodeAdded() | CodeUpdated() | CodeRemoved():
                 change = self._code(event)
             case InquiryAsked() | InquiryEnded():
                 change = self._inquiry(event)
@@ -1158,7 +1173,7 @@ class State:
 
     # Code
 
-    def _code(self, event: CodeAdded | CodeUpdated) -> _Change:
+    def _code(self, event: CodeAdded | CodeUpdated | CodeRemoved) -> _Change:
         key = event.subject
         if not isinstance(key, CodeKey):
             message = f"event {event.seq}: {event.type} is about a code base, not {key}"
@@ -1175,10 +1190,27 @@ class State:
                 f"{event.previous} to {key.revision}"
             )
             raise RefusedError(message)
+        if isinstance(event, CodeRemoved):
+            if known != key.revision:
+                at = "not in the survey" if known is None else f"at {known}"
+                message = f"event {event.seq}: code base {key.name} is {at}, not at {key.revision}"
+                raise RefusedError(message)
+
+            def removed() -> None:
+                del self.code[key.name]
+                del self.bases[key.name]
+
+            return removed
+        added = event
 
         def change() -> None:
             self.code[key.name] = key.revision
             self.revisions.add(key)
+            if isinstance(added, CodeAdded):
+                self.bases[key.name] = CodeRecord(added, key, added.at)
+            else:
+                record = self.bases[key.name]
+                record.key, record.scanned = key, added.at
 
         return change
 

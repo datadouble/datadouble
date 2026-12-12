@@ -147,11 +147,15 @@ The envelope has these fields:
   one.
 - `evidence`, a list of what supports it: another event (`{"event": 40}`), a
   place in a code base (`{"code": "code/web-app@4f2a1c", "path":
-  "app/models/contact.rb", "line": 12}`), or a PII scan finding (`{"scan":
+  "app/models/contact.rb", "line": 12}`), a PII scan finding (`{"scan":
   "email", "found": 3}`), which names the detector and how many values it
-  matched, never the values. The count is left out when it isn't known, as
-  when [drift](survey-rendering.md#drift) reads an allowed finding from a
-  spec.
+  matched, never the values, or a statement of a hook in the spec files
+  (`{"hook": "UPDATE crm.contacts SET status = 'active'"}`). The count is
+  left out when it isn't known, as when
+  [drift](survey-rendering.md#drift) reads an allowed finding from a spec. A
+  decision that cites a hook statement is a rule that does what the
+  statement does; when a person accepts it, rendering takes the statement
+  out of its hook (see [hooks in a refine session](using/refine.md#hooks)).
 - `prev`, the hash of the line before (see [integrity](#integrity)).
 - `type`, which says what the payload holds.
 
@@ -199,8 +203,9 @@ and accepts one only where an owner's grant lets an agent accept its kind
 | `question.asked` | `question`, `to`, `about` | A question, perhaps for one actor, perhaps about facts and decisions. |
 | `question.answered` | `question`, `answer` | An open question's answer. |
 | `question.withdrawn` | `question` | An open question no longer needed. |
-| `code.added` | `location` | A code base at the subject's revision, and where it lives. |
+| `code.added` | `location`, `ref`, `paths`, `credentials`, `pinned` | A code base at the subject's revision, and where it lives. |
 | `code.updated` | `previous` | A code base moved from revision `previous` to the subject's. |
+| `code.removed` | | A code base taken out of the survey, at the subject's revision. |
 | `inquiry.asked` | `inquiry` and its parameters | An [inquiry](inquiries.md) about the subject, started. |
 | `inquiry.ended` | `inquiry`, `outcome`, `facts`, `error` | An inquiry `answered` with `facts`, `failed` with an `error`, or `interrupted`. |
 | `session.opened` | `mode`, `owner` | A session of mode `survey` or `refine`, and the person who started it. |
@@ -214,6 +219,17 @@ and accepts one only where an owner's grant lets an agent accept its kind
 | `grant.revoked` | `grant` | A role or an agent's grant that no longer holds. |
 | `lock.placed` | `decision`, `policy` | A decision, a subject and all inside it, or a policy, settled. |
 | `lock.lifted` | `lock` | A lock that no longer holds. |
+
+A code base's `location` is a git URL or a directory on the session's server.
+`ref` is the branch, tag or commit a scan reads, and `paths` the
+directories it reads, with a leading `!` to leave one out, as in
+`["app/", "lib/", "!spec/"]`. `credentials` is the *name* of an environment
+variable on the server that holds a token for the URL, never the token.
+`pinned` says what the revision is: `commit`, a git commit, or `files`, a
+hash of the files of a directory that isn't a git checkout. All five are
+missing from a code base an agent recorded by revision alone, which a
+session can't scan. Only the current revision of a code base can be
+removed, and once removed, the name can be added again.
 
 Facts, decisions and questions are named by the sequence number of the event
 that created them. So `rests_on: [40, 51]` points at whatever events 40 and 51
@@ -501,7 +517,10 @@ The format has a few fields of free text, and each has a known author:
   which drivers write, without seeing values;
 - examples in `example` facts, which a judge model writes to be synthetic;
 - type and character set names, file paths in code bases, and model,
-  actor, size and spec names.
+  actor, size and spec names;
+- a code base's location, ref, paths and the name of its credentials
+  variable, which a person gives when adding it;
+- hook statements in evidence, which a person wrote in a spec file.
 
 A test lists every text field in the format and fails when one is added, so
 each new one gets a reviewer's check that no value can reach it.

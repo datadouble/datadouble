@@ -23,6 +23,7 @@ from datadouble.classify import (
     BriefColumn,
     ClassifyError,
     Explainer,
+    HookReader,
     Judged,
     ModelEntry,
     ModelSettingsError,
@@ -434,3 +435,37 @@ def test_a_failed_example_request_never_repeats_values() -> None:
     with pytest.raises(ClassifyError, match=r"failed: OSError$") as caught:
         _judge(llm).example(BRIEF, ROWS, "name", None, Judged.PERSON)
     assert "Pat" not in str(caught.value)
+
+
+# Hooks
+
+
+def test_the_judge_says_which_columns_a_hook_rewrites() -> None:
+    llm = Llm(answer=lambda _: {"columns": ["crm.contacts.email", "crm.nowhere.x", 3]})
+    judge = _judge(llm)
+    assert isinstance(judge, HookReader)
+    script = "CALL scrub_contacts()"
+    columns = ["crm.contacts.email", "crm.contacts.name"]
+    assert judge.hook_writes(script, columns) == ("crm.contacts.email",)
+    body = json.loads(llm.bodies[0])
+    assert body["max_completion_tokens"] == 512 + 2 * 64
+    assert "Choose only from the columns listed" in body["messages"][0]["content"]
+    assert json.loads(body["messages"][1]["content"]) == {"script": script, "columns": columns}
+    schema = body["response_format"]["json_schema"]["schema"]
+    assert schema["properties"]["columns"]["items"]["enum"] == columns
+    uncapped = Llm(answer=lambda _: {"columns": []})
+    reader = OpenAIJudge(url=URL, model=MODEL, opener=uncapped, cap_answers=False)
+    assert reader.hook_writes(script, columns) == ()
+    assert "max_completion_tokens" not in json.loads(uncapped.bodies[0])
+
+
+@pytest.mark.parametrize(
+    "llm",
+    [
+        Llm(answer=lambda _: "not json"),
+        Llm(answer=lambda _: {"columns": "crm.contacts.email"}),
+        Llm(raw={"choices": []}),
+    ],
+)
+def test_a_hook_answer_that_cant_be_read_is_none(llm: Llm) -> None:
+    assert _judge(llm).hook_writes("CALL scrub()", ["crm.contacts.email"]) is None

@@ -120,6 +120,7 @@ class PostgresEngine:
         """Both formats, SQL expressions, accounts and the nested strategy within one database."""
         return Capabilities(
             formats=(ImageFormat.PHYSICAL, ImageFormat.LOGICAL),
+            sql_dialect="postgres",
             expressions=True,
             json_text=True,
             nested=True,

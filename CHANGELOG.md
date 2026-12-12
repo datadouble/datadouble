@@ -285,6 +285,38 @@ entry here says how to move to it.
   as `handling/false_alarm`, within some subjects. Its acceptances are
   marked as the agent's and stay unreviewed by a human. The MCP server
   gains `accept_decision`, `place_lock`, `lift_lock` and `get_access`.
+- **A refine session checks hooks, and proposes rules for constant updates**
+  ([#319](https://github.com/datadouble/datadouble/issues/319), decision
+  220). A hook takes an optional `name`. A refine session parses every hook
+  of its spec files with sqlglot, a new dependency, in the source engine's
+  dialect, and says whether each `after_transform` hook's SQL `matches` its
+  `rewrites`, writes a column it doesn't declare, or can't be read. A judge
+  model that reads hooks guesses at what the parser can't. Each statement
+  that sets one column to one constant is proposed as the rule that does the
+  same (`null`, `fixed`, or an `expression` for some rows), citing the statement as `{"hook": ...}` evidence, and accepting the
+  rule takes the statement out of its hook when the specs render.
+  `GET /hooks` and the MCP tool `list_hooks` list them. The judge pass
+  leaves alone the columns a hook declares it rewrites, and each such
+  column's subject names the hook under `rewritten_by`. The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/#hooks)
+  page describes it.
+- **Code bases by git URL or server path**
+  ([#318](https://github.com/datadouble/datadouble/issues/318), decision
+  221). An owner adds a code base with `POST /code`, giving a git URL or a
+  directory on the session's server, an optional ref, paths such as
+  `["app/", "!spec/"]`, and the name of an environment variable that holds
+  a token. The session clones or reads it, finds the SQL in its files, and
+  records each table and column use it finds. `POST /code/{name}/rescan`
+  reads it again and retires the uses gone, `POST /code/{name}/remove`
+  takes it out with the new `code.removed` event, and `GET /code` lists the
+  code bases with their uses and which kept tables no code uses.
+  `code.added` records the location, ref, paths, credentials variable and
+  whether the revision is a commit or a hash of files. Agents record the
+  uses a scan missed with `POST /code/uses` and the MCP tool
+  `record_code_uses`, and rescan with `rescan_code`; the MCP tool
+  `add_code` is gone, since adding a code base is an owner's call. The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/#code)
+  page describes it.
 
 - **A refine session previews a table's rows**
   ([#317](https://github.com/datadouble/datadouble/issues/317), decision 240).

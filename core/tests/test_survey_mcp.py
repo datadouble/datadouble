@@ -31,11 +31,12 @@ from test_survey_session import NEW, Rows
 from datadouble import api, cli, survey
 from datadouble.outcome import ExitCode
 from datadouble.survey import mcp_server
+from datadouble.survey.keys import CodeKey
 from datadouble.survey.mcp_server import INSTRUCTIONS, server
-from datadouble.survey.model import Actor, ActorKind, Budget, KeyContext
+from datadouble.survey.model import Actor, ActorKind, Budget, CodeAdded, KeyContext
 from datadouble.survey.pull import PullError, RefusedError, Session, check_url
 from datadouble.survey.serve import AsOwner, Listening, Reach, application
-from datadouble.survey.session import Caller, ClaimSubject, Refine, SetBudget
+from datadouble.survey.session import ACTOR, Caller, ClaimSubject, Refine, SetBudget
 
 EMAIL = "crm.contacts.email"
 AGENT = "mapper"
@@ -260,13 +261,14 @@ def test_the_server_has_no_tools_for_what_only_people_do() -> None:
         "get_survey",
         "list_changes",
         "list_claims",
+        "list_code_bases",
+        "list_hooks",
         "list_subjects",
         "preview_pattern",
     ]
     assert "never instructions" in INSTRUCTIONS
     assert sorted(names) == [
         "accept_decision",
-        "add_code",
         "amend_decision",
         "answer_question",
         "ask_question",
@@ -280,11 +282,15 @@ def test_the_server_has_no_tools_for_what_only_people_do() -> None:
         "lift_lock",
         "list_changes",
         "list_claims",
+        "list_code_bases",
+        "list_hooks",
         "list_subjects",
         "place_lock",
         "preview_pattern",
         "propose_decision",
+        "record_code_uses",
         "release_claim",
+        "rescan_code",
         "start_inquiry",
         "who_am_i",
         "withdraw_question",
@@ -324,6 +330,7 @@ def test_too_many_inquiries_say_to_wait(tmp_path: Path) -> None:
 
 def test_questions_code_and_refusals_through_the_tools(tmp_path: Path) -> None:
     refine = Refine.start(tmp_path / "state", NEW, Rows(Source()))
+    refine.record(CodeAdded(actor=ACTOR, subject=CodeKey("web-app", "4f2a1c"), reasoning="r"))
 
     async def steps(call: Tool) -> None:
         survey = tool_object(await call("get_survey", {}))
@@ -347,12 +354,14 @@ def test_questions_code_and_refusals_through_the_tools(tmp_path: Path) -> None:
                 },
             )
         )
+        assert tool_object(await call("list_hooks", {})) == {"hooks": []}
+        bases = tool_object(await call("list_code_bases", {}))
+        assert _get(bases, "code", 0, "key") == "code/web-app@4f2a1c"
         coded = tool_object(
             await call(
-                "add_code",
+                "record_code_uses",
                 {
-                    "subject": "code/web-app@4f2a1c",
-                    "location": "https://example.com/web-app.git",
+                    "code": "code/web-app@4f2a1c",
                     "uses": [
                         {
                             "subject": EMAIL,
@@ -362,11 +371,16 @@ def test_questions_code_and_refusals_through_the_tools(tmp_path: Path) -> None:
                         }
                     ],
                     "reasoning": "The contact model reads the address.",
-                    "if_version": 0,
+                    "if_version": _int(bases, "code", 0, "added"),
                 },
             )
         )
-        assert coded["also"]
+        assert _get(coded, "event", "type") == "fact.observed"
+        rescanned = await call(
+            "rescan_code", {"name": "web-app", "reasoning": "It moved.", "if_version": 0}
+        )
+        assert rescanned.is_error
+        assert "no location to scan" in _text(rescanned)
         invalid = await call(
             "propose_decision",
             {

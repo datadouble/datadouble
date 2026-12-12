@@ -711,6 +711,9 @@ type Rule = Annotated[
 class Hook(_Model):
     """A native script run before load, such as one that sets server settings or adds extensions."""
 
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    """A short name for the hook, such as ``seed test accounts``. A refine
+    session shows it wherever it shows the hook."""
     sql: str = Field(min_length=1)
     """The script, in the engine's own language. Must not be empty."""
 
@@ -718,6 +721,9 @@ class Hook(_Model):
 class TransformHook(_Model):
     """A native script run after the column rules, which declares the columns it rewrites."""
 
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    """A short name for the hook, such as ``blank shipping addresses``. A
+    refine session shows it wherever it shows the hook."""
     sql: str = Field(min_length=1)
     """The script, in the engine's own language. Must not be empty."""
     rewrites: tuple[str, ...] = ()

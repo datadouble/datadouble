@@ -127,7 +127,8 @@ _Evidence = Annotated[
     Field(
         description='Optional evidence, each one of {"event": SEQ},'
         ' {"code": "code/web-app@4f2a1c", "path": "app/models/contact.rb", "line": 12} or'
-        ' {"scan": DETECTOR, "found": COUNT}.',
+        ' {"scan": DETECTOR, "found": COUNT} or {"hook": STATEMENT}, a statement list_hooks'
+        " proposes a rule for, which the decision replaces.",
     ),
 ]
 _Choice = Annotated[
@@ -386,6 +387,27 @@ class Tools:
         query = urllib.parse.urlencode({"glob": glob})
         return self._call(f"/patterns/preview?{query}")
 
+    def list_hooks(self) -> dict[str, JsonValue]:
+        """The hooks of the pipeline's spec files, in the order they run, each checked.
+
+        Each after_transform hook's "check" says how what its SQL writes compares with the
+        columns it declares under rewrites: matches, writes_undeclared (see "undeclared"),
+        or unanalyzed, for statements the parser couldn't read (see "unanalyzed"; "judge"
+        holds the judge model's reading, a suggestion, not a fact). "proposals" lists the
+        statements that set one column to a constant, and the decisions proposing the rule
+        that would replace each.
+        """
+        return self._call("/hooks")
+
+    def list_code_bases(self) -> dict[str, JsonValue]:
+        """The code bases in the survey, their revisions and live uses, and what they cover.
+
+        Each has its key, where it lives, its ref and paths, and the uses its scans and
+        agents found. "coverage" lists kept tables no code uses, and excluded tables some
+        code does: both worth a question to a person.
+        """
+        return self._call("/code")
+
     # Writing
 
     def propose_decision(
@@ -641,35 +663,51 @@ class Tools:
         """Release your claim on a subject once you are done with it, so others can take it."""
         return self._call("/claims/release", {"subject": subject})
 
-    def add_code(
+    def record_code_uses(
         self,
         *,
-        subject: Annotated[
+        code: Annotated[
             str,
-            Field(description="The code base at a revision, such as code/web-app@4f2a1c."),
+            Field(
+                description="The code base at its current revision, as list_code_bases"
+                " gives its key, such as code/web-app@4f2a1c."
+            ),
         ],
         reasoning: _Reasoning,
         if_version: _IfVersion,
-        location: Annotated[
-            str | None, Field(description="Where the code lives, such as its repository's URL.")
-        ] = None,
         uses: Annotated[
-            list[dict[str, JsonValue]] | None,
+            list[dict[str, JsonValue]],
             Field(
+                min_length=1,
                 description="Places the code uses a table, column or JSON path, each"
                 ' {"subject": "crm.contacts.email", "path": "app/models/contact.rb",'
-                ' "line": 12, "use": "read"}; use is read, write, filter or join.'
+                ' "line": 12, "use": "read"}; use is read, write, filter or join.',
             ),
-        ] = None,
+        ],
     ) -> dict[str, JsonValue]:
-        """Record what you found in the application's code that reads or writes the database.
+        """Record uses you found reading a code base the session scanned, such as ORM models.
 
-        Each use becomes a code_use fact you can cite. if_version is the code key's version.
-        A code base seen before moves to the new revision.
+        The session's own scan finds the SQL the code holds; this adds what it can't see,
+        such as a table an ORM model maps. Each use becomes a code_use fact you can cite.
+        if_version is the code key's version. Read the code at the code base's current
+        revision: uses at another are refused.
         """
-        return self._write(
-            "/code", reasoning, if_version, subject=subject, location=location, uses=uses
-        )
+        return self._write("/code/uses", reasoning, if_version, subject=code, uses=uses)
+
+    def rescan_code(
+        self,
+        *,
+        name: Annotated[str, Field(description="The code base's name, such as web-app.")],
+        reasoning: _Reasoning,
+        if_version: _IfVersion,
+    ) -> dict[str, JsonValue]:
+        """Scan a code base again at the newest commit of its ref, and move it there.
+
+        if_version is the version of its current key. Uses the new revision no longer has
+        are contradicted, which flags decisions resting on them stale. At the same revision
+        nothing is written and "event" is null.
+        """
+        return self._write(_path("code", name, "rescan"), reasoning, if_version)
 
 
 def _given(**fields: object) -> dict[str, object]:
@@ -692,6 +730,8 @@ def server(session: Session) -> MCPServer:
         tools.events_since,
         tools.list_changes,
         tools.preview_pattern,
+        tools.list_hooks,
+        tools.list_code_bases,
     ):
         described = inspect.getdoc(read)
         found.add_tool(read, description=f"{described}{_DATA}", annotations=_READS)
@@ -704,10 +744,11 @@ def server(session: Session) -> MCPServer:
         tools.start_inquiry,
         tools.claim_subject,
         tools.release_claim,
-        tools.add_code,
         tools.accept_decision,
         tools.place_lock,
         tools.lift_lock,
+        tools.record_code_uses,
+        tools.rescan_code,
     ):
         found.add_tool(write, annotations=_WRITES)
     return found

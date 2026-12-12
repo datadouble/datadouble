@@ -142,8 +142,8 @@ Each summary has the subject's `key`, its `kind` (`table`, `column`, `path`,
 `size`, `code` or `pattern`), its `parent`, `version` and `aliases`, its `fact_count`,
 its `current` decision on each channel, the ids of its `proposed`, `stale`,
 `unreviewed` and `adopted` decisions, its open `questions`, its running `inquiries`,
-whether it is `unresolved`, and its `live` decisions, the proposed and
-accepted ones, in brief:
+whether it is `unresolved`, the hooks that rewrite it as `rewritten_by`,
+and its `live` decisions, the proposed and accepted ones, in brief:
 
 | Field | Holds |
 | --- | --- |
@@ -160,6 +160,12 @@ the pattern's key, its `glob`, its `disposition` and the pattern's
 `decision`. A table a spec excludes only by a pattern has no decision of its
 own, and this is how a client knows it is decided. The session matches
 patterns with its spec's `case_sensitive` setting.
+
+A column an `after_transform` hook declares in its `rewrites` is handled by
+that hook, and `rewritten_by` lists each such hook in the order they run:
+its `file`, `stage`, `number` and `name`, and a `label` to show, such as
+`rewritten by hook 2 (blank statuses) of crm-qa.yml`. It is empty for every
+other subject.
 
 So one request gives a client every subject's decisions, who made them and
 when, which is what the [web view](refine.md#web-view) shows.
@@ -274,6 +280,39 @@ true`, with no cells, so paging carries on past it.
 The session keeps the 16 samples used most recently. Asking for an older
 one, or for a sample of another table, gets 404, and the client takes a
 new sample.
+### `GET /hooks` {#get-hooks}
+
+Every hook of the session's spec files, in file order and then in the order
+each stage runs them, as the session [checked](refine.md#hooks) them when
+it started:
+
+```json
+{"hooks": [{"file": "crm-qa.yml", "stage": "after_transform", "number": 1, "name": "blank statuses", "sql": "UPDATE crm.contacts SET status = NULL;", "rewrites": ["crm.contacts.status"], "check": "matches", "writes": ["crm.contacts.status"], "undeclared": [], "unwritten": [], "unanalyzed": [], "columns": ["crm.contacts.status"], "rewritten": ["crm.contacts.status"], "proposals": [{"statement": "UPDATE crm.contacts SET status = NULL", "subject": "crm.contacts.status", "decisions": [212]}], "judge": null}]}
+```
+
+`check` is `matches`, `writes_undeclared` or `unanalyzed`, and `null` for a
+`before_load` hook. `writes` names what the script rewrites as it spells
+it, and `columns` the survey's keys for the columns it declares or writes
+that the survey knows, and `rewritten` the survey's keys for the columns it
+declares. `proposals` are the
+statements the session proposed as rules, each with the decisions that cite
+it. `judge` is the judge model's reading of an `unanalyzed` hook: its
+`state` is `reading` while the model reads, then `read`, with the `columns`
+the model thinks the script rewrites, or `failed`; `model` names the model.
+`judge` is `null` for a hook the model hasn't been asked about.
+
+### `GET /code` {#get-code}
+
+Every [code base](refine.md#code) and its live uses:
+
+```json
+{"code": [{"name": "web-app", "key": "code/web-app@4f2a1c9e0b7d", "revision": "4f2a1c9e0b7d", "pinned": "commit", "location": "https://git.example.com/shop/web-app.git", "ref": "main", "paths": ["app/", "!spec/"], "credentials": "WEB_APP_GIT_TOKEN", "added": 31, "scanned": "2026-12-11T09:14:03+00:00", "uses": [{"fact": 33, "subject": "crm.contacts.email", "path": "app/models/contact.rb", "line": 12, "use": "read"}]}], "coverage": {"unread": ["crm.audit_log"], "excluded_used": [{"table": "crm.sessions", "code": ["web-app"]}]}}
+```
+
+`credentials` is the name of the variable that holds the token, never the
+token. `coverage.unread` lists the kept tables no code base uses, and
+`coverage.excluded_used` the excluded tables some code base uses. Both are
+empty while the survey has no code base.
 
 ## Following changes {#stream}
 
@@ -326,8 +365,11 @@ optional where the body column says so; everywhere else it is required.
 | `POST /questions/{id}/answer` | `answer` | `question.answered` | the question's subject, or the survey |
 | `POST /questions/{id}/withdraw` | | `question.withdrawn` | the question's subject, or the survey |
 | `POST /inquiries` | `subject`, `inquiry`, and the kind's parameters | `inquiry.asked` | the subject |
-| `POST /code` | `subject` (a code key), optional `location` and `uses` | `code.added` or `code.updated`, then a fact for each use | the code key |
 | `POST /budgets` | optional `holder` and `budget` | `budget.set` | the survey |
+| `POST /code` | `name`, `location`, optional `ref`, `paths` and `credentials` | `code.added`, then a fact for each use the scan found | the code key it gets, `code/{name}@{revision}`, so 0 for a new one |
+| `POST /code/{name}/rescan` | | `code.updated`, the new uses, and contradictions of the old ones, or nothing | the code key |
+| `POST /code/{name}/remove` | | `code.removed`, then contradictions of every use | the code key |
+| `POST /code/uses` | `subject` (the code key at its current revision), `uses` | a fact for each use | the code key |
 | `POST /close` | | `session.closed` | the survey |
 | `POST /changes` | `subject`, `choice`, optional `reasoning`, `rests_on` and `evidence` | `decision.proposed`, `decision.superseded` if the subject had a decision, `decision.accepted` | the subject |
 | `POST /changes/{id}/undo` | optional `reasoning` | the events that put back what change `id` replaced | the change's subject |
@@ -337,10 +379,11 @@ optional where the body column says so; everywhere else it is required.
 | `POST /patterns/remove` | `glob`, optional `reasoning` | `decision.superseded` | the pattern |
 
 A contributor may propose, amend, ask, answer, withdraw, inquire, claim and
-release subjects, add code and render. Accepting, rejecting, superseding,
+release subjects, rescan code bases, record code uses and render. Accepting, rejecting, superseding,
 confirming and changing a decision, adding or removing a size or a table
 pattern, and undoing one's own change take a decider's role at the subject.
-Setting a budget and closing take the owner's role. An agent may accept a
+Setting a budget, adding or removing a code base, and closing take the
+owner's role. An agent may accept a
 decision of a kind an owner's grant names, within the grant's subjects
 ([agents' grants](#post-grants-agents)), and never does the rest. A question
 addressed `to` `role/decider` asks whoever decides its subject, and only a
@@ -461,11 +504,23 @@ same. A glob that isn't a table pattern, such as a plain name, is refused.
 
 ### Code bases and closing {#code-and-close}
 
-`POST /code` records a code base at a revision, `code/web-app@4f2a1c`. Each
-of its `uses` is a place in the code that uses a table, column or JSON path:
+`POST /code` adds a [code base](refine.md#code) and scans it before it
+answers, so it takes as long as a clone. Its `location` is a git URL or a
+directory on the session's server, and `credentials` names an environment
+variable on the server that holds a token for an HTTPS URL. A location the
+session can't read safely, a ref the repository doesn't have, or a git that
+fails answers `422` and writes nothing. A name already in the survey is
+refused: rescan it, or remove it first.
+
+`POST /code/{name}/rescan` answers like any write when the revision moved.
+When it didn't, it writes nothing and answers `{"event": null, "also": [],
+"version": V, "key": "code/web-app@4f2a1c9e0b7d"}`. A code base an agent
+recorded by revision alone has no location, so it can't be rescanned.
+
+Each of `POST /code/uses`'s `uses` is a place in the code that uses a table,
+column or JSON path:
 `{"subject": "crm.contacts.email", "path": "app/models/contact.rb", "line": 12, "use": "read"}`.
-The session writes each use as a `code_use` fact. A code base seen before
-moves to the new revision.
+The session writes each use as a `code_use` fact.
 
 `POST /close` ends the session. Only a person can close it, and the process
 exits once it answers. Since nothing can pull the survey after that,

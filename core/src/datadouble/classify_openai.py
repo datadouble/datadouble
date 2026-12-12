@@ -100,6 +100,15 @@ example.com for email addresses and 555 numbers for phone numbers. If the
 values hold no personal data, write an example that holds none either.
 """
 
+_HOOK_PROMPT = """\
+You read a SQL script that runs against a copy of a database after its
+personal data has been anonymized. A parser could not read the script, so
+you tell which columns it rewrites: columns whose values in rows already in
+the table it changes, directly or through code it calls or runs. Inserting
+or deleting rows rewrites no column. Choose only from the columns listed,
+and give none if it rewrites none of them.
+"""
+
 _EXAMPLE_LENGTH = 2000
 """The longest example kept, in characters; the survey's limit."""
 
@@ -273,6 +282,53 @@ class OpenAIJudge:
         if not isinstance(example, str) or not example.strip():
             return None
         return example.strip()[:_EXAMPLE_LENGTH]
+
+    def hook_writes(self, sql: str, columns: Sequence[str]) -> tuple[str, ...] | None:
+        """Which of ``columns`` the hook's script rewrites; None if the answer can't be read."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "columns": {"type": "array", "items": {"type": "string", "enum": list(columns)}}
+            },
+            "required": ["columns"],
+            "additionalProperties": False,
+        }
+        cap = {"max_completion_tokens": _TOKENS_SPARE + _TOKENS_PER_ENTRY * len(columns)}
+        body = json.dumps(
+            {
+                "model": self.model,
+                "temperature": 0,
+                **(cap if self.cap_answers else {}),
+                "messages": [
+                    {"role": "system", "content": _HOOK_PROMPT},
+                    {
+                        "role": "user",
+                        "content": json.dumps({"script": sql, "columns": list(columns)}),
+                    },
+                ],
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {"name": "rewrites", "strict": True, "schema": schema},
+                },
+            }
+        ).encode()
+        request = http_request(
+            f"{self.url.rstrip('/')}/chat/completions", body, headers=self._headers()
+        )
+        raw = self._send(request, "a hook")
+        choices = _items(_field(raw, "choices")) or [None]
+        content = _field(_field(choices[0], "message"), "content")
+        try:
+            parsed: object = json.loads(content) if isinstance(content, str) else None
+        except ValueError:
+            parsed = None
+        named = _items(_field(parsed, "columns"))
+        if named is None:
+            return None
+        listed = set(columns)
+        return tuple(
+            dict.fromkeys(item for item in named if isinstance(item, str) and item in listed)
+        )
 
     def _send(self, request: urllib.request.Request, table: str) -> object:
         """The parsed answer; :class:`Retry` tries a call that fails in transit again."""

@@ -274,6 +274,7 @@ A native script run before load, such as one that sets server settings or adds e
 
 | Field | Type | Default | Description |
 |---|---|---|---|
+| `name` | string |  | A short name for the hook, such as `seed test accounts`. A refine session shows it wherever it shows the hook. |
 | `sql` (required) | string |  | The script, in the engine's own language. Must not be empty. |
 
 ### Hooks
@@ -656,6 +657,7 @@ A native script run after the column rules, which declares the columns it rewrit
 
 | Field | Type | Default | Description |
 |---|---|---|---|
+| `name` | string |  | A short name for the hook, such as `blank shipping addresses`. A refine session shows it wherever it shows the hook. |
 | `sql` (required) | string |  | The script, in the engine's own language. Must not be empty. |
 | `rewrites` | list of string |  | The columns the script rewrites, as `table.column`. The plan fails if one names a column the source doesn't have, and the transform stage records them. Datadouble takes the list on trust, and `verify` checks the result. |
 

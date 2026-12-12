@@ -6,7 +6,8 @@
 import contextlib
 import io
 import json
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from pathlib import Path
 
@@ -318,3 +319,38 @@ def test_a_busy_directory_fails_before_a_model_starts(
     assert "another refine session is running on" in json.loads(out)["message"]
     assert started == []
     holder.stop()
+
+
+class HookJudge(FakeJudge):
+    """A judge that also reads hooks, and says each rewrites nothing."""
+
+    def hook_writes(self, sql: str, columns: Sequence[str]) -> tuple[str, ...] | None:
+        return ()
+
+
+def test_a_judge_that_reads_hooks_reads_them_while_the_session_serves(
+    tmp_path: Path, served: list[Refine], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def factory(
+        entry: ModelEntry, runtime: ContainerRuntime | None, owner: Path
+    ) -> AbstractContextManager[Classifier | Judge]:
+        del entry, runtime, owner
+        return contextlib.nullcontext(HookJudge())
+
+    models = tmp_path / "models.yml"
+    models.write_text("- {name: local, kind: fake}\n", encoding="utf-8")
+    monkeypatch.setenv("DATADOUBLE_MODELS", str(models))
+    engine = FakeEngine(catalog=CATALOG, source=FakeSource(rows={}))
+    registry = Registry(engines={"fake": lambda: engine}, stores={}, classifiers={"fake": factory})
+    monkeypatch.setattr(api, "installed", lambda: registry)
+    spec = tmp_path / "crm-qa.yml"
+    hooks = "hooks:\n  after_transform:\n    - sql: CALL scrub_contacts()\n"
+    spec.write_text(SPEC + hooks, encoding="utf-8")
+    argv = ("refine", "serve", "--state", str(tmp_path / "state"), "--pipeline", "crm")
+    code, out = run(*argv, "--spec", str(spec), "--table-parts", "2")
+    assert code == ExitCode.SUCCESS, out
+    for thread in threading.enumerate():
+        if thread.name == "hook-reader":
+            thread.join(10)
+    (refine,) = served
+    assert [reading.state for reading in refine.readings().values()] == ["read"]

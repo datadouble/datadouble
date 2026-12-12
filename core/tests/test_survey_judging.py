@@ -13,6 +13,7 @@ import pytest
 from pydantic import TypeAdapter
 from test_judge import ANSWERS, FakeJudge
 from test_survey_profiling import ProfilingEngine, ScriptedProfile, crm, script
+from test_survey_serve import get, items, served, text
 
 from datadouble.catalog import Table
 from datadouble.classify import Brief, ClassifyError, Judgement, ModelEntry, Row
@@ -41,6 +42,7 @@ from datadouble.survey.model import (
     VerdictFact,
 )
 from datadouble.survey.profiling import Gap, Suggestions
+from datadouble.survey.serve import AsOwner, application
 from datadouble.survey.session import SURVEY_ACTOR, ClosedError, Options, Refine
 from fake_engine import FakeEngine
 from fakes import FakeSource
@@ -619,3 +621,50 @@ def test_a_session_that_closes_as_a_table_starts_ends_the_pass_quietly(
     report = run(judge_pass)
     assert (report["judged"], report["failed"]) == (0, 0)
     assert not any(isinstance(e, InquiryAsked) for e in setup.refine.survey.events)
+
+
+HOOKED = """\
+hooks:
+  after_transform:
+    - name: names from ids
+      sql: UPDATE crm.contacts SET first_name = concat('name-', id)
+      rewrites: [crm.contacts.first_name]
+"""
+
+
+def test_a_column_a_hook_rewrites_is_handled_by_it_and_not_judged(tmp_path: Path) -> None:
+    specs = tmp_path / "specs"
+    specs.mkdir()
+    (specs / "crm-qa.yml").write_text(QA + HOOKED, encoding="utf-8")
+    setup = start(tmp_path / "state", specs, engine_of())
+    try:
+        (hook,) = setup.refine.rewritten()[contacts("first_name")]
+        assert hook.label == "rewritten by hook 1 (names from ids) of crm-qa.yml"
+        report = run(setup.judge_pass(FakeJudge(answers=ANSWERS)))
+        assert report["state"] == "done"
+        assert "crm.contacts" in ended(setup.refine)
+        # The pass writes no fact and proposes nothing for the column the hook rewrites.
+        about = [
+            e
+            for e in setup.refine.survey.events
+            if e.subject == contacts("first_name") and e.actor == SURVEY_ACTOR
+        ]
+        assert about == []
+        with served(application(setup.refine, AsOwner(setup.refine))) as client:
+            detail = get(client, "/subjects/crm.contacts.first_name")
+            assert detail["rewritten_by"] == [
+                {
+                    "file": "crm-qa.yml",
+                    "stage": "after_transform",
+                    "number": 1,
+                    "name": "names from ids",
+                    "label": "rewritten by hook 1 (names from ids) of crm-qa.yml",
+                }
+            ]
+            listed = items(get(client, "/subjects?under=crm.contacts")["subjects"])
+            by_key = {text(row["key"]): row["rewritten_by"] for row in listed}
+            assert by_key["crm.contacts.phone"] == []
+            assert by_key["crm.contacts.first_name"] == detail["rewritten_by"]
+            assert by_key["crm.contacts"] == []
+    finally:
+        setup.refine.stop()
