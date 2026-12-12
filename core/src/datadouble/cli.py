@@ -223,8 +223,38 @@ def _refine_parsers(add: _Add) -> None:
     serving.add_argument(
         "--listen",
         metavar="HOST:PORT",
-        help="the loopback address and port to listen on; port 0 picks a free one"
-        " (default: 127.0.0.1:8750)",
+        help="the address and port to listen on, such as 0.0.0.0:8750; port 0 picks a free"
+        " one. Every caller needs a token, on any address (default: 127.0.0.1:8750)",
+    )
+    serving.add_argument(
+        "--tls-cert",
+        metavar="PEM",
+        help="a certificate to serve TLS with, and --tls-key its key. Without them, a session"
+        " listening beyond loopback makes a self-signed certificate in the state directory"
+        " and prints its fingerprint",
+    )
+    serving.add_argument("--tls-key", metavar="PEM", help="the private key of --tls-cert")
+    serving.add_argument(
+        "--no-tls",
+        action="store_true",
+        default=None,
+        help="serve plain HTTP beyond loopback, with a warning: only behind a tunnel or proxy"
+        " that encrypts the connection",
+    )
+    serving.add_argument(
+        "--allow-host",
+        dest="allow_hosts",
+        action="append",
+        metavar="NAME",
+        help="another host name clients reach the session by, such as a proxy's or a"
+        " tunnel's; a request whose Host the session doesn't answer to is refused. Repeat"
+        " for more",
+    )
+    serving.add_argument(
+        "--new-owner-token",
+        action="store_true",
+        default=None,
+        help="replace the owner's token, revoking the old one, and print the new owner URL",
     )
     serving.add_argument(
         "--owner",
@@ -259,6 +289,11 @@ def _refine_serve_fields(arguments: _Arguments) -> dict[str, JsonValue]:
         "spec",
         "specs",
         "listen",
+        "tls_cert",
+        "tls_key",
+        "no_tls",
+        "new_owner_token",
+        "allow_hosts",
         "owner",
         "workers",
         "queue",

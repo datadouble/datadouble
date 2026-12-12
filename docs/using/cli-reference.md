@@ -260,7 +260,12 @@ Serve a refine session's HTTP API on a survey, until a person closes the session
 | `--table-parts` `N` | How many parts a table's name has for the source's engine, to start a survey: 2 for MySQL, 3 for PostgreSQL. |
 | `--spec` `SPEC` | One of the pipeline's specs, whose sources and judge model answer inquiries. Without it, the session takes no inquiries. Without --specs, drift reads the spec files beside it. |
 | `--specs` `DIR` | The directory of the pipeline's spec files, named <pipeline>-<size>.yml. Each time a session opens, it proposes every owned setting they hold that the survey doesn't, as the unknown actor (drift). |
-| `--listen` `HOST:PORT` | The loopback address and port to listen on; port 0 picks a free one (default: 127.0.0.1:8750). |
+| `--listen` `HOST:PORT` | The address and port to listen on, such as 0.0.0.0:8750; port 0 picks a free one. Every caller needs a token, on any address (default: 127.0.0.1:8750). |
+| `--tls-cert` `PEM` | A certificate to serve TLS with, and --tls-key its key. Without them, a session listening beyond loopback makes a self-signed certificate in the state directory and prints its fingerprint. |
+| `--tls-key` `PEM` | The private key of --tls-cert. |
+| `--no-tls` | Serve plain HTTP beyond loopback, with a warning: only behind a tunnel or proxy that encrypts the connection. |
+| `--allow-host` `NAME` | Another host name clients reach the session by, such as a proxy's or a tunnel's; a request whose Host the session doesn't answer to is refused. Repeat for more. |
+| `--new-owner-token` | Replace the owner's token, revoking the old one, and print the new owner URL. |
 | `--owner` `OWNER` | The person starting the session, as a login or address (default: the operating-system user). |
 | `--workers` `N` | Inquiries that run at once (default: 2). |
 | `--queue` `N` | Inquiries that may wait for a worker; asking for more answers 429 (default: 100). |

@@ -437,6 +437,7 @@ wheels = [
 name = "datadouble"
 source = { editable = "core" }
 dependencies = [
+    { name = "cryptography" },
     { name = "faker" },
     { name = "pydantic" },
     { name = "pyyaml" },
@@ -446,6 +447,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cryptography", specifier = ">=46" },
     { name = "faker", specifier = ">=40.69.0" },
     { name = "pydantic", specifier = ">=2.11" },
     { name = "pyyaml", specifier = ">=6.0.3" },

@@ -4,10 +4,9 @@
 """A refine session's HTTP API: an ASGI application over :class:`~datadouble.survey.session.Refine`.
 
 The API is built on Starlette and served by uvicorn. Every request passes
-through one authorization hook, which says who the caller is; until a
-session has tokens, every caller is the session's owner, and a session
-listens on the loopback interface only. ``docs/refine-api.md`` lists the
-endpoints.
+through one authorization hook, which says who the caller is and what their
+role lets them do (:mod:`datadouble.survey.access`); :func:`serve` always
+checks tokens, on any address. ``docs/refine-api.md`` lists the endpoints.
 
 Reads return the state as JSON. Writes take a JSON body with ``reasoning``
 and ``if_version``, and return the event they wrote, the events the session
@@ -23,17 +22,28 @@ import ipaddress
 import json
 import socket
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from dataclasses import dataclass
-from typing import Protocol
+from dataclasses import dataclass, field
+from http import HTTPStatus
+from urllib.parse import urlsplit
 
 import uvicorn
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response, StreamingResponse
+from starlette.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.routing import Route
 
+from datadouble.survey.access import (
+    COOKIE,
+    AuthError,
+    Authorize,
+    Grant,
+    Issue,
+    Role,
+    TokenAuth,
+    Tokens,
+)
 from datadouble.survey.keys import SubjectKey, SubjectKeyError, parent, parse_key
 from datadouble.survey.model import DecisionStatus, Event, KeyContext
 from datadouble.survey.render import RenderError, SpecFileError
@@ -67,42 +77,99 @@ from datadouble.survey.state import (
     State,
     SubjectRecord,
 )
+from datadouble.survey.tls import Encryption, TlsOptions, encryption, is_loopback
 
 DEFAULT_LISTEN = "127.0.0.1:8750"
-_HIGHEST_PORT = 65535
 """Where a session listens unless told otherwise."""
+_HIGHEST_PORT = 65535
 
 _QUIET = 15
 """Seconds an event stream waits without events before it sends a comment to keep it open."""
 
 
-class AuthError(Exception):
-    """A request the authorization hook turns away, with its HTTP status."""
+LOOPBACK_NAMES = frozenset({"localhost", "127.0.0.1", "::1"})
+"""The names a session on loopback answers to."""
 
-    def __init__(self, status: int, message: str) -> None:
-        """A refusal with ``status``, 401 or 403."""
+
+class GuardError(Exception):
+    """A request the guard turns away before its token is read: wrong host, origin or body type."""
+
+    def __init__(self, status: int, code: str, message: str) -> None:
+        """A refusal with ``status`` and the API's error ``code``."""
         self.status = status
+        self.code = code
         super().__init__(message)
 
 
-class Authorize(Protocol):
-    """The hook every request passes through: it says who the caller is, or refuses them."""
+def _host_name(header: str) -> str | None:
+    try:
+        return urlsplit(f"//{header}").hostname
+    except ValueError:
+        return None
 
-    def __call__(self, request: Request) -> Caller:
-        """The caller of ``request``; raise :class:`AuthError` to refuse it."""
-        ...
+
+@dataclass(frozen=True, slots=True)
+class Guard:
+    """What every request must pass before its token is read, whoever the caller is.
+
+    - Its ``Host`` names the session: one of ``names``, or with
+      ``any_address``, any IP address. A web page that has a name of its own
+      resolve to the session (DNS rebinding) is refused, since its requests
+      name the page's host.
+    - An ``Origin``, when present, is the session's own: a page on another
+      site can't call the API from a browser.
+    - A ``POST`` has a JSON body, so a page can't send one in a form or a
+      ``no-cors`` fetch, which need no preflight.
+    """
+
+    names: frozenset[str] = LOOPBACK_NAMES
+    any_address: bool = False
+
+    def __call__(self, request: Request) -> None:
+        """Refuse ``request`` with :class:`GuardError` unless it passes."""
+        host = request.headers.get("host", "")
+        name = _host_name(host)
+        if name is None or not self._known(name):
+            message = (
+                "the request's Host doesn't name this session; reach it at the address it"
+                " printed, or start it with --allow-host for another name"
+            )
+            raise GuardError(421, "misdirected", message)
+        origin = request.headers.get("origin")
+        if origin is not None and origin.lower() != f"{request.url.scheme}://{host}".lower():
+            message = "the request comes from another site's page, which may not call the session"
+            raise GuardError(403, "forbidden", message)
+        if request.method == "POST":
+            media = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+            if media != "application/json":
+                message = "a POST's body is JSON, sent with Content-Type: application/json"
+                raise GuardError(415, "unsupported_media_type", message)
+
+    def _known(self, name: str) -> bool:
+        if name in self.names:
+            return True
+        if not self.any_address:
+            return False
+        try:
+            ipaddress.ip_address(name)
+        except ValueError:
+            return False
+        return True
 
 
 @dataclass(frozen=True, slots=True)
 class AsOwner:
-    """Every caller is the session's owner: the hook for a session without tokens."""
+    """Every caller is the session's owner: a seam for tests, which pass it explicitly.
+
+    Nothing that serves a session uses it: :func:`serve` always checks tokens.
+    """
 
     refine: Refine
 
-    def __call__(self, request: Request) -> Caller:
+    def __call__(self, request: Request) -> Grant:
         """The owner, whoever asks."""
         del request
-        return Caller(self.refine.owner)
+        return Grant(Caller(self.refine.owner), Role.OWNER)
 
 
 class ListenError(SessionError):
@@ -110,21 +177,11 @@ class ListenError(SessionError):
 
 
 def parse_listen(text: str) -> tuple[str, int]:
-    """The host and port of ``HOST:PORT``; the host must be a loopback address for now."""
+    """The host and port of ``HOST:PORT``, such as ``0.0.0.0:8750`` or ``[::1]:0``."""
     host, colon, port = text.rpartition(":")
     host = host.removeprefix("[").removesuffix("]")
     if not colon or not host or not port.isdigit() or int(port) > _HIGHEST_PORT:
         message = f"--listen takes HOST:PORT, such as {DEFAULT_LISTEN}, not {text!r}"
-        raise ListenError(message)
-    try:
-        loopback = host == "localhost" or ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        loopback = False
-    if not loopback:
-        message = (
-            f"a session listens on a loopback address only, such as 127.0.0.1, not {host}:"
-            " until sessions have tokens, anyone who can reach the port acts as the owner"
-        )
         raise ListenError(message)
     return host, int(port)
 
@@ -282,8 +339,14 @@ _FAILURES: tuple[tuple[type[Exception], int, str], ...] = (
 
 def _failed(error: Exception) -> JSONResponse:
     """The response for a request that failed in a way the API explains."""
+    if isinstance(error, GuardError):
+        return _error(error.status, error.code, str(error))
     if isinstance(error, AuthError):
-        return _error(error.status, "unauthorized", str(error))
+        unknown = error.status == HTTPStatus.UNAUTHORIZED
+        refused = _error(error.status, "unauthorized" if unknown else "forbidden", str(error))
+        if unknown:
+            refused.headers["WWW-Authenticate"] = 'Bearer realm="datadouble refine"'
+        return refused
     if isinstance(error, StaleVersionError):
         missed: list[JsonValue] = [json_of(event) for event in error.missed]
         return _error(
@@ -308,6 +371,7 @@ def _failed(error: Exception) -> JSONResponse:
 
 
 _EXPLAINED: tuple[type[Exception], ...] = (
+    GuardError,
     AuthError,
     StaleVersionError,
     ValidationError,
@@ -325,10 +389,22 @@ class _Render(BaseModel):
 type _Handler = Callable[[Request, Caller], Awaitable[Response]]
 
 
+_NO_TOKENS = "this session has no tokens: every caller acts as its owner"
+
+
 class _Api:
-    def __init__(self, refine: Refine, authorize: Authorize, stopping: Callable[[], bool]) -> None:
+    def __init__(
+        self,
+        refine: Refine,
+        authorize: Authorize,
+        tokens: Tokens | None,
+        guard: Guard,
+        stopping: Callable[[], bool],
+    ) -> None:
         self.refine = refine
         self.authorize = authorize
+        self.guard = guard
+        self.tokens = tokens
         self.stopping = stopping
         self.closed: Callable[[], None] = lambda: None
 
@@ -336,15 +412,48 @@ class _Api:
     def context(self) -> KeyContext:
         return KeyContext(self.refine.state.header.table_parts)
 
-    def endpoint(self, handler: _Handler) -> Callable[[Request], Awaitable[Response]]:
+    def endpoint(
+        self, handler: _Handler, needs: Role = Role.CONTRIBUTOR
+    ) -> Callable[[Request], Awaitable[Response]]:
         async def answered(request: Request) -> Response:
             try:
-                caller = self.authorize(request)
-                return await handler(request, caller)
+                self.guard(request)
+                if request.method == "GET" and "token" in request.query_params:
+                    return self._welcome(request)
+                grant = self.authorize(request)
+                if not grant.role.covers(needs):
+                    message = (
+                        f"{grant.caller.actor.id} is a {grant.role}, and only an {needs} may"
+                        f" {request.method} {request.url.path}"
+                    )
+                    raise AuthError(403, message)
+                request.state.grant = grant
+                return await handler(request, grant.caller)
             except _EXPLAINED as error:
                 return _failed(error)
 
         return answered
+
+    def _welcome(self, request: Request) -> Response:
+        """A browser opening a URL with ``?token=``: keep the token in a cookie, off the URL."""
+        if self.tokens is None:
+            raise NotFoundError(_NO_TOKENS)
+        token = request.query_params["token"]
+        self.tokens.check(token)
+        url = request.url.remove_query_params("token")
+        target = url.path + (f"?{url.query}" if url.query else "")
+        response = RedirectResponse(target, status_code=303)
+        response.set_cookie(
+            COOKIE,
+            token,
+            path="/",
+            httponly=True,
+            secure=request.url.scheme == "https",
+            samesite="strict",
+        )
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
 
     def _subject(self, request: Request) -> SubjectKey:
         return parse_key(request.path_params["key"], self.refine.state.header.table_parts)
@@ -365,6 +474,43 @@ class _Api:
     async def _body[M: BaseModel](self, request: Request, kind: type[M]) -> M:
         raw = await request.body()
         return kind.model_validate_json(raw or b"{}", context=self.context)
+
+    # Callers and tokens
+
+    async def me(self, request: Request, caller: Caller) -> Response:
+        del caller
+        grant: Grant = request.state.grant
+        body: JsonValue = {
+            "actor": _dump(grant.caller.actor),
+            "role": str(grant.role),
+            "token": None if grant.token is None else grant.token.shown(self._tokens().now()),
+        }
+        return JSONResponse(body)
+
+    def _tokens(self) -> Tokens:
+        if self.tokens is None:
+            raise NotFoundError(_NO_TOKENS)
+        return self.tokens
+
+    async def list_tokens(self, request: Request, caller: Caller) -> Response:
+        del request, caller
+        tokens = self._tokens()
+        now = tokens.now()
+        return JSONResponse({"tokens": [record.shown(now) for record in tokens.records()]})
+
+    async def issue(self, request: Request, caller: Caller) -> Response:
+        del caller
+        tokens = self._tokens()
+        body = await self._body(request, Issue)
+        token, record = await run_in_threadpool(tokens.issue, request.state.grant, body)
+        shown = record.shown(tokens.now())
+        return JSONResponse({"token": token, "record": shown}, status_code=201)
+
+    async def revoke(self, request: Request, caller: Caller) -> Response:
+        del caller
+        tokens = self._tokens()
+        record = await run_in_threadpool(tokens.revoke, request.path_params["id"])
+        return JSONResponse({"record": record.shown(tokens.now())})
 
     # Reads
 
@@ -577,53 +723,127 @@ def _as_dict(value: JsonValue) -> Mapping[str, JsonValue]:
 
 def application(
     refine: Refine,
-    authorize: Authorize | None = None,
+    authorize: Authorize,
     *,
+    guard: Guard | None = None,
     stopping: Callable[[], bool] = lambda: False,
     on_close: Callable[[], None] = lambda: None,
 ) -> Starlette:
     """The session's HTTP API, as an ASGI application.
 
-    ``authorize`` says who each request's caller is; by default, the owner.
-    ``stopping`` tells event streams the server is shutting down, and
-    ``on_close`` runs after a person closes the session.
+    ``authorize`` says who each request's caller is: :class:`TokenAuth` when
+    serving, whose tokens the token endpoints manage, and :class:`AsOwner`
+    only in tests. ``guard``
+    checks every request first, whatever ``authorize`` is; by default it
+    accepts the loopback names only. ``stopping`` tells event streams the
+    server is shutting down, and ``on_close`` runs after a person closes the
+    session.
     """
-    api = _Api(refine, authorize or AsOwner(refine), stopping)
+    tokens = authorize.tokens if isinstance(authorize, TokenAuth) else None
+    api = _Api(refine, authorize, tokens, guard or Guard(), stopping)
     api.closed = on_close
     get, post = ["GET"], ["POST"]
+    owner = Role.OWNER
+
+    def route(
+        path: str, handler: _Handler, methods: list[str], needs: Role = Role.CONTRIBUTOR
+    ) -> Route:
+        return Route(path, api.endpoint(handler, needs), methods=methods)
+
     routes = [
-        Route("/survey", api.endpoint(api.survey), methods=get),
-        Route("/subjects", api.endpoint(api.subjects), methods=get),
-        Route("/subjects/{key:path}", api.endpoint(api.subject), methods=get),
-        Route("/events", api.endpoint(api.events), methods=get),
-        Route("/events/stream", api.endpoint(api.stream), methods=get),
-        Route("/decisions", api.endpoint(api.propose), methods=post),
-        Route("/decisions/{id}/amend", api.endpoint(api.amend), methods=post),
-        Route("/decisions/{id}/accept", api.endpoint(api.accept), methods=post),
-        Route("/decisions/{id}/reject", api.endpoint(api.reject), methods=post),
-        Route("/decisions/{id}/supersede", api.endpoint(api.supersede), methods=post),
-        Route("/questions", api.endpoint(api.ask), methods=post),
-        Route("/questions/{id}/answer", api.endpoint(api.answer), methods=post),
-        Route("/questions/{id}/withdraw", api.endpoint(api.withdraw), methods=post),
-        Route("/inquiries", api.endpoint(api.inquire), methods=post),
-        Route("/inquiries/{id}", api.endpoint(api.inquiry), methods=get),
-        Route("/code", api.endpoint(api.code), methods=post),
-        Route("/render", api.endpoint(api.render), methods=post),
-        Route("/close", api.endpoint(api.close), methods=post),
+        route("/", api.me, get),
+        route("/me", api.me, get),
+        route("/tokens", api.list_tokens, get, owner),
+        route("/tokens", api.issue, post, owner),
+        route("/tokens/{id}/revoke", api.revoke, post, owner),
+        route("/survey", api.survey, get),
+        route("/subjects", api.subjects, get),
+        route("/subjects/{key:path}", api.subject, get),
+        route("/events", api.events, get),
+        route("/events/stream", api.stream, get),
+        route("/decisions", api.propose, post),
+        route("/decisions/{id}/amend", api.amend, post),
+        route("/decisions/{id}/accept", api.accept, post, owner),
+        route("/decisions/{id}/reject", api.reject, post, owner),
+        route("/decisions/{id}/supersede", api.supersede, post, owner),
+        route("/questions", api.ask, post),
+        route("/questions/{id}/answer", api.answer, post),
+        route("/questions/{id}/withdraw", api.withdraw, post),
+        route("/inquiries", api.inquire, post),
+        route("/inquiries/{id}", api.inquiry, get),
+        route("/code", api.code, post),
+        route("/render", api.render, post),
+        route("/close", api.close, post, owner),
     ]
     return Starlette(routes=routes)
+
+
+@dataclass(frozen=True, slots=True)
+class Listening:
+    """Where a session listens, as its clients reach it."""
+
+    url: str
+    """The session's base URL."""
+    owner_url: str | None
+    """The owner's URL with their token, when this start made one; shown once."""
+    encryption: Encryption | None
+
+
+def shown_host(host: str) -> str:
+    """``host`` as a URL shows it: this machine's name for every address, IPv6 in brackets."""
+    with contextlib.suppress(ValueError):
+        if ipaddress.ip_address(host).is_unspecified:
+            host = socket.gethostname()
+    return f"[{host}]" if ":" in host else host
+
+
+def guard_for(host: str, allow: tuple[str, ...] = ()) -> Guard:
+    """The guard of a session listening on ``host``.
+
+    It always answers to the loopback names, ``host`` and ``allow``. Beyond
+    loopback it also answers to this machine's names and to any IP address,
+    since no page can rebind a name it doesn't control to an address.
+    """
+    names = {*LOOPBACK_NAMES, host.lower(), *(name.lower() for name in allow)}
+    if is_loopback(host):
+        return Guard(frozenset(names))
+    names |= {socket.gethostname().lower(), socket.getfqdn().lower()}
+    return Guard(frozenset(names), any_address=True)
+
+
+@dataclass(frozen=True, slots=True)
+class Reach:
+    """How clients reach a session, besides its address."""
+
+    tls: TlsOptions = field(default_factory=TlsOptions)
+    new_owner_token: bool = False
+    """Replace the owner's token, revoking the old one."""
+    allow_hosts: tuple[str, ...] = ()
+    """More names clients may reach the session by, such as a proxy's or a tunnel's."""
+    say: Callable[[str], None] = lambda _: None
+    """Where warnings go."""
 
 
 def serve(
     refine: Refine,
     listen: str = DEFAULT_LISTEN,
-    ready: Callable[[str], None] = lambda _: None,
+    ready: Callable[[Listening], None] = lambda _: None,
+    reach: Reach | None = None,
 ) -> None:
     """Serve ``refine``'s API on ``listen`` until a person closes the session or a signal stops it.
 
-    ``ready`` gets the session's URL once it listens. Port 0 picks a free port.
+    Every request needs a token. The owner's token is made the first time a
+    state directory is served, or again with ``reach.new_owner_token``, and
+    ``ready`` gets it in the owner URL, once the session listens; port 0
+    picks a free port. TLS follows :func:`datadouble.survey.tls.encryption`.
     """
+    reach = reach or Reach()
     host, port = parse_listen(listen)
+    encrypted = encryption(reach.tls, host, refine.directory, reach.say)
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    listening = socket.create_server((host, port), family=family)
+    # Made once the port is bound, so a token is never made that nobody is shown.
+    tokens, secret = Tokens.open(refine.directory, refine.owner, renew=reach.new_owner_token)
     servers: list[uvicorn.Server] = []
 
     def stopping() -> bool:
@@ -633,16 +853,28 @@ def serve(
         for server in servers:
             server.should_exit = True
 
-    app = application(refine, stopping=stopping, on_close=closed)
+    app = application(
+        refine,
+        TokenAuth(tokens),
+        guard=guard_for(host, reach.allow_hosts),
+        stopping=stopping,
+        on_close=closed,
+    )
     config = uvicorn.Config(
-        app, lifespan="off", log_config=None, access_log=False, timeout_graceful_shutdown=5
+        app,
+        lifespan="off",
+        log_config=None,
+        access_log=False,
+        timeout_graceful_shutdown=5,
+        ssl_certfile=None if encrypted is None else encrypted.cert,
+        ssl_keyfile=None if encrypted is None else encrypted.key,
     )
     server = uvicorn.Server(config)
     servers.append(server)
-    family = socket.AF_INET6 if ":" in host else socket.AF_INET
-    listening = socket.create_server((host, port), family=family)
     bound = listening.getsockname()[1]
-    shown = f"[{host}]" if ":" in host else host
-    ready(f"http://{shown}:{bound}")
+    scheme = "http" if encrypted is None else "https"
+    url = f"{scheme}://{shown_host(host)}:{bound}"
+    owner_url = None if secret is None else f"{url}/?token={secret}"
+    ready(Listening(url, owner_url, encrypted))
     with contextlib.suppress(KeyboardInterrupt):
         server.run(sockets=[listening])

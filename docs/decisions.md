@@ -2802,6 +2802,8 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 
 ### 197. A refine session is one process per survey, with versioned writes over HTTP {#decision-197}
 
+*(Amended by [decision 199](#decision-199).)*
+
 **Decided:** `datadouble refine serve` holds one survey in a state directory and serves an HTTP API on it, built on Starlette and run by uvicorn. An operating-system lock on `session.lock` lets one session run on a directory at a time. Every write names the version of its subject it read, and a stale one gets `409` with the events it missed. The [refine session](using/refine.md) and [API](using/refine-api.md) pages document it.
 
 - **Versions are per subject.** A subject's version is the sequence number of its last event, so writes to different subjects never conflict. Questions about the survey as a whole and closing the session use the sequence number of the last event with no subject.
@@ -2812,10 +2814,26 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 - **Inquiries wait in a bounded queue.** A fixed pool of `--workers` threads runs them, up to `--queue` more wait, and asking past that gets `429` without writing anything. A burst of requests can't start a thread each.
 - **A restart mends an answer cut short.** An inquiry's facts and the contradictions they cause are separate appends, so a crash between them can leave two disagreeing facts. The restart runs the contradiction step for the facts that cite the interrupted inquiry as evidence before ending it.
 - **The lock comes before the model.** `refine serve` takes the directory's lock before it starts the judge model, so a second session on a busy directory fails without starting one.
-- **The session listens on loopback only, and every caller is its owner.** Every request passes through an authorization step, which tokens will fill in.
+- **Every request passes through an authorization step.** [Decision 199](#decision-199) fills it in with tokens and request checks.
 - **Closing stops the process.** Only a person closes a session, and closing ends the inquiries still running as `interrupted`. A stop by signal or crash leaves the session open, and serving the directory again carries it on.
 
 **Why:** Refining a survey is many people and agents working at once, and each of them writes after reading and thinking. A version per subject lets them work on different tables without waiting, and refuses a write built on something that changed, handing back exactly what changed. A file lock is released by the operating system when its process dies, so a crashed session never blocks the next one, and the lock file can name who holds it. Starlette and uvicorn are small, pure-Python and maintained; their own dependencies, anyio and h11, were already in the lock file, and Starlette's server-sent events need no extra package. Recording inquiries as events keeps the log the only store, so a restart knows which inquiries never finished.
+
+### 199. A refine session needs a token on every address, checks where each request comes from, and encrypts beyond loopback {#decision-199}
+
+**Decided:** A refine session listens on any address, on one port, and every request carries a token, on loopback too. The [refine session](using/refine.md#reach) and [API](using/refine-api.md#auth) pages document it.
+
+- **No unauthenticated mode.** Every way of serving a session checks tokens, and no option turns that off. The library's app factory takes its authorizer as a required argument; only tests pass one that lets everyone in.
+- **Every request passes a guard first, whatever the authorizer.** Its `Host` must name the session: the loopback names, the listen host and any `--allow-host`, and beyond loopback also this machine's names and any IP address. A present `Origin` must be the session's own. A `POST` must have `Content-Type: application/json`. The port in `Host` isn't checked, since tunnels and proxies change it and a rebinding page can't choose it differently from a real client.
+- **Tokens are random secrets kept as digests.** The session stores each token's SHA-256 in `tokens.json` in the state directory, mode 0600, so tokens survive a restart and a copy of the directory gives none away. It compares digests in constant time, and no message quotes a token.
+- **The owner's token is printed once.** The first serve of a state directory prints an owner URL with the owner's token. A restart can't print it again and says so; `--new-owner-token` revokes it and prints a new one. A new owner gets their own token.
+- **Two roles.** An owner may do everything; a contributor may read, propose, ask, answer, run inquiries and add code, but not accept, reject, supersede, close or touch tokens. Only owners issue tokens.
+- **An agent's token is a contributor's, and lives on its sponsor's.** An agent acts for a person who holds a live token, and stops working when that person holds none. Agents accepting decisions waits for acceptance grants.
+- **The actor comes from the token.** No request body names its actor, so every event names who really wrote it.
+- **Browsers use a cookie.** Opening a URL with `?token=` sets an `HttpOnly`, `SameSite=Strict` cookie and redirects to the URL without the token, which also lets `EventSource` follow the stream. A write carrying only the cookie must carry a matching `Origin`.
+- **TLS beyond loopback.** A given certificate, or else a self-signed one the session makes in its state directory and keeps, printing its fingerprint. `--no-tls` serves plain HTTP with a warning, for a tunnel or proxy that encrypts. Loopback serves plain HTTP unless given a certificate.
+
+**Why:** Some networks give the people and agents driving a session one open port on a machine and nothing else, so that port must be safe to expose. A loopback port isn't private either: any local program can reach it, and so can any web page the person visits. A page can send a `no-cors` fetch with a `text/plain` body, which needs no preflight, so a session that read any body would take its writes. A page can also have its own name resolve to `127.0.0.1` (DNS rebinding) and read the answers, and an inquiry's counts would then leak facts about real values. Tokens stop both, and the guard stops them again without relying on the token, because a rebinding page names its own host and a cross-site page sends its own origin. An IP address in `Host` is safe to accept beyond loopback, since no page can rebind a name it doesn't control. Digests keep the state directory free of secrets, and printing the owner URL once keeps it out of every later log. A self-signed certificate whose fingerprint people can check is safer than plain HTTP and needs no certificate authority, and `cryptography`, already in the lock file through the Oracle adapter, makes one in a few lines.
 
 ## Open
 

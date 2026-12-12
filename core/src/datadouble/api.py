@@ -116,8 +116,9 @@ from datadouble.storage import StoreError
 from datadouble.strict import StrictReport
 from datadouble.survey import session as refining
 from datadouble.survey import source as sourcing
-from datadouble.survey.serve import DEFAULT_LISTEN, parse_listen, serve
+from datadouble.survey.serve import DEFAULT_LISTEN, Listening, Reach, parse_listen, serve
 from datadouble.survey.state import SurveyError
+from datadouble.survey.tls import TlsOptions
 
 
 class Command(StrEnum):
@@ -522,7 +523,22 @@ class RefineServeRequest(_Request):
     session opens, it proposes every owned setting they hold that the survey doesn't, as
     the unknown actor (drift)."""
     listen: str = DEFAULT_LISTEN
-    """The loopback address and port to listen on; port 0 picks a free one."""
+    """The address and port to listen on, such as ``0.0.0.0:8750``; port 0 picks a free one.
+    Every caller needs a token, on any address."""
+    tls_cert: Path | None = None
+    """A PEM certificate to serve TLS with, and ``tls_key`` its key. Without one, a session
+    listening beyond loopback serves a self-signed certificate it makes in the state
+    directory, and prints its fingerprint."""
+    tls_key: Path | None = None
+    """The PEM private key of ``tls_cert``."""
+    no_tls: bool = False
+    """Serve plain HTTP beyond loopback, with a warning: only behind a tunnel or proxy that
+    encrypts the connection."""
+    new_owner_token: bool = False
+    """Replace the owner's token, revoking the old one, and print the new owner URL."""
+    allow_hosts: tuple[str, ...] = ()
+    """More host names clients may reach the session by, such as a proxy's or a tunnel's.
+    A request whose ``Host`` names none of the session's names is refused."""
     owner: str | None = None
     """The person starting the session (default: the operating-system user)."""
     workers: int = Field(default=2, ge=1, le=64)
@@ -1238,14 +1254,35 @@ def _refine_serve(request: RefineServeRequest, registry: Registry) -> RefineServ
             refine.inquirer = sourcing.SpecSource(spec, registry, request.timeout, judge, model)
         header = refine.state.header
 
-        def ready(url: str) -> None:
-            refine.listening(url)
+        def ready(listening: Listening) -> None:
+            refine.listening(listening.url)
             note(
-                f"serving the {header.pipeline} survey at {url}, from {request.state}"
+                f"serving the {header.pipeline} survey at {listening.url}, from {request.state}"
                 f" (event {refine.state.seq}); a person ends the session with POST /close"
             )
+            if listening.encryption is not None:
+                made = (
+                    " (self-signed, in the state directory)"
+                    if listening.encryption.generated
+                    else ""
+                )
+                note(
+                    f"TLS certificate SHA-256 fingerprint{made}: {listening.encryption.fingerprint}"
+                )
+            if listening.owner_url is None:
+                note(
+                    "the owner URL printed when this state directory was first served still"
+                    " works; serve with --new-owner-token to replace it"
+                )
+            else:
+                note(
+                    f"owner URL, which acts as {refine.owner.id}; keep it secret:"
+                    f" {listening.owner_url}"
+                )
 
-        serve(refine, request.listen, ready)
+        tls = TlsOptions(request.tls_cert, request.tls_key, plain=request.no_tls)
+        reach = Reach(tls, request.new_owner_token, request.allow_hosts, note)
+        serve(refine, request.listen, ready, reach)
         return RefineServeResponse(
             state=str(request.state),
             pipeline=header.pipeline,

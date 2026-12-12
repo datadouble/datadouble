@@ -268,6 +268,16 @@ short, a write that was never acknowledged, is dropped with a message.
 Only one refine session runs on a state directory at a time; a second one
 fails and names the first one's owner, start time and address. Don't start
 or stop someone else's session: tell the person it is running.
+Every request to a session needs a token (`docs/using/refine.md#reach`).
+Never print, log, commit or paste a token or an owner URL: the owner URL
+acts as the session's owner. If the user gives you a token, send it only in
+the `Authorization: Bearer` header. Ask the owner for an agent token of your
+own rather than using theirs, so events name you; it can't accept, reject
+or supersede decisions or close the session, so leave those to a person.
+Send every `POST` as JSON with `Content-Type: application/json`, `{}` when
+it has no body, and reach the session by the address it printed: a request
+naming another host gets `421`, and the session's owner adds names with
+`--allow-host`.
 
 The core library also has inquiries (`docs/inquiries.md`): questions about
 the data answered only in fixed shapes, including `try_rule`, which tries an

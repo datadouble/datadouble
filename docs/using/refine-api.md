@@ -6,14 +6,15 @@
 A [refine session](refine.md) serves this HTTP API. People's tools and agents
 use it to read a survey, follow its changes, propose and decide, ask
 questions, and run inquiries. This page covers the conventions every
-endpoint shares, then the endpoints that read, the event stream, the
-endpoints that write, and the errors.
+endpoint shares, how a caller presents a token, then the endpoints that
+read, the event stream, the endpoints that write, the token endpoints, and
+the errors.
 
 ## Conventions {#conventions}
 
-Requests and responses are JSON. Every request passes through the session's
-authorization step first. For now that step treats every caller as the
-session's owner, and the session listens on a loopback address only.
+Requests and responses are JSON. Every request carries a token, and the
+token's role decides which endpoints the caller may use. The
+[refine session](refine.md#reach) page explains tokens, roles and TLS.
 
 **Subjects** are written as [subject keys](../survey-format.md#keys), such as
 `crm.contacts`, `crm.contacts.email`, `crm.contacts.profile:$.address.city`,
@@ -41,6 +42,37 @@ A write answers with what it wrote:
 `event` is the write's own event, `also` lists the events the session wrote
 because of it, such as stale flags and their questions, and `version` is the
 subject's version after the write.
+
+## Presenting a token {#auth}
+
+A program sends its token in a header on every request:
+
+```console
+$ curl -H "Authorization: Bearer ddr_5f0c2a9e41b7d368_..." https://survey-host:8750/survey
+```
+
+A browser can't add that header to every request it makes, and an
+`EventSource` can't add headers at all. So a browser opens a URL with the
+token in its query, `?token=`, as in the owner URL. The session answers
+`303 See Other`, sets a cookie holding the token, and sends the browser to
+the same URL without it, so the token leaves the address bar and the
+history. The cookie is `HttpOnly`, `SameSite=Strict`, and `Secure` over
+HTTPS. From then on the browser's requests carry the cookie, the event
+stream's included.
+
+A write that carries only the cookie must also carry an `Origin` header
+naming the host it was sent to, as a browser's own `fetch` from the
+session's page does. A page on another site can't write with the browser's
+cookie that way. Programs use the header instead, and need no `Origin`.
+
+A session compares a token with its stored digest in constant time, and
+no response or message quotes a token.
+
+Before it reads a token, a session checks three things about every
+request, which the [refine session](refine.md#tokens) page explains: its
+`Host` names the session, its `Origin`, if any, is the session's own, and a
+`POST` has `Content-Type: application/json`, even one with an empty body
+(send `{}`).
 
 ## Reading {#reading}
 
@@ -137,6 +169,9 @@ the version of the subject in the table's last column.
 | `POST /code` | `subject` (a code key), optional `location` and `uses` | `code.added` or `code.updated`, then a fact for each use | the code key |
 | `POST /close` | | `session.closed` | the survey |
 
+A contributor may use every endpoint in the table except accept, reject,
+supersede and close, which need the owner's role.
+
 A decision's `choice` is one of the [decision channels](../survey-format.md#decisions):
 
 ```json
@@ -182,6 +217,46 @@ each spec is rendered into its file. It takes no `reasoning` or
 {"specs": [{"file": "crm-qa.yml", "text": "name: crm-qa\n..."}]}
 ```
 
+## Callers and tokens {#tokens}
+
+### `GET /me` {#get-me}
+
+Who the caller is: their `actor`, their `role`, and their `token`'s record,
+as below. `GET /` answers the same, so the owner URL lands somewhere.
+
+### `POST /tokens` {#post-tokens}
+
+Owner only. Issues a token and answers `201 Created` with it, as `token`,
+and its `record`. The token is shown in this response only; the session
+keeps its digest.
+
+| Field | Holds |
+| --- | --- |
+| `holder` | The person's login or address, or the agent's name, as an [actor id](../survey-format.md#actors). |
+| `kind` | `human` or `agent`. |
+| `model` | For an agent, the model it runs on. |
+| `sponsor` | For an agent, the person it acts for, who must hold a live token. Default: the caller. |
+| `role` | `contributor` (the default) or `owner`. An agent's token is always a contributor's. |
+| `expires_in_hours` | How long the token lasts, 1 to 2160 hours. Default: 168, a week. |
+
+```json
+{"holder": "survey-agent", "kind": "agent", "model": "claude-opus-5-5", "expires_in_hours": 24}
+```
+
+### `GET /tokens` {#get-tokens}
+
+Owner only. Every token's record, live or not, in the order they were
+issued. A record has the token's `id`, its `actor`, `role`, `issued_by`,
+`issued_at`, `expires_at` and `revoked_at`, whether it is the owner's own
+token (`founding`), and whether it is `live` now. It never holds the token
+or its digest.
+
+### `POST /tokens/{id}/revoke` {#post-revoke}
+
+Owner only. Revokes a token at once, and answers with its record. Revoking
+a token again changes nothing. The owner's own token can't be revoked
+here: serve the session again with `--new-owner-token` to replace it.
+
 ## Errors {#errors}
 
 A request that fails gets a JSON body with an `error` code and a `message`
@@ -189,10 +264,13 @@ that explains it:
 
 | Status | `error` | When |
 | --- | --- | --- |
-| 401 or 403 | `unauthorized` | The authorization step refused the caller. |
-| 404 | `not_found` | No decision, question, inquiry or subject has that id or key. |
+| 401 | `unauthorized` | The request has no token, or one that is unknown, expired or revoked, or an agent's whose sponsor holds no live token. The response has a `WWW-Authenticate: Bearer` header. |
+| 403 | `forbidden` | The caller's role doesn't allow the endpoint, the `Origin` is another site's, or a write carried only the cookie and no `Origin`. |
+| 404 | `not_found` | No decision, question, inquiry, subject or token has that id or key. |
 | 409 | `stale_version` | `if_version` is not the subject's version. The body also has the `subject`, its `version`, and the `events` the caller missed. |
 | 410 | `closed` | The session is closed and takes no more writes. |
+| 415 | `unsupported_media_type` | A `POST` without `Content-Type: application/json`. |
+| 421 | `misdirected` | The `Host` doesn't name the session. |
 | 422 | `invalid_request` | The body doesn't fit the endpoint. `details` lists each problem's `location` and `problem`. |
 | 422 | `refused` | The survey's rules refuse the write, or a key or a spec file can't be read. |
 | 429 | `too_many_inquiries` | An inquiry, while as many are running or waiting as the session takes (`--workers` plus `--queue`). Ask again once some have ended. |

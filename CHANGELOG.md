@@ -86,6 +86,25 @@ entry here says how to move to it.
 
 ### Fixed
 
+- **Tokens, roles and TLS for refine sessions**
+  ([#294](https://github.com/datadouble/datadouble/issues/294), decision 199).
+  `datadouble refine serve --listen` takes any address, and every request
+  needs a token, on loopback too. The first serve of a state directory
+  prints an owner URL with the owner's token; `--new-owner-token` replaces
+  it. The owner issues, lists and revokes tokens for people and agents
+  through `/tokens`. An owner may do everything; a contributor may propose,
+  ask, answer, run inquiries and add code, but not decide, close the session
+  or issue tokens. An agent's token is a contributor's and works only while
+  its sponsor holds a live token. Events name the actor the token names.
+  Tokens are kept as SHA-256 digests in `tokens.json`, so they survive a
+  restart. A browser opens a URL with `?token=` and gets a cookie, which the
+  event stream uses too. Beyond loopback a session serves HTTPS, with
+  `--tls-cert` and `--tls-key` or a self-signed certificate whose
+  fingerprint it prints; `--no-tls` serves plain HTTP with a warning.
+  Every request must also name the session in its `Host`, which
+  `--allow-host` extends, carry no other site's `Origin`, and send `POST`
+  bodies as `application/json`, so a web page can't drive a session on
+  loopback through cross-site requests or DNS rebinding.
 - **A table with many JSON paths no longer stops discover's judging**
   ([#279](https://github.com/datadouble/datadouble/issues/279), decision 194).
   The judge asked about every column and path in one call, so a table whose

@@ -4,6 +4,7 @@
 """A refine session's HTTP API: reads, writes, conflicts, the event stream, and restarts."""
 
 import dataclasses
+import ipaddress
 import json
 import os
 import signal
@@ -28,9 +29,10 @@ from test_survey_session import NEW, Rows
 
 from datadouble.names import SpecName
 from datadouble.survey import serve as serving
+from datadouble.survey.access import AuthError, Grant
 from datadouble.survey.log import EVENTS
 from datadouble.survey.model import Actor, ActorKind, Event
-from datadouble.survey.serve import AsOwner, AuthError, ListenError, application, parse_listen
+from datadouble.survey.serve import AsOwner, ListenError, Listening, application, parse_listen
 from datadouble.survey.session import Caller, Note, Options, Refine
 
 type Json = dict[str, object]
@@ -63,7 +65,7 @@ def served(app: Starlette) -> Generator[httpx.Client]:
 
 @pytest.fixture
 def client(refine: Refine) -> Iterator[httpx.Client]:
-    with served(application(refine)) as found:
+    with served(application(refine, AsOwner(refine))) as found:
         yield found
 
 
@@ -290,13 +292,15 @@ def test_render_previews_the_specs(client: httpx.Client) -> None:
     (spec,) = items(post(client, "/render", {"files": {"crm-qa.yml": hand}})["specs"])
     assert spec["file"] == "crm-qa.yml"
     assert "crm.contacts: id < 100" in text(spec["text"])
-    response = client.post("/render")
+    response = client.post("/render", headers={"Content-Type": "application/json"})
     assert response.status_code == 200
 
 
 def test_closing_ends_the_session_for_writes(refine: Refine) -> None:
     closed: list[bool] = []
-    with served(application(refine, on_close=lambda: closed.append(True))) as client:
+    with served(
+        application(refine, AsOwner(refine), on_close=lambda: closed.append(True))
+    ) as client:
         written = write(client, "/close", None)
         assert event(written)["type"] == "session.closed"
         assert closed == [True]
@@ -358,14 +362,14 @@ def test_reads_the_api_refuses(client: httpx.Client) -> None:
     invalid = post(client, "/decisions", {"subject": EMAIL}, 422)
     details = items(invalid["details"])
     assert {d["location"] for d in details} >= {"choice", "reasoning", "if_version"}
-    broken = client.post("/questions", content=b"[")
+    broken = client.post("/questions", content=b"[", headers={"Content-Type": "application/json"})
     assert broken.status_code == 422
     assert broken.json()["details"][0]["location"] == "(body)"
 
 
 def test_a_session_without_a_source_answers_503(tmp_path: Path) -> None:
     refine = Refine.start(tmp_path / "state", NEW)
-    with served(application(refine)) as client:
+    with served(application(refine, AsOwner(refine))) as client:
         body = {"subject": EMAIL, "inquiry": "shape", "reasoning": "r", "if_version": 0}
         assert post(client, "/inquiries", body, 503)["error"] == "no_source"
         assert get(client, "/survey")["source"].value is False
@@ -375,7 +379,7 @@ def test_a_session_without_a_source_answers_503(tmp_path: Path) -> None:
 def test_every_request_passes_the_authorization_hook(refine: Refine) -> None:
     seen: list[str] = []
 
-    def nobody(request: Request) -> Caller:
+    def nobody(request: Request) -> Grant:
         seen.append(request.url.path)
         message = "a token is needed"
         raise AuthError(401, message)
@@ -387,7 +391,7 @@ def test_every_request_passes_the_authorization_hook(refine: Refine) -> None:
         }
         post(client, "/close", {"reasoning": "r", "if_version": 1}, 401)
     assert seen == ["/survey", "/close"]
-    owner = AsOwner(refine)(Request({"type": "http"}))
+    owner = AsOwner(refine)(Request({"type": "http"})).caller
     assert (owner.actor.id, owner.actor.kind) == ("ana@example.com", ActorKind.HUMAN)
 
 
@@ -396,9 +400,15 @@ def test_every_request_passes_the_authorization_hook(refine: Refine) -> None:
 
 @pytest.mark.parametrize(
     ("text", "host", "port"),
-    [("127.0.0.1:8750", "127.0.0.1", 8750), ("[::1]:0", "::1", 0), ("localhost:9", "localhost", 9)],
+    [
+        ("127.0.0.1:8750", "127.0.0.1", 8750),
+        ("[::1]:0", "::1", 0),
+        ("localhost:9", "localhost", 9),
+        ("0.0.0.0:8750", str(ipaddress.IPv4Address(0)), 8750),
+        ("crm.example.com:443", "crm.example.com", 443),
+    ],
 )
-def test_a_session_listens_on_a_loopback_address(text: str, host: str, port: int) -> None:
+def test_a_session_listens_on_any_address(text: str, host: str, port: int) -> None:
     assert parse_listen(text) == (host, port)
 
 
@@ -408,8 +418,7 @@ def test_a_session_listens_on_a_loopback_address(text: str, host: str, port: int
         ("8750", "--listen takes HOST:PORT"),
         ("127.0.0.1:http", "--listen takes HOST:PORT"),
         ("127.0.0.1:70000", "--listen takes HOST:PORT"),
-        ("0.0.0.0:8750", "loopback address only, such as 127.0.0.1, not 0.0.0.0"),
-        ("crm.example.com:8750", "not crm.example.com"),
+        (":8750", "--listen takes HOST:PORT"),
     ],
 )
 def test_a_session_refuses_other_addresses(text: str, error: str) -> None:
@@ -473,7 +482,7 @@ def test_a_stream_sends_what_a_close_wrote_while_it_read(
 
     monkeypatch.setattr(refine, "since", closing)
     with (
-        served(application(refine)) as client,
+        served(application(refine, AsOwner(refine))) as client,
         client.stream("GET", "/events/stream", params={"since": 1}) as response,
     ):
         frames = _frames(response.iter_lines(), 10)
@@ -484,7 +493,7 @@ def test_too_many_inquiries_get_429(tmp_path: Path) -> None:
     rows = Rows(gate=threading.Event())
     options = dataclasses.replace(NEW, workers=1, queue=0)
     refine = Refine.start(tmp_path / "state", options, rows)
-    with served(application(refine)) as client:
+    with served(application(refine, AsOwner(refine))) as client:
         write(client, "/inquiries", EMAIL, 202, subject=EMAIL, inquiry="shape")
         refused = write(client, "/inquiries", EMAIL, 429, subject=EMAIL, inquiry="shape")
         assert refused["error"] == "too_many_inquiries"
@@ -498,19 +507,24 @@ def test_a_live_session_streams_events_as_they_are_written(
     refine: Refine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(serving, "_QUIET", 2)
-    urls: list[str] = []
+    urls: list[Listening] = []
     ready = threading.Event()
 
-    def listening(url: str) -> None:
-        urls.append(url)
+    def listening(found: Listening) -> None:
+        urls.append(found)
         ready.set()
 
     server = threading.Thread(target=serving.serve, args=(refine, "127.0.0.1:0", listening))
     server.start()
     assert ready.wait(10)
-    (url,) = urls
+    (found,) = urls
+    assert found.encryption is None
+    assert found.owner_url is not None
+    token = found.owner_url.partition("?token=")[2]
     with (
-        httpx.Client(base_url=url, timeout=10) as http,
+        httpx.Client(
+            base_url=found.url, timeout=10, headers={"Authorization": f"Bearer {token}"}
+        ) as http,
         http.stream("GET", "/events/stream", params={"since": 1}) as stream,
     ):
         lines = stream.iter_lines()
@@ -531,7 +545,7 @@ def test_a_live_session_streams_events_as_they_are_written(
 
 
 def _start(state: Path, *more: str) -> tuple[subprocess.Popen[str], str, list[str]]:
-    """Start a session process; its URL, and what it wrote before it listened."""
+    """Start a session process; its URL, and what it wrote until it said how to reach it."""
     command = [sys.executable, "-m", "datadouble.cli", "refine", "serve", "--state", str(state)]
     process = subprocess.Popen(
         [*command, "--listen", "127.0.0.1:0", *more],
@@ -541,20 +555,30 @@ def _start(state: Path, *more: str) -> tuple[subprocess.Popen[str], str, list[st
     )
     said: list[str] = []
     assert process.stderr is not None
+    url = ""
     for line in process.stderr:
         said.append(line)
         if " at http://" in line:
-            return process, line.split(" at ")[1].split(",")[0], said
+            url = line.split(" at ")[1].split(",")[0]
+        if url and ("owner URL" in line):
+            return process, url, said
     process.wait(10)
     pytest.fail(f"the session didn't start: {''.join(said)}")
 
 
 def test_a_killed_session_restarts_where_its_log_ends(tmp_path: Path) -> None:
     state = tmp_path / "state"
-    first, url, _ = _start(
+    first, url, said = _start(
         state, "--pipeline", "crm", "--table-parts", "2", "--owner", "ana@example.com"
     )
-    with httpx.Client(base_url=url, timeout=10) as http:
+    (owner_url,) = [line.split("keep it secret: ")[1].strip() for line in said if "?token=" in line]
+    assert owner_url.startswith(f"{url}/?token=ddr_")
+    bearer = {"Authorization": f"Bearer {owner_url.partition('?token=')[2]}"}
+    with httpx.Client(base_url=url, timeout=10) as anonymous:
+        # Served from the command line, even on loopback, every request needs a token.
+        assert anonymous.get("/survey").status_code == 401
+        assert anonymous.post("/close", json={"reasoning": "r", "if_version": 1}).status_code == 401
+    with httpx.Client(base_url=url, timeout=10, headers=bearer) as http:
         for column in ("email", "name"):
             key = f"crm.contacts.{column}"
             body: Json = {"subject": key, "choice": NULLING, "reasoning": "r", "if_version": 0}
@@ -587,7 +611,9 @@ def test_a_killed_session_restarts_where_its_log_ends(tmp_path: Path) -> None:
     with (state / EVENTS).open("ab") as log:
         log.write(b'{"seq":4,"at":"2026-12-11T09:00:00Z","actor":{"id":"ana@ex')
     again, url, said = _start(state)
-    with httpx.Client(base_url=url, timeout=10) as http:
+    assert not any("?token=" in line for line in said)
+    # The owner's token survives the restart.
+    with httpx.Client(base_url=url, timeout=10, headers=bearer) as http:
         assert http.get("/survey").json()["seq"] == seen
         with http.stream("GET", "/events/stream", headers={"Last-Event-ID": str(seen)}) as stream:
             lines = stream.iter_lines()
@@ -623,7 +649,7 @@ def test_a_survey_from_hand_written_specs_renders_them_again(tmp_path: Path) -> 
     specs = tmp_path / "specs"
     options = Options(owner="ana@example.com", pipeline=SpecName("crm"), table_parts=2, specs=specs)
     refine = Refine.start(tmp_path / "state", options)
-    with served(application(refine)) as client:
+    with served(application(refine, AsOwner(refine))) as client:
         found = get(client, "/subjects?unresolved=true")
         subjects = items(found["subjects"])
         assert subjects
