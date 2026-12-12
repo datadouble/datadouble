@@ -136,9 +136,16 @@ and `.json` file in the specs directory first, and
 [drift](../survey-rendering.md#drift) proposes what they say as decisions by
 the `unknown` actor, as a refine session does. Where a proposal makes the
 same choice the survey would, the survey accepts it, unreviewed like its own
-decisions. Where they differ, the survey records its facts but makes no
-decision on that subject's channel, so a person decides between the two.
-Rendering keeps what the files say until then.
+decisions. Where they differ, the survey proposes its own choice without
+accepting it, and asks you, as the survey's owner, which it should be. The
+question names both choices, their reasoning, and the facts each rests on.
+Rendering keeps what the files say until someone decides.
+
+The survey does the same whenever it can't accept what it found: when it
+infers two parents for one column, the second is a proposal and a question,
+and when a file has a rule for a whole column and the survey finds rules for
+JSON paths inside it, or the other way round, the survey proposes its rules
+and asks, since a column can't take both.
 
 So a pipeline can start from a short hand-written spec, such as
 `crm-all.yml` with the sources, the tables you already know to leave out,
@@ -150,14 +157,18 @@ The survey refuses two kinds of spec that would lose settings:
 - A `--spec` that `extends` another spec. New specs start from its text, so
   it has to hold its sources itself.
 - A `--spec` outside the pipeline's spec files that sets `exclude`,
-  `structure_only`, `anonymize`, `subset.seeds` or `verify.pii_scan.allow`.
+  `structure_only`, `anonymize`, `subset.seeds`, `subset.virtual_fks` or
+  `verify.pii_scan.allow`.
   Drift reads only the pipeline's files, so those settings would be lost.
   Rename it to `<pipeline>-<size>.yml` beside the others, or take them out.
 
-It also refuses a state directory that already holds a survey. A survey
-that stopped before it finished, for example on Ctrl-C, leaves its state
-directory with an open survey session that a refine session can't carry
-on. Delete that directory and run the survey again.
+It also refuses a state directory that already holds a survey, even when two
+surveys start at once. A survey that stopped before it finished, for example
+on Ctrl-C, leaves its state directory with an open survey session that a
+refine session can't carry on. When a survey fails after it has started, its
+error says so: delete that directory and run the survey again. A spec file
+is written whole or not at all: every spec renders before any is written,
+and each goes to a temporary file that then replaces the old one.
 
 ## What it records {#records}
 
@@ -174,7 +185,7 @@ and closes itself. Each finding becomes survey events this way:
 | A sampled column's value classes, detector matches and prose, and each JSON path's | A `shape` fact on the column, and one on each path |
 | A noted column's distinct values | A `distinct` fact |
 | What the span model labelled, or the judge model judged | `label` and `verdict` facts on the column or JSON path |
-| An inferred reference | A `reference` fact on the child column, and a `relations` decision when at least 95% of sampled values matched |
+| An inferred reference | A `reference` fact on the child column, and a `relations` decision when at least 95% of sampled values matched, which renders as an entry in `subset.virtual_fks` |
 | A clutter table, such as a backup | An `exclude` decision on the table |
 | A rule that fits a column that looks personal | A `handling` decision on the column, or on each JSON path of a `paths` rule |
 | A column that looks personal with no rule that fits | A question about the column |
@@ -184,7 +195,9 @@ and closes itself. Each finding becomes survey events this way:
 The [survey format](../survey-format.md#facts) describes each fact, and
 [rendering](../survey-rendering.md) how each decision becomes spec settings.
 A handling decision rests on the column's `shape`, `label` and `verdict`
-facts, so when an [inquiry](../inquiries.md) later finds something
+facts. A generated column takes no rule, so the survey puts its rule on the
+column it is generated from, and that decision rests on the generated
+column's facts too. So when an [inquiry](../inquiries.md) later finds something
 different, the decision is flagged stale and its decider asked about it.
 
 The session accepts each decision it proposes, so the specs render with

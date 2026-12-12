@@ -52,6 +52,7 @@ from datadouble.survey.model import (
     HandlingChoice,
     Method,
     QuestionAsked,
+    RelationsChoice,
     ScanEvidence,
     SizesChoice,
 )
@@ -70,6 +71,7 @@ from datadouble.survey.render import (
     spec_file,
     strings,
     table_key,
+    virtual_reference,
 )
 from datadouble.survey.state import DecisionRecord, State
 
@@ -93,6 +95,7 @@ _OWNED_BY_BASE = (
     (("structure_only",), "structure_only"),
     (("anonymize",), "anonymize"),
     (("verify", "pii_scan", "allow"), "verify.pii_scan.allow"),
+    (("subset", "virtual_fks"), "subset.virtual_fks"),
 )
 
 
@@ -260,6 +263,44 @@ class _Drift:
                 reasoning = f"no spec excludes {record.subject} or copies it without rows"
                 self.propose(record.subject, keep, reasoning + _against(record))
 
+    # References
+
+    def relations(self, roots: Iterable[tuple[str, Mapping[str, JsonValue]]]) -> None:
+        found: dict[SubjectKey, tuple[RelationsChoice, str]] = {}
+        for file, document in roots:
+            written = lookup(document, ("subset", "virtual_fks"))
+            for name, value in written.items() if isinstance(written, dict) else ():
+                held = virtual_reference(name, value, self.parts, self.known)
+                if held is None:
+                    self.ask(
+                        None,
+                        f"{file} declares the virtual reference {name!r}, which a survey can't"
+                        " hold: it holds one column that refers to one column of a table named"
+                        " in full, so it leaves this one as written. Should it move into the"
+                        " survey?",
+                    )
+                    continue
+                key = self.state.resolve(held[0])
+                earlier = found.setdefault(key, (held[1], file))
+                if earlier[0] != held[1]:
+                    self.ask(
+                        key,
+                        f"{earlier[1]} says {key} refers to {_said(earlier[0])} and {file} says"
+                        f" {_said(held[1])}; a survey keeps one reference for every size."
+                        " Which should it be?",
+                    )
+        for key, (choice, file) in sorted(found.items(), key=lambda entry: str(entry[0])):
+            current = self.state.decision(key, Channel.RELATIONS)
+            if current is None or current.choice != choice:
+                reasoning = f"{file} says {key} refers to {_said(choice)}{_against(current)}"
+                self.propose(key, choice, reasoning)
+        for record in self.state.accepted(Channel.RELATIONS):
+            chosen = record.choice
+            refers = isinstance(chosen, RelationsChoice) and chosen.parent is not None
+            if record.subject not in found and refers:
+                reasoning = f"no spec declares a virtual reference from {record.subject}"
+                self.propose(record.subject, RelationsChoice(), reasoning + _against(record))
+
     # Handling
 
     def rules(self, file: str, document: Mapping[str, JsonValue]) -> dict[SubjectKey, _Found]:
@@ -363,7 +404,8 @@ def drift(state: State, files: Mapping[str, str]) -> list[Drift]:
     ``files`` maps each spec file's name, such as ``crm-qa.yml``, to its
     text. Each must be named ``<pipeline>-<size>.yml`` for the spec it holds,
     and a size that extends another names that size's file. Proposals come
-    first, sizes then dispositions then handling, and questions last.
+    first, sizes then dispositions then handling then references, and
+    questions last.
     """
     run = _Drift(state, known_tables(state))
     pipeline = state.header.pipeline
@@ -400,4 +442,5 @@ def drift(state: State, files: Mapping[str, str]) -> list[Drift]:
     if roots:
         run.dispositions(roots)
         run.handling(roots)
+        run.relations(roots)
     return [*run.proposals, *run.questions]

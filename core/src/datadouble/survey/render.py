@@ -14,7 +14,8 @@ A survey owns only some of a spec's settings:
 - ``subset.seeds``, from the size's seeds;
 - ``exclude`` and ``structure_only``, from table dispositions;
 - ``anonymize``, from column and JSON path handling;
-- ``verify.pii_scan.allow``, from false alarms that a PII scan finding backs.
+- ``verify.pii_scan.allow``, from false alarms that a PII scan finding backs;
+- ``subset.virtual_fks``, from the references columns are decided to make.
 
 A size that extends another gets only the first three: everything else it
 inherits from the spec it extends. Every other setting, such as ``sources``,
@@ -27,15 +28,16 @@ settings but loses its comments.
 
 Within the owned settings, entries the survey can't hold stay as written:
 patterns and short table names in ``exclude``, ``structure_only`` and
-``anonymize``, ``anonymize`` tables that rewrite JSON inside JSON, and
-``allow`` entries with patterns of their own. The survey names tables in
+``anonymize``, ``anonymize`` tables that rewrite JSON inside JSON,
+``allow`` entries with patterns of their own, and virtual references that
+name a parent table without its column, or several columns. The survey names tables in
 full, and its entries replace written ones of the same name.
 
 Entries about a subject with an open proposal or question stay as written
 too, and the survey's own entries for that subject wait, so rendering before
 anyone decides never takes protection away. A size that extends another
-keeps its own ``exclude``, ``structure_only``, ``anonymize`` and ``allow``
-while a proposal or question about the size is open.
+keeps its own ``exclude``, ``structure_only``, ``anonymize``, ``allow`` and
+``virtual_fks`` while a proposal or question about the size is open.
 """
 
 import datetime as dt
@@ -68,6 +70,7 @@ from datadouble.survey.model import (
     Evidence,
     HandlingChoice,
     Method,
+    RelationsChoice,
     ScanEvidence,
     SizesChoice,
 )
@@ -94,6 +97,7 @@ ALLOW_ALL: Final = "%"
 _GLOB = frozenset("*?[")
 _JSON: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
 _ALLOW_PATH = re.compile(r"\$[.\[]")
+_ARROW = re.compile(r"\s*->\s*")
 _COMMENT_WIDTH = 100
 _HELD = "as written: a proposal or question about it is open"
 
@@ -190,6 +194,48 @@ def allow_subject(
         except SubjectKeyError:
             continue
     return None
+
+
+def virtual_name(child: ColumnKey, parent: ColumnKey) -> str:
+    """A reference as ``subset.virtual_fks`` names it: ``child.column -> parent.column``."""
+    return f"{table_name(child.table)}.{child.column} -> {table_name(parent.table)}.{parent.column}"
+
+
+def _named_column(text: str, table_parts: int, known: Known | None) -> ColumnKey | None:
+    text = text.strip()
+    if known is not None and text in known:
+        return None  # a table, which leaves its column to the parent's primary key
+    table, dot, column = text.rpartition(".")
+    if not dot or not column or "(" in text or ")" in text:
+        return None
+    key = table_key(table, table_parts, known)
+    return None if key is None else ColumnKey(key, ColumnName(column))
+
+
+def virtual_reference(
+    text: str, value: JsonValue, table_parts: int, known: Known | None = None
+) -> tuple[ColumnKey, RelationsChoice] | None:
+    """The child column and reference a ``subset.virtual_fks`` entry makes, if a survey holds it.
+
+    A survey holds a reference from one column to one column of a table named
+    in full, for every row or for the rows a ``when`` condition selects. A
+    parent named without its column, several columns, or a short name stays
+    as written.
+    """
+    match _ARROW.split(text.strip()):
+        case [left, right]:
+            child = _named_column(left, table_parts, known)
+            parent = _named_column(right, table_parts, known)
+        case _:
+            return None
+    if child is None or parent is None:
+        return None
+    if value is None or value == {}:
+        return child, RelationsChoice(parent=parent)
+    when = value.get("when") if isinstance(value, dict) and len(value) == 1 else None
+    if not isinstance(when, str) or not when:
+        return None
+    return child, RelationsChoice(parent=parent, when=when)
 
 
 def allowed_kinds(value: JsonValue) -> tuple[str, ...] | None:
@@ -414,6 +460,8 @@ class RenderedSpec:
     anonymize: tuple[Item, ...] = ()
     """Tables, with their columns' rules, and notes on columns that keep real values."""
     allow: tuple[Item, ...] = ()
+    relations: tuple[Item, ...] = ()
+    """Each column's reference, as a ``subset.virtual_fks`` entry."""
     held: frozenset[SubjectKey] = frozenset()
     """Subjects with an open proposal or question, whose written entries stay as written."""
     aliases: Mapping[SubjectKey, SubjectKey] = field(default_factory=dict[SubjectKey, SubjectKey])
@@ -449,6 +497,7 @@ class RenderedSpec:
                 self._list("structure_only", self.structure_only, document) if root else None,
             ),
             (("subset", "seeds"), self.seeds),
+            (("subset", "virtual_fks"), self._virtual(document) if root else None),
             (("anonymize",), self._anonymize(document) if root else None),
             (("verify", "pii_scan", "allow"), self._allow(document) if root else None),
         )
@@ -536,6 +585,24 @@ class RenderedSpec:
         items = (*kept, *rendered)
         return Item("allow", Section(items)) if items else None
 
+    def _virtual(self, document: Mapping[str, JsonValue]) -> Item | None:
+        written = lookup(document, ("subset", "virtual_fks"))
+        names = {item.key for item in self.relations}
+        kept: list[Item] = []
+        waiting: set[SubjectKey] = set()
+        for name, value in written.items() if isinstance(written, dict) else ():
+            found = virtual_reference(name, value, self.table_parts, self.known)
+            if found is not None:
+                if not self._holds(found[0]):
+                    continue
+                waiting.add(self._resolve(found[0]))
+                kept.append(Item(name, value, (_HELD,)))
+            elif name not in names:
+                kept.append(Item(name, value))
+        rendered = [item for item in self.relations if item.subject not in waiting]
+        items = (*kept, *rendered)
+        return Item("virtual_fks", Section(items)) if items else None
+
     def text(self, existing: str | None = None) -> str:
         """The spec file's text: ``existing`` with the owned settings rendered, the rest as it was.
 
@@ -603,6 +670,7 @@ def render(state: State) -> dict[SpecName, RenderedSpec]:
         _check_chain(size, record, choice, sizes)
     dispositions = _dispositions(state)
     anonymize, allow = _handling(state)
+    relations = _relations(state)
     held = frozenset(
         [record.subject for record in state.proposed()]
         + [record.subject for record in state.open_questions() if record.subject is not None]
@@ -624,6 +692,7 @@ def render(state: State) -> dict[SpecName, RenderedSpec]:
             structure_only=dispositions[Disposition.STRUCTURE_ONLY] if shared else (),
             anonymize=anonymize if shared else (),
             allow=allow if shared else (),
+            relations=relations if shared else (),
             held=held,
             aliases=aliases,
             known=known,
@@ -667,6 +736,22 @@ def _dispositions(state: State) -> dict[Disposition, tuple[Item, ...]]:
         )
         for disposition in Disposition
     }
+
+
+def _relations(state: State) -> tuple[Item, ...]:
+    items: list[Item] = []
+    for record in state.accepted(Channel.RELATIONS):
+        subject, choice = record.subject, record.choice
+        if (
+            not isinstance(subject, ColumnKey)
+            or not isinstance(choice, RelationsChoice)
+            or choice.parent is None
+        ):
+            continue
+        value: dict[str, JsonValue] = {} if choice.when is None else {"when": choice.when}
+        name = virtual_name(subject, choice.parent)
+        items.append(Item(name, value, (_line(record),), subject))
+    return tuple(sorted(items, key=lambda item: str(item.key)))
 
 
 def _rule(record: DecisionRecord) -> JsonValue | None:

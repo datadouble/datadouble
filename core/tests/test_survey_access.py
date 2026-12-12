@@ -26,6 +26,7 @@ from datadouble.survey import serve as serving
 from datadouble.survey import tls as tlsing
 from datadouble.survey.access import (
     COOKIE,
+    PREFIX,
     TOKENS,
     AuthError,
     Grant,
@@ -426,7 +427,7 @@ def test_a_session_answers_to_its_own_names() -> None:
     assert {socket.gethostname().lower(), socket.getfqdn().lower(), EVERY} <= every.names
     named = serving.guard_for("refine.example.com")
     assert named.any_address
-    assert "refine.example.com" in named.names
+    assert any(name == "refine.example.com" for name in named.names)
 
 
 # TLS
@@ -476,7 +477,7 @@ def test_a_generated_certificate_names_the_host_and_is_made_again_near_its_end(
     assert second.fingerprint != first.fingerprint
     renewed = x509.load_pem_x509_certificate(second.cert.read_bytes()).extensions
     san = renewed.get_extension_for_class(x509.SubjectAlternativeName).value
-    assert "refine.example.com" in san.get_values_for_type(x509.DNSName)
+    assert any(name == "refine.example.com" for name in san.get_values_for_type(x509.DNSName))
 
 
 def test_plain_http_beyond_loopback_warns(tmp_path: Path) -> None:
@@ -610,7 +611,10 @@ def test_a_browsers_cookie_is_named_for_the_port_and_holds_no_token(session: Ses
     assert name == f"datadouble_refine_{port}"
     value = session.http.cookies[name]
     assert value.startswith("ddb_")
-    assert session.owner.split("_")[2] not in value
+    # The secret can hold "_", so check it whole, never a piece of it.
+    secret = session.owner.removeprefix(PREFIX).partition("_")[2]
+    assert secret not in value
+    assert session.owner not in value
     assert "max-age=43200" in opened.headers["set-cookie"].lower()
     assert session.http.get("/me").json()["role"] == "owner"
     # The sign-in is no token: it doesn't work as one.

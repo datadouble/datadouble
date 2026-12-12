@@ -24,7 +24,8 @@ What profiling finds becomes events this way:
   matched in at least 95% of sampled values is also a ``relations`` decision.
 - A clutter table, such as a backup: an ``exclude`` disposition decision.
 - A suggested rule for a column that looks personal: a ``handling`` decision on
-  the column, or one on each JSON path of a ``paths`` rule.
+  the column, or one on each JSON path of a ``paths`` rule. A rule on a
+  generated column's source rests on the generated column's facts too.
 - A personal-looking column no rule fits, or a path of a ``paths`` rule that no
   subject key can name: a question about the column.
 - A table nothing has written to for a year: a question about the table.
@@ -35,13 +36,21 @@ What profiling finds becomes events this way:
 The session accepts every decision it proposes, so the specs render, and each
 stays unreviewed until a person accepts it. When the pipeline's hand-written
 specs already propose a decision on the subject's channel (drift), the survey
-accepts that proposal if it makes the same choice, and otherwise decides
-nothing there, so a person decides between them.
+accepts that proposal if it makes the same choice. When something else is
+live there instead, such as a hand-written choice that differs, a second
+inferred parent for one column, or a rule for a whole column against rules
+for JSON paths inside it, the survey proposes its own choice without
+accepting it, and asks the session's owner which it should be.
+
+A survey runs once. If it fails after it starts, the error says to delete the
+state directory and run it again.
 """
 
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 from pydantic import ValidationError
 
@@ -64,6 +73,7 @@ from datadouble.survey.keys import (
 )
 from datadouble.survey.log import EVENTS, digest
 from datadouble.survey.model import (
+    ActorKind,
     Channel,
     Choice,
     CountFact,
@@ -75,6 +85,7 @@ from datadouble.survey.model import (
     DistinctFact,
     Fact,
     FactObserved,
+    HandlingChoice,
     LabelFact,
     QuestionAsked,
     ReferenceFact,
@@ -87,7 +98,7 @@ from datadouble.survey.model import (
     VerdictFact,
     VolumeFact,
 )
-from datadouble.survey.state import SurveyError
+from datadouble.survey.state import DecisionRecord, SurveyError
 
 ALL = "all"
 """The size that copies every table whole, which each time window's size extends."""
@@ -101,6 +112,14 @@ _GROUNDS = frozenset({"shape", "label", "verdict"})
 
 class SurveyRunError(SurveyError):
     """A survey that can't start or finish."""
+
+
+class _Finding(NamedTuple):
+    """What the survey would decide about a subject, and why."""
+
+    choice: Choice
+    reasoning: str
+    rests_on: tuple[int, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,11 +163,8 @@ def survey(path: Path, registry: Registry, options: Options) -> Surveyed:
     """
     require_inside("survey", registry)
     if (options.state / EVENTS).exists():
-        message = (
-            f"{options.state} already holds a survey; a survey runs once for a pipeline, and"
-            " refine serve carries it on"
-        )
-        raise SurveyRunError(message)
+        # Refine.start checks again, under the lock; this saves profiling first.
+        raise SurveyRunError(str(sessions.SurveyedError(options.state)))
     loaded = read_spec(path)
     files = (
         sessions.pipeline_files(options.specs, options.pipeline) if options.specs.is_dir() else {}
@@ -164,15 +180,21 @@ def survey(path: Path, registry: Registry, options: Options) -> Surveyed:
         specs=options.specs if files else None,
         mode=SessionMode.SURVEY,
     )
-    refine = sessions.Refine.start(options.state, started)
     try:
-        recorder = _Recorder(refine, profiled)
+        refine = sessions.Refine.start(options.state, started)
+    except sessions.SurveyedError as error:
+        raise SurveyRunError(str(error)) from None
+    try:
+        recorder = _Recorder(refine, profiled, options.owner)
         recorder.run()
         written = _render(refine, files, text, options.specs)
         refine.finish(
             f"the survey recorded {recorder.facts} facts, {recorder.decisions} decisions and"
             f" {recorder.questions} questions, and rendered {len(written)} specs"
         )
+    except Exception as error:
+        raise SurveyRunError(sessions.incomplete(options.state, error)) from error
+    else:
         return Surveyed(
             pipeline=options.pipeline,
             seq=refine.state.seq,
@@ -191,6 +213,7 @@ _OWNED = (
     ("structure_only",),
     ("anonymize",),
     ("subset", "seeds"),
+    ("subset", "virtual_fks"),
     ("verify", "pii_scan", "allow"),
 )
 
@@ -235,19 +258,30 @@ def _table_parts(catalog: Catalog) -> int:
 def _render(
     refine: sessions.Refine, files: Mapping[str, str], text: str, directory: Path
 ) -> tuple[Path, ...]:
-    """Write every spec the survey renders into ``directory``, and record each one."""
+    """Write every spec the survey renders into ``directory``, and record each one.
+
+    Every spec renders before any is written, and each file is written to a
+    temporary file beside it and then renamed over it, so a failure never
+    leaves half a spec.
+    """
     with refine.reading() as state:
         rendered = render.render(state)
-    directory.mkdir(parents=True, exist_ok=True)
-    written: list[Path] = []
+    outputs: list[tuple[SpecName, str]] = []
     for name, spec in rendered.items():
-        file = render.spec_file(name)
-        existing = files.get(file)
+        existing = files.get(render.spec_file(name))
         if existing is None and spec.extends is None:
             existing = text
-        output = spec.text(existing)
-        path = directory / file
-        path.write_text(output, encoding="utf-8")
+        outputs.append((name, spec.text(existing)))
+    directory.mkdir(parents=True, exist_ok=True)
+    written: list[Path] = []
+    for name, output in outputs:
+        path = directory / render.spec_file(name)
+        temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        try:
+            temporary.write_text(output, encoding="utf-8")
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
         written.append(path)
         refine.record(
             SpecRendered(
@@ -263,8 +297,9 @@ def _render(
 class _Recorder:
     """Writes what profiling found into the survey, as the survey session."""
 
-    def __init__(self, refine: sessions.Refine, profiled: profiling.Profiled) -> None:
+    def __init__(self, refine: sessions.Refine, profiled: profiling.Profiled, owner: str) -> None:
         self.refine = refine
+        self.owner = owner
         self.bundle = profiled.bundle
         self.catalog = profiled.catalog
         self.tables = {str(t.name): t for t in profiled.catalog.tables}
@@ -296,42 +331,39 @@ class _Recorder:
     def _decide(
         self, subject: SubjectKey, choice: Choice, reasoning: str, rests_on: tuple[int, ...] = ()
     ) -> bool:
-        """Propose and accept a decision, unless the subject's channel has one already.
+        """Propose and accept a decision, unless something live on the subject stands against it.
 
-        A proposal there comes from the pipeline's hand-written specs (drift).
-        When it makes the same choice, the survey accepts it; otherwise a person
-        decides between it and what the survey found. False when the survey
-        decided nothing.
+        A proposal that makes the same choice, from the pipeline's hand-written
+        specs (drift), the survey accepts. When anything live differs, the
+        survey proposes its own choice without accepting it, and asks the
+        owner which it should be. False when the survey accepted nothing new.
         """
-        channel = Channel(choice.channel)
         with self.refine.reading() as state:
             resolved = state.resolve(subject)
             live = [
                 record
                 for record in state.decisions.values()
-                if record.subject == resolved
-                and record.channel is channel
-                and record.status in _LIVE
-            ]
-        if live:
-            same = next((r for r in live if r.choice == choice), None)
-            if same is None or same.status is not DecisionStatus.PROPOSED:
-                return False
-            accepted = same.id
-        else:
-            accepted = None
-        if accepted is None:
-            proposed = self.refine.record(
-                DecisionProposed(
-                    actor=sessions.SURVEY_ACTOR,
-                    subject=subject,
-                    choice=choice,
-                    rests_on=rests_on,
-                    reasoning=reasoning,
+                if record.status in _LIVE
+                and (
+                    (record.subject == resolved and record.channel is Channel(choice.channel))
+                    or _overlaps(resolved, choice, record)
                 )
+            ]
+        same = next((r for r in live if r.subject == resolved and r.choice == choice), None)
+        against = [record for record in live if record is not same]
+        if against:
+            ours = (
+                same.id if same is not None else self._propose(subject, choice, reasoning, rests_on)
             )
-            accepted, why = proposed.seq, _ACCEPTED
+            self._disagree(subject, ours, _Finding(choice, reasoning, rests_on), against)
+            return False
+        if same is not None and same.status is DecisionStatus.ACCEPTED:
+            return True
+        if same is None:
+            proposed = self._propose(subject, choice, reasoning, rests_on)
+            accepted, why = proposed, _ACCEPTED
         else:
+            accepted = same.id
             why = f"the pipeline's spec files make the same choice, and {reasoning}; {_UNREVIEWED}"
         self.refine.record(
             DecisionAccepted(
@@ -341,13 +373,55 @@ class _Recorder:
         self.decisions += 1
         return True
 
-    def _ask(self, subject: SubjectKey | None, question: str, reasoning: str) -> None:
+    def _propose(
+        self, subject: SubjectKey, choice: Choice, reasoning: str, rests_on: tuple[int, ...]
+    ) -> int:
+        proposed = DecisionProposed(
+            actor=sessions.SURVEY_ACTOR,
+            subject=subject,
+            choice=choice,
+            rests_on=rests_on,
+            reasoning=reasoning,
+        )
+        return self.refine.record(proposed).seq
+
+    def _disagree(
+        self, subject: SubjectKey, ours: int, finding: "_Finding", against: list[DecisionRecord]
+    ) -> None:
+        """Ask the owner to decide between the survey's proposal ``ours`` and the others."""
+        choice, reasoning, rests_on = finding
+        others = " ".join(
+            f"Decision {record.id}, {_by(record)}, gives {record.subject}"
+            f" {_said(record.choice)}: {_reason(record.reasoning, record.rests_on)}."
+            for record in against
+        )
+        self._ask(
+            subject,
+            f"The survey gives {subject} {_said(choice)}: {_reason(reasoning, rests_on)}"
+            f" (decision {ours}, which it doesn't accept). {others} Which should it be?",
+            "the survey's finding disagrees with a decision already made or proposed, so it"
+            " accepts neither and a person decides",
+            to=self.owner,
+            about=(ours, *(record.id for record in against), *rests_on),
+        )
+
+    def _ask(
+        self,
+        subject: SubjectKey | None,
+        question: str,
+        reasoning: str,
+        *,
+        to: str | None = None,
+        about: tuple[int, ...] = (),
+    ) -> None:
         self.refine.record(
             QuestionAsked(
                 actor=sessions.SURVEY_ACTOR,
                 subject=subject,
                 question=question,
                 reasoning=reasoning,
+                to=to,
+                about=about,
             )
         )
         self.questions += 1
@@ -475,12 +549,34 @@ class _Recorder:
                 self._rule(table, key, rule)
 
     def _rule(self, table: Table, key: ColumnKey, rule: Rule) -> None:
-        gap = next(
-            g for g in self.bundle.gaps if g.table == str(table.name) and g.advised == key.column
+        gaps = [
+            gap
+            for gap in self.bundle.gaps
+            if gap.table == str(table.name) and gap.advised == key.column
+        ]
+        if not gaps:
+            self._ask(
+                key,
+                f"Profiling suggests a rule for {key}, {_said(handling_of(rule))}, but names no"
+                " finding behind it. How should it be handled?",
+                "the survey records no decision it can't give a reason for",
+            )
+            return
+        reasoning = "; ".join(
+            f"{gap.found} ({gap.severity} finding): {gap.recommendation}"
+            + ("" if gap.column == key.column else f" (found in {gap.column})")
+            for gap in gaps
         )
-        reasoning = f"{gap.found} ({gap.severity} finding): {gap.recommendation}"
+        # A generated column takes no rule, so its source's rule rests on its facts too.
+        generated = tuple(
+            seq
+            for gap in gaps
+            if gap.column != key.column
+            for seq in self._grounds(ColumnKey(key.table, gap.column))
+        )
         if not isinstance(rule, PathsRule):
-            self._decide(key, handling_of(rule), reasoning, self._grounds(key))
+            grounds = (*self._grounds(key), *generated)
+            self._decide(key, handling_of(rule), reasoning, grounds)
             return
         for path, inner in rule.paths.items():
             subject = within(key, path)
@@ -492,13 +588,19 @@ class _Recorder:
                     "a survey subject can't name a JSON member with a double quote in it",
                 )
             else:
-                self._decide(subject, handling_of(inner), reasoning, self._grounds(subject))
+                grounds = (*self._grounds(subject), *generated)
+                self._decide(subject, handling_of(inner), reasoning, grounds)
 
     def _grounds(self, subject: SubjectKey) -> tuple[int, ...]:
         return tuple(self.grounds.get(subject, ()))
 
     def _sizes(self, windows: Mapping[int, list[int]]) -> None:
-        excluded = {t.table for t in self.bundle.tables if t.clutter}
+        with self.refine.reading() as state:
+            excluded = {
+                record.subject
+                for record in state.accepted(Channel.DISPOSITION)
+                if record.choice == DispositionChoice(disposition=Disposition.EXCLUDE)
+            }
         whole = next(size for size in self.bundle.sizes if size.days is None)
         pipeline = self.refine.state.header.pipeline
         decided = self._decide(
@@ -513,7 +615,7 @@ class _Recorder:
             seeds = {
                 table: condition
                 for table, condition in size.seeds.items()
-                if table != "*" and table not in excluded
+                if table != "*" and TableKey(self.tables[table].name.parts) not in excluded
             }
             if not seeds:
                 continue
@@ -531,8 +633,8 @@ class _Recorder:
             f" The survey rendered {', '.join(named)}: one copy of every table, and one cut to"
             " each time window."
             if named
-            else f" The pipeline's own specs already have a size named {ALL}, so the survey"
-            " rendered none."
+            else f" The pipeline's own specs already have a size named {ALL} that differs, so"
+            " the survey proposed its own beside it, asked which it should be, and rendered none."
         )
         self._ask(
             None,
@@ -545,6 +647,43 @@ class _Recorder:
 
 def _volume(profiled: profiling.TableProfile) -> VolumeFact:
     return VolumeFact(rows=profiled.rows, bytes=profiled.bytes, written=profiled.written)
+
+
+def _overlaps(subject: SubjectKey, choice: Choice, record: DecisionRecord) -> bool:
+    """Whether ``record`` rules on a column while ``choice`` rules on a JSON path inside it.
+
+    Or the other way round: a column takes a rule for all of it or rules for
+    paths inside it, not both, so the two can't both be accepted.
+    """
+    if not isinstance(choice, HandlingChoice) or choice.rule is None:
+        return False
+    other = record.choice
+    if not isinstance(other, HandlingChoice) or other.rule is None:
+        return False
+    found = record.subject
+    return (isinstance(subject, PathKey) and subject.column == found) or (
+        isinstance(found, PathKey) and found.column == subject
+    )
+
+
+def _said(choice: Choice) -> str:
+    return choice.model_dump_json(exclude_defaults=True, exclude={"channel"})
+
+
+def _by(record: DecisionRecord) -> str:
+    if record.proposed_by.kind is ActorKind.UNKNOWN:
+        who = "from the pipeline's spec files"
+    else:
+        who = f"by {record.proposed_by.id}"
+    return f"{record.status.value} {who}"
+
+
+def _reason(reasoning: str, rests_on: tuple[int, ...]) -> str:
+    """Reasoning on one line, with the facts it rests on."""
+    said = " ".join(reasoning.split())
+    if rests_on:
+        said += f", resting on facts {', '.join(str(seq) for seq in rests_on)}"
+    return said
 
 
 def within(key: ColumnKey, path: str | None) -> ColumnKey | PathKey | None:

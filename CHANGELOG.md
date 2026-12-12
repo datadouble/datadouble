@@ -136,8 +136,11 @@ entry here says how to move to it.
   verdicts and references; decisions for clutter, inferred references,
   rules that fit the personal-looking columns, and a size per time window,
   each accepted by `session/survey` and unreviewed until a person accepts
-  it; and questions for what it can't decide. It renders the pipeline's
-  specs and closes. Run it with `datadouble survey --spec SPEC --state DIR
+  it; and questions for what it can't decide. Where a decision or proposal
+  already there says otherwise, such as a hand-written spec's choice, it
+  proposes its own without accepting it and asks the owner which it should
+  be. It renders the pipeline's specs, now with accepted references as
+  `subset.virtual_fks` entries, which drift reads back, and closes. Run it with `datadouble survey --spec SPEC --state DIR
   --pipeline NAME`; `--sample-rows`, `--timeout` and `--windows` keep their
   names. `discover` is removed, with its `bundle.json`, `summary.md`,
   `suggested.yml`, `sizes/` and the `sample` level, so `--output`,
