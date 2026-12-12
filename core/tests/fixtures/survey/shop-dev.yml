@@ -1,0 +1,12 @@
+# Copyright (c) 2026- Tight Line LLC
+# SPDX-License-Identifier: MIT
+
+# The seven-day size of shop-qa.yml, for laptops.
+extends: shop-qa.yml
+name: shop-dev
+
+subset:
+  # A week of orders is plenty on a laptop.
+  seeds:
+    orders: "`placed_at` >= :as_of - INTERVAL 7 DAY"
+    order_events: "`created_at` >= :as_of - INTERVAL 7 DAY"

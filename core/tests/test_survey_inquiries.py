@@ -60,6 +60,7 @@ from datadouble.survey.inquiries import (
     distinct,
     events,
     example,
+    find_table,
     references,
     shape,
     try_rule,
@@ -964,6 +965,22 @@ def test_references_check_the_parents_asked_for() -> None:
     found = references(inside(), orders, (key(CONTACTS_KEY, "id"), key(LEADS_KEY, "id")))
     assert [(str(r.parent), r.declared) for r in found.references] == [("crm.contacts.id", True)]
     assert found.unchecked == 1
+
+
+def test_a_survey_that_names_tables_bare_finds_them_from_the_right() -> None:
+    # A survey of a source whose URL names the database: one part a table.
+    account = key(TableKey(("contacts",)), "account_id")
+    found = references(inside(), account)
+    assert [(str(r.parent), r.checked) for r in found.references] == [("accounts.id", 3)]
+    assert (
+        count(inside(), TableKey(("contacts",))).fact.rows
+        == count(inside(), CONTACTS_KEY).fact.rows
+    )
+    assert find_table(CATALOG, TableKey(("public", "contacts"))) is None
+    other = CATALOG.tables[0].model_copy(update={"name": TableName.of("other", "contacts")})
+    twice = CATALOG.model_copy(update={"tables": (*CATALOG.tables, other)})
+    assert find_table(twice, TableKey(("contacts",))) is None
+    assert find_table(twice, CONTACTS_KEY) is not None
 
 
 # Recording answers

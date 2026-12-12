@@ -257,7 +257,7 @@ Serve a refine session's HTTP API on a survey, until a person closes the session
 |---|---|
 | `--state` `DIR` | The session's state directory, which holds the survey's events.jsonl and the session's lock. Serving it again after a stop carries the session on (required). |
 | `--pipeline` `PIPELINE` | The pipeline, to start a survey in a state directory that has none; it must match an existing survey's. |
-| `--table-parts` `N` | How many parts a table's name has for the source's engine, to start a survey: 2 for MySQL, 3 for PostgreSQL. |
+| `--table-parts` `N` | How many parts the pipeline's specs name a table with, to start a survey: 1 for bare names within the one database or schema a source connects to, 2 for database.table, and so on. |
 | `--spec` `SPEC` | One of the pipeline's specs, whose sources and judge model answer inquiries. Without it, the session takes no inquiries. Without --specs, drift reads the spec files beside it. |
 | `--specs` `DIR` | The directory of the pipeline's spec files, named <pipeline>-<size>.yml. Each time a session opens, it proposes every owned setting they hold that the survey doesn't, as the unknown actor (drift). |
 | `--listen` `HOST:PORT` | The address and port to listen on, such as 0.0.0.0:8750; port 0 picks a free one. Every caller needs a token, on any address (default: 127.0.0.1:8750). |
@@ -280,7 +280,7 @@ Start a refine session from a committed survey, then serve it as serve does.
 | `--survey` `DIR` | The committed survey's directory, such as crm.survey, which holds its events.jsonl. Its log starts the state directory; a state directory whose survey continues it carries on instead, and one whose survey disagrees is refused (required). |
 | `--state` `DIR` | The session's state directory, which holds the survey's events.jsonl and the session's lock. Serving it again after a stop carries the session on (required). |
 | `--pipeline` `PIPELINE` | The pipeline, to start a survey in a state directory that has none; it must match an existing survey's. |
-| `--table-parts` `N` | How many parts a table's name has for the source's engine, to start a survey: 2 for MySQL, 3 for PostgreSQL. |
+| `--table-parts` `N` | How many parts the pipeline's specs name a table with, to start a survey: 1 for bare names within the one database or schema a source connects to, 2 for database.table, and so on. |
 | `--spec` `SPEC` | One of the pipeline's specs, whose sources and judge model answer inquiries. Without it, the session takes no inquiries. Without --specs, drift reads the spec files beside it. |
 | `--specs` `DIR` | The directory of the pipeline's spec files, named <pipeline>-<size>.yml. Each time a session opens, it proposes every owned setting they hold that the survey doesn't, as the unknown actor (drift). |
 | `--listen` `HOST:PORT` | The address and port to listen on, such as 0.0.0.0:8750; port 0 picks a free one. Every caller needs a token, on any address (default: 127.0.0.1:8750). |

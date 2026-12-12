@@ -45,9 +45,16 @@ entry here says how to move to it.
   that narrows another a spec that `extends` it; dispositions become
   `exclude` and `structure_only`; handling becomes `anonymize` rules; and
   false alarms that a PII scan finding backs become
-  `verify.pii_scan.allow` entries. Each rendered line has a comment with
-  its decision's reasoning and id. Rendering replaces only the settings a
-  survey owns in a spec file and keeps every other line, comments included.
+  `verify.pii_scan.allow` entries. A changed or new entry, and one whose
+  decision a person or agent reasoned, has a comment with its decision's
+  reasoning and id. Rendering writes again only the entries whose values
+  changed and keeps every other line, with its comments, quotes, order and
+  JSON path spelling, so a survey started from hand-written specs renders
+  them back byte for byte. A JSON path written twice as `.*` and `[*]`,
+  which mean the same, stays as written, and drift asks which rule it
+  should have. `--table-parts` follows how the pipeline's specs name
+  tables, 1 for bare names, and inquiries find a key's table from the
+  right, as specs do.
   `datadouble.survey.drift` compares spec files with what the survey
   renders and proposes each difference as a decision by a new `unknown`
   actor, so a survey can start from specs written by hand. Until someone

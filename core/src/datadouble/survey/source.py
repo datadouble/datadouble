@@ -18,10 +18,9 @@ from pathlib import Path
 
 from datadouble.classify import ClassifyError, Judge, load_models, select
 from datadouble.engine import Inquiring, Profiling
-from datadouble.names import TableName
 from datadouble.registry import Registry, RegistryError
 from datadouble.spec import Spec
-from datadouble.survey.inquiries import InquiryError, Inside
+from datadouble.survey.inquiries import InquiryError, Inside, find_table
 from datadouble.survey.keys import SubjectKey, TableKey, parent
 
 
@@ -51,13 +50,12 @@ class SpecSource:
     def inside(self, subject: SubjectKey) -> Generator[Inside]:
         """A profiling session on the source that holds ``subject``'s table."""
         table = table_of(subject)
-        name = TableName.of(*table.parts)
         engine = self.registry.engine(self.spec.engine)
         with ExitStack() as stack:
             for source in self.spec.sources.values():
                 session = stack.enter_context(engine.connect(source.connection))
                 catalog = session.catalog()
-                if catalog.table(name) is None:
+                if find_table(catalog, table) is None:
                     continue
                 if not isinstance(session, Profiling):
                     message = f"{self.spec.engine} sources don't take inquiries yet"
