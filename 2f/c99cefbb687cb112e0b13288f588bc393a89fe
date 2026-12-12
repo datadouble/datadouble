@@ -1,0 +1,55 @@
+CHANGELOG.md
+  s_41bda92defa539::t_13d899ff18d6a3 222-245
+core/src/datadouble/survey/budgets.py
+  s_41bda92defa539::t_b46b9a7dd6b65d 1-291
+core/src/datadouble/survey/claims.py
+  s_41bda92defa539::t_f8584c42411b60 1-161
+core/src/datadouble/survey/judging.py
+  s_41bda92defa539::t_b92c806fa7c7be 32-37,60,109-110,209-210,222-223,229-231,270-274,276,346-349,352,393-408,464-465
+core/src/datadouble/survey/mcp_server.py
+  s_41bda92defa539::t_9fc0129d71b5f1 47-52,58-60,159-163,235-237,241-258,513-537,569-572,580-581,596-597
+core/src/datadouble/survey/model.py
+  s_41bda92defa539::t_d65c8adeeb65e6 888-919,941-942
+core/src/datadouble/survey/serve.py
+  s_41bda92defa539::t_406bc1e8d92ead 17-18,27,30,58-59,64,69,79,82,296-348,591-602,623-624,642-643,912,959-960,966-970,975,1031,1046-1051,1075-1098,1239-1243
+core/src/datadouble/survey/session.py
+  s_41bda92defa539::t_b75b59e73e2745 28-31,58-59,68-69,445-467,551-554,767-778,920-923,932,974-1004,1133-1135,1261-1262
+core/src/datadouble/survey/state.py
+  s_41bda92defa539::t_b29c2147fc5cf0 37,39-40,343-344,491-492,497-513
+core/tests/test_survey_budgets.py
+  s_41bda92defa539::t_e899a1e7c9bb88 1-525
+core/tests/test_survey_claims.py
+  s_41bda92defa539::t_3136706a72a077 1-248
+core/tests/test_survey_keys.py
+  s_41bda92defa539::t_7b32091483c0a5 287
+core/tests/test_survey_mcp.py
+  s_41bda92defa539::t_58790c4518423d 35,38,254,258,267,269,273,276,544-594
+docs/decisions.md
+  s_41bda92defa539::t_049a1db2d0e251 2904-2926
+docs/survey-format.md
+  s_41bda92defa539::t_778f4fc57ca7ff 201,221-225
+docs/using/refine-api.md
+  s_41bda92defa539::t_0e79469f65565c 11-12,115,117,162-163,207-219,239,243,260-262,295-344,422,429
+docs/using/refine.md
+  s_41bda92defa539::t_e5b8133c133944 26-32,331-332,430-515,859-860,887-892,945
+skills/datadouble-refine/SKILL.md
+  s_41bda92defa539::t_c9a537e0bccd15 99-115,119,123,126,129,154-159,206-213
+skills/datadouble-survey/SKILL.md
+  s_41bda92defa539::t_e211885d00720d 191-194
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.3",
+  "base_commit_sha": "2fc99cefbb687cb112e0b13288f588bc393a89fe",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
