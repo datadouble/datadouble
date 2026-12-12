@@ -605,8 +605,8 @@ class EngineConformance:
     def test_fixed_values_fill_a_column(self, harness: EngineHarness, tmp_path: Path) -> None:
         """A ``fixed`` rule on the sample column gives every row that held a value the same one.
 
-        A column in a unique index can't share one value, so there the plan
-        refuses the rule instead.
+        The sample column is in no unique index, where the plan would refuse
+        the rule; the planner's own tests cover that refusal.
         """
         builds = _Builds(harness, tmp_path)
         sample = builds.sample()
@@ -626,10 +626,7 @@ class EngineConformance:
         options = PlanOptions(formats=(_compared_format(harness),))
         listed = lock.catalog.table(column.table)
         found = None if listed is None else listed.column(column.column)
-        if found is not None and found.unique:
-            with pytest.raises(PlanError, match="is in a unique index"):
-                builds.run(spec, lock, "fixed", stages=(Stage.PLAN,), options=options)
-            return
+        assert found is None or not found.unique, f"{column} is in a unique index"
         result = builds.run(spec, lock, "fixed", stages=_BUILD, options=options)
         assert not result.failed(), result.verification
         restored = builds.restored_values(result, result.images[0], [column], "fixed")
