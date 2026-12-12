@@ -284,6 +284,7 @@ TEXT_FIELDS = {
     "SpecRendered.digest": "a hash",
     "SpecAdopted.file": "a spec file's name, with no directory",
     "SpecAdopted.digest": "a hash",
+    "BudgetSet.holder": "an actor's name",
     "Header.pipeline": "a pipeline's name",
 }
 

@@ -14,6 +14,8 @@ wrote because of it, and the subject's new version. A stale ``if_version``
 gets ``409`` and the events the caller missed. ``GET /events/stream`` sends
 every event as a server-sent event whose id is its sequence number, so a
 watcher that reconnects with ``Last-Event-ID`` or ``since`` misses nothing.
+It also sends the live work claims, as a ``claims`` message with no id,
+whenever they change.
 
 The session also serves its web view: ``GET /`` and ``GET /ui/{name}`` send
 the static files in the ``ui`` directory beside this module, a page and the
@@ -22,8 +24,10 @@ modules it loads, which read and write through the same API.
 
 import asyncio
 import contextlib
+import datetime as dt
 import ipaddress
 import json
+import math
 import socket
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -51,14 +55,18 @@ from datadouble.survey.access import (
     Tokens,
     cookie_name,
 )
+from datadouble.survey.budgets import WINDOW, OverBudgetError, Spend
+from datadouble.survey.claims import Claim, ClaimedError
 from datadouble.survey.keys import SubjectKey, SubjectKeyError, TableKey, parent, parse_key
 from datadouble.survey.model import DecisionStatus, Event, KeyContext
 from datadouble.survey.render import RenderError, SpecFileError
 from datadouble.survey.session import (
+    SURVEY_ACTOR,
     AddCode,
     Amend,
     Ask,
     Caller,
+    ClaimSubject,
     ClosedError,
     Inquire,
     NoSourceError,
@@ -68,8 +76,10 @@ from datadouble.survey.session import (
     Pull,
     QueueFullError,
     Refine,
+    ReleaseClaim,
     Reply,
     SessionError,
+    SetBudget,
     StaleVersionError,
     Supersede,
     Written,
@@ -280,6 +290,59 @@ def _inquiry(record: InquiryRecord, answer: BaseModel | None) -> JsonValue:
         "facts": list(record.facts),
         "error": record.error,
         "answer": None if answer is None else _dump(answer),
+    }
+
+
+def _claim(claim: Claim) -> JsonValue:
+    return {
+        "subject": str(claim.subject),
+        "actor": _dump(claim.actor),
+        "note": claim.note,
+        "claimed_at": claim.at.isoformat(),
+        "renewed_at": claim.renewed.isoformat(),
+        "expires_at": claim.expires.isoformat(),
+    }
+
+
+def _claims(refine: Refine) -> JsonValue:
+    return [_claim(claim) for claim in refine.claims.live()]
+
+
+def _over(error: OverBudgetError | None) -> JsonValue:
+    if error is None:
+        return None
+    return {
+        "limit": str(error.spend),
+        "allowed": error.allowed,
+        "used": error.used,
+        "resets_at": None if error.resets is None else error.resets.isoformat(),
+    }
+
+
+def _budgets(refine: Refine) -> JsonValue:
+    """Each actor's budget, what it used in the last hour, and the default."""
+    with refine.reading() as state:
+        budgets = dict(state.budgets)
+    default = budgets.get(None)
+    named = {actor for actor in budgets if actor is not None}
+    found: list[JsonValue] = []
+    for actor in sorted(named | set(refine.ledger.actors()) | {SURVEY_ACTOR.id}):
+        budget = refine.budget_of(actor)
+        used = refine.ledger.used(actor)
+        source = "own" if actor in named else None if budget is None else "default"
+        found.append(
+            {
+                "actor": actor,
+                "budget": None if budget is None else _dump(budget),
+                "from": source,
+                "used": {str(spend): used[spend] for spend in Spend},
+                "over": _over(refine.ledger.over(actor, budget)),
+            }
+        )
+    return {
+        "window": int(WINDOW.total_seconds()),
+        "default": None if default is None else _dump(default),
+        "actors": found,
     }
 
 
@@ -525,6 +588,18 @@ _FAILURES: tuple[tuple[type[Exception], int, str], ...] = (
 )
 
 
+def _held_back(error: ClaimedError | OverBudgetError) -> JSONResponse:
+    """A claim another actor holds, or an inquiry over its actor's budget."""
+    if isinstance(error, ClaimedError):
+        return _error(409, "claimed", str(error), claim=_claim(error.claim))
+    over = _as_dict(_over(error))
+    refused = _error(429, "over_budget", str(error), actor=error.actor, **over)
+    if error.resets is not None:
+        wait = (error.resets - dt.datetime.now(dt.UTC)).total_seconds()
+        refused.headers["Retry-After"] = str(max(math.ceil(wait), 1))
+    return refused
+
+
 def _failed(error: Exception) -> JSONResponse:
     """The response for a request that failed in a way the API explains."""
     if isinstance(error, GuardError):
@@ -545,6 +620,8 @@ def _failed(error: Exception) -> JSONResponse:
             version=error.version,
             events=missed,
         )
+    if isinstance(error, ClaimedError | OverBudgetError):
+        return _held_back(error)
     if isinstance(error, ValidationError):
         details: list[JsonValue] = [
             {
@@ -562,6 +639,8 @@ _EXPLAINED: tuple[type[Exception], ...] = (
     GuardError,
     AuthError,
     StaleVersionError,
+    ClaimedError,
+    OverBudgetError,
     ValidationError,
     *(kind for kind, _, _ in _FAILURES),
 )
@@ -830,6 +909,7 @@ class _Api:
                 "inquiries": [record.id for record in state.running()],
                 "source": self.refine.inquirer is not None,
                 "pulled": _pulled(self.refine.last_pull),
+                "claims": _claims(self.refine),
                 "judge_pass": None if background is None else background.report(),
             }
         return JSONResponse(body)
@@ -876,16 +956,23 @@ class _Api:
                 if table is None
                 else state.covering(table, case_sensitive=self.refine.case_sensitive)
             )
+            holding = self.refine.claims.holding(resolved)
+            claim = None if holding is None else _claim(holding)
             if record is None:
                 if not any(_within(other, resolved) for other in state.subjects):
                     message = f"{key} has no history in the survey"
                     raise NotFoundError(message)
                 return JSONResponse(
-                    {**_as_dict(_unrecorded(resolved)), "covered": _coverage(covered)}
+                    {
+                        **_as_dict(_unrecorded(resolved)),
+                        "covered": _coverage(covered),
+                        "claim": claim,
+                    }
                 )
             body: JsonValue = {
                 **_as_dict(_summary(state, record, _current_of(state, record), self._when)),
                 "covered": _coverage(covered),
+                "claim": claim,
                 "events": [json_of(self.refine.event(seq)) for seq in record.events],
                 "facts": [_fact(state.facts[seq]) for seq in record.facts],
                 "decisions": [_decision(state.decisions[seq]) for seq in record.decisions],
@@ -941,6 +1028,7 @@ class _Api:
         undo = self.refine.subscribe(woken)
         sent = since
         quiet = 0
+        claimed = "[]"
         try:
             while True:
                 wake.clear()
@@ -955,6 +1043,12 @@ class _Api:
                 for event in self.refine.since(sent):
                     yield _sse(event)
                     sent = event.seq
+                # Claims aren't events: each change, an expiry included, sends them all, with
+                # no id, so a reconnect's Last-Event-ID still names the last event.
+                claims = json.dumps(_claims(self.refine), separators=(",", ":"))
+                if claims != claimed:
+                    yield f'event: claims\ndata: {{"claims":{claims}}}\n\n'
+                    claimed = claims
                 if ending:
                     return
                 try:
@@ -977,6 +1071,30 @@ class _Api:
                 raise NotFoundError(message)
             body = _inquiry(record, self.refine.answer_of(seq))
         return JSONResponse(body)
+
+    async def claims(self, request: Request, caller: Caller) -> Response:
+        del request, caller
+        return JSONResponse({"claims": _claims(self.refine)})
+
+    async def claim(self, request: Request, caller: Caller) -> Response:
+        body = await self._body(request, ClaimSubject)
+        claim = await run_in_threadpool(self.refine.claim, caller, body)
+        return JSONResponse({"claim": _claim(claim)})
+
+    async def release(self, request: Request, caller: Caller) -> Response:
+        body = await self._body(request, ReleaseClaim)
+        grant: Grant = request.state.grant
+        anyone = grant.role.covers(Role.OWNER)
+        released = await run_in_threadpool(lambda: self.refine.release(caller, body, anyone=anyone))
+        return JSONResponse({"released": _claim(released)})
+
+    async def budgets(self, request: Request, caller: Caller) -> Response:
+        del request, caller
+        return JSONResponse(await run_in_threadpool(_budgets, self.refine))
+
+    async def set_budget(self, request: Request, caller: Caller) -> Response:
+        body = await self._body(request, SetBudget)
+        return await self._wrote(lambda: self.refine.set_budget(caller, body))
 
     async def render(self, request: Request, caller: Caller) -> Response:
         del caller
@@ -1118,6 +1236,11 @@ def application(
         route("/inquiries", api.inquire, post),
         route("/inquiries/{id}", api.inquiry, get),
         route("/code", api.code, post),
+        route("/claims", api.claims, get),
+        route("/claims", api.claim, post),
+        route("/claims/release", api.release, post),
+        route("/budgets", api.budgets, get),
+        route("/budgets", api.set_budget, post, owner),
         route("/render", api.render, post),
         route("/close", api.close, post, owner),
     ]

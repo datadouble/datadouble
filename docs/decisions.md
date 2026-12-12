@@ -2901,6 +2901,29 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 
 **Why:** The judge is told to invent everything, but a model that has just read two hundred names can echo one, and an echoed name in a fact leaves the boundary for good once the survey is pulled. A check by kind catches the likely failures, a copy or a near copy, without a second model. It is deliberately narrow: it can't tell whether a fragment of an example came from a row, so the judge's instructions still carry the rest.
 
+### 205. Work claims are advisory and live in the session's memory {#decision-205}
+
+**Decided:** A driver can claim a subject in a refine session, so others leave it and everything around it alone. The [refine session](using/refine.md#claims) page documents claims.
+
+- **Advisory.** A claim refuses only an overlapping claim by another actor, which gets `409 claimed` naming the claimant and the expiry. It refuses no write.
+- **A subject and what is inside it.** A claim on a table covers its columns and paths, and a claim on a column keeps others off its table.
+- **Thirty minutes, renewed by work.** Claiming again renews a claim, and so does every event its claimant writes about the subject or anything inside it. The claimant or the owner can release it early.
+- **Not events.** Claims are kept in memory, shown in `GET /survey`, `GET /claims`, `GET /subjects/{key}` and on the event stream, and forgotten on restart.
+
+**Why:** A claim answers "who is on this right now", which is worth nothing to the next session and would only clutter the survey a pull commits. Refusing writes would let a crashed agent lock people out of their own survey; refusing only claims keeps drivers from doubling up without taking any decision away from a person. Renewing on writes means a working driver never has to remember to, and an abandoned claim lapses by itself.
+
+### 206. Inquiry budgets are events; what each actor spent is not {#decision-206}
+
+**Decided:** The owner sets per-actor inquiry budgets, limits on inquiries asked, rows read and judge calls in any hour, as `budget.set` events. The [refine session](using/refine.md#budgets) page documents them.
+
+- **Events, so they persist.** A budget outlasts a restart and travels with the survey into `refine open`, and the log records who set it and why. Only a person sets one, through an owner's endpoint.
+- **Spending is in memory.** What each actor used is counted in the session only, over a sliding hour, so a restart starts every actor's hour again.
+- **Refused, not queued.** An inquiry asked while any limit is used up gets `429 over_budget`, naming the limit and when it frees up. Rows and judge calls are charged as the inquiry runs, so the inquiry that crosses a limit finishes and the next is refused.
+- **A default and the session's own.** A budget with no holder applies to every person and agent without one of their own. The judge pass spends `session/survey`'s budget, which the default never touches, and waits rather than fails when it runs out.
+- **No budget, no limit.** A new session limits nothing until the owner sets a budget.
+
+**Why:** Budgets are policy about production data, so losing them on a crash would quietly lift every limit, and the owner would have to remember to set them again. The log is the survey's only durable store, so a budget belongs there, with its reasoning. Usage is different: writing a charge per inquiry would bloat the log with bookkeeping, and an hour of usage forgotten in a restart costs at most an hour's extra reads. Queuing an over-budget inquiry would hide the limit from the driver and run it later with nobody watching, so the session refuses it and says when to come back. Charging rows and calls as they happen, rather than estimating them up front, keeps the counts true at the price of one inquiry's overshoot.
+
 ## Open
 
 No questions are open at present.

@@ -8,8 +8,8 @@ use it to read a survey, follow its changes, propose and decide, ask
 questions, and run inquiries. An agent can use it through the
 [MCP server](refine.md#mcp-server) instead. This page covers the conventions every
 endpoint shares, how a caller presents a token, then the endpoints that
-read, the event stream, the endpoints that write, the token endpoints, the
-web view's files, and the errors.
+read, the event stream, the endpoints that write, claims and budgets, the
+token endpoints, the web view's files, and the errors.
 
 ## Conventions {#conventions}
 
@@ -112,7 +112,9 @@ The survey as a whole:
 | `code` | Each code base's current revision. |
 | `rendered` | Each spec's last `spec.rendered` event and digest. |
 | `inquiries` | The inquiries still running. |
+| `claims` | Every live [work claim](#claims), as `GET /claims` lists them. |
 | `source` | Whether the session can run inquiries. |
+| `judge_pass` | How far the session's [judge pass](refine.md#judge-pass) has got, or null when it runs none. |
 | `pulled` | The last pull: `at`, `seq` (the last event it took) and `by` (who pulled); null before the first. The session keeps it in memory only, so a restart forgets it. |
 
 ### `GET /subjects` {#get-subjects}
@@ -157,7 +159,8 @@ One subject's summary, as above, with everything about it in full: its
 and its `facts`, `decisions`, `questions` and `inquiries`. Here `questions`
 and `inquiries` list every one, open or not. An old key finds the subject
 under its new name. A table's `covered` is the table pattern it takes its
-disposition from, as in `GET /subjects`, or null.
+disposition from, as in `GET /subjects`, or null. Its `claim` is the live
+[work claim](#claims) on the subject or on one that holds it, or null.
 
 ### `GET /events?since=N&limit=M` {#get-events}
 
@@ -201,7 +204,19 @@ reconnects with the standard `Last-Event-ID` header, or `?since=`, misses
 nothing. When a request has both, the header wins: a browser's
 `EventSource` reconnects to the URL it first opened, `?since=` and all, and
 says in the header how far it got. A quiet stream gets a comment line every 15 seconds, which keeps
-proxies from closing it. The stream ends after `session.closed`, and when
+proxies from closing it.
+
+The stream also sends the live [work claims](#claims) whenever they change,
+an expiry included, as a message of its own with no `id`, so a reconnect's
+`Last-Event-ID` still names the last event:
+
+```text
+event: claims
+data: {"claims":[{"subject":"crm.contacts","actor":{"id":"survey-agent","kind":"agent","...":"..."},"note":"mapping the contacts","claimed_at":"...","renewed_at":"...","expires_at":"..."}]}
+```
+
+It sends none until there is a claim, and an empty list once the last one
+goes. The stream ends after `session.closed`, and when
 the session stops.
 
 ## Writing {#writing}
@@ -221,10 +236,11 @@ the version of the subject in the table's last column.
 | `POST /questions/{id}/withdraw` | | `question.withdrawn` | the question's subject, or the survey |
 | `POST /inquiries` | `subject`, `inquiry`, and the kind's parameters | `inquiry.asked` | the subject |
 | `POST /code` | `subject` (a code key), optional `location` and `uses` | `code.added` or `code.updated`, then a fact for each use | the code key |
+| `POST /budgets` | optional `holder` and `budget` | `budget.set` | the survey |
 | `POST /close` | | `session.closed` | the survey |
 
 A contributor may use every endpoint in the table except accept, reject,
-supersede and close, which need the owner's role.
+supersede, close and budgets, which need the owner's role.
 
 A decision's `choice` is one of the [decision channels](../survey-format.md#decisions):
 
@@ -241,7 +257,9 @@ about it, in the response's `also`.
 `POST /inquiries` answers `202 Accepted` with the `inquiry.asked` event, and
 the inquiry waits for one of the session's workers and runs in the
 background. A session takes as many inquiries as it has workers and queue
-places; past that it answers `429` and writes nothing. Its parameters are those of the
+places; past that it answers `429` and writes nothing. An inquiry asked
+while its actor's [budget](#budgets) is used up gets `429 over_budget`, and
+writes nothing either. Its parameters are those of the
 [kind](../inquiries.md#kinds):
 
 | Kind | Parameters |
@@ -273,6 +291,56 @@ each spec is rendered into its file. It takes no `reasoning` or
 ```json
 {"specs": [{"file": "crm-qa.yml", "text": "name: crm-qa\n..."}]}
 ```
+
+## Claims and budgets {#coordination}
+
+The [refine session](refine.md#side-by-side) page explains what claims and
+budgets are for. These endpoints take no `reasoning` or `if_version`, except
+`POST /budgets` above, since a claim isn't an event.
+
+### `GET /claims` {#claims}
+
+Every live claim, in subject order:
+
+```json
+{"claims": [{"subject": "crm.contacts", "actor": {"id": "survey-agent", "kind": "agent", "model": "claude-opus-5-5", "sponsor": "ana@example.com"}, "note": "mapping the contacts", "claimed_at": "2026-12-12T09:00:00+00:00", "renewed_at": "2026-12-12T09:12:41+00:00", "expires_at": "2026-12-12T09:42:41+00:00"}]}
+```
+
+`renewed_at` is when the claimant last claimed the subject again or wrote
+about it, and `expires_at` is 30 minutes after that.
+
+### `POST /claims` {#post-claims}
+
+Claims `subject` for the caller, with an optional `note`, and answers with
+the `claim`. Claiming a subject the caller already holds renews the claim,
+and keeps its note unless a new one is given. A claim on a subject that
+holds the caller's own claims, such as a table holding a column they
+claimed, takes those in. When another actor holds a live claim on the
+subject, on one inside it or on one that holds it, the answer is
+`409 claimed`, whose `claim` is theirs.
+
+### `POST /claims/release` {#post-claims-release}
+
+Ends the claim on `subject`, and answers with it as `released`. A caller
+releases their own claim; the owner may release anyone's. Another
+contributor's attempt is refused, and a subject nobody holds gets `404`.
+
+### `GET /budgets` {#budgets}
+
+Every [inquiry budget](refine.md#budgets) and what it has used:
+
+```json
+{"window": 3600, "default": {"inquiries": 60}, "actors": [{"actor": "session/survey", "budget": {"judge_calls": 500}, "from": "own", "used": {"inquiries": 12, "rows": 2400, "judge_calls": 12}, "over": null}, {"actor": "survey-agent", "budget": {"inquiries": 60}, "from": "default", "used": {"inquiries": 60, "rows": 9000, "judge_calls": 4}, "over": {"limit": "inquiries", "allowed": 60, "used": 60, "resets_at": "2026-12-12T10:02:13+00:00"}}]}
+```
+
+`window` is the hour, in seconds. `default` is the budget of every person
+and agent without one of their own. `actors` lists every actor with a budget
+of its own, every actor that used anything in the window, and always
+`session/survey`, the session's judge pass. For each, `budget` is the one it
+spends and `from` says whose that is, `own` or `default`, or null with no
+budget. `used` counts what it used in the window, and `over` names the limit
+it has used up, if any, and when that frees up; a `resets_at` of null means
+a limit of 0. Any caller may read it.
 
 ## Callers and tokens {#tokens}
 
@@ -351,12 +419,14 @@ that explains it:
 | 401 | `unauthorized` | The request has no token, or one that is unknown, expired or revoked, or an agent's whose sponsor holds no live token. The response has a `WWW-Authenticate: Bearer` header. |
 | 403 | `forbidden` | The caller's role doesn't allow the endpoint, the `Origin` is another site's, or a write carried only the cookie and no `Origin`. |
 | 404 | `not_found` | No decision, question, inquiry, subject or token has that id or key. |
+| 409 | `claimed` | A claim on a subject another actor holds a live claim on, or on one inside or around it. The body also has their `claim`. |
 | 409 | `stale_version` | `if_version` is not the subject's version. The body also has the `subject`, its `version`, and the `events` the caller missed. |
 | 410 | `closed` | The session is closed and takes no more writes. |
 | 415 | `unsupported_media_type` | A `POST` without `Content-Type: application/json`. |
 | 421 | `misdirected` | The `Host` doesn't name the session. |
 | 422 | `invalid_request` | The body doesn't fit the endpoint. `details` lists each problem's `location` and `problem`. |
 | 422 | `refused` | The survey's rules refuse the write, or a key or a spec file can't be read. |
+| 429 | `over_budget` | An inquiry while one of its actor's budget limits is used up. The body also has the `actor`, the `limit`, how much is `allowed` and `used`, and `resets_at`, when it frees up, or null for a limit of 0. A `Retry-After` header gives the seconds to wait. |
 | 429 | `too_many_inquiries` | An inquiry, while as many are running or waiting as the session takes (`--workers` plus `--queue`). Ask again once some have ended. |
 | 503 | `no_source` | An inquiry, in a session started without a spec. |
 

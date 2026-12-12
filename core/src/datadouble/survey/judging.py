@@ -29,6 +29,12 @@ is tried again, up to three times. When calls for several tables in a row
 fail, the model is taken to be down: the pass waits, longer each time up to
 ten minutes, and carries on once a call succeeds, without counting the wait
 against any table.
+
+The pass spends the budget of ``session/survey``, which the owner can set
+like any actor's (:mod:`datadouble.survey.budgets`): each table's inquiry,
+the rows it samples and the judge calls it makes. When the budget is used
+up, the pass waits until it frees up, or until the owner raises it, and
+carries on.
 """
 
 import threading
@@ -51,6 +57,7 @@ from datadouble.registry import Registry, RegistryError
 from datadouble.survey import profiling
 from datadouble.survey import source as sourcing
 from datadouble.survey.adopt import table_keys
+from datadouble.survey.budgets import MeteredProfile, Spend, charging, metered_judge
 from datadouble.survey.first import Answering, Recorder
 from datadouble.survey.keys import ColumnKey, TableKey
 from datadouble.survey.model import (
@@ -99,6 +106,8 @@ BROKEN: Final = (
 """The pass's error when something unexpected ended it."""
 WAITING: Final = "waiting for the judge"
 """The pass's state while it waits for the judge model to come back."""
+OVER_BUDGET: Final = "waiting for its budget"
+"""The pass's state while ``session/survey``'s budget is used up."""
 BACKOFF: Final = (60.0, 120.0, 240.0, 480.0, 600.0)
 """Seconds the pass waits for a judge model that seems down, the first time, the second..."""
 _TRIES = 3
@@ -197,6 +206,8 @@ class JudgePass:
         self._stats_lock = threading.Lock()
         self._stats: dict[SourceName, Mapping[TableName, TableStats]] = {}
         self._keys: dict[TableName, TableKey] = {}
+        self._charge = charging(refine.ledger, SURVEY_ACTOR.id)
+        self._over_budget = False
 
     def start(self) -> threading.Thread:
         """Start the pass in the background; the thread it runs in, which ends with the pass."""
@@ -208,13 +219,16 @@ class JudgePass:
         """How far the pass has got: its state, tables and columns judged, and its errors.
 
         The state is ``starting``; ``running``, or ``waiting for the judge``
-        while the judge model seems down; ``done`` once every table has been
+        while the judge model seems down, or ``waiting for its budget`` while
+        ``session/survey``'s budget is used up; ``done`` once every table has been
         tried; ``stopped`` when the session stopped first; or ``failed`` when
         the pass couldn't go on, which the next start tries again.
         """
         with self._lock:
             state = self._state
-            if state == "running" and time.monotonic() < self._until:
+            if state == "running" and self._over_budget:
+                state = OVER_BUDGET
+            elif state == "running" and time.monotonic() < self._until:
                 state = WAITING
             return {
                 "state": state,
@@ -253,8 +267,13 @@ class JudgePass:
             self._finish("done")
             return
         json_text = self.registry.engine(self.spec.engine).capabilities().json_text
+        model = (
+            None
+            if self.model is None
+            else (metered_judge(self.model[0], self._charge), self.model[1])
+        )
         profiler = profiling.TableProfiler(
-            self.spec, found, self.options, json_text=json_text, model=self.model
+            self.spec, found, self.options, json_text=json_text, model=model
         )
         # A slot of the model is left for the verdicts and examples people ask for.
         concurrency = 1 if self.model is None else self.model[1].concurrency
@@ -324,8 +343,13 @@ class JudgePass:
         """
         if self._stopping():
             return False
+        try:
+            self._wait_for_budget()
+        except ClosedError:
+            return False
         asked = self._asked.get(target.key)
         if asked is None:
+            self._charge(Spend.INQUIRIES, 1)
             try:
                 asked = self.refine.record(
                     InquiryAsked(
@@ -365,6 +389,22 @@ class JudgePass:
         else:
             self._record(profiler, target, asked, judged)
         return False
+
+    def _wait_for_budget(self) -> None:
+        """Wait while the pass's budget is used up; raise ClosedError if the session stops."""
+        said = False
+        while True:
+            over = self.refine.ledger.over(SURVEY_ACTOR.id, self.refine.budget_of(SURVEY_ACTOR.id))
+            with self._lock:
+                self._over_budget = over is not None
+            if over is None:
+                return
+            if self._stopping():
+                raise ClosedError
+            if not said:
+                self.log(f"the judge pass waits for its budget: {over}")
+                said = True
+            time.sleep(_POLL)
 
     def _wait_for_judge(self) -> None:
         """Wait while the judge model seems down; raise ClosedError if the session stops."""
@@ -421,7 +461,8 @@ class JudgePass:
                 raise profiling.ProfilingError(message)
             with session.profile(self.options.timeout) as reading:
                 stats = self._stats_of(name, reading)
-                return profiler.profile(reading, table, stats.get(table.name), ruled)
+                metered = MeteredProfile(reading, self._charge)
+                return profiler.profile(metered, table, stats.get(table.name), ruled)
 
     def _stats_of(self, name: SourceName, reading: Profile) -> Mapping[TableName, TableStats]:
         """Every table's statistics on one source, read once for the whole pass."""
