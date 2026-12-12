@@ -199,6 +199,22 @@ def test_handling_rules_fit_their_method() -> None:
             HandlingChoice(method=method, rule=rule)
 
 
+def test_public_data_needs_a_reason_and_only_it_takes_one() -> None:
+    kept = HandlingChoice.model_validate_json(
+        '{"method": "public_data", "reason": "  the firms we list,\\n by name "}'
+    )
+    assert kept.reason == "the firms we list, by name"
+    for given, error in (
+        ('{"method": "public_data"}', "public_data needs a reason"),
+        ('{"method": "public_data", "reason": " \\n "}', "a reason must say why"),
+        ('{"method": "public_data", "reason": ""}', "at least 1 character"),
+        (f'{{"method": "public_data", "reason": "{"x" * 501}"}}', "at most 500 characters"),
+        ('{"method": "keep_real", "reason": "public"}', "keep_real takes no reason"),
+    ):
+        with pytest.raises(ValidationError, match=error):
+            HandlingChoice.model_validate_json(given)
+
+
 def test_key_fields_read_strings_and_refuse_anything_else() -> None:
     fact = ReferenceFact.model_validate_json(
         '{"parent": "crm.accounts.id", "checked": 10, "matched": 9}'
@@ -267,6 +283,8 @@ TEXT_FIELDS = {
     "SizesChoice.seeds": "table names and conditions a driver wrote",
     "SizesChoice.extends": "a size's name",
     "HandlingChoice.where": "a condition a driver wrote",
+    "HandlingChoice.reason": "an actor's own words, why a column's values are public",
+    "FixedRule.fixed": "the value a driver chose for every row",
     "ExpressionRule.expression": "an expression a driver wrote",
     "ExpressionRule.where": "a condition a driver wrote",
     "ScrubRule.model": "a model name",

@@ -26,13 +26,16 @@ from typing import Final
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
+from datadouble.locales import Detector
 from datadouble.names import ColumnName
 from datadouble.spec import (
     EXTENDS,
     ExpressionRule,
     FakerRule,
+    FixedRule,
     FormatPreservingRule,
     HashRule,
+    NullOptions,
     NullRule,
     PathsRule,
     Rule,
@@ -58,6 +61,7 @@ from datadouble.survey.model import (
 )
 from datadouble.survey.profiling import Signal
 from datadouble.survey.render import (
+    ALLOWING,
     Known,
     SpecFileError,
     allow_subject,
@@ -66,6 +70,7 @@ from datadouble.survey.render import (
     listed,
     lookup,
     owned_table,
+    public_reasons,
     read_document,
     scan_kinds,
     settled,
@@ -90,6 +95,7 @@ _METHODS: dict[type, Method] = {
     HashRule: Method.HASH,
     NullRule: Method.NULL,
     FormatPreservingRule: Method.FORMAT_PRESERVING,
+    FixedRule: Method.FIXED,
     ScrubRule: Method.SCRUB,
     ExpressionRule: Method.EXPRESSION,
 }
@@ -115,6 +121,8 @@ class _Found:
 
 def handling_of(rule: Rule) -> HandlingChoice:
     """The handling a spec's rule makes; an expression's condition moves to the handling."""
+    if isinstance(rule, FixedRule) and rule.fixed is None:
+        rule = NullRule(null=NullOptions())
     where = rule.where if isinstance(rule, ExpressionRule) else None
     bare = rule.model_copy(update={"where": None}) if isinstance(rule, ExpressionRule) else rule
     return HandlingChoice.model_validate(
@@ -134,8 +142,16 @@ def _against(current: DecisionRecord | None) -> str:
 
 def _scans(record: DecisionRecord) -> tuple[str, ...]:
     choice = record.choice
-    false_alarm = isinstance(choice, HandlingChoice) and choice.method is Method.FALSE_ALARM
-    return scan_kinds(record.evidence) if false_alarm else ()
+    allows = isinstance(choice, HandlingChoice) and choice.method in ALLOWING
+    return scan_kinds(record.evidence) if allows else ()
+
+
+_SIGNALS = frozenset(str(kind) for kind in Signal)
+
+
+def _detector(kind: str) -> Signal | Detector:
+    """A scan kind as evidence holds it: one of the survey's signals, if it is one."""
+    return Signal(kind) if kind in _SIGNALS else Detector(kind)
 
 
 _TURNED_DOWN = frozenset({DecisionStatus.REJECTED, DecisionStatus.SUPERSEDED})
@@ -155,6 +171,8 @@ class _Drift:
     """Subjects someone decided after drift last asked about them."""
     unsure: set[SubjectKey] = field(default_factory=set[SubjectKey])
     """Subjects a file gives more than one rule, which drift asks about and proposes nothing for."""
+    reasons: dict[str, dict[str, str]] = field(default_factory=dict[str, dict[str, str]])
+    """By file, the reason each ``allow`` entry's comment gives for public data."""
 
     @property
     def parts(self) -> int:
@@ -408,9 +426,14 @@ class _Drift:
                     " rule stays and the allow entry goes. Is that right?",
                 )
                 continue
-            evidence = tuple(ScanEvidence(scan=Signal(kind)) for kind in kinds)
-            choice = HandlingChoice(method=Method.FALSE_ALARM)
+            evidence = tuple(ScanEvidence(scan=_detector(kind)) for kind in kinds)
             what = f"{file} allows every {', '.join(kinds)} finding the PII scan makes in {key}"
+            reason = self.reasons.get(file, {}).get(name)
+            if reason is None:
+                choice = HandlingChoice(method=Method.FALSE_ALARM)
+            else:
+                choice = HandlingChoice(method=Method.PUBLIC_DATA, reason=reason)
+                what += ", as public data"
             found[key] = _Found(choice, evidence, file, what)
 
     def handling(self, roots: Iterable[tuple[str, Mapping[str, JsonValue]]]) -> None:
@@ -455,6 +478,7 @@ def drift(state: State, files: Mapping[str, str]) -> list[Drift]:
     questions last.
     """
     run = _Drift(state, known_tables(state), settled=settled(state))
+    run.reasons = {file: public_reasons(text) for file, text in files.items()}
     pipeline = state.header.pipeline
     documents = {file: read_document(text, file) for file, text in sorted(files.items())}
     sizes: dict[str, str] = {}

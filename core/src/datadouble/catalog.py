@@ -122,6 +122,14 @@ class Column(_Model):
     """For a generated or computed column, the table's columns its expression
     reads; None for a column that holds its own values. The engine computes
     a generated column, so it is anonymized through these columns."""
+    unique: bool = Field(default=False, exclude_if=lambda value: not value)
+    """Whether the column is in a unique index or constraint other than the
+    primary key, so no two rows can share a value of it. Adapters that read
+    unique indexes set it; others leave it false."""
+    charset: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    """The character set a text column stores, as the engine names it, when
+    that set can't hold every character, such as MySQL's ``latin1``; None
+    when it can, or when the adapter doesn't say."""
 
 
 def generated_from(
@@ -473,6 +481,10 @@ class LockChange(_Model):
 
 def _column(column: Column) -> str:
     text = f"{column.type} ({column.kind}) {'null' if column.nullable else 'not null'}"
+    if column.unique:
+        text += " unique"
+    if column.charset is not None:
+        text += f" in {column.charset}"
     if column.generated_from is None:
         return text
     return f"{text} generated from {_key(column.generated_from)}"

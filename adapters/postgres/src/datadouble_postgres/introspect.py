@@ -130,6 +130,23 @@ GROUP BY con.conrelid, con.contype, con.conname, tn.nspname, tc.relname
 ORDER BY con.conrelid, con.conname
 """
 
+_UNIQUE = """
+SELECT DISTINCT i.indrelid, a.attname
+FROM pg_catalog.pg_index i
+JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
+WHERE i.indrelid = ANY(%s) AND i.indisunique AND NOT i.indisprimary
+"""
+"""The columns in each table's unique indexes, the primary key's aside."""
+
+_ENCODING = """
+SELECT pg_catalog.pg_encoding_to_char(encoding) FROM pg_catalog.pg_database
+WHERE datname = pg_catalog.current_database()
+"""
+
+_UNICODE = frozenset({"UTF8", "SQL_ASCII"})
+"""Encodings a column's ``charset`` doesn't name: UTF-8 holds every character, and
+SQL_ASCII stores bytes without checking them."""
+
 _EXTENSIONS = """
 SELECT e.extname, e.extversion, n.nspname
 FROM pg_catalog.pg_extension e
@@ -430,6 +447,21 @@ def introspect(
             columns[int(str(relid))].append(column)
             if is_generated:
                 generated[tables[int(str(relid))][0]].add(column.name)
+        cursor.execute(_UNIQUE, [oids])
+        unique = {(int(str(relid)), str(name)) for relid, name in cursor.fetchall()}
+        cursor.execute(_ENCODING)
+        row = cursor.fetchone()
+        encoding = None if row is None or str(row[0]) in _UNICODE else str(row[0])
+        for relid, found in columns.items():
+            found[:] = [
+                column.model_copy(
+                    update={
+                        "unique": (relid, column.name) in unique,
+                        "charset": encoding if column.kind is ColumnKind.TEXT else None,
+                    }
+                )
+                for column in found
+            ]
         primary: dict[int, tuple[ColumnName, ...]] = {}
         foreign: defaultdict[int, list[ForeignKey]] = defaultdict(list)
         cursor.execute(_KEYS, [oids])

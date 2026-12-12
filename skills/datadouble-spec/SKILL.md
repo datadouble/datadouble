@@ -230,6 +230,20 @@ strategy. Points people miss:
   which can't mark spans. A model that won't start fails the build, never
   skips the column. The model misses some addresses, so it lowers the risk
   rather than removing it.
+- **One value in every row takes `fixed`.** For a column that can hold the
+  same value in every row, such as an IP address set to `0.0.0.0` or a
+  country set to `US`, suggest `fixed: "0.0.0.0"` rather than an
+  `expression` or a hook: it works on every engine and at JSON paths, and
+  the build knows the column is handled. It takes a string, number, boolean
+  or `null` (`fixed: null` is `null: {}`); a text column stores the value's
+  text, an integer column takes only an integer, and other kinds need an
+  `expression`. Nulls stay null. The plan refuses a value longer than the
+  column, one with characters its character set can't store (PostgreSQL
+  and MySQL record the set), and any value in a column in a unique index,
+  where two rows would share it: suggest a unique `faker` or `hash` there.
+  On engines whose catalog doesn't record those, the transform fails
+  instead. A fixed value that looks personal, such as a real email, still
+  fails the scan.
 - **Replacements are cut to fit their column.** A fake can be longer than
   what it replaces, so on MySQL, PostgreSQL, SQL Server and Oracle a
   `faker`, `hash`, `format_preserving` or `scrub` replacement longer than
@@ -548,7 +562,11 @@ fails with `requirement_unmet` when the working image lacks one.
   word with a digit. Answer them with a `paths` rule using `faker:
   first_name`, `last_name`, `name` or `street_address` (or `hash`: its hex
   text always holds a digit, which passes), not `format_preserving`, and
-  allow only values kept real on purpose. If a hook writes names, it must
+  allow only values kept real on purpose. Values that are public, such as
+  the names of the professionals a product lists, are kept on purpose:
+  allow their kind (`personal-name: ["%"]`) and say why in a comment above
+  the entry starting `# public data: `, which a survey reads back as a
+  `public_data` decision with that reason. If a hook writes names, it must
   take them from the fakes too.
 - **What warns** (`warning:` in the run output, the build still passes):
   `possible-phone`, bare phone digits in any other field; `postcode` and

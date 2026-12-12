@@ -200,8 +200,8 @@ path that holds an array in some rows, or a rewrite whose output the
 column's character set can't store. `try_rule` finds those in seconds.
 
 It takes a subject, a rule written as a [handling decision](survey-format.md#decisions)
-gives it (`faker`, `hash`, `null`, `format_preserving`, `expression` or
-`scrub`), and optionally a condition that limits the rows tried. It samples
+gives it (`faker`, `hash`, `null`, `format_preserving`, `fixed`, `expression`
+or `scrub`), and optionally a condition that limits the rows tried. It samples
 the subject's column and applies the rule to each value:
 
 - A value rule runs in the anonymizer, as a build runs it, with a fresh

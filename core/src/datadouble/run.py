@@ -96,6 +96,7 @@ from datadouble.secrets import resolve_secret
 from datadouble.signing import bundle_key, sign
 from datadouble.spec import (
     FakerRule,
+    FixedRule,
     FormatPreservingRule,
     HashRule,
     ImageFormat,
@@ -229,7 +230,7 @@ _MANIFEST = "manifest.json"
 _PATHS = "paths.json"
 """The extract's file of the values of ``files.paths_from`` for the chosen rows."""
 _PATH_LIST: TypeAdapter[list[str]] = TypeAdapter(list[str])
-_VALUE_RULES = (FakerRule, HashRule, FormatPreservingRule, ScrubRule, PathsRule)
+_VALUE_RULES = (FakerRule, HashRule, FormatPreservingRule, FixedRule, ScrubRule, PathsRule)
 
 
 def fingerprint(value: object) -> str:

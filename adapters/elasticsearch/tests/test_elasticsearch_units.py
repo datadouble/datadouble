@@ -18,7 +18,7 @@ from datadouble.planner import PlannedRule
 from datadouble.programs import Completed
 from datadouble.runtime import Container, Server
 from datadouble.settings import SettingsError, parse_settings
-from datadouble.spec import FakerKind, FakerRule, NullOptions, NullRule, Rule
+from datadouble.spec import FakerKind, FakerRule, FixedRule, NullOptions, NullRule, Rule
 from datadouble.subset import (
     AllOf,
     AllRows,
@@ -335,3 +335,5 @@ def test_null_and_value_changers() -> None:
     swap = changer(rule(FakerRule(faker=FakerKind.NAME)), {"1": "9", "a": "b"})
     assert swap([1, "a", True, "z"]) == [9, "b", True, "z"]
     assert swap("a") == "b"
+    fixed = changer(rule(FixedRule(fixed=-5)), {"1": "-5", "a": "-5"})
+    assert fixed([1, "a"]) == [-5, "-5"]
