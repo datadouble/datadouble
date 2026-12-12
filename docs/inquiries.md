@@ -112,8 +112,30 @@ every part of it and to copy nothing from the rows it reads, and to use
 `example.com` addresses and 555 numbers. The answer is that one value, at
 most 2,000 characters.
 
-Nothing checks the example against the sampled rows yet, so the guarantee
-for `example` rests on the judge following its instructions.
+A judge can still copy, or nearly copy, a value it read. So before an
+example leaves the session, the session compares it with every value it
+sampled from the subject, by a rule for the kind of value the example
+explains:
+
+| Kind | The example is too close when |
+| --- | --- |
+| every kind | it is a sampled value, ignoring case and runs of spaces |
+| `person` | it is within an edit distance of a quarter of the longer value's length of a sampled name |
+| `email` | its domain is one a sampled address uses, unless the domain is reserved for examples, such as `example.com`, `example.org` or a `.test` name |
+| `phone_number`, `national_id`, `payment_card` | it shares a run of digits with a sampled value that is longer than half its own digits, and at least four |
+
+The other kinds, such as `address` or `free_text`, get only the first rule.
+An example too close to a sampled value is dropped, and the judge is asked
+again, up to three calls in all. The fact records how many sampled values
+the example was compared with, as `checked`, and how many examples were
+dropped before it, as `rejected`: counts, never the values. When all three
+are too close, the inquiry fails, saying how many examples were dropped and
+how many values they were compared with.
+
+The comparison runs inside the session and logs nothing it compares. The
+rules catch copies and near copies of whole values. They don't catch an
+example built from a part of one, such as a sampled surname under a new
+first name, so the judge's instructions still matter.
 
 ### try_rule {#try-rule-kind}
 

@@ -359,6 +359,10 @@ class ExampleFact(_Model):
     kind: Judged
     example: Synthetic
     model: ModelName
+    checked: Count = 0
+    """Values sampled from the subject that the example was compared with, and passed."""
+    rejected: Count = 0
+    """Examples the judge wrote before this one that were too close to a sampled value."""
 
 
 class ReferenceFact(_Model):
@@ -881,6 +885,38 @@ class SpecAdopted(_Free):
     """The file's hash, as it was when the survey adopted it."""
 
 
+class Budget(_Model):
+    """How much an actor's inquiries may use in any hour; a limit left out is no limit."""
+
+    inquiries: Count | None = None
+    """Inquiries asked."""
+    rows: Count | None = None
+    """Rows read from the source."""
+    judge_calls: Count | None = None
+    """Calls to the judge model."""
+
+
+class BudgetSet(_Free):
+    """A person sets an actor's budget, or the default budget of every person and agent.
+
+    ``holder`` is the actor whose budget it is; none sets the default, which
+    applies to every person and agent without a budget of their own. With no
+    ``budget``, the holder's budget goes: the holder falls back to the
+    default, and the default to no limit.
+    """
+
+    type: Literal["budget.set"] = "budget.set"
+    holder: ActorId | None = None
+    budget: Budget | None = None
+
+    @model_validator(mode="after")
+    def _about_the_survey(self) -> Self:
+        if self.subject is not None:
+            message = "a budget is about an actor, not a subject"
+            raise ValueError(message)
+        return self
+
+
 type Event = Annotated[
     FactObserved
     | FactContradicted
@@ -902,7 +938,8 @@ type Event = Annotated[
     | SessionOpened
     | SessionClosed
     | SpecRendered
-    | SpecAdopted,
+    | SpecAdopted
+    | BudgetSet,
     Field(discriminator="type"),
 ]
 """Any event."""

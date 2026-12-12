@@ -44,16 +44,20 @@ reasoning, and ask and answer questions. People accept or reject what you \
 propose; never present a proposal as decided.
 
 The loop: call who_am_i once, then list_subjects for what is unresolved. For \
-each subject, call get_subject, ask inquiries when the facts don't settle it, \
-and propose a decision whose rests_on names the facts it relies on. Answer \
-the open questions addressed to you. Call events_since to catch up on what \
-others did.
+each subject, claim it with claim_subject, so others leave it to you; if \
+someone else holds it, move on to another. Call get_subject, ask inquiries \
+when the facts don't settle it, and propose a decision whose rests_on names \
+the facts it relies on. Release the claim when you are done with the subject. \
+Answer the open questions addressed to you. Call events_since to catch up on \
+what others did.
 
 Every write takes reasoning, in your own words, and if_version, the version \
 of the subject you read (get_subject's version, or 0 for a subject with no \
 history). If a write fails as stale_version, read the events it returns, \
 decide again, and retry with the new version. If an inquiry fails as \
-too_many_inquiries, wait for running inquiries to end before asking again.
+too_many_inquiries, wait for running inquiries to end before asking again. If \
+it fails as over_budget, your inquiries have used what your budget allows in \
+an hour: work from the facts you have, and ask again after the time it names.
 
 Inquiries answer with counts, shapes, verdicts and invented examples, never \
 real values. Don't ask for real values, and don't put any in your reasoning, \
@@ -152,6 +156,11 @@ def _path(*parts: str | int) -> str:
 
 
 _ADVICE = {
+    "claimed": "Nothing was claimed. Someone else is working on this subject or one that holds"
+    " or is inside it; work on another subject, or ask the claimant with ask_question.",
+    "over_budget": "Nothing was written. Your inquiries have used what your budget allows in"
+    " an hour; work from the facts you have, and ask again after the time the message names."
+    " Only the session's owner can raise a budget.",
     "too_many_inquiries": "Nothing was written. Wait for running inquiries to end (get_inquiry,"
     " or events_since for inquiry.ended events) before asking again; don't retry at once.",
     "forbidden": "This server acts with its token's role; accepting, rejecting, superseding and"
@@ -223,10 +232,29 @@ class Tools:
         "version" is the if_version for questions about the survey as a whole. "source" says
         whether the session can run inquiries. "judge_pass" says how far the session's judge
         pass over the columns the starting spec gave no rule has got: its state (starting,
-        running, "waiting for the judge", done, stopped or failed), tables and columns judged,
-        the judge model, and its latest errors; it is null when the session runs none.
+        running, "waiting for the judge", "waiting for its budget", done, stopped or failed),
+        tables and columns judged, the judge model, and its latest errors; it is null when
+        the session runs none. "claims" lists who is working on which subject.
         """
         return self._call("/survey")
+
+    def list_claims(self) -> dict[str, JsonValue]:
+        """Who is working on which subject: every live claim, its claimant and when it expires.
+
+        A claim covers its subject and everything inside it. Claims are advisory and last
+        30 minutes, renewed by their claimant's writes about the subject; get_survey and
+        get_subject show them too.
+        """
+        return self._call("/claims")
+
+    def get_budgets(self) -> dict[str, JsonValue]:
+        """Each actor's inquiry budget and what it used in the last hour, yours included.
+
+        A budget limits inquiries asked, rows read and judge calls in any hour. "over" says
+        which limit an actor has used up and when it frees up ("resets_at"); an inquiry asked
+        then fails as over_budget. session/survey is the session's own judge pass.
+        """
+        return self._call("/budgets")
 
     def list_subjects(
         self,
@@ -482,6 +510,31 @@ class Tools:
             parents=parents,
         )
 
+    def claim_subject(
+        self,
+        *,
+        subject: _Subject,
+        note: Annotated[
+            str | None,
+            Field(
+                max_length=8000,
+                description="What you are doing with it, so people know a proposal may come.",
+            ),
+        ] = None,
+    ) -> dict[str, JsonValue]:
+        """Claim a subject while you work on it, so others leave it and what is inside it alone.
+
+        The claim lasts 30 minutes, and your writes about the subject renew it, as does
+        claiming it again. If someone else holds a claim on it, on a subject inside it or on
+        one that holds it, this fails as claimed and names them and when their claim expires.
+        Claims are advisory: they refuse no write.
+        """
+        return self._call("/claims", _OBJECT.validate_python(_given(subject=subject, note=note)))
+
+    def release_claim(self, *, subject: _Subject) -> dict[str, JsonValue]:
+        """Release your claim on a subject once you are done with it, so others can take it."""
+        return self._call("/claims/release", {"subject": subject})
+
     def add_code(
         self,
         *,
@@ -513,6 +566,10 @@ class Tools:
         )
 
 
+def _given(**fields: object) -> dict[str, object]:
+    return {name: value for name, value in fields.items() if value is not None}
+
+
 def server(session: Session) -> MCPServer:
     """An MCP server whose tools call ``session``."""
     tools = Tools(session)
@@ -520,6 +577,8 @@ def server(session: Session) -> MCPServer:
     found.add_tool(tools.who_am_i, annotations=_READS)
     for read in (
         tools.get_survey,
+        tools.list_claims,
+        tools.get_budgets,
         tools.list_subjects,
         tools.get_subject,
         tools.get_inquiry,
@@ -534,6 +593,8 @@ def server(session: Session) -> MCPServer:
         tools.answer_question,
         tools.withdraw_question,
         tools.start_inquiry,
+        tools.claim_subject,
+        tools.release_claim,
         tools.add_code,
     ):
         found.add_tool(write, annotations=_WRITES)

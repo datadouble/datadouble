@@ -198,6 +198,7 @@ decision.
 | `session.closed` | | The session ended. |
 | `spec.rendered` | `spec`, `digest` | A spec rendered from the accepted decisions, and its file's hash. |
 | `spec.adopted` | `file`, `digest` | A spec file a new survey started from, by its name, and its hash. Only a person adopts a spec. |
+| `budget.set` | `holder`, `budget` | An actor's [inquiry budget](using/refine.md#budgets), or with no `holder` the default; with no `budget`, the budget goes. Only a person sets one, and it has no subject. |
 
 Facts, decisions and questions are named by the sequence number of the event
 that created them. So `rests_on: [40, 51]` points at whatever events 40 and 51
@@ -216,6 +217,11 @@ A `survey` inquiry is one table's turn in a refine session's
 [judge pass](using/refine.md#judge-pass). Only the session asks one, as
 `session/survey`, and it takes no parameters. Its answer is the facts its
 `inquiry.ended` lists, and it has no answer of its own.
+
+Budgets are settings rather than findings, but the log is the survey's only
+durable store, so a `budget.set` event keeps each one. Work claims, by
+contrast, are never events: they say who is working on what right now, and
+a session keeps them in memory only.
 
 A survey started from hand-written specs begins with a `spec.adopted` event
 for each spec file, written by the session's owner. The owner's
@@ -236,7 +242,7 @@ which kind it is:
 | `distinct` | column, JSON path | Distinct values, and how often the most common occur, never which they are. |
 | `verdict` | column, JSON path | A judge model's kind, confidence, and how many calls agreed. |
 | `label` | column, JSON path | What a span model found: kind, values checked, hits and scores. |
-| `example` | column, JSON path | A synthetic example a judge model wrote to explain a verdict. |
+| `example` | column, JSON path | A synthetic example a judge model wrote to explain a verdict, how many sampled values it was `checked` against, and how many examples were `rejected` first as too close to one. |
 | `reference` | column | Another column, and how many sampled values matched it. |
 | `code_use` | table, column, JSON path | A place in a code base that reads, writes, filters on or joins on the subject. |
 | `rule_trial` | column, JSON path | A rule tried on sampled values without a build, and the problems it would hit, as counts: errors by kind, PII scan findings left, outputs too long, of the wrong type or with characters the column's character set can't store. |

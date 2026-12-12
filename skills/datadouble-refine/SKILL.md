@@ -96,26 +96,37 @@ a self-signed certificate, the fingerprint.
    how far it has got. Its proposals come from `session/survey`. Work
    through what it has proposed so far, and check `judge_pass` again before
    saying the survey is done. Its state `waiting for the judge` means the
-   model seems down and the pass waits for it; `failed` means a restart of
-   the session is needed to try again.
-3. **Read a subject in full.** `get_subject` returns its facts, decisions,
-   questions, inquiries and events, and its `version`. Every write about it
-   sends that version as `if_version`.
-4. **Ask the data when the facts don't settle it.** `start_inquiry` (next
+   model seems down and the pass waits for it; `waiting for its budget`
+   means the owner's budget for `session/survey` is used up; `failed` means
+   a restart of the session is needed to try again.
+3. **Claim the subject.** `claim_subject` tells others, people and agents,
+   that you are working on it, so nobody does it twice. It covers the
+   subject and everything inside it: claim a table to work through its
+   columns. If it fails as `claimed`, someone else holds it, or a subject
+   around or inside it: pick another subject, and come back after the
+   expiry the error names. `list_claims` shows every claim. A claim lasts
+   30 minutes and your writes about the subject renew it, so you needn't
+   renew it by hand while you work. `release_claim` when you are done with
+   it, so others can take it. Claims are advisory: they refuse no write,
+   and a person may still decide a subject you hold.
+4. **Read a subject in full.** `get_subject` returns its facts, decisions,
+   questions, inquiries and events, its `version`, and the `claim` that
+   holds it. Every write about it sends that version as `if_version`.
+5. **Ask the data when the facts don't settle it.** `start_inquiry` (next
    section) returns at once with the inquiry's id. Poll `get_inquiry` until
    its status is `answered`, `failed` or `interrupted`, then read the facts
    it wrote.
-5. **Propose a decision.** `propose_decision` with a `choice`, `rests_on`
+6. **Propose a decision.** `propose_decision` with a `choice`, `rests_on`
    naming the facts and decisions it relies on, and `reasoning` that says
    what you relied on and why. Fix a proposal of your own with
    `amend_decision` while nobody has decided it.
-6. **Answer questions addressed to you** with `answer_question`, and ask your
+7. **Answer questions addressed to you** with `answer_question`, and ask your
    own with `ask_question` when only a person, or the application's code,
    can settle something. Withdraw a question you no longer need answered.
-7. **Catch up.** `events_since` with the last sequence number you saw shows
+8. **Catch up.** `events_since` with the last sequence number you saw shows
    what others did: proposals accepted or rejected, new questions, ended
    inquiries. It stands in for the session's event stream.
-8. **Repeat** until `list_subjects` is empty or holds only proposals waiting
+9. **Repeat** until `list_subjects` is empty or holds only proposals waiting
    for a person. Then tell the person what you proposed and what is waiting
    for them.
 
@@ -136,7 +147,16 @@ them outside the boundary.
 | `references` | column | optional `parents` | for each candidate column, values checked and matched |
 
 `docs/inquiries.md` explains each. An `example` is invented, not sampled:
-say so if you show one to the person. Never ask for a real value, and never
+say so if you show one to the person. The session checks each example
+against the values it sampled and asks the judge again when one is too
+close, so an `example` inquiry can fail with "each was too close"; that
+says the column's values are distinctive, not that something broke. Don't
+ask again in a loop.
+
+Inquiries read production data, so the owner may give you a budget:
+inquiries, rows read and judge calls in any hour. `get_budgets` shows yours
+and what you have used. Ask for what a decision needs, not everything you
+could. Never ask for a real value, and never
 write one into reasoning, a question or an answer.
 
 ## Proposing decisions
@@ -183,6 +203,14 @@ the code does with the column, and why this rule fits.
   inquiries as it takes. Nothing was written. Wait for your running
   inquiries to end, checking with `get_inquiry` or `events_since`, before
   asking again, and ask for fewer at once.
+- **`over_budget` (429):** your inquiries have used what your budget allows
+  in an hour. Nothing was written, and nothing is queued. Work from the
+  facts you have, propose what they support, and ask again after the time
+  the error names. Only the owner can raise a budget; tell the person if
+  the work needs more.
+- **`claimed` (409):** someone else holds a claim on the subject, or on one
+  around or inside it. Work on something else, or ask the claimant with
+  `ask_question`.
 - **`invalid_request` or `refused` (422):** the body doesn't fit, or the
   survey's rules refuse the write, such as a decision resting on a
   contradicted fact. The message says which; fix the call.

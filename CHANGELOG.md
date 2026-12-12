@@ -207,7 +207,42 @@ entry here says how to move to it.
   table. The
   [refine session](https://datadouble.tightlinesoftware.com/using/refine/#start-from-specs)
   page describes it.
+- **A judge's example is checked against the sampled values**
+  ([#306](https://github.com/datadouble/datadouble/issues/306), decision 204).
+  Before an `example` fact is written, the session compares the example
+  with each value sampled from the subject, by a rule for its kind: no
+  exact copy, no name within a small edit distance, no email at a sampled
+  domain other than a reserved one, and no long shared run of digits for
+  phone numbers and IDs. An example too close is dropped and the judge
+  asked again, up to three calls, and the fact records how many values it
+  was checked against and how many examples were rejected, never which.
+  The [inquiries](https://datadouble.tightlinesoftware.com/inquiries/#example)
+  page describes the rules.
 
+- **Work claims in a refine session**
+  ([#300](https://github.com/datadouble/datadouble/issues/300), decision 205).
+  A driver claims a subject with `POST /claims` so others leave it, and
+  everything inside or around it, alone; another actor's overlapping claim
+  gets `409 claimed`, naming the claimant and when the claim expires.
+  Claims are advisory, last 30 minutes, renew with every write their
+  claimant makes about the subject, and live in memory only. `GET /claims`,
+  `GET /survey`, `GET /subjects/{key}` and the event stream show them, and
+  the MCP server has `claim_subject`, `release_claim` and `list_claims`.
+  The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/#claims)
+  page describes them.
+- **Inquiry budgets**
+  ([#301](https://github.com/datadouble/datadouble/issues/301), decision 206).
+  The owner limits what each actor's inquiries use in any hour, inquiries,
+  rows read and judge calls, with `POST /budgets`, which writes a new
+  `budget.set` event so budgets outlast a restart. A budget with no holder
+  is the default for every person and agent. An inquiry over budget gets
+  `429 over_budget`, naming the limit and when it frees up, and is never
+  queued. The judge pass spends a budget of its own, `session/survey`'s,
+  and waits when it runs out. `GET /budgets` shows every budget and what
+  it used, and the MCP server's `get_budgets` passes it on. The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/#budgets)
+  page describes them.
 ### Changed
 
 - **`datadouble survey` replaces `datadouble discover`**
