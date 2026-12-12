@@ -181,6 +181,21 @@ Location = Annotated[str, Field(min_length=1, max_length=1000, pattern=r"^[^\r\n
 SpecFile = Annotated[str, Field(min_length=1, max_length=255, pattern=r"^[^/\\\r\n]+$")]
 """A spec file's name, without its directory, such as ``crm-qa.yml``."""
 
+HookStatement = Annotated[str, Field(min_length=1, max_length=8000)]
+"""One statement of an ``after_transform`` hook, as the spec writes it."""
+
+GitRef = Annotated[str, Field(min_length=1, max_length=255, pattern=r"^[A-Za-z0-9._/@^~+-]+$")]
+"""A branch, tag or commit, such as ``main``, ``v2.1`` or ``4f2a1c``."""
+
+CodePattern = Annotated[str, Field(min_length=1, max_length=500, pattern=r"^!?[^\s!][^\r\n]*$")]
+"""A directory or glob in a code base to scan, such as ``app/``, or one to skip, ``!spec/``."""
+
+EnvName = Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")]
+"""The name of an environment variable, such as ``WEB_APP_TOKEN``."""
+
+Revision = Annotated[str, Field(pattern=r"^[A-Za-z0-9._-]{1,64}$")]
+"""A code base's revision, as its key writes it."""
+
 
 # Actors
 
@@ -288,8 +303,18 @@ class ScanEvidence(_Model):
     when drift reads an allowed finding from a spec."""
 
 
+class HookEvidence(_Model):
+    """A statement of an ``after_transform`` hook that a handling decision replaces.
+
+    While the decision is accepted, rendering takes the statement out of its
+    hook, and the hook out of the spec when no statement is left.
+    """
+
+    hook: HookStatement
+
+
 type Evidence = Annotated[
-    EventEvidence | CodeEvidence | ScanEvidence, Field(union_mode="left_to_right")
+    EventEvidence | CodeEvidence | ScanEvidence | HookEvidence, Field(union_mode="left_to_right")
 ]
 
 
@@ -946,19 +971,50 @@ class QuestionWithdrawn(_Free):
     question: Seq
 
 
+class Pinning(StrEnum):
+    """What a code base's revision is.
+
+    - ``commit``: the commit its ref named when it was scanned.
+    - ``files``: a hash of the files scanned, for a directory that isn't a git
+      checkout, which has no revision of its own.
+    """
+
+    COMMIT = "commit"
+    FILES = "files"
+
+
 class CodeAdded(_About):
-    """A code base that uses the source joins the survey, at the subject's revision."""
+    """A code base that uses the source joins the survey, at the subject's revision.
+
+    A code base the session scans names where it lives and how to read it
+    again; one an agent read on its own may name only its revision.
+    """
 
     type: Literal["code.added"] = "code.added"
     location: Location | None = None
+    """A git URL, or a directory on the session's server."""
+    ref: GitRef | None = None
+    """The branch, tag or commit a scan reads; none for a directory, or the default branch."""
+    paths: tuple[CodePattern, ...] = ()
+    """The directories to scan, and with ``!`` those to skip; none scans everything."""
+    credentials: EnvName | None = None
+    """The environment variable on the session's server that holds a token for a git URL."""
+    pinned: Pinning | None = None
+    """What the revision is; none for a code base an agent added at a revision it read."""
 
 
 class CodeUpdated(_About):
     """A code base moves to a new revision, the subject's."""
 
     type: Literal["code.updated"] = "code.updated"
-    previous: Annotated[str, Field(pattern=r"^[A-Za-z0-9._-]{1,64}$")]
+    previous: Revision
     """The revision it moves from."""
+
+
+class CodeRemoved(_About):
+    """A code base leaves the survey; the subject is its current revision."""
+
+    type: Literal["code.removed"] = "code.removed"
 
 
 _INQUIRY_PARAMETERS: dict[InquiryKind, frozenset[str]] = {
@@ -1215,6 +1271,7 @@ type Event = Annotated[
     | QuestionWithdrawn
     | CodeAdded
     | CodeUpdated
+    | CodeRemoved
     | InquiryAsked
     | InquiryEnded
     | SessionOpened

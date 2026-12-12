@@ -66,8 +66,27 @@ from datadouble.survey.authority import AgentRecord, LockRecord, RoleRecord
 from datadouble.survey.budgets import WINDOW, OverBudgetError, Spend
 from datadouble.survey.changes import Change
 from datadouble.survey.claims import Claim, ClaimedError
-from datadouble.survey.keys import SubjectKey, SubjectKeyError, TableKey, parent, parse_key
-from datadouble.survey.model import ActorKind, DecisionStatus, Event, KeyContext, Role
+from datadouble.survey.hooks import HookEntry, entry_json, rewritten_json
+from datadouble.survey.keys import (
+    ColumnKey,
+    SubjectKey,
+    SubjectKeyError,
+    TableKey,
+    parent,
+    parse_key,
+)
+from datadouble.survey.model import (
+    ActorKind,
+    Channel,
+    CodeUseFact,
+    DecisionStatus,
+    Disposition,
+    DispositionChoice,
+    Event,
+    HookEvidence,
+    KeyContext,
+    Role,
+)
 from datadouble.survey.oidc import Oidc, OidcError, Settings
 from datadouble.survey.patterns import Matched, preview
 from datadouble.survey.preview import Previews, Values, asked
@@ -94,11 +113,14 @@ from datadouble.survey.session import (
     Propose,
     Pull,
     QueueFullError,
+    ReadingKey,
+    RecordUses,
     Refine,
     ReleaseClaim,
     RemovePattern,
     RemoveSize,
     Reply,
+    Rescanned,
     SessionError,
     SetBudget,
     StaleVersionError,
@@ -474,8 +496,16 @@ def _current_of(state: State, record: SubjectRecord) -> _Currents:
     return {record.key: found}
 
 
+_Rewritten = Mapping[ColumnKey, tuple[HookEntry, ...]]
+"""The hooks that declare they rewrite each column."""
+
+
 def _summary(
-    state: State, record: SubjectRecord, currents: _Currents, when: Callable[[int], str]
+    state: State,
+    record: SubjectRecord,
+    currents: _Currents,
+    when: Callable[[int], str],
+    rewritten: _Rewritten,
 ) -> JsonValue:
     decisions = [state.decisions[seq] for seq in record.decisions]
     current = currents.get(record.key, {})
@@ -498,7 +528,14 @@ def _summary(
         "unresolved": _unresolved(state, record),
         "live": [_brief(d, when(d.version)) for d in decisions if d.status in _LIVE],
         "locks": [lock.id for lock in state.authority.locks_at(state, record.key)],
+        "rewritten_by": _rewritten_by(record.key, rewritten),
     }
+
+
+def _rewritten_by(key: SubjectKey, rewritten: _Rewritten) -> JsonValue:
+    """The hooks that declare they rewrite a column, which so handle it."""
+    entries = rewritten.get(key, ()) if isinstance(key, ColumnKey) else ()
+    return [rewritten_json(entry) for entry in entries]
 
 
 def _coverage(found: Coverage | None) -> JsonValue:
@@ -531,7 +568,7 @@ def _covered(state: State, keys: Iterable[SubjectKey], *, case_sensitive: bool) 
     return found
 
 
-def _unrecorded(key: SubjectKey) -> JsonValue:
+def _unrecorded(key: SubjectKey, rewritten: _Rewritten) -> JsonValue:
     """A subject with no history of its own, such as a table only its columns' facts name."""
     return {
         "key": str(key),
@@ -550,6 +587,7 @@ def _unrecorded(key: SubjectKey) -> JsonValue:
         "unresolved": False,
         "live": [],
         "locks": [],
+        "rewritten_by": _rewritten_by(key, rewritten),
         "events": [],
         "facts": [],
         "decisions": [],
@@ -646,6 +684,106 @@ def _written(refine: Refine, written: Written) -> JsonValue:
         "also": [json_of(event) for event in written.also],
         "version": refine.version(written.event.subject),
     }
+
+
+def _hooks(refine: Refine) -> JsonValue:
+    """Every hook of the session's spec files, as checked, with the judge's readings."""
+    readings = refine.readings()
+    with refine.reading() as state:
+        cited: dict[str, list[int]] = {}
+        for record in state.decisions.values():
+            for item in record.evidence:
+                if isinstance(item, HookEvidence):
+                    cited.setdefault(item.hook, []).append(record.id)
+        hooks: list[JsonValue] = []
+        for entry in refine.hooks:
+            reading = readings.get(ReadingKey(entry.file, entry.stage, entry.number))
+            found = _as_dict(entry_json(entry))
+            hooks.append(
+                {
+                    **found,
+                    "proposals": [
+                        {
+                            "statement": proposal.statement,
+                            "subject": str(proposal.column),
+                            "decisions": list(cited.get(proposal.statement, [])),
+                        }
+                        for proposal in entry.proposals
+                    ],
+                    "judge": None
+                    if reading is None
+                    else {
+                        "state": reading.state,
+                        "columns": [str(key) for key in reading.columns],
+                        "model": reading.model,
+                    },
+                }
+            )
+    return {"hooks": hooks}
+
+
+def _code_bases(state: State, *, case_sensitive: bool) -> JsonValue:
+    """Every code base, its live uses, and the tables whose disposition its uses question."""
+    uses: dict[str, list[JsonValue]] = {name: [] for name in state.bases}
+    used: dict[TableKey | None, set[str]] = {}
+    for record in state.facts.values():
+        fact = record.fact
+        # A removed code base's uses are all contradicted, so every live use's base is here.
+        if not isinstance(fact, CodeUseFact) or record.contradicted is not None:
+            continue
+        uses[fact.code.name].append(
+            {
+                "fact": record.id,
+                "subject": str(record.subject),
+                "path": fact.path,
+                "line": fact.line,
+                "use": str(fact.use),
+            }
+        )
+        used.setdefault(_table_of(record.subject), set()).add(fact.code.name)
+    bases: list[JsonValue] = []
+    for name, base in sorted(state.bases.items()):
+        added = base.added
+        bases.append(
+            {
+                "name": name,
+                "key": str(base.key),
+                "revision": base.key.revision,
+                "pinned": None if added.pinned is None else str(added.pinned),
+                "location": added.location,
+                "ref": added.ref,
+                "paths": list(added.paths),
+                "credentials": added.credentials,
+                "added": added.seq,
+                "scanned": base.scanned.isoformat(),
+                "uses": uses[name],
+            }
+        )
+    unread: list[JsonValue] = []
+    excluded: list[JsonValue] = []
+    tables = sorted((key for key in state.subjects if isinstance(key, TableKey)), key=str)
+    for table in tables if state.bases else ():
+        disposition = _disposition(state, table, case_sensitive=case_sensitive)
+        if disposition is Disposition.KEEP and table not in used:
+            unread.append(str(table))
+        if disposition is Disposition.EXCLUDE and table in used:
+            names: list[JsonValue] = [*sorted(used[table])]
+            excluded.append({"table": str(table), "code": names})
+    return {"code": bases, "coverage": {"unread": unread, "excluded_used": excluded}}
+
+
+def _disposition(state: State, table: TableKey, *, case_sensitive: bool) -> Disposition | None:
+    record = state.decision(table, Channel.DISPOSITION)
+    if record is not None and isinstance(record.choice, DispositionChoice):
+        return record.choice.disposition
+    covered = state.covering(table, case_sensitive=case_sensitive)
+    return None if covered is None else covered.disposition
+
+
+def _rescanned(refine: Refine, result: Written | Rescanned) -> JsonValue:
+    if isinstance(result, Written):
+        return _written(refine, result)
+    return {"event": None, "also": [], "version": result.version, "key": str(result.key)}
 
 
 def _error(status: int, code: str, message: str, **more: JsonValue) -> JSONResponse:
@@ -1112,6 +1250,7 @@ class _Api:
         del caller
         unresolved = request.query_params.get("unresolved") in _TRUE
         under_text = request.query_params.get("under")
+        rewritten = self.refine.rewritten()
         with self.refine.reading() as state:
             under = None
             if under_text is not None:
@@ -1121,7 +1260,7 @@ class _Api:
                 record for record in state.walk() if under is None or _within(record.key, under)
             ]
             found = [
-                _summary(state, record, currents, self._when)
+                _summary(state, record, currents, self._when, rewritten)
                 for record in inside
                 if not unresolved or _unresolved(state, record)
             ]
@@ -1135,6 +1274,7 @@ class _Api:
     async def subject(self, request: Request, caller: Caller) -> Response:
         del caller
         key = self._subject(request)
+        rewritten = self.refine.rewritten()
         with self.refine.reading() as state:
             record = state.subject(key)
             resolved = state.resolve(key)
@@ -1152,13 +1292,15 @@ class _Api:
                     raise NotFoundError(message)
                 return JSONResponse(
                     {
-                        **_as_dict(_unrecorded(resolved)),
+                        **_as_dict(_unrecorded(resolved, rewritten)),
                         "covered": _coverage(covered),
                         "claim": claim,
                     }
                 )
             body: JsonValue = {
-                **_as_dict(_summary(state, record, _current_of(state, record), self._when)),
+                **_as_dict(
+                    _summary(state, record, _current_of(state, record), self._when, rewritten)
+                ),
                 "covered": _coverage(covered),
                 "claim": claim,
                 "events": [json_of(self.refine.event(seq)) for seq in record.events],
@@ -1368,7 +1510,17 @@ class _Api:
         body = await self._body(request, Inquire)
         return await self._wrote(lambda: self.refine.inquire(caller, body), status=202)
 
-    async def code(self, request: Request, caller: Caller) -> Response:
+    async def hooks(self, request: Request, caller: Caller) -> Response:
+        del request, caller
+        return JSONResponse(_hooks(self.refine))
+
+    async def code_bases(self, request: Request, caller: Caller) -> Response:
+        del request, caller
+        with self.refine.reading() as state:
+            body = _code_bases(state, case_sensitive=self.refine.case_sensitive)
+        return JSONResponse(body)
+
+    async def add_code(self, request: Request, caller: Caller) -> Response:
         body = await self._body(request, AddCode)
         return await self._wrote(lambda: self.refine.add_code(caller, body))
 
@@ -1456,6 +1608,21 @@ class _Api:
         seq = self._number(request, "id")
         body = await self._body(request, Note)
         return await self._wrote(lambda: self.refine.lift(caller, seq, body))
+
+    async def rescan(self, request: Request, caller: Caller) -> Response:
+        name = request.path_params["name"]
+        body = await self._body(request, Note)
+        result = await run_in_threadpool(self.refine.rescan_code, caller, name, body)
+        return JSONResponse(_rescanned(self.refine, result))
+
+    async def remove_code(self, request: Request, caller: Caller) -> Response:
+        name = request.path_params["name"]
+        body = await self._body(request, Note)
+        return await self._wrote(lambda: self.refine.remove_code(caller, name, body))
+
+    async def uses(self, request: Request, caller: Caller) -> Response:
+        body = await self._body(request, RecordUses)
+        return await self._wrote(lambda: self.refine.record_code_uses(caller, body))
 
     async def close(self, request: Request, caller: Caller) -> Response:
         body = await self._body(request, Note)
@@ -1588,12 +1755,17 @@ def application(
         route("/questions/{id}/withdraw", api.withdraw, post),
         route("/inquiries", api.inquire, post),
         route("/inquiries/{id}", api.inquiry, get),
-        route("/code", api.code, post),
         route("/claims", api.claims, get),
         route("/claims", api.claim, post),
         route("/claims/release", api.release, post),
         route("/budgets", api.budgets, get),
         route("/budgets", api.set_budget, post, owner),
+        route("/hooks", api.hooks, get),
+        route("/code", api.code_bases, get),
+        route("/code", api.add_code, post, owner),
+        route("/code/uses", api.uses, post),
+        route("/code/{name}/rescan", api.rescan, post),
+        route("/code/{name}/remove", api.remove_code, post, owner),
         route("/render", api.render, post),
         route("/preview/{key:path}", api.preview, get),
         route("/access", api.access, get),

@@ -175,6 +175,10 @@ class Capabilities(BaseModel):
     """Whether strategy A is available (the engine evaluates nested selections)."""
     hooks: bool = True
     """Whether ``before_load`` and ``after_transform`` hooks can run."""
+    sql_dialect: str | None = None
+    """The SQL dialect the engine speaks, as sqlglot names it, such as ``postgres``: what
+    a refine session reads hooks and code bases' queries in. None for an engine whose
+    hooks and queries aren't SQL, which sqlglot's own dialect then reads."""
     complete: bool = False
     """Whether every table must be seeded or excluded, as a file tree's top-level
     directories must be: nothing in the source goes unconsidered."""

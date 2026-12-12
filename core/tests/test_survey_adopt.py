@@ -14,6 +14,7 @@ from test_survey_serve import served
 from datadouble.catalog import Catalog, ColumnKind
 from datadouble.engine import EngineError
 from datadouble.names import ColumnName, EngineName, FileDigest, SpecName, TableName
+from datadouble.spec import NullOptions, NullRule
 from datadouble.survey import adopt as adopting
 from datadouble.survey.drift import UNKNOWN, drift
 from datadouble.survey.keys import ColumnKey, PathKey, PatternKey, SizeKey, TableKey
@@ -31,6 +32,7 @@ from datadouble.survey.model import (
     EventEvidence,
     FactObserved,
     HandlingChoice,
+    HookEvidence,
     Method,
     QuestionAsked,
     SessionMode,
@@ -145,8 +147,12 @@ def rendered(state: State) -> dict[str, str]:
 def test_a_new_survey_renders_its_specs_back_byte_for_byte(started: Refine) -> None:
     state = started.state
     assert rendered(state) == FILES
-    # Nothing waits for a person but drift's question about a path written two ways.
-    assert state.unresolved().proposed == 0
+    # Nothing waits for a person but the rule a hook statement could be, and drift's question
+    # about a path written two ways.
+    (proposal,) = state.proposed()
+    assert proposal.subject == ColumnKey(CUSTOMERS, ColumnName("display_name"))
+    assert proposal.choice == HandlingChoice(method=Method.NULL, rule=NullRule(null=NullOptions()))
+    assert proposal.evidence == (HookEvidence(hook="UPDATE customers SET display_name = NULL"),)
     questions = [question.subject for question in state.open_questions()]
     # The other is about a virtual reference a survey can't hold, which stays as written.
     assert questions == [PathKey(PAYLOAD, "$.answers[*].text"), None]

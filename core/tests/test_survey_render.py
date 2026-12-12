@@ -1038,6 +1038,35 @@ def test_values_are_written_as_yaml_reads_them() -> None:
     }
 
 
+SCRIPTS = {
+    "UPDATE a SET x = 1;\nCALL tidy();\n": True,
+    "no break at the end\nsecond": True,
+    "  indented first\nline": True,
+    "\nstarts with a break": True,
+    "ends with breaks\n\n": False,
+    "\n": False,
+    "trailing space \nline": False,
+    "a tab\there\nline": False,
+    "a carriage return\r\nline": False,
+    "a line\n...\nthat ends a document": True,
+}
+
+
+@pytest.mark.parametrize(("script", "block"), SCRIPTS.items())
+def test_text_with_line_breaks_is_a_literal_block_where_it_can_be(script: str, block: bool) -> None:
+    items = (Item("sql", script), Item("hooks", [{"sql": script, "line\nkey": script}, script]))
+    lines = [line for item in (*items, Item("after", "x")) for line in emit(item, 0)]
+    text = "".join(f"{line}\n" for line in lines)
+    expected = {
+        "sql": script,
+        "hooks": [{"sql": script, "line\nkey": script}, script],
+        "after": "x",
+    }
+    assert yaml.safe_load(text) == expected
+    # Breaks kept at the end, and text a block can't hold as it is, stay quoted.
+    assert text.startswith("sql: |") is block
+
+
 # Drift
 
 

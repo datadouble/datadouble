@@ -75,6 +75,7 @@ from datadouble.survey.model import (
     DispositionChoice,
     Evidence,
     HandlingChoice,
+    HookEvidence,
     Method,
     RelationsChoice,
     ScanEvidence,
@@ -107,6 +108,7 @@ ALLOW_ALL: Final = "%"
 _JSON: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
 _RULE: TypeAdapter[Rule] = TypeAdapter(Rule)
 _ALLOW_PATH = re.compile(r"\$[.\[]")
+_SQL_COMMENT = re.compile(r"--[^\n]*|/\*.*?\*/", re.DOTALL)
 _COMMENT_WIDTH = 100
 
 
@@ -437,6 +439,28 @@ def _represent_text(dumper: yaml.SafeDumper, text: str) -> yaml.ScalarNode:
 _BlockDumper.add_representer(str, _represent_text)
 
 
+def _represent_script(dumper: yaml.SafeDumper, text: str) -> yaml.ScalarNode:
+    """Text with line breaks as a literal block, as people write SQL; anything else as above.
+
+    YAML writes the block only where one can hold the text as it is, so text
+    with trailing spaces stays in double quotes. Only block-style dumps use
+    it, never the one-line form of an item's key.
+    """
+    lines = text.split("\n")
+    # Breaks kept at the end would hang on the lines after the block, so they stay quoted.
+    kept = text.endswith("\n\n") or not text.rstrip("\n")
+    if len(lines) > 1 and not kept and all(map(str.isprintable, lines)):
+        return yaml.ScalarNode("tag:yaml.org,2002:str", text, style="|")
+    return _represent_text(dumper, text)
+
+
+class _ScriptDumper(_BlockDumper):
+    """Block-style YAML whose values with line breaks are literal blocks."""
+
+
+_ScriptDumper.add_representer(str, _represent_script)
+
+
 def _printable(text: str) -> str:
     """``text`` with every unprintable character escaped, so it stays on one comment line."""
     if text.isprintable():
@@ -448,9 +472,10 @@ def _printable(text: str) -> str:
 
 
 def _dump(value: JsonValue, *, flow: bool) -> str:
+    """``value`` as YAML: in flow style, all on one line; in block style, scripts as blocks."""
     return yaml.dump(
         value,
-        Dumper=_BlockDumper,
+        Dumper=_BlockDumper if flow else _ScriptDumper,
         sort_keys=False,
         default_flow_style=flow,
         allow_unicode=True,
@@ -466,7 +491,9 @@ def emit(item: Item, indent: int) -> list[str]:
     """The item's lines, as block-style YAML indented by ``indent`` spaces.
 
     No line holds a line break of any kind, even in a comment about a name
-    that has one, so the lines read back as the same lines.
+    that has one, so the lines read back as the same lines. Text with line
+    breaks, such as a hook's SQL, is a literal block where YAML can hold it
+    as it is, and otherwise one double-quoted line.
     """
     pad = " " * indent
     lines = [f"{pad}# {_printable(comment)}" for comment in item.comments]
@@ -483,6 +510,10 @@ def emit(item: Item, indent: int) -> list[str]:
     if isinstance(value, dict | list) and value:
         body = [f"{pad}  {line}" for line in _dump(value, flow=False).splitlines()]
         return [*lines, head, *body]
+    if isinstance(value, str) and "\n" in value:
+        # A block's first line goes beside the key, and its lines under it.
+        first, *rest = _dump(value, flow=False).removesuffix("\n...\n").splitlines()
+        return [*lines, f"{head} {first}", *(f"{pad}{line}" for line in rest)]
     return [*lines, f"{head} {_scalar(value)}"]
 
 
@@ -602,6 +633,8 @@ class RenderedSpec:
     """The survey's old names, so written entries that use them find their subjects."""
     known: Known = field(default_factory=dict[str, TableKey])
     """The survey's tables by spec name, for names whose parts hold dots."""
+    replaced: tuple[str, ...] = ()
+    """Hook statements that accepted rules replace, which rendering takes out of their hooks."""
 
     def _resolve(self, key: SubjectKey) -> SubjectKey:
         return resolve_key(key, self.aliases)
@@ -641,7 +674,31 @@ class RenderedSpec:
             ((EXTENDS,), None if root else Item(EXTENDS, spec_file(str(self.extends)))),
             (("name",), Item("name", self.name)),
             *owned,
+            *self._hooks(document),
         )
+
+    def _hooks(self, document: Mapping[str, JsonValue]) -> tuple[Edit, ...]:
+        """The file's ``after_transform`` hooks without the statements accepted rules replace.
+
+        Nothing when no hook holds one, so the hooks stay as written, comments and all.
+        """
+        path = ("hooks", "after_transform")
+        written = lookup(document, path)
+        if not self.replaced or not isinstance(written, list):
+            return ()
+        kept: list[JsonValue] = []
+        for hook in written:
+            script = hook.get("sql") if isinstance(hook, dict) else None
+            left = script if isinstance(script, str) else None
+            for statement in self.replaced:
+                left = None if left is None else without_statement(left, statement)
+            if isinstance(hook, dict) and left is not None and left != script:
+                kept.append({**hook, "sql": left})
+            elif left is not None or script is None:
+                kept.append(hook)
+        if kept == written:
+            return ()
+        return ((path, Item("after_transform", kept) if kept else None),)
 
     def _written_tables(self, document: Mapping[str, JsonValue]) -> dict[SubjectKey, list[str]]:
         """The tables and patterns ``exclude`` and ``structure_only`` name, by current names."""
@@ -987,6 +1044,38 @@ def _reads_as(text: str, expected: JsonValue) -> bool:
         return False
 
 
+def without_statement(script: str, statement: str) -> str | None:
+    """``script`` with ``statement`` and the semicolon after it taken out.
+
+    None when nothing but comments, semicolons and space is left, so the
+    hook goes. ``script`` comes back as it is when it doesn't hold the
+    statement.
+    """
+    at = script.find(statement)
+    if at < 0:
+        return script
+    rest = script[at + len(statement) :]
+    after = rest.lstrip(" \t")
+    if after.startswith(";"):
+        rest = after[1:]
+    left = script[:at] + rest.removeprefix("\n")
+    if not _SQL_COMMENT.sub("", left).replace(";", "").strip():
+        return None
+    return left
+
+
+def replaced_statements(state: State) -> tuple[str, ...]:
+    """The hook statements accepted handling decisions replace, as their evidence cites them."""
+    return tuple(
+        dict.fromkeys(
+            item.hook
+            for record in state.accepted(Channel.HANDLING)
+            for item in record.evidence
+            if isinstance(item, HookEvidence)
+        )
+    )
+
+
 def settled(state: State) -> frozenset[SubjectKey]:
     """The subjects someone decided after the last question about them was asked.
 
@@ -1027,6 +1116,7 @@ def render(state: State) -> dict[SpecName, RenderedSpec]:
         ]
     )
     aliases, known = state.aliases, known_tables(state)
+    replaced = replaced_statements(state)
     rendered: dict[SpecName, RenderedSpec] = {}
     for size, (record, choice) in sorted(sizes.items()):
         seeds = Section(tuple(Item(table, condition) for table, condition in choice.seeds.items()))
@@ -1048,6 +1138,7 @@ def render(state: State) -> dict[SpecName, RenderedSpec]:
             settled=done,
             aliases=aliases,
             known=known,
+            replaced=replaced,
         )
     return rendered
 

@@ -174,9 +174,9 @@ A token carries one of three roles:
 
 | Role | May |
 | --- | --- |
-| `owner` | Everything: read, propose, ask and answer, run inquiries, add code, decide, undo anyone's change, change what a lock holds, grant roles and agents' rights, set budgets, close the session, and issue, list and revoke tokens. |
+| `owner` | Everything: read, propose, ask and answer, run inquiries, add and remove code bases, decide, undo anyone's change, change what a lock holds, grant roles and agents' rights, set budgets, close the session, and issue, list and revoke tokens. |
 | `decider` | What a contributor may, and also accept, reject, supersede, change and confirm decisions, add and remove sizes and table patterns, undo their own changes, answer questions addressed to deciders, and place locks. |
-| `contributor` | Read, propose and amend decisions, ask, answer and withdraw questions, run inquiries, add code and preview the specs. |
+| `contributor` | Read, propose and amend decisions, ask, answer and withdraw questions, run inquiries, rescan code bases and record the uses a scan missed, and preview the specs. |
 
 An agent's token is always a contributor's: agents propose, and people
 decide, unless an owner lets an agent accept some kinds of decision
@@ -397,7 +397,10 @@ judge model that `survey.model` names, or the first model in
 
 Each table is one `survey` inquiry, asked and ended by the session. Its
 facts cite the inquiry, and they cover only the columns that keep real
-values by default. Where the evidence shows something keeping real values
+values by default. A column an `after_transform` hook declares in its
+`rewrites` isn't one of them: the hook handles it, so the pass neither
+judges it nor proposes a rule for it, and the subject shows the hook as
+`rewritten by hook N` (see [hooks](#hooks)). Where the evidence shows something keeping real values
 doesn't protect, the pass proposes the rule `datadouble survey` would
 choose, resting on the facts, without accepting it. The column then shows as
 unresolved, with the specs' `keep_real` still current, until a person
@@ -465,6 +468,64 @@ to another value, or back to an older one, is proposed again. So opening a
 session again on unchanged files writes nothing new, even when the survey
 has moved on from what the files say. A directory that holds none of
 the pipeline's spec files is refused.
+
+### Hooks {#hooks}
+
+A spec's [hooks](../anonymization.md#hooks) run SQL of their own, and an
+`after_transform` hook declares the columns it rewrites in `rewrites`. The
+build takes that list on trust. A session doesn't: when it starts, it reads
+every hook of the spec files with a SQL parser for the source's engine and
+checks each `after_transform` hook against its declaration. The check is one
+of three:
+
+- `matches`, when every column the script rewrites is declared;
+- `writes_undeclared`, when the script rewrites a column `rewrites` doesn't
+  name;
+- `unanalyzed`, when the parser can't tell what part of the script does,
+  such as a call to a stored procedure, a dynamic `EXECUTE`, a `MERGE`, an
+  upsert or a function it doesn't know.
+
+`GET /hooks` lists each hook with its file, stage, its number in that stage
+from 1, its `name` if the spec gives one, its check, the columns it writes,
+the undeclared ones, the declared ones it never writes, and the statements
+the parser couldn't read. Each column a hook declares counts as handled by
+it: the judge pass leaves it alone, and the column's subject lists the hook
+under `rewritten_by`. A declared column the script never writes is only
+listed when the parser read the whole script, since an unread statement may
+be the one that writes it. A `before_load` hook runs before any row is
+copied, so it rewrites nothing and has no check.
+
+The session can't read what the parser couldn't, but a judge model can
+make a guess. When the session has a judge model that reads hooks, it hands
+each `unanalyzed` hook to the model in the background, once the session
+serves, with the columns of each table whose name the script holds. The
+answer shows under the hook's `judge` in `GET /hooks`: the columns the model
+thinks the script rewrites, or `failed`. It is a suggestion kept in memory,
+never a fact, and a restarted session asks again.
+
+Some hook statements are rules in disguise: an `UPDATE` of one column of one
+table to one constant, such as `UPDATE crm.contacts SET status = 'active'
+WHERE status = 'admin'`. The session proposes each one as the rule that does
+the same in the open, citing the statement as evidence. `NULL` for every row
+becomes the `null` rule, any other value for every row the
+[`fixed`](../anonymization.md#fixed) rule, and a value for some rows an
+`expression` with the statement's condition as its `where`. When a person accepts the
+proposal (superseding the rule the column had before), rendering takes the
+statement out of its hook, and drops a hook left with no statement. The
+other statements of the hook stay, and the hook is written again with its
+script as a literal block (`sql: |`). Until a person accepts, the hook
+renders as written.
+
+Undoing it before the specs are written is superseding the rule: the
+statement comes back. Once a render has written a spec without the
+statement, the file no longer holds it, and the rule is what anonymizes the
+column. The decision's evidence keeps the statement's text, so the history
+says where the rule came from. The session proposes a statement once:
+rejecting the proposal, or superseding the rule, doesn't bring it back at
+the next start.
+
+The session checks hooks when it starts, which is when it reads the spec
+files. A hook edited while a session runs is checked at the next start.
 
 ## Writing without trampling {#versions}
 
@@ -671,6 +732,67 @@ so does the session moving the decision on in the meantime, such as its
 judge pass superseding it. Accepting a decision that was already accepted,
 to reaffirm it or review a session's acceptance, can't be undone, since
 there is nothing to put back: change the decision instead.
+## Code bases {#code}
+
+Which tables and columns the application uses is the best evidence for what
+to keep. A **code base** is a repository whose code uses the source, read
+at one revision. An owner adds one with `POST /code`, giving it a name and
+a location:
+
+- a git URL, `https://`, `ssh://`, `git://`, `file://` or `git@host:path`,
+  with an optional `ref`, a branch, tag or commit; or
+- a directory on the session's server, such as a checkout someone keeps up
+  to date.
+
+`paths` narrows what is read to some directories, and a leading `!` leaves
+one out: `["app/", "lib/", "!spec/"]`. Each entry is a directory prefix or a
+glob.
+
+The session reads the code itself. It clones a URL into its state
+directory, once, and fetches it again on each rescan, so it needs `git` on
+its server and its server needs to reach the repository. A directory that
+is a git checkout is read at its commit, from git, so edits not yet committed
+aren't read. A directory that isn't one is read as its files are, and its
+revision is a hash of them. Files over 1 MiB, binary files and symbolic links
+are skipped.
+
+A private repository over HTTPS needs a token. Put the token in an
+environment variable on the session's server, and name the variable in
+`credentials`, as in `"credentials": "WEB_APP_GIT_TOKEN"`. The session hands
+the token to git as a password when git asks for one, and never writes it to
+the survey, to its clone's configuration, or to any answer. The survey
+records only the variable's name. A URL that holds a user name or token
+itself is refused, and so are credentials for an `ssh://` URL, which uses
+the server's own ssh setup.
+
+A scan reads every `.sql` file whole, and in other files every string
+literal, heredoc and template string that reads like SQL, with its
+placeholders taken as values. The parser then finds the tables and columns
+each statement uses, and how: `read`, `write`, `filter` or `join`. The
+session records a `code_use` fact for each one on a table or column the
+survey knows, citing the file and line. Use of a column the query doesn't
+qualify, in a statement that reads more than one table, is taken to be use
+of the column in whichever of those tables has it.
+
+`POST /code/{name}/rescan` reads the code base again. When the revision
+hasn't changed, nothing is written. When it has, the session writes
+`code.updated` and the new uses, and contradicts each use the new revision
+no longer has. A decision that rests on a contradicted use is flagged
+stale, as any other. `POST /code/{name}/remove` takes a code base out of
+the survey, contradicts all its uses and deletes its clone. Adding,
+rescanning and removing run git and read the server's files, so adding and
+removing are for owners only; rescanning reads only what an owner already
+added, so contributors may rescan.
+
+A scan misses what isn't plain SQL, such as an ORM's queries. An agent
+that reads the code records those uses with `POST /code/uses`, citing the
+code base at its current revision.
+
+`GET /code` lists each code base with its revision, what pins it (`commit`
+or `files`), its location, ref, paths, the name of its credentials
+variable, when it was last scanned and its live uses. Its `coverage` lists
+the kept tables no code base uses, which may not be needed, and the
+excluded tables some code base uses, which the application may need.
 
 ## Previewing the specs {#render}
 
@@ -1087,11 +1209,14 @@ The server has one tool per thing a contributor may do:
 | `start_inquiry`, `get_inquiry` | `POST /inquiries`, `GET /inquiries/{id}` |
 | `propose_decision`, `amend_decision` | `POST /decisions`, `POST /decisions/{id}/amend` |
 | `ask_question`, `answer_question`, `withdraw_question` | `POST /questions`, `POST /questions/{id}/answer`, `POST /questions/{id}/withdraw` |
-| `add_code` | `POST /code` |
 | `claim_subject`, `release_claim`, `list_claims` | `POST /claims`, `POST /claims/release`, `GET /claims` |
 | `get_budgets` | `GET /budgets` |
 | `list_changes` | `GET /changes?everyone=true` |
 | `preview_pattern` | `GET /patterns/preview?glob=GLOB` |
+| `list_hooks` | `GET /hooks` |
+| `list_code_bases` | `GET /code` |
+| `record_code_uses` | `POST /code/uses` |
+| `rescan_code` | `POST /code/{name}/rescan` |
 
 Each tool returns the API's JSON as it is, and each write takes
 `reasoning` and `if_version` as the API does. A few things about it aren't
@@ -1101,7 +1226,9 @@ obvious:
   decision, to undo a change, or to close the session.** Agents propose and
   people decide, whatever token the server holds. A person accepts in their
   own tools or through the API. An agent can still read people's changes,
-  to see what was changed or taken back before it proposes again.
+  to see what was changed or taken back before it proposes again. Nor has
+  it one to add or remove a code base, which reads files on the session's
+  server: an owner does that.
 - **It acts with its token's role only.** The session decides what the
   token may do, as for any other client, and each tool's error says when it
   refused.

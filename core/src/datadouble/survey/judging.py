@@ -40,7 +40,7 @@ carries on.
 import threading
 import time
 import traceback
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
@@ -142,13 +142,20 @@ def _done(state: State, key: TableKey) -> bool:
     )
 
 
-def _defaults(state: State, key: TableKey, table: Table) -> frozenset[ColumnName]:
-    """The columns of a kept table that keep real values, as the spec's silence says."""
+def _defaults(
+    state: State, key: TableKey, table: Table, rewritten: Collection[ColumnKey]
+) -> frozenset[ColumnName]:
+    """The columns of a kept table that keep real values, as the spec's silence says.
+
+    A column a hook declares it rewrites is handled by the hook, so it isn't one.
+    """
     found: set[ColumnName] = set()
     for column in table.columns:
-        current = state.decision(ColumnKey(key, column.name), Channel.HANDLING)
+        subject = ColumnKey(key, column.name)
+        current = state.decision(subject, Channel.HANDLING)
         if (
-            current is not None
+            subject not in rewritten
+            and current is not None
             and isinstance(current.choice, HandlingChoice)
             and current.choice.method is Method.KEEP_REAL
         ):
@@ -307,6 +314,7 @@ class JudgePass:
 
     def _targets(self, found: Sequence[SourceCatalog]) -> list[_Target]:
         catalog = merge(found)
+        rewritten = self.refine.rewritten()
         with self.refine.reading() as state:
             self._keys, _ = table_keys(catalog, state.header.table_parts)
             targets: list[_Target] = []
@@ -322,7 +330,7 @@ class JudgePass:
                         self._columns += len(table.columns)
                         self._columns_judged += len(table.columns)
                     continue
-                columns = _defaults(state, key, table)
+                columns = _defaults(state, key, table, rewritten)
                 if columns:
                     targets.append(_Target(key, table, columns))
         with self._lock:
