@@ -206,23 +206,7 @@ def _refine_parsers(add: _Add) -> None:
     )
     pulling = actions.add_parser("pull", help=summary, description=summary)
     refine.commands["pull"] = pulling
-    pulling.add_argument(
-        "--url",
-        help="the session's URL, such as http://127.0.0.1:8750 (default: the"
-        " DATADOUBLE_REFINE_URL environment variable)",
-    )
-    pulling.add_argument(
-        "--token",
-        help="the token to call the session with (default: the DATADOUBLE_REFINE_TOKEN"
-        " environment variable)",
-    )
-    pulling.add_argument(
-        "--fingerprint",
-        metavar="SHA256",
-        help="the SHA-256 fingerprint of the session's TLS certificate, as the session printed"
-        " it, to trust that certificate and only it, such as a self-signed one (default: the"
-        " DATADOUBLE_REFINE_FINGERPRINT environment variable)",
-    )
+    _client_arguments(pulling)
     pulling.add_argument(
         "--pipeline",
         help="the pipeline whose survey the session must hold; a session holding another is"
@@ -239,6 +223,33 @@ def _refine_parsers(add: _Add) -> None:
         "--close",
         metavar="REASONING",
         help="close the session with this reasoning, and pull the survey as it closed",
+    )
+    summary = (
+        "serve an MCP server on standard input and output whose tools call a refine session's"
+        " API, for an agent to drive the session with its own token"
+    )
+    serving_mcp = actions.add_parser("mcp", help=summary, description=summary)
+    refine.commands["mcp"] = serving_mcp
+    _client_arguments(serving_mcp)
+
+
+def _client_arguments(client: argparse.ArgumentParser) -> None:
+    client.add_argument(
+        "--url",
+        help="the session's URL, such as http://127.0.0.1:8750 (default: the"
+        " DATADOUBLE_REFINE_URL environment variable)",
+    )
+    client.add_argument(
+        "--token",
+        help="the token to call the session with (default: the DATADOUBLE_REFINE_TOKEN"
+        " environment variable)",
+    )
+    client.add_argument(
+        "--fingerprint",
+        metavar="SHA256",
+        help="the SHA-256 fingerprint of the session's TLS certificate, as the session printed"
+        " it, to trust that certificate and only it, such as a self-signed one (default: the"
+        " DATADOUBLE_REFINE_FINGERPRINT environment variable)",
     )
 
 
@@ -363,6 +374,10 @@ def _refine_open_fields(arguments: _Arguments) -> dict[str, JsonValue]:
 
 def _refine_pull_fields(arguments: _Arguments) -> dict[str, JsonValue]:
     return _set({}, arguments, "url", "token", "fingerprint", "pipeline", "to", "close")
+
+
+def _refine_mcp_fields(arguments: _Arguments) -> dict[str, JsonValue]:
+    return _set({}, arguments, "url", "token", "fingerprint")
 
 
 def _survey_parser(add: _Add) -> None:
@@ -1006,6 +1021,7 @@ _FIELDS: dict[str, Callable[[_Arguments], dict[str, JsonValue]]] = {
     api.Command.REFINE_SERVE: _refine_serve_fields,
     api.Command.REFINE_OPEN: _refine_open_fields,
     api.Command.REFINE_PULL: _refine_pull_fields,
+    api.Command.REFINE_MCP: _refine_mcp_fields,
 }
 
 
@@ -1216,7 +1232,10 @@ def _simple(
 
 
 def _ended(
-    response: api.ImportJailerResponse | api.RefineServeResponse | api.RefinePullResponse,
+    response: api.ImportJailerResponse
+    | api.RefineServeResponse
+    | api.RefinePullResponse
+    | api.RefineMcpResponse,
 ) -> str:
     match response:
         case api.ImportJailerResponse():
@@ -1233,6 +1252,8 @@ def _ended(
             return f"refine session on {response.pipeline} {ended}, at event {response.seq}"
         case api.RefinePullResponse():
             return _pulled(response)
+        case api.RefineMcpResponse():
+            return f"refine MCP server for {response.url} stopped: its client went away"
         case _:
             assert_never(response)
 
@@ -1259,7 +1280,12 @@ def summarize(response: api.Response) -> str:
             | api.CiInitResponse()
         ):
             return _simple(response)
-        case api.ImportJailerResponse() | api.RefineServeResponse() | api.RefinePullResponse():
+        case (
+            api.ImportJailerResponse()
+            | api.RefineServeResponse()
+            | api.RefinePullResponse()
+            | api.RefineMcpResponse()
+        ):
             return _ended(response)
         case api.PlanResponse():
             return "\n".join(_plan_lines(response))
@@ -1345,6 +1371,9 @@ def main(
         return ExitCode.SUCCESS
 
     response, code = _respond(request)
+    if arguments.command == "refine" and arguments.refine_command == "mcp":
+        # Standard output carries the MCP protocol, so what the server says goes to stderr.
+        sink = sys.stderr
     sink.write((response.model_dump_json() if arguments.json else summarize(response)) + "\n")
     return code
 

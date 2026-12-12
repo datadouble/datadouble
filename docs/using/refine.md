@@ -25,8 +25,9 @@ every change in the log as it happens. This page covers:
 6. previewing the specs;
 7. moving a survey in and out: `refine open` and `refine pull`;
 8. the web view, where a person reads the survey and decides;
-9. stopping, crashing and carrying on;
-10. what a session doesn't do yet.
+9. agents, and the MCP server that lets them drive a session;
+10. stopping, crashing and carrying on;
+11. what a session doesn't do yet.
 
 The [refine session API](refine-api.md) page documents every endpoint.
 
@@ -571,6 +572,112 @@ subject in the meantime, the session refuses with `409`, and the page reads
 the subject again, shows what changed and keeps the reason typed. Read the
 change, then decide again.
 
+## Agents and MCP {#mcp}
+
+An agent drives a session the way a person does, with a token of its own.
+The owner issues it with `POST /tokens`, naming the agent as `holder`, `kind`
+`agent`, the model it runs on, and the person it acts for as `sponsor` (the
+owner by default):
+
+```console
+$ curl -H "Authorization: Bearer $OWNER_TOKEN" -H "Content-Type: application/json" \
+    -d '{"holder": "survey-agent", "kind": "agent", "model": "claude-opus-5-5", "expires_in_hours": 24}' \
+    https://survey-host:8750/tokens
+```
+
+The token is shown in that response only. An agent's token is always a
+contributor's, so the agent can read, run inquiries, propose and ask, and
+every event it writes names it and its model. Only a person accepts what it
+proposes.
+
+### The MCP server {#mcp-server}
+
+`datadouble refine mcp` is an [MCP](https://modelcontextprotocol.io) server
+that wraps the API, so any MCP client, such as a coding agent, can drive a
+session with no code of its own. It runs where the agent runs, usually
+outside the privacy boundary, and talks to the client over standard input
+and output. It is a client of the session, as `refine pull` is: it takes the
+same `--url`, `--token` and `--fingerprint`, or reads
+`DATADOUBLE_REFINE_URL`, `DATADOUBLE_REFINE_TOKEN` and
+`DATADOUBLE_REFINE_FINGERPRINT`, and checks certificates the same way.
+
+It needs the `mcp` package, which the `mcp` extra installs:
+
+```console
+$ pip install 'datadouble[mcp]'
+```
+
+In Claude Code, add it with the agent's token:
+
+```console
+$ claude mcp add --transport stdio datadouble-refine \
+    --env DATADOUBLE_REFINE_URL=https://survey-host:8750 \
+    --env DATADOUBLE_REFINE_TOKEN=ddr_... \
+    --env DATADOUBLE_REFINE_FINGERPRINT=2A:6A:50:EE:... \
+    -- datadouble refine mcp
+```
+
+Other MCP clients take the same command, arguments and environment in their
+configuration:
+
+```json
+{
+  "mcpServers": {
+    "datadouble-refine": {
+      "command": "datadouble",
+      "args": ["refine", "mcp"],
+      "env": {
+        "DATADOUBLE_REFINE_URL": "https://survey-host:8750",
+        "DATADOUBLE_REFINE_TOKEN": "ddr_..."
+      }
+    }
+  }
+}
+```
+
+The server has one tool per thing a contributor may do:
+
+| Tool | Calls |
+| --- | --- |
+| `who_am_i` | `GET /me` |
+| `get_survey` | `GET /survey` |
+| `list_subjects` | `GET /subjects`, the unresolved ones unless told otherwise |
+| `get_subject` | `GET /subjects/{key}` |
+| `events_since` | `GET /events?since=N` |
+| `start_inquiry`, `get_inquiry` | `POST /inquiries`, `GET /inquiries/{id}` |
+| `propose_decision`, `amend_decision` | `POST /decisions`, `POST /decisions/{id}/amend` |
+| `ask_question`, `answer_question`, `withdraw_question` | `POST /questions`, `POST /questions/{id}/answer`, `POST /questions/{id}/withdraw` |
+| `add_code` | `POST /code` |
+
+Each tool returns the API's JSON as it is, and each write takes
+`reasoning` and `if_version` as the API does. A few things about it aren't
+obvious:
+
+- **It has no tool to accept, reject or supersede a decision, or to close the
+  session.** Agents propose and people decide, whatever token the server
+  holds. A person accepts in their own tools or through the API.
+- **It acts with its token's role only.** The session decides what the
+  token may do, as for any other client, and each tool's error says when it
+  refused.
+- **The token stays in the server.** No tool's output, error or description
+  quotes it, and a URL that carries a token or a password, such as the
+  owner URL, is refused: give the token on its own.
+- **`events_since` stands in for the event stream.** MCP tools answer once,
+  so an agent catches up by asking for the events after the last sequence
+  number it saw.
+- **A refused write says what to do next.** A `409 stale_version` error
+  lists the events the agent missed and the subject's new version, to read
+  before deciding whether to write again. A `429 too_many_inquiries` error
+  says to wait for running inquiries to end, not to retry at once.
+- **What the command says goes to standard error.** Standard output carries
+  the protocol, so `refine mcp` writes its last line, and any error that
+  stops it from starting, to standard error.
+
+The server stops when its client closes the connection. The
+`datadouble-refine` [agent skill](agent-skills.md) teaches an agent the loop:
+read the unresolved subjects, ask inquiries, propose with reasoning, answer
+the questions addressed to it, and leave acceptance to people.
+
 ## Stopping and carrying on {#restart}
 
 A session that stops leaves its survey open: Ctrl-C, a signal or a crash all
@@ -610,10 +717,9 @@ yet:
 
 - Two roles only. Roles scoped to part of a survey, sign-in through an
   identity provider, and agents allowed to accept decisions come later.
-- No MCP server comes with Datadouble yet. Agents use the HTTP API
-  directly.
 - The web view reads, accepts and rejects. Proposing, amending, asking and
-  running inquiries from it come later.
+  running inquiries from it come later; agents do those through the API
+  or the [MCP server](#mcp-server).
 - An inquiry's whole answer is kept in memory only. After a restart, its facts
   are in the survey but the answer itself is gone. So is the time of the last
   pull.

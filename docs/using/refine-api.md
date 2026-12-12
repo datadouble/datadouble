@@ -5,7 +5,8 @@
 
 A [refine session](refine.md) serves this HTTP API. People's tools and agents
 use it to read a survey, follow its changes, propose and decide, ask
-questions, and run inquiries. This page covers the conventions every
+questions, and run inquiries. An agent can use it through the
+[MCP server](refine.md#mcp-server) instead. This page covers the conventions every
 endpoint shares, how a caller presents a token, then the endpoints that
 read, the event stream, the endpoints that write, the token endpoints, the
 web view's files, and the errors.

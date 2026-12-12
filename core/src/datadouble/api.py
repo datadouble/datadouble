@@ -150,6 +150,7 @@ class Command(StrEnum):
     REFINE_SERVE = "refine.serve"
     REFINE_OPEN = "refine.open"
     REFINE_PULL = "refine.pull"
+    REFINE_MCP = "refine.mcp"
 
 
 class ErrorCode(StrEnum):
@@ -583,6 +584,22 @@ class RefinePullRequest(_Request):
     """Close the session with this reasoning, and pull the log as it closed."""
 
 
+class RefineMcpRequest(_Request):
+    """Serve an MCP server over standard input and output that calls a refine session's API."""
+
+    command: Literal[Command.REFINE_MCP]
+    url: str | None = None
+    """The session's URL, with no token in it (default: the ``DATADOUBLE_REFINE_URL``
+    environment variable)."""
+    token: str | None = None
+    """The token every tool calls the session with, usually an agent's (default: the
+    ``DATADOUBLE_REFINE_TOKEN`` environment variable). The server acts with its role only,
+    and no tool's output quotes it."""
+    fingerprint: str | None = None
+    """The SHA-256 fingerprint of the session's TLS certificate, as ``refine pull`` takes it
+    (default: the ``DATADOUBLE_REFINE_FINGERPRINT`` environment variable)."""
+
+
 type Request = (
     VersionRequest
     | SchemaRequest
@@ -605,6 +622,7 @@ type Request = (
     | RefineServeRequest
     | RefineOpenRequest
     | RefinePullRequest
+    | RefineMcpRequest
 )
 
 _REQUEST: TypeAdapter[Request] = TypeAdapter(
@@ -629,7 +647,8 @@ _REQUEST: TypeAdapter[Request] = TypeAdapter(
         | CiInitRequest
         | RefineServeRequest
         | RefineOpenRequest
-        | RefinePullRequest,
+        | RefinePullRequest
+        | RefineMcpRequest,
         Field(discriminator="command"),
     ]
 )
@@ -838,6 +857,15 @@ class RefinePullResponse(_Message):
     """Whether the pull closed the session."""
 
 
+class RefineMcpResponse(_Message):
+    """An MCP server that stopped because its client went away."""
+
+    command: Literal[Command.REFINE_MCP] = Command.REFINE_MCP
+    outcome: Literal[Outcome.SUCCESS] = Outcome.SUCCESS
+    url: str
+    """The session the server called."""
+
+
 type Response = (
     VersionResponse
     | SchemaResponse
@@ -855,6 +883,7 @@ type Response = (
     | CiInitResponse
     | RefineServeResponse
     | RefinePullResponse
+    | RefineMcpResponse
     | ErrorResponse
 )
 
@@ -1382,12 +1411,31 @@ def _refine_serve(
 
 
 def _refine(
-    request: RefineServeRequest | RefineOpenRequest | RefinePullRequest, registry: Registry | None
-) -> RefineServeResponse | RefinePullResponse:
-    """Serve a refine session, or pull one's survey; only serving needs the adapters."""
+    request: RefineServeRequest | RefineOpenRequest | RefinePullRequest | RefineMcpRequest,
+    registry: Registry | None,
+) -> RefineServeResponse | RefinePullResponse | RefineMcpResponse:
+    """Serve a refine session, pull its survey or serve MCP for it; only serving needs adapters."""
     if isinstance(request, RefinePullRequest):
         return _refine_pull(request)
+    if isinstance(request, RefineMcpRequest):
+        return _refine_mcp(request)
     return _refine_serve(request, registry or installed())
+
+
+def _refine_mcp(request: RefineMcpRequest) -> RefineMcpResponse:
+    """Serve the refine MCP server over standard input and output until its client goes away."""
+    session = pulling.Session.find(request.url, request.token, request.fingerprint)
+    try:
+        from datadouble.survey import mcp_server  # noqa: PLC0415 - mcp is an optional extra
+    except ImportError:
+        message = (
+            "the refine MCP server needs the mcp package: install datadouble with its mcp"
+            " extra, such as pip install 'datadouble[mcp]'"
+        )
+        raise pulling.PullError(message) from None
+    mcp_server.check_url(session.url)
+    mcp_server.run(session)
+    return RefineMcpResponse(url=session.url)
 
 
 def _refine_pull(request: RefinePullRequest) -> RefinePullResponse:
@@ -1446,7 +1494,12 @@ def handle(request: Request, registry: Registry | None = None) -> Response:
                 | CiInitRequest()
             ):
                 return _operate(request, registry or installed())
-            case RefineServeRequest() | RefineOpenRequest() | RefinePullRequest():
+            case (
+                RefineServeRequest()
+                | RefineOpenRequest()
+                | RefinePullRequest()
+                | RefineMcpRequest()
+            ):
                 return _refine(request, registry)
             case _:
                 assert_never(request)
@@ -1601,6 +1654,7 @@ def notify(
             | RefineServeRequest()
             | RefineOpenRequest()
             | RefinePullRequest()
+            | RefineMcpRequest()
         ):
             return ()
         case _:

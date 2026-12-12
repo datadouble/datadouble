@@ -32,6 +32,7 @@ The agent picks the skill that fits:
 | `datadouble-pipeline` | Everything, in order, with one summary at the end |
 | `datadouble-spec` | The spec, checked with `datadouble plan`, and re-locking through the `lock` job with the changes reviewed for personal data |
 | `datadouble-survey` | A first spec for a large database, from [`datadouble survey`](survey.md) and a [refine session](refine.md): sizes, excludes and the personal data the spec misses, judged by a model inside the boundary when one is listed ([AI-assisted surveys](ai-assisted-survey.md)) |
+| `datadouble-refine` | An agent's part in a [refine session](refine.md#mcp), through its MCP server: inquiries, proposals with reasoning and answers, with acceptance left to people |
 | `datadouble-files` | File trees, with each `find` expression explained and tried first |
 | `datadouble-build`, `datadouble-promote` | The production jobs, `lock` among them |
 | `datadouble-verify` | A build that fails or warns at verify: what each finding means, and a rule, hook or narrow allow entry to fix it |

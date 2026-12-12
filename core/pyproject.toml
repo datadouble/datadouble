@@ -33,6 +33,10 @@ classifiers = [
     "Typing :: Typed",
 ]
 
+[project.optional-dependencies]
+# The refine MCP server, `datadouble refine mcp`. Nothing else needs it.
+mcp = ["mcp>=2.3"]
+
 [project.urls]
 Homepage = "https://datadouble.tightlinesoftware.com/"
 Source = "https://github.com/datadouble/datadouble"

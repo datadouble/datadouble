@@ -2864,6 +2864,18 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 
 **Why:** Discover's output was a report for a person to copy from, and nothing carried its findings into the next round. Writing them into the survey makes them facts that decisions rest on, so a later inquiry that finds otherwise flags the decisions it undermines, and every first-pass rule is visibly unreviewed until someone owns it.
 
+### 202. Agents drive a refine session through an MCP server that is a client of its API {#decision-202}
+
+**Decided:** `datadouble refine mcp` is a stdio MCP server, run where the agent runs, that calls a session's HTTP API with one token. The [refine session](using/refine.md#mcp) page documents it.
+
+- **A client, not part of the session.** It reaches the session through the same client code as `refine pull`, with the same options, environment variables and certificate checks, so the session keeps one port and one way in.
+- **One tool per contributor action, and none for people's.** There is no tool to accept, reject, supersede or close, whatever token it holds. A tool reading the events since a sequence number stands in for the event stream, which a tool call can't hold open.
+- **Tools return the API's JSON.** Refusals become tool errors that say what to do: a stale version lists the missed events and the new version, and a full inquiry queue says to wait.
+- **The token never reaches the model.** No output, error or description quotes it, and a URL carrying a token is refused.
+- **The official `mcp` SDK, as an optional extra.** `datadouble[mcp]` installs it; only `refine mcp` imports it, and without it the command says how to install it.
+
+**Why:** An agent outside the boundary should need no glue code to take part, and it should have no more power than a contributor's token gives it. Wrapping the API keeps every rule in the session, where people's tools meet the same checks. A session with tools for accepting would let an agent decide; leaving them out keeps "agents propose, people decide" true even when someone gives the server an owner's token. The SDK and its dependencies matter only to people running an agent, so the core library doesn't carry them.
+
 ## Open
 
 No questions are open at present.

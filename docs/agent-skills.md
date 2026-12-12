@@ -74,7 +74,8 @@ CI.
 ## Skills
 
 There is one skill per job, one for the spec, one for surveying a source and refining what a spec
-should say, one for file trees, and one for a whole pipeline. Three more
+should say, one for file trees, one for a whole pipeline, and one for an
+agent's part in a refine session. Three more
 cover work around the jobs: getting a build through verification, deciding
 when real values may be read, and serving the export store over HTTPS:
 
@@ -83,6 +84,7 @@ when real values may be read, and serving the export store over HTTPS:
 | `datadouble-pipeline` | A complete pipeline, end to end, by running the skills below in order; a changed spec tried under a temporary name, and the trial removed afterwards | All of them |
 | `datadouble-spec` | The spec: sources, subset (native or from a Jailer model), excludes, anonymization, hooks, verification checks, and re-locking through the `lock` job with its changes reviewed for personal data | `plan`, `import-jailer`, `lock` |
 | `datadouble-survey` | A new pipeline on a large or unfamiliar database: the survey's value-free facts, its unreviewed decisions and its questions, worked through with the person in a refine session, with rules that keep fake values consistent | `survey`, `refine serve`, `spec`, `plan` |
+| `datadouble-refine` | An agent's part in a refine session, through the MCP server: the unresolved subjects read, value-free inquiries asked, decisions proposed with reasoning, questions addressed to it answered, and acceptance left to people; the server set up in Claude Code or another MCP client | `refine mcp` |
 | `datadouble-files` | A spec's `files` section, which copies file trees alongside a database, with each `find` expression explained and tried on a sample first | `plan` |
 | `datadouble-build` | The `build` job on a production runner, with its scratch work directory and storage, generated with `promote`, `prune` and the manual `lock` job | `ci init --job build,promote,prune,lock` |
 | `datadouble-promote` | The export store and the `promote` job, with its verification and strict-mode requirements | `ci init --job promote` |
