@@ -199,6 +199,7 @@ decision.
 | `spec.rendered` | `spec`, `digest` | A spec rendered from the accepted decisions, and its file's hash. |
 | `spec.adopted` | `file`, `digest` | A spec file a new survey started from, by its name, and its hash. Only a person adopts a spec. |
 | `budget.set` | `holder`, `budget` | An actor's [inquiry budget](using/refine.md#budgets), or with no `holder` the default; with no `budget`, the budget goes. Only a person sets one, and it has no subject. |
+| `preview.viewed` | `rules`, `rows` | A person saw `rows` real rows of the subject table in a [row preview](using/refine.md#web-preview), with the rules `none`, `spec` or `proposals`. |
 
 Facts, decisions and questions are named by the sequence number of the event
 that created them. So `rests_on: [40, 51]` points at whatever events 40 and 51
@@ -222,6 +223,12 @@ Budgets are settings rather than findings, but the log is the survey's only
 durable store, so a `budget.set` event keeps each one. Work claims, by
 contrast, are never events: they say who is working on what right now, and
 a session keeps them in memory only.
+
+A `preview.viewed` event records that real values left the session, for a
+person who agreed to see them. It names the table, the rule mode and how
+many rows were shown, and never a value. Only a person writes one, and only
+about a table. It doesn't change the table's version, so a preview never
+makes anyone's write about the table stale.
 
 A survey started from hand-written specs begins with a `spec.adopted` event
 for each spec file, written by the session's owner. The owner's

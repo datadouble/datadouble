@@ -655,7 +655,8 @@ _FOREVER = frozenset({"infinity", "-infinity"})
 _BMP = 0xFFFF
 
 
-def _reason(error: AnonymizeError) -> RuleError:
+def rule_error(error: AnonymizeError) -> RuleError:
+    """Why a rule failed on a value, as one of the reasons a trial counts, quoting nothing."""
     text = str(error)
     return next((reason for found, reason in _REASONS if found in text), RuleError.OTHER)
 
@@ -752,13 +753,21 @@ def _originals(
     return list(inside.profile.matching(table.name, column.name, inside.rows, selection))
 
 
-type _ValueRule = FakerRule | HashRule | NullRule | FormatPreservingRule | ScrubRule
+type TriedValueRule = FakerRule | HashRule | NullRule | FormatPreservingRule | ScrubRule | PathsRule
+"""A rule the anonymizer applies value by value, or ``null``."""
 
 
-def _replace(
-    anonymizer: Anonymizer, rule: _ValueRule, path: str | None, kind: ColumnKind, value: str | None
+def replaced(
+    anonymizer: Anonymizer,
+    rule: TriedValueRule,
+    path: str | None,
+    kind: ColumnKind,
+    value: str | None,
 ) -> str | None:
-    """What ``rule`` makes of one value, as a build would; nulls stay null."""
+    """What ``rule`` makes of one value, as a build would; nulls stay null.
+
+    On a JSON ``path``, the rule runs as a ``paths`` rule on the column.
+    """
     if value is None:
         return None
     applied: ValueRule
@@ -797,7 +806,7 @@ def _apply(
     anonymizer = Anonymizer(inside.key, inside.locales, inside.models)
     unique: dict[str, str] | RuleError | None = None
     if isinstance(rule, FakerRule) and rule.unique:
-        unique = _unique(anonymizer, rule, column.kind, rows)
+        unique = unique_replacements(anonymizer, rule, column.kind, rows)
     for row in rows:
         found.tried += 1
         original = row[0]
@@ -812,16 +821,16 @@ def _apply(
             output = None if original is None else unique[original]
         else:
             try:
-                output = _replace(anonymizer, rule, path, column.kind, original)
+                output = replaced(anonymizer, rule, path, column.kind, original)
             except AnonymizeError as error:
-                found.errors[_reason(error)] += 1
+                found.errors[rule_error(error)] += 1
                 continue
         found.changed += output != original
         found.outputs.append(output)
     return found
 
 
-def _unique(
+def unique_replacements(
     anonymizer: Anonymizer, rule: FakerRule, kind: ColumnKind, rows: Sequence[SampleRow]
 ) -> dict[str, str] | RuleError:
     """A unique rule's replacements for every distinct value, made at once as a build makes them.
@@ -832,7 +841,7 @@ def _unique(
     try:
         return anonymizer.replacements(rule, kind, values, unique=True, limit=None).values
     except AnonymizeError as error:
-        return _reason(error)
+        return rule_error(error)
 
 
 def try_rule(

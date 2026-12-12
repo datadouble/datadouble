@@ -59,7 +59,7 @@ from datadouble.survey.budgets import Ledger, Spend, charging, metered
 from datadouble.survey.claims import Claim, Claims
 from datadouble.survey.drift import drift
 from datadouble.survey.inquiries import Answer, InquiryError, Inside, ask, events
-from datadouble.survey.keys import SubjectKey
+from datadouble.survey.keys import SubjectKey, TableKey
 from datadouble.survey.log import EVENTS, Survey, seed
 from datadouble.survey.model import (
     Actor,
@@ -97,6 +97,8 @@ from datadouble.survey.model import (
     InquiryOutcome,
     LabelFact,
     Location,
+    PreviewRules,
+    PreviewViewed,
     QuestionAnswered,
     QuestionAsked,
     QuestionWithdrawn,
@@ -552,6 +554,8 @@ class Refine:
         """What each actor's inquiries used in the last hour, in memory only."""
         self.claims = Claims()
         """Who is working on which subject, in memory only."""
+        self.real_preview = False
+        """Whether the owner may preview a table's real rows (``--allow-real-preview``)."""
         for event in self.survey.events:
             self._remember(event)
 
@@ -935,6 +939,14 @@ class Refine:
             self._fill()
             self._waiting.put((inquirer, asked))
         return written
+
+    def viewed(self, caller: Caller, table: TableKey, rules: PreviewRules, rows: int) -> Event:
+        """Record that ``caller`` saw ``rows`` real rows of ``table``, previewed with ``rules``."""
+        with self._mutex:
+            self._writable()
+            return self._append(
+                PreviewViewed(actor=caller.actor, subject=table, rules=rules, rows=rows)
+            )
 
     def add_code(self, caller: Caller, request: AddCode) -> Written:
         """Add a code base at a revision, or move one to a new revision, and record its uses."""

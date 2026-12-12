@@ -66,6 +66,7 @@ from datadouble.survey.model import (
     InquiryEnded,
     InquiryKind,
     InquiryOutcome,
+    PreviewViewed,
     QuestionAnswered,
     QuestionAsked,
     QuestionWithdrawn,
@@ -258,6 +259,10 @@ _INQUIRY_SUBJECTS: dict[InquiryKind, tuple[type, ...]] = {
 _LIVE = frozenset({DecisionStatus.PROPOSED, DecisionStatus.ACCEPTED})
 
 type _Change = Callable[[], None]
+
+
+def _unchanged() -> None:
+    """The change an event that records only that it happened makes: none."""
 
 
 def _noun(key: SubjectKey) -> str:
@@ -465,7 +470,7 @@ class State:
         def applied() -> None:
             change()
             self.seq = event.seq
-            if subject is not None and not isinstance(event, SubjectRenamed):
+            if subject is not None and not isinstance(event, SubjectRenamed | PreviewViewed):
                 self._touch(self.resolve(subject), event.seq)
 
         return applied
@@ -488,7 +493,7 @@ class State:
                 change = self._inquiry(event)
             case SessionOpened() | SessionClosed():
                 change = self._session(event)
-            case SpecRendered() | SpecAdopted() | BudgetSet():
+            case SpecRendered() | SpecAdopted() | BudgetSet() | PreviewViewed():
                 change = self._setting(event)
             case _:
                 change = self._decide(event)
@@ -508,9 +513,25 @@ class State:
 
         return change
 
-    def _setting(self, event: SpecRendered | SpecAdopted | BudgetSet) -> _Change:
+    def _setting(self, event: SpecRendered | SpecAdopted | BudgetSet | PreviewViewed) -> _Change:
+        """A spec rendered or adopted, a budget set, or a table's real rows viewed."""
         if isinstance(event, BudgetSet):
             return self._budget(event)
+        if isinstance(event, PreviewViewed):
+            return self._viewed(event)
+        return self._spec(event)
+
+    @staticmethod
+    def _viewed(event: PreviewViewed) -> _Change:
+        if not isinstance(event.subject, TableKey):
+            message = f"event {event.seq}: only a table is previewed, not {event.subject}"
+            raise RefusedError(message)
+        if event.actor.kind is not ActorKind.HUMAN:
+            message = f"event {event.seq}: only a person views real rows, not {event.actor.id}"
+            raise RefusedError(message)
+        return _unchanged
+
+    def _spec(self, event: SpecRendered | SpecAdopted) -> _Change:
         if isinstance(event, SpecRendered):
             rendered = event
 

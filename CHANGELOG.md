@@ -219,6 +219,22 @@ entry here says how to move to it.
   The [inquiries](https://datadouble.tightlinesoftware.com/inquiries/#example)
   page describes the rules.
 
+- **A refine session previews a table's rows**
+  ([#317](https://github.com/datadouble/datadouble/issues/317), decision 240).
+  `GET /preview/{table}` samples up to 50 of a table's rows inside the
+  boundary and sends five at a time, under no rules, the spec's rules, or
+  the spec's rules with open proposals on top, applied as the `try_rule`
+  inquiry applies them. By default every value that would be real is a
+  stand-in of the same shape, made from its class: a fake email for an
+  email, a valid date for a date, and so on. With `refine serve
+  --allow-real-preview`, the session's owner may ask for real values. Each
+  real response is recorded in a new `preview.viewed` event, with the
+  table, the rule mode and the row count and never a value, and tells
+  browsers and proxies not to keep it. A value is never cut short; one
+  response holds at most 4 MiB of rows. The web view's grid for it comes
+  in a later change. The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/#web-preview)
+  page describes it.
 - **Work claims in a refine session**
   ([#300](https://github.com/datadouble/datadouble/issues/300), decision 205).
   A driver claims a subject with `POST /claims` so others leave it, and

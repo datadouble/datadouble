@@ -59,6 +59,7 @@ from datadouble.survey.budgets import WINDOW, OverBudgetError, Spend
 from datadouble.survey.claims import Claim, ClaimedError
 from datadouble.survey.keys import SubjectKey, SubjectKeyError, TableKey, parent, parse_key
 from datadouble.survey.model import DecisionStatus, Event, KeyContext
+from datadouble.survey.preview import Previews, Values, asked
 from datadouble.survey.render import RenderError, SpecFileError
 from datadouble.survey.session import (
     SURVEY_ACTOR,
@@ -707,6 +708,9 @@ def _served(request: Request, asset: Asset) -> Response:
 
 _NO_TOKENS = "this session has no tokens: every caller acts as its owner"
 
+_NOT_KEPT = {"Cache-Control": "no-store", "Pragma": "no-cache", "Expires": "0"}
+"""Headers that tell a browser and any proxy not to keep a response: a real preview's."""
+
 
 class _Api:
     def __init__(
@@ -724,6 +728,7 @@ class _Api:
         self.stopping = stopping
         self.closed: Callable[[], None] = lambda: None
         self.assets = ui_assets()
+        self.previews = Previews(refine)
 
     @property
     def context(self) -> KeyContext:
@@ -1096,6 +1101,31 @@ class _Api:
         body = await self._body(request, SetBudget)
         return await self._wrote(lambda: self.refine.set_budget(caller, body))
 
+    def _real_preview(self, grant: Grant) -> bool:
+        """Whether ``grant``'s holder may see real values: the session's owner, when it allows."""
+        return self.refine.real_preview and grant.caller.actor == self.refine.owner
+
+    async def preview(self, request: Request, caller: Caller) -> Response:
+        wanted = asked(self._subject(request), request.query_params)
+        grant: Grant = request.state.grant
+        real = wanted.values is Values.REAL
+        if real and not self.refine.real_preview:
+            message = (
+                "this session shows no real values; its owner starts it with --allow-real-preview"
+            )
+            raise AuthError(403, message)
+        if real and not self._real_preview(grant):
+            message = f"only the session's owner, {self.refine.owner.id}, sees real values"
+            raise AuthError(403, message)
+        shown = await run_in_threadpool(
+            self.previews.show, wanted, real_preview=self._real_preview(grant)
+        )
+        if not real:
+            return JSONResponse(shown.body)
+        # Recorded before a real value leaves the session; a closed session sends none.
+        await run_in_threadpool(self.refine.viewed, caller, wanted.table, wanted.rules, shown.rows)
+        return JSONResponse(shown.body, headers=_NOT_KEPT)
+
     async def render(self, request: Request, caller: Caller) -> Response:
         del caller
         given = await self._body(request, _Render)
@@ -1242,6 +1272,7 @@ def application(
         route("/budgets", api.budgets, get),
         route("/budgets", api.set_budget, post, owner),
         route("/render", api.render, post),
+        route("/preview/{key:path}", api.preview, get),
         route("/close", api.close, post, owner),
     ]
     return Starlette(routes=routes)

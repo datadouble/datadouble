@@ -36,6 +36,8 @@ export const EVENT_TYPES = [
   "session.closed",
   "spec.rendered",
   "spec.adopted",
+  "budget.set",
+  "preview.viewed",
 ];
 
 /** Events that move subjects between keys: the page reads every subject again. */

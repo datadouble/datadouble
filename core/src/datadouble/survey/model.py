@@ -622,6 +622,17 @@ class SessionMode(StrEnum):
     REFINE = "refine"
 
 
+class PreviewRules(StrEnum):
+    """Which rules a row preview applies (``GET /preview/{table}``)."""
+
+    NONE = "none"
+    """No masking: every value as the source holds it."""
+    SPEC = "spec"
+    """The accepted decisions, as the spec stands."""
+    PROPOSALS = "proposals"
+    """The accepted decisions, with each open proposal accepted on top."""
+
+
 # Events
 
 
@@ -917,6 +928,19 @@ class BudgetSet(_Free):
         return self
 
 
+class PreviewViewed(_About):
+    """A person saw real rows of the subject table in a row preview.
+
+    It records the rule mode and how many rows were shown, never a value. Only
+    a person views, and only a table is previewed. It leaves the table's
+    version as it was, so a preview never makes anyone's write stale.
+    """
+
+    type: Literal["preview.viewed"] = "preview.viewed"
+    rules: PreviewRules
+    rows: Count
+
+
 type Event = Annotated[
     FactObserved
     | FactContradicted
@@ -939,7 +963,8 @@ type Event = Annotated[
     | SessionClosed
     | SpecRendered
     | SpecAdopted
-    | BudgetSet,
+    | BudgetSet
+    | PreviewViewed,
     Field(discriminator="type"),
 ]
 """Any event."""
