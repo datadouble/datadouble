@@ -1424,7 +1424,7 @@ def _refine(
 
 def _refine_mcp(request: RefineMcpRequest) -> RefineMcpResponse:
     """Serve the refine MCP server over standard input and output until its client goes away."""
-    session = pulling.Session.find(request.url, request.token, request.fingerprint)
+    session = pulling.Session.find(request.url, request.token, request.fingerprint, bare=True)
     try:
         from datadouble.survey import mcp_server  # noqa: PLC0415 - mcp is an optional extra
     except ImportError:
@@ -1433,7 +1433,6 @@ def _refine_mcp(request: RefineMcpRequest) -> RefineMcpResponse:
             " extra, such as pip install 'datadouble[mcp]'"
         )
         raise pulling.PullError(message) from None
-    mcp_server.check_url(session.url)
     mcp_server.run(session)
     return RefineMcpResponse(url=session.url)
 

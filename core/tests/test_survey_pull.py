@@ -7,6 +7,7 @@ import io
 import json
 import re
 import shutil
+import socket
 import threading
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
@@ -476,7 +477,9 @@ def test_a_pull_follows_no_redirect(tmp_path: Path) -> None:
         app = Starlette(routes=[Route("/survey/events.jsonl", moved)])
         with served(app) as client, pytest.raises(PullError, match="refused \\(302\\)") as found:
             pull(Session(_url(client), "ddr_secret"), tmp_path)
-    assert f"a redirect to {target}, which a pull never follows" in str(found.value)
+    assert f"a redirect to {target}, which datadouble never follows with a token" in str(
+        found.value
+    )
     assert seen == []
 
 
@@ -512,3 +515,49 @@ def test_a_pull_refuses_another_pipelines_session(tmp_path: Path) -> None:
         # Once the directory holds crm's survey too, a pull needs no --pipeline.
         pull(session, tmp_path)
     refine.stop()
+
+
+def test_a_url_in_a_message_carries_no_token() -> None:
+    with pytest.raises(PullError) as found:
+        Session.find("ftp://ana:secret@host/x?token=ddr_x#frag", None)
+    assert "'ftp://host/x'" in str(found.value)
+    fingerprint = ":".join(["AB"] * 32)
+    with pytest.raises(PullError) as pinned:
+        Session.find("http://ana:secret@host:8750/?token=ddr_x", None, fingerprint)
+    assert "and http://host:8750/ is plain HTTP" in str(pinned.value)
+
+
+@contextmanager
+def _raw(answer: bytes) -> Generator[str]:
+    """A server that reads a request, sends ``answer`` as it is, and hangs up."""
+    listening = socket.create_server(("127.0.0.1", 0))
+
+    def once() -> None:
+        connection, _ = listening.accept()
+        with connection:
+            connection.recv(65536)
+            if answer:
+                connection.sendall(answer)
+
+    thread = threading.Thread(target=once)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{listening.getsockname()[1]}"
+    finally:
+        thread.join(10)
+        listening.close()
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        (b"", "Remote end closed connection without response"),
+        (b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{}", "IncompleteRead"),
+    ],
+)
+def test_a_connection_that_breaks_cant_reach_the_session(answer: bytes, reason: str) -> None:
+    with _raw(answer) as url, pytest.raises(PullError) as found:
+        Session(url, "ddr_secret").call("/survey")
+    assert str(found.value).startswith(f"can't reach the refine session at {url}: ")
+    assert reason in str(found.value)
+    assert "ddr_secret" not in str(found.value)
