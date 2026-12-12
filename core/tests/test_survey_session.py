@@ -904,7 +904,10 @@ def test_a_directory_without_the_pipelines_specs_is_refused(state: Path, tmp_pat
     options = Options(owner="ana@example.com", pipeline=SpecName("crm"), table_parts=2, specs=empty)
     with pytest.raises(SessionError, match=r"has no spec files named crm-<size>\.yml"):
         Refine.start(state, options)
-    Refine.start(state, Options(owner="ana@example.com")).stop()
+    # The survey never started, so nothing of it was written.
+    assert not (state / EVENTS).exists()
+    started = Options(owner="ana@example.com", pipeline=SpecName("crm"), table_parts=2)
+    Refine.start(state, started).stop()
 
 
 def test_the_same_answer_twice_contradicts_nothing(refine: Refine) -> None:

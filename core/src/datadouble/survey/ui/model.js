@@ -443,15 +443,17 @@ export function describePass(pass) {
   const state = {
     starting: "Judge pass starting",
     running: `Judge pass running ${judge}: ${tables}, ${columns} judged${failed}`,
+    "waiting for the judge": `Judge pass waiting for the judge model to come back: ${tables}, ${columns} judged${failed}`,
     done: `Judge pass done ${judge}: ${tables}, ${columns} judged${failed}`,
     stopped: `Judge pass stopped: ${tables}, ${columns} judged${failed}`,
+    failed: `Judge pass failed, and tries again when the session restarts: ${tables}, ${columns} judged${failed}`,
   }[pass.state];
   return `${state}${latest}`;
 }
 
 /** Whether the page should ask the session again how far its judge pass has got. */
 export function passMoving(pass) {
-  return pass !== null && pass !== undefined && (pass.state === "starting" || pass.state === "running");
+  return pass !== null && pass !== undefined && ["starting", "running", "waiting for the judge"].includes(pass.state);
 }
 
 export function describeChoice(choice) {

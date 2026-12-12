@@ -25,6 +25,7 @@ from datadouble.survey.model import (
     DecisionStatus,
     Disposition,
     DispositionChoice,
+    Event,
     EventEvidence,
     FactObserved,
     HandlingChoice,
@@ -265,17 +266,69 @@ def test_a_catalog_that_cant_be_read_writes_nothing(tmp_path: Path, specs: Path)
         refine.stop()
 
 
-def test_a_failed_adoption_says_to_start_again(
+def complete(refine: Refine) -> None:
+    """The survey adopted its specs in full, as a first open that ran to its end does."""
+    state = refine.state
+    assert set(state.adopted) == set(NAMES)
+    assert rendered(state) == FILES
+    kept = state.decision(WAREHOUSES, Channel.DISPOSITION)
+    assert kept is not None
+    city = state.decision(ColumnKey(WAREHOUSES, ColumnName("city")), Channel.HANDLING)
+    assert city is not None
+
+
+def test_a_failed_adoption_writes_nothing_and_the_next_start_adopts(
     tmp_path: Path, specs: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def broken(*_: object) -> adopting.Adopted:
+    def broken(*_: object) -> list[TableKey]:
         message = "the disk filled"
         raise OSError(message)
 
-    monkeypatch.setattr("datadouble.survey.session.adopt", broken)
+    # Kept tables come after the first acceptances are written.
+    monkeypatch.setattr("datadouble.survey.adopt._keep", broken)
     state = tmp_path / "state"
-    with pytest.raises(SessionError, match=f"the disk filled; .* delete {state} and serve"):
+    with pytest.raises(SessionError, match="the disk filled; the survey didn't start"):
         Refine.start(state, options(specs), None)
+    assert not (state / EVENTS).exists()
+    monkeypatch.undo()
+    refine = Refine.start(state, options(specs), None)
+    try:
+        complete(refine)
+    finally:
+        refine.stop()
+
+
+class Killed(BaseException):
+    """The process killed partway through a write, as a pod's restart does."""
+
+
+def test_a_process_killed_mid_adoption_leaves_nothing_to_mistake_for_a_survey(
+    tmp_path: Path, specs: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = tmp_path / "state"
+    written: list[int] = []
+    append = Survey.append
+
+    def dying(survey: Survey, event: Event) -> Event:
+        # Killed after the catalog facts and some of the acceptances are appended.
+        if isinstance(event, DecisionAccepted) and len(written) > 5:
+            raise Killed
+        found = append(survey, event)
+        if isinstance(event, DecisionAccepted):
+            written.append(found.seq)
+        return found
+
+    monkeypatch.setattr(Survey, "append", dying)
+    with pytest.raises(Killed):
+        Refine.start(state, options(specs), None)
+    monkeypatch.undo()
+    assert written
+    assert sorted(path.name for path in state.iterdir()) == ["session.lock"]
+    refine = Refine.start(state, options(specs), None)
+    try:
+        complete(refine)
+    finally:
+        refine.stop()
 
 
 def test_tables_the_survey_cant_name_are_noted(tmp_path: Path, specs: Path) -> None:

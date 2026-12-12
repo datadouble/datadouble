@@ -629,17 +629,19 @@ class Refine:
                 self._flag(cause)
             if catalog is not None:
                 try:
-                    with self.survey.batched():
-                        self._adopt(owner, catalog, specs)
+                    self._adopt(owner, catalog, specs)
                 except Exception as error:
                     message = (
-                        f"{error}; the survey stopped before it adopted its spec files, so delete"
-                        f" {self.directory} and serve it again"
+                        f"{error}; the survey didn't start and nothing of it was written, so"
+                        " serving the state directory again starts it over"
                     )
                     raise SessionError(message) from error
-                return
-            for found in drift(self.state, specs):
-                self._append(found)
+            else:
+                for found in drift(self.state, specs):
+                    self._append(found)
+            # A new survey reaches the disk only now, whole: a process that stopped before
+            # this point left nothing, and the next one starts the survey over.
+            self.survey.commit()
 
     def _adopt(self, owner: str, catalog: Catalog, specs: Mapping[str, str]) -> None:
         """Record the catalog, then take what the spec files say as the owner's decisions."""
@@ -1256,7 +1258,7 @@ def _open_survey(path: Path, options: Options) -> Survey:
                 " parts its tables' names have"
             )
             raise SessionError(message)
-        return Survey.create(path, options.pipeline, options.table_parts)
+        return Survey.start(path, options.pipeline, options.table_parts)
     survey = Survey.open(path)
     header = survey.state.header
     mismatched = [

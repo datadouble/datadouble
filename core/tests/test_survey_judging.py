@@ -3,7 +3,8 @@
 
 """A refine session's judge pass over the columns the spec it started from gives no rule."""
 
-from collections.abc import Iterable, Iterator, Sequence
+import time
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict
@@ -14,7 +15,7 @@ from test_judge import ANSWERS, FakeJudge
 from test_survey_profiling import ProfilingEngine, ScriptedProfile, crm, script
 
 from datadouble.catalog import Table
-from datadouble.classify import ModelEntry
+from datadouble.classify import Brief, ClassifyError, Judgement, ModelEntry, Row
 from datadouble.engine import EngineError, Profile, TableStats
 from datadouble.names import ColumnName, SpecName
 from datadouble.planner import Capabilities
@@ -85,6 +86,7 @@ class Setup:
         found = judging.JudgePass(
             self.refine, source, entry=entry, options=options, log=self.notes.append
         )
+        found.backoff = (0.01, 0.02)
         self.refine.background = found
         return found
 
@@ -312,15 +314,63 @@ def test_a_crash_in_one_table_does_not_stop_the_pass(
     ]
 
 
-def test_the_pass_stops_when_the_judge_stops(setup: Setup) -> None:
-    # Every table fails: after three in a row, the judge stops, and so does the pass.
-    judge = FakeJudge(fail_on=frozenset(t.name.__str__() for t in crm().tables))
+@dataclass
+class Outage(FakeJudge):
+    """A judge whose first calls fail, as a model server that goes away for a while does."""
+
+    failures: int = 0
+
+    def judge(
+        self, brief: Brief, rows: Sequence[Row], more: Mapping[str, Sequence[str]]
+    ) -> Judgement:
+        with self.lock:
+            down = self.failures > 0
+            self.failures -= 1
+        if down:
+            message = "the model went away"
+            raise ClassifyError(message)
+        return super().judge(brief, rows, more)
+
+
+def test_the_pass_waits_out_a_judge_outage_and_carries_on(setup: Setup) -> None:
+    judge = Outage(answers=ANSWERS, failures=12)
     report = run(setup.judge_pass(judge, ModelEntry(name="llm", kind="judge", model="m")))
-    assert report["state"] == "stopped"
-    # A table with no rows gives the judge nothing to read, so it is judged without it.
-    assert report["judged"] < report["tables"]
-    assert judging.HALTED in report["errors"]
-    assert any(note.startswith("the judge pass stopped: ") for note in setup.notes)
+    # Every table is judged once the model is back; none was thrown away while it was down.
+    assert report["state"] == "done"
+    assert report["failed"] == 0
+    assert report["judged"] == report["tables"]
+    assert set(ended(setup.refine).values()) == {InquiryOutcome.ANSWERED}
+    waits = [note for note in setup.notes if "the judge pass waits" in note]
+    assert waits
+    assert waits[0].startswith("the judge model failed for 3 tables in a row")
+
+
+def test_a_table_whose_own_calls_fail_ends_after_three_tries(setup: Setup) -> None:
+    judge = FakeJudge(answers=ANSWERS, fail_on=frozenset({"crm.contacts"}))
+    report = run(setup.judge_pass(judge, ModelEntry(name="llm", kind="judge", model="m")))
+    assert report["state"] == "done"
+    assert report["failed"] == 1
+    assert report["errors"] == [f"crm.contacts: {judging.JUDGE_FAILED}"]
+    assert judge.failed == ["crm.contacts"] * 3
+    assert report["judged"] == report["tables"] - 1
+    # The inquiry it began on its first turn is the one that ends.
+    contacts_inquiries = [r for r in setup.refine.state.inquiries.values() if r.subject == CONTACTS]
+    assert [r.outcome for r in contacts_inquiries] == [InquiryOutcome.FAILED]
+
+
+def test_a_pass_waiting_for_the_judge_says_so_and_stops_with_the_session(setup: Setup) -> None:
+    judge = Outage(answers=ANSWERS, failures=1_000_000)
+    judge_pass = setup.judge_pass(judge, ModelEntry(name="llm", kind="judge", model="m"))
+    judge_pass.backoff = (30.0,)
+    thread = judge_pass.start()
+    deadline = time.monotonic() + 30
+    while REPORT.validate_python(judge_pass.report())["state"] != judging.WAITING:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    setup.refine.stop()
+    thread.join(timeout=10)
+    assert not thread.is_alive()
+    assert REPORT.validate_python(judge_pass.report())["state"] == "stopped"
 
 
 def test_without_a_judge_the_detectors_still_run(setup: Setup) -> None:
@@ -350,8 +400,33 @@ def test_a_catalog_that_cant_be_read_stops_the_pass(
 
     monkeypatch.setattr(sourcing, "sources", unreadable)
     report = run(setup.judge_pass(None, None))
-    assert report["state"] == "stopped"
+    assert report["state"] == "failed"
     assert report["errors"] == [judging.NO_CATALOG]
+
+
+def test_a_pass_that_breaks_before_judging_says_it_failed(
+    tmp_path: Path, specs: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: object) -> list[object]:
+        message = "a bug"
+        raise RuntimeError(message)
+
+    setup = start(tmp_path / "state", specs, engine_of())
+    try:
+        with monkeypatch.context() as patched:
+            patched.setattr(judging.JudgePass, "_targets", broken)
+            report = run(setup.judge_pass(None, None))
+        assert report["state"] == "failed"
+        assert report["errors"] == [judging.BROKEN]
+        assert any("RuntimeError: a bug" in note for note in setup.notes)
+    finally:
+        setup.refine.stop()
+    # The next start tries again, and gets through.
+    again = start(tmp_path / "state", specs, engine_of())
+    try:
+        assert run(again.judge_pass(None, None))["state"] == "done"
+    finally:
+        again.refine.stop()
 
 
 def test_a_closed_session_stops_the_pass(setup: Setup) -> None:
@@ -376,11 +451,12 @@ def test_statistics_that_cant_be_read_leave_the_tables_unestimated(
     assert "the judge pass couldn't read the statistics of source app" in setup.notes
 
 
-def test_several_tables_are_judged_at_once(setup: Setup) -> None:
+def test_several_tables_are_judged_at_once_leaving_a_slot_for_people(setup: Setup) -> None:
     judge = FakeJudge(answers=ANSWERS, delay=0.2)
     report = run(setup.judge_pass(judge))
     assert report["state"] == "done"
-    assert judge.peak >= 2
+    # The model takes three calls at once; the pass makes two, leaving one for inquiries.
+    assert judge.peak == ENTRY.concurrency - 1
 
 
 def test_a_survey_with_no_adopted_specs_has_no_pass(tmp_path: Path, specs: Path) -> None:
@@ -471,11 +547,43 @@ def test_a_table_whose_answer_was_written_is_not_ended_twice(
     )
 
 
-def test_the_pass_halts_once_however_many_workers_find_the_judge_stopped(setup: Setup) -> None:
-    judge = FakeJudge(fail_on=frozenset(str(t.name) for t in crm().tables), delay=0.05)
-    report = run(setup.judge_pass(judge, ENTRY))
-    assert report["state"] == "stopped"
-    assert report["errors"].count(judging.HALTED) == 1
+def test_a_table_cut_off_while_writing_its_answer_writes_no_fact_twice(
+    tmp_path: Path, specs: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = tmp_path / "state"
+    first = start(state, specs, engine_of())
+    try:
+        with monkeypatch.context() as patched:
+
+            def cut_off(*_: object) -> None:
+                message = "killed after the facts"
+                raise RuntimeError(message)
+
+            patched.setattr(Recorder, "handling", cut_off)
+            report = run(first.judge_pass(FakeJudge(answers=ANSWERS)))
+        assert report["failed"] == report["tables"]
+    finally:
+        first.refine.stop()
+    again = start(state, specs, engine_of())
+    try:
+        report = run(again.judge_pass(FakeJudge(answers=ANSWERS)))
+        assert report["judged"] == report["tables"]
+        held = [
+            (str(record.subject), record.fact.model_dump_json())
+            for record in again.refine.state.facts.values()
+            if record.actor == SURVEY_ACTOR and record.contradicted is None
+        ]
+        assert len(held) == len(set(held))
+        # The answer lists only the facts its turn wrote; it rests on the older ones too.
+        answered = [
+            e
+            for e in again.refine.survey.events
+            if isinstance(e, InquiryEnded) and e.outcome is InquiryOutcome.ANSWERED
+        ]
+        assert answered
+        assert all(not e.facts for e in answered)
+    finally:
+        again.refine.stop()
 
 
 def test_a_recorder_answering_twice_adds_nothing_the_first_wrote(
@@ -495,3 +603,19 @@ def test_a_recorder_answering_twice_adds_nothing_the_first_wrote(
     run(setup.judge_pass(FakeJudge(answers=ANSWERS)))
     assert counts
     assert all(before == after for before, after in counts)
+
+
+def test_a_session_that_closes_as_a_table_starts_ends_the_pass_quietly(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    judge_pass = setup.judge_pass(None, None)
+
+    # The session closes between the pass's check and its first write.
+    def going(_: judging.JudgePass) -> bool:
+        return False
+
+    monkeypatch.setattr(judging.JudgePass, "_stopping", going)
+    setup.refine.stop()
+    report = run(judge_pass)
+    assert (report["judged"], report["failed"]) == (0, 0)
+    assert not any(isinstance(e, InquiryAsked) for e in setup.refine.survey.events)

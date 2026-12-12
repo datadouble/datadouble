@@ -796,7 +796,12 @@ def test_a_survey_that_fails_once_started_says_to_start_again(
     spec.write_text(BARE, encoding="utf-8")
     out = tmp_path / "out"
 
-    def broken(*_: object) -> None:
+    replace = Path.replace
+
+    def broken(self: Path, target: Path) -> Path:
+        # The survey's log starts whole; writing the first spec is what fails.
+        if EVENTS in self.name:
+            return replace(self, target)
         message = "the disk is full"
         raise OSError(message)
 

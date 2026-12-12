@@ -345,7 +345,8 @@ When a call still fails after its last try, the survey gives up on that table
 alone. The table keeps its profile and what the detectors found, and the
 summary names it. When three tables in a row fail that way, the server is
 probably down, so the survey stops using the model for the rest of the run and
-still writes its report.
+still writes its report. A refine session's [judge pass](refine.md#judge-pass)
+runs unattended for hours, so it waits for the model to come back instead.
 
 Raise `retries` or `retry_wait_max` for a server that restarts slowly. Set
 `retries: 0` to try each call once.
