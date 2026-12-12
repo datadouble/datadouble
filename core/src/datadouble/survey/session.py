@@ -633,6 +633,11 @@ class Refine:
             found = self.survey.since(seq)
         return found if limit is None else found[:limit]
 
+    def event(self, seq: int) -> Event:
+        """The event with sequence number ``seq``, which the log holds."""
+        with self._mutex:
+            return self.survey.events[seq - 1]
+
     def version(self, subject: SubjectKey | None) -> int:
         """A subject's version, or the survey-wide version for None."""
         with self._mutex:

@@ -7,8 +7,8 @@ A [refine session](refine.md) serves this HTTP API. People's tools and agents
 use it to read a survey, follow its changes, propose and decide, ask
 questions, and run inquiries. This page covers the conventions every
 endpoint shares, how a caller presents a token, then the endpoints that
-read, the event stream, the endpoints that write, the token endpoints, and
-the errors.
+read, the event stream, the endpoints that write, the token endpoints, the
+web view's files, and the errors.
 
 ## Conventions {#conventions}
 
@@ -128,14 +128,27 @@ Each summary has the subject's `key`, its `kind` (`table`, `column`, `path`,
 `size` or `code`), its `parent`, `version` and `aliases`, its `fact_count`,
 its `current` decision on each channel, the ids of its `proposed`, `stale`
 and `unreviewed` decisions, its open `questions`, its running `inquiries`,
-and whether it is `unresolved`.
+whether it is `unresolved`, and its `live` decisions, the proposed and
+accepted ones, in brief:
+
+| Field | Holds |
+| --- | --- |
+| `id`, `channel`, `status`, `choice` | The decision. |
+| `by` | Who last acted on it: whoever accepted it, or for a proposal, whoever proposed it. |
+| `at` | When that was: the time of the decision's last event. |
+| `reviewed` | Whether a person accepted it. |
+| `stale` | Whether something it rests on has changed. |
+
+So one request gives a client every subject's decisions, who made them and
+when, which is what the [web view](refine.md#web-view) shows.
 
 ### `GET /subjects/{key}` {#get-subject}
 
 One subject's summary, as above, with everything about it in full: its
-`events`, and its `facts`, `decisions`, `questions` and `inquiries`. Here
-`questions` and `inquiries` list every one, open or not. An old key finds the
-subject under its new name.
+`events`, as they are in the log, oldest first, which make its audit trail,
+and its `facts`, `decisions`, `questions` and `inquiries`. Here `questions`
+and `inquiries` list every one, open or not. An old key finds the subject
+under its new name.
 
 ### `GET /events?since=N&limit=M` {#get-events}
 
@@ -176,7 +189,9 @@ data: {"seq":63,"type":"decision.superseded",...}
 
 Each message's `id` is the event's sequence number, so a client that
 reconnects with the standard `Last-Event-ID` header, or `?since=`, misses
-nothing. A quiet stream gets a comment line every 15 seconds, which keeps
+nothing. When a request has both, the header wins: a browser's
+`EventSource` reconnects to the URL it first opened, `?since=` and all, and
+says in the header how far it got. A quiet stream gets a comment line every 15 seconds, which keeps
 proxies from closing it. The stream ends after `session.closed`, and when
 the session stops.
 
@@ -255,7 +270,7 @@ each spec is rendered into its file. It takes no `reasoning` or
 ### `GET /me` {#get-me}
 
 Who the caller is: their `actor`, their `role`, and their `token`'s record,
-as below. `GET /` answers the same, so the owner URL lands somewhere.
+as below.
 
 ### `POST /sign-out` {#post-sign-out}
 
@@ -303,6 +318,19 @@ or its digest.
 Owner only. Revokes a token at once, and answers with its record. Revoking
 a token again changes nothing. The owner's own token can't be revoked
 here: serve the session again with `--new-owner-token` to replace it.
+
+## The web view's files {#web-view}
+
+### `GET /` and `GET /ui/{name}` {#get-web-view}
+
+The [web view](refine.md#web-view): `GET /` is its page, where the owner URL
+lands, and `GET /ui/{name}` the files it loads. They hold nothing about the
+survey, so they need no token, though they pass the same checks of `Host`
+and `Origin` as every request, and a `?token=` on them signs a browser in.
+Each is sent with a `Content-Security-Policy` that allows only the
+session's own files and no inline script, `X-Content-Type-Options:
+nosniff`, and an `ETag`, so a browser asks again with `If-None-Match` and
+gets `304 Not Modified` while the file is unchanged.
 
 ## Errors {#errors}
 

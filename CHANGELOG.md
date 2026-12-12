@@ -126,6 +126,30 @@ entry here says how to move to it.
   site's `Origin`, and send `POST` bodies as `application/json`, so a web page
   can't drive a session on loopback through cross-site requests or DNS
   rebinding.
+- **The refine session's web view**
+  ([#297](https://github.com/datadouble/datadouble/issues/297)).
+  A refine session serves a web page at `/`, where the owner URL now lands.
+  It shows the survey as one tree of databases, schemas, tables, columns and
+  JSON paths. Each node shows its decisions, who made them and when, and
+  opens to their reasoning and evidence, its facts as counts and shapes, its
+  questions and its audit trail. Toggles show or hide each level and show
+  only what is unresolved, a filter finds what no person has reviewed or what
+  changed since the session opened or the last pull, and both are kept in
+  the address so a view can be shared. A person with the owner's role
+  accepts and rejects proposals from it, each with a reason. A Sign out
+  button ends the browser's sign-in, and when a sign-in ends for any reason
+  the page says so and stops rather than reconnect. The page is
+  plain HTML, CSS and JavaScript modules in the core package, loads nothing
+  from elsewhere and runs under a strict Content-Security-Policy, and it
+  reads only the API and its event stream. `GET /subjects` summaries now
+  carry each subject's `live` decisions with who last acted on them and
+  when, `GET /subjects/{key}` returns its `events` in full rather than their
+  numbers, the event stream prefers `Last-Event-ID` to `?since=` so a
+  browser resumes where it left off, and `GET /` serves the page rather
+  than answering as `GET /me`. `make check` now also runs the web view's
+  JavaScript tests with Node's own test runner (`make test-js`). The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/#web-view)
+  page describes it.
 
 ### Changed
 
