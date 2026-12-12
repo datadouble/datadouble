@@ -39,6 +39,7 @@ from datadouble.survey.oidc import (
     SignInFile,
     fetch,
     load,
+    token_header,
 )
 from datadouble.survey.serve import AsOwner, Listening, Reach, application
 from datadouble.survey.session import Caller, Note, Refine
@@ -598,3 +599,33 @@ def test_refine_serve_signs_people_in_as_its_file_says(
     (reach,) = reached
     assert reach.oidc is not None
     assert reach.oidc.file.client_id == "c"
+
+
+def _segment(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+def test_a_token_header_is_read_as_a_json_object() -> None:
+    header = _segment(b'{"alg": "RS256", "kid": "k1"}')
+    assert token_header(f"{header}.e30.c2ln") == {"alg": "RS256", "kid": "k1"}
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "",
+        "no-dots-at-all",
+        ".e30.c2ln",
+        "not base64!.e30.c2ln",
+        f"{'A' * 8193}.e30.c2ln",
+        f"{_segment(b'not json')}.e30.c2ln",
+        f"{_segment(b'[1, 2]')}.e30.c2ln",
+        f"{_segment(b'{"alg": "RS256"')}.e30.c2ln",
+        f"{_segment(bytes([0xFF, 0xFE]))}.e30.c2ln",
+        "A.e30.c2ln",
+    ],
+)
+def test_a_token_header_that_cant_be_read_is_refused(token: str) -> None:
+    with pytest.raises(OidcError, match="header is not a base64url-encoded JSON object") as refused:
+        token_header(token)
+    assert refused.value.status == 401

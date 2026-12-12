@@ -670,22 +670,23 @@ class RenderedSpec:
         )
         if not root and self._holds(SizeKey(self.size)):
             owned = tuple(edit for edit in owned if edit[0] == ("subset", "seeds"))
+        hooks = self._hooks(document)
         return (
             ((EXTENDS,), None if root else Item(EXTENDS, spec_file(str(self.extends)))),
             (("name",), Item("name", self.name)),
             *owned,
-            *self._hooks(document),
+            *(() if hooks is None else (hooks,)),
         )
 
-    def _hooks(self, document: Mapping[str, JsonValue]) -> tuple[Edit, ...]:
+    def _hooks(self, document: Mapping[str, JsonValue]) -> Edit | None:
         """The file's ``after_transform`` hooks without the statements accepted rules replace.
 
-        Nothing when no hook holds one, so the hooks stay as written, comments and all.
+        None when no hook holds one, so the hooks stay as written, comments and all.
         """
         path = ("hooks", "after_transform")
         written = lookup(document, path)
         if not self.replaced or not isinstance(written, list):
-            return ()
+            return None
         kept: list[JsonValue] = []
         for hook in written:
             script = hook.get("sql") if isinstance(hook, dict) else None
@@ -697,8 +698,8 @@ class RenderedSpec:
             elif left is not None or script is None:
                 kept.append(hook)
         if kept == written:
-            return ()
-        return ((path, Item("after_transform", kept) if kept else None),)
+            return None
+        return (path, Item("after_transform", kept) if kept else None)
 
     def _written_tables(self, document: Mapping[str, JsonValue]) -> dict[SubjectKey, list[str]]:
         """The tables and patterns ``exclude`` and ``structure_only`` name, by current names."""
