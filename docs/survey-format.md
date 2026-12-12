@@ -175,8 +175,9 @@ An **actor** is who wrote an event. It has an `id` and a `kind`:
   no sponsor.
 
 Agents propose; people decide. An agent or an unknown actor can propose and
-amend decisions, and ask questions, but can't accept, reject or supersede a
-decision.
+amend decisions, and ask questions, but can't reject or supersede a decision,
+and accepts one only where an owner's grant lets an agent accept its kind
+([access](#access)).
 
 ### Event types {#event-types}
 
@@ -208,6 +209,11 @@ decision.
 | `spec.adopted` | `file`, `digest` | A spec file a new survey started from, by its name, and its hash. Only a person adopts a spec. |
 | `budget.set` | `holder`, `budget` | An actor's [inquiry budget](using/refine.md#budgets), or with no `holder` the default; with no `budget`, the budget goes. Only a person sets one, and it has no subject. |
 | `preview.viewed` | `rules`, `rows` | A person saw `rows` real rows of the subject table in a [row preview](using/refine.md#web-preview), with the rules `none`, `spec` or `proposals`. |
+| `role.granted` | `holder`, `role`, `within` | A person given a role, in the whole survey or within some subjects. |
+| `agent.granted` | `agent`, `accept`, `lock`, `within` | An agent allowed to accept some kinds of decision, or to place locks, within some subjects. |
+| `grant.revoked` | `grant` | A role or an agent's grant that no longer holds. |
+| `lock.placed` | `decision`, `policy` | A decision, a subject and all inside it, or a policy, settled. |
+| `lock.lifted` | `lock` | A lock that no longer holds. |
 
 Facts, decisions and questions are named by the sequence number of the event
 that created them. So `rests_on: [40, 51]` points at whatever events 40 and 51
@@ -314,8 +320,9 @@ A decision has one of four statuses:
 - `superseded` when an accepted decision stops being current, often for a
   newer decision on the same subject and channel.
 
-A session can accept decisions as its own actor, such as `session/survey`.
-A decision a session accepted is **unreviewed** until a person accepts it
+A session can accept decisions as its own actor, such as `session/survey`,
+and an agent can accept the kinds an owner's grant names. A decision a
+session or an agent accepted is **unreviewed** until a person accepts it
 again, which marks it reviewed.
 
 A decision its owner accepted from the spec a survey started from cites a
@@ -352,6 +359,48 @@ It may be about a subject or the survey as a whole, may be addressed `to` one
 actor, and may point `about` facts, decisions and other questions. It stays
 open until it is answered or withdrawn.
 
+## Access {#access}
+
+Who may decide what is part of the survey too, so it travels with the survey
+into every later session. Three kinds of event record it. Each is about the
+survey as a whole, has no subject except a lock's, and only a person writes
+a grant.
+
+A `role.granted` event gives a person a **role**: `contributor`, `decider`
+or `owner`. The role adds to the one the person's token or sign-in carries,
+and never takes it away. Its `within` lists the subjects it holds in, each a
+subject key or a glob of keys, and an empty list means the whole survey. A
+scope holds for each subject it matches and for everything inside one, so
+`crm.leads` holds for the table and its columns, while `crm.leads.*` holds for
+the columns only. Scopes match a subject's current key.
+
+An `agent.granted` event names an agent and what it may do there: `accept`
+lists **decision kinds**, each a channel such as `relations`, or a channel
+and a method or disposition, such as `handling/false_alarm` or
+`disposition/exclude`; `lock` lets it place locks. An agent's acceptance
+names the agent as `decided_by`, so it stays unreviewed until a person
+accepts the decision again. `grant.revoked` ends either kind of grant.
+
+A `lock.placed` event says a decision is settled. Its id is its sequence
+number, and it takes one of three forms:
+
+- With a `decision` and that decision's subject, it holds the decision's
+  channel while the decision is accepted there. Only an accepted decision
+  can be locked, and only once.
+- With a subject alone, it holds every channel of that subject and of every
+  subject inside it.
+- With a `policy` alone, it names a policy by its id and has no subject. It
+  holds no subject's channel.
+
+A lock always gives its reasoning. Only its locker and owners may change
+what it holds. Anyone else's proposal there is kept as a question to the
+locker instead of a decision. The log checks what it can tell alone: an
+agent locks only where its grant lets it, and lifts only its own locks. A
+lock an agent placed is marked as an agent's, and any person who decides
+where it holds may lift it with `lock.lifted`. The session checks the rest,
+which depends on each caller's token or sign-in
+([Running a refine session](using/refine.md#roles)).
+
 ## The current state {#state}
 
 The state is never stored. Opening a survey reads the log from the top and
@@ -365,7 +414,8 @@ written. The state holds:
   proposed decisions, stale decisions, open questions, unreviewed decisions
   and adopted decisions nobody has confirmed;
 - each code base's current revision, the open session, and the last
-  rendering of each spec.
+  rendering of each spec;
+- the role grants, agents' grants and locks, with those revoked or lifted.
 
 The same checks run when an event is written and when it is replayed. An
 event the rules don't allow, such as accepting a rejected decision, is

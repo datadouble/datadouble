@@ -1,6 +1,6 @@
 ---
 name: datadouble-refine
-description: Drive a Datadouble refine session as an agent through its MCP server (datadouble refine mcp) - read a pipeline survey's unresolved subjects, ask value-free inquiries about the source data, propose decisions (table dispositions, column handling, relations, sizes) with reasoning, answer questions addressed to you, and leave acceptance to people. Use when a person gives you a refine session to work on, asks you to work through a survey, or wants the refine MCP server set up in Claude Code or another MCP client.
+description: Drive a Datadouble refine session as an agent through its MCP server (datadouble refine mcp) - read a pipeline survey's unresolved subjects, ask value-free inquiries about the source data, propose decisions (table dispositions, column handling, relations, sizes) with reasoning, answer questions addressed to you, and leave acceptance to people except for the decision kinds an owner grants you. Use when a person gives you a refine session to work on, asks you to work through a survey, or wants the refine MCP server set up in Claude Code or another MCP client.
 ---
 
 # Driving a refine session
@@ -85,7 +85,8 @@ a self-signed certificate, the fingerprint.
 ## The loop
 
 1. **Know who you are.** Call `who_am_i` once. Its `actor.id` is the name
-   questions addressed to you carry in `to`.
+   questions addressed to you carry in `to`. Its `granted.agents` lists what
+   an owner lets you accept or lock, and where (next section).
 2. **Find the work.** `list_subjects` lists the unresolved subjects: those
    with a proposed or stale decision, or an open question. `get_survey`
    says how much is unresolved overall and whether the session can run
@@ -125,14 +126,40 @@ a self-signed certificate, the fingerprint.
    can settle something. Withdraw a question you no longer need answered.
 8. **Catch up.** `events_since` with the last sequence number you saw shows
    what others did: proposals accepted or rejected, new questions, ended
-   inquiries. It stands in for the session's event stream. `list_changes`
-   lists what people changed in the session, newest first, and which of
-   those they undid. A person may change a decision outright, or take back
-   an acceptance or a rejection: don't propose again what a person just
-   changed or undid unless new facts say otherwise, and then say why.
+   inquiries, locks placed and lifted. It stands in for the session's event
+   stream. `list_changes` lists what people changed in the session, newest
+   first, and which of those they undid. A person may change a decision
+   outright, or take back an acceptance or a rejection: don't propose again
+   what a person just changed or undid unless new facts say otherwise, and
+   then say why.
 9. **Repeat** until `list_subjects` is empty or holds only proposals waiting
    for a person. Then tell the person what you proposed and what is waiting
    for them.
+
+## Grants and locks
+
+By default you propose and people accept. An owner may grant your agent the
+right to accept some **decision kinds**, such as `handling/false_alarm` or
+`handling/fake`, and perhaps to place locks, within some subjects, such as
+`crm.contacts`. `who_am_i` lists the grants under `granted.agents`: each has
+`accept` (the kinds), `lock`, and `within` (subject keys or globs; empty
+means the whole survey). With such a grant, `accept_decision` accepts a
+proposed decision of one of those kinds inside those subjects. Use it only
+for what the grant names, and only when the facts settle it: your
+acceptance is marked as yours and stays unreviewed by a human until a
+person accepts it again, so say in the reasoning what you checked.
+
+A **lock** holds a decision, or a subject and everything inside it, as it
+is (`get_access` lists them; a subject's summary lists the locks that hold
+it). If you propose a change where a lock holds, the session writes your
+proposal as a question to the locker instead of a decision: the write
+returns a `question.asked` event. Don't propose it again; wait for the
+answer. With a grant that lets you lock, `place_lock` settles an accepted
+decision or a subject, and `lift_lock` lifts a lock you placed. Any person
+who decides there may lift your locks.
+
+A question addressed `to` `role/decider` or `role/owner` asks the people
+who decide; you can't answer it.
 
 ## What inquiries return
 
@@ -230,17 +257,19 @@ the code does with the column, and why this rule fits.
 - **`invalid_request` or `refused` (422):** the body doesn't fit, or the
   survey's rules refuse the write, such as a decision resting on a
   contradicted fact. The message says which; fix the call.
-- **`forbidden` (403):** something only a person may do. Don't look for a
-  way around it.
+- **`forbidden` (403):** something only a person may do, or a decision kind
+  or subject your grants don't cover. Don't look for a way around it.
+- **`locked` (423):** a lock holds what you tried to change. Propose the
+  change instead, which goes to the locker as a question.
 - **`no_source` (503):** the session was started without a spec, so it runs
   no inquiries. Work from the facts already there, and tell the person.
 - **`closed` (410):** a person closed the session. Stop.
 
 ## What you never do
 
-- Accept, reject, supersede, change or confirm a decision, undo a change,
-  add or remove a size or table pattern, or close the session. The server
-  has no tool for them, and a contributor's token can't do them. When a
+- Reject, supersede, change or confirm a decision, undo a change, add or
+  remove a size or table pattern, or close the session. The server has no
+  tool for them. Accept only what an owner's grant names; when any other
   proposal is ready, say so and leave it to a person.
 - Present a proposal as decided. Say "I proposed", not "I set".
 - Handle the token: never ask for it, print it or put it in a file (rule 6).

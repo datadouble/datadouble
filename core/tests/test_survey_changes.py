@@ -23,7 +23,7 @@ from test_survey_session import ANA, BEN, MAPPER, NEW, Rows
 from datadouble.names import ColumnName
 from datadouble.spec import parse_spec
 from datadouble.survey import session as sessions
-from datadouble.survey.access import Grant, Role
+from datadouble.survey.access import Grant
 from datadouble.survey.keys import ColumnKey, TableKey
 from datadouble.survey.log import replay
 from datadouble.survey.model import (
@@ -39,6 +39,7 @@ from datadouble.survey.model import (
     HandlingChoice,
     KeyContext,
     Method,
+    Role,
     ShapeFact,
     VolumeFact,
 )

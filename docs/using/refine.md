@@ -18,17 +18,19 @@ survey's log, serves an HTTP API that people's tools and agents call, runs
 every change in the log as it happens. This page covers:
 
 1. starting a session, and the options it takes;
-2. reaching a session: its one port, tokens and roles, and TLS;
+2. reaching a session: its one port, tokens and roles, roles within part
+   of a survey, signing in through an organization's provider, and TLS;
 3. spec files: starting a survey from them, the judge pass over what they
    leave out, and hand edits between sessions;
-4. how writes avoid trampling each other;
+4. how writes avoid trampling each other, and locks that settle decisions;
 5. inquiries, and what happens to decisions when the ground under them moves;
 6. working side by side: claims on subjects, and budgets on inquiries;
 7. changing, confirming and undoing decisions, sizes and table patterns;
 8. previewing the specs;
 9. moving a survey in and out: `refine open` and `refine pull`;
 10. the web view, where a person reads the survey and decides;
-11. agents, and the MCP server that lets them drive a session;
+11. agents, what an owner may let them accept, and the MCP server that lets
+    them drive a session;
 12. stopping, crashing and carrying on;
 13. what a session doesn't do yet.
 
@@ -168,19 +170,94 @@ agent's model and sponsor, its role, who issued it and when it expires.
 Every event its holder writes names that actor. A request can't claim to be
 someone else, since no request body names its actor.
 
-A token carries one of two roles:
+A token carries one of three roles:
 
 | Role | May |
 | --- | --- |
-| `owner` | Everything: read, propose, ask and answer, run inquiries, add code, accept, reject, supersede, change and confirm decisions, add and remove sizes and table patterns, undo changes, close the session, and issue, list and revoke tokens. |
+| `owner` | Everything: read, propose, ask and answer, run inquiries, add code, decide, undo anyone's change, change what a lock holds, grant roles and agents' rights, set budgets, close the session, and issue, list and revoke tokens. |
+| `decider` | What a contributor may, and also accept, reject, supersede, change and confirm decisions, add and remove sizes and table patterns, undo their own changes, answer questions addressed to deciders, and place locks. |
 | `contributor` | Read, propose and amend decisions, ask, answer and withdraw questions, run inquiries, add code and preview the specs. |
 
 An agent's token is always a contributor's: agents propose, and people
-decide. An agent acts for a sponsor, a person who holds a token, and its
-token works only while the sponsor holds a live one. Revoking a person's
-last token cuts off the agents acting for them too. A token for another
-person or an agent lasts 7 days unless the owner asks for another time, up
-to 90 days. The owner's own token doesn't expire.
+decide, unless an owner lets an agent accept some kinds of decision
+([agents' grants](#agent-grants)). An agent acts for a sponsor, a person who
+holds a token, and its token works only while the sponsor holds a live one.
+Revoking a person's last token cuts off the agents acting for them too. A
+token for another person or an agent lasts 7 days unless the owner asks for
+another time, up to 90 days. The owner's own token doesn't expire.
+
+### Roles within part of a survey {#roles}
+
+A token's role holds everywhere in the survey. Often a person should decide
+only part of it: the team that owns the leads tables decides those, and
+proposes elsewhere. An owner gives that with a **role grant**,
+`POST /grants/roles` ([API](refine-api.md#post-grants-roles)), naming the
+person, the role, and `within`, the subjects it holds in:
+
+```json
+{"holder": "ben@example.com", "role": "decider", "within": ["crm.leads"], "reasoning": "Ben owns the leads tables.", "if_version": 88}
+```
+
+Each entry in `within` is a subject key, or a glob of keys such as
+`crm.leads.*`. It holds for each subject it matches and for everything
+inside one, so `crm.leads` covers the table and its columns, and
+`crm.leads.*` the columns only. Without `within`, the role holds in the
+whole survey. A role grant adds to the role the person's token or sign-in
+carries and never takes it away, so a decider's token stays a decider's
+everywhere. Grants match the person by their actor id, so they hold however
+the person signs in.
+
+A role grant is an event in the survey, `role.granted`, unlike a token,
+which lives in one state directory. So it travels with the survey: a
+session opened from the committed survey on another machine knows who
+decides what before anyone has a token there. The owner revokes a grant
+with `POST /grants/{id}/revoke`. `GET /access` lists every grant, and
+`GET /me` lists the caller's own.
+
+### Signing in through your organization's provider {#oidc}
+
+Handing every person a token works for a few people. An organization with an
+OpenID Connect provider, such as its single sign-on, can let people sign in
+with it instead. `--oidc FILE` names a **sign-in file**, which says who the
+provider is and who may sign in:
+
+```yaml
+issuer: https://login.example.com
+client_id: datadouble-refine-crm
+client_secret_env: REFINE_OIDC_SECRET
+redirect_url: https://refine.example.com/oidc/callback
+people:
+- email: ana@example.com
+  role: owner
+- email: ben@example.com
+  role: decider
+- subject: "248289761001"
+  actor: carol
+```
+
+The provider's `issuer` must be an `https` URL. The session reads its
+discovery document, at `/.well-known/openid-configuration` under the
+issuer, the first time someone signs in, so a provider that is down doesn't
+stop a session from starting. The session reads the client secret from the
+environment variable `client_secret_env` names, never from the file, and
+refuses to start if that variable is not set. A public client leaves
+`client_secret_env` out. Register the session with the provider with the
+redirect URL `https://<session>/oidc/callback`. The session works it out
+from the address a browser used, so set `redirect_url` when a proxy or
+tunnel puts the session at another address.
+
+A person opens `/oidc/sign-in`, signs in at the provider, and comes back
+signed in, as with an owner URL: the browser's cookie holds a sign-in for
+at most 12 hours, which ends when the browser signs out or the session
+restarts. The session checks the ID token's signature against the keys the
+provider publishes, and its issuer, audience, expiry and nonce. It then
+looks the person up in `people`, by the token's `subject` or by an `email`
+the provider has verified, matched without regard to case. A person found by
+email acts as that address unless `actor` says otherwise. A person found by
+subject must have an `actor`. Each person gets the `role` the file gives
+them, a contributor's by default, and the survey's role grants add to it as
+they do to a token's. Someone the provider signs in but the file doesn't
+list is refused. Only people sign in this way: agents keep their tokens.
 
 ### TLS {#tls}
 
@@ -409,6 +486,32 @@ subject.
 Each write returns the event it caused, the events the session wrote because
 of it (see the next section), and the subject's new version.
 
+## Locks {#locks}
+
+Some decisions are settled after a long discussion, and nobody should undo
+them in passing. A **lock** says so. Deciders lock where they decide,
+owners lock anywhere, and an agent locks where an owner's grant lets it.
+`POST /locks` ([API](refine-api.md#locks)) names one of:
+
+- an accepted `decision`. The lock holds its channel while the decision is
+  accepted there;
+- a `subject`, which the lock holds with everything inside it, on every
+  channel, so locking `crm.leads` settles the table and all its columns;
+- a `policy`, by its id, which the lock records with no subject.
+
+Every lock gives its reason. While it holds, only its locker and the
+survey's owners may change what it holds. Anyone else's proposal there is
+written as a question to the locker instead of a decision. The question
+quotes the proposed choice and the proposer's reasoning, so the locker can
+answer it, lift the lock, or make the change. Amending, accepting or
+superseding a decision a lock holds answers `423`.
+
+The locker or an owner lifts a lock with `POST /locks/{id}/lift`. A lock an
+agent placed is marked as an agent's, and any person who decides where it
+holds may lift it too. Locks are events, `lock.placed` and `lock.lifted`, so
+they hold in every later session. `GET /access` lists them, and each
+subject's summary lists the locks that hold it.
+
 ## Inquiries and stale decisions {#inquiries}
 
 `POST /inquiries` asks the source a question. The session records an
@@ -529,8 +632,8 @@ used is kept in memory only, so a restart starts every actor's hour afresh.
 
 ## Changing, confirming and undoing {#change}
 
-A person with the owner's role can change any decision, not only accept or
-reject a proposal. `POST /changes` gives a subject a new choice in one
+A person who decides at a subject, a decider there or an owner, can change
+its decisions, not only accept or reject a proposal. `POST /changes` gives a subject a new choice in one
 request: the session proposes it, supersedes the current decision and
 accepts the new one together, so the subject is never left without a
 decision. A column nobody has decided takes its first decision the same
@@ -560,7 +663,9 @@ nothing from the log. It writes new events that put back what was there:
 the decision a change replaced is current again, exactly as it was, an
 acceptance becomes a supersession that leaves the subject unresolved, a
 rejection becomes a proposal again, and a confirmation is taken back. Only
-the person who made a change, or the session's owner, can undo it. A later
+the person who made a change, while they still decide at its subject, or the
+session's owner, can undo it, and a [lock](#locks) binds an undo as it binds
+the change. A later
 change on the same subject blocks the undo until it is undone itself, and
 so does the session moving the decision on in the meantime, such as its
 judge pass superseding it. Accepting a decision that was already accepted,
@@ -827,8 +932,9 @@ A person signed in with the owner's role sees buttons on the decisions in a
 node's details: **Accept** and **Reject** on a proposal, **Accept again**
 on an accepted decision that is stale or that only a session accepted, and
 **Confirm** on one adopted from a starting spec. The page asks for a
-reason, which the survey keeps with the decision. A
-contributor sees no buttons, since only the owner's role may decide.
+reason, which the survey keeps with the decision. Anyone
+else sees no buttons: for now the page shows them to the owner's role only,
+and deciders decide through the API.
 
 The page sends the version of the subject it showed. If someone changed the
 subject in the meantime, the session refuses with `409`, and the page reads
@@ -897,8 +1003,32 @@ $ curl -H "Authorization: Bearer $OWNER_TOKEN" -H "Content-Type: application/jso
 
 The token is shown in that response only. An agent's token is always a
 contributor's, so the agent can read, run inquiries, propose and ask, and
-every event it writes names it and its model. Only a person accepts what it
-proposes.
+every event it writes names it and its model. A person accepts what it
+proposes, unless an owner grants it more.
+
+### Letting an agent accept some decisions {#agent-grants}
+
+Many proposals are routine. A judge pass leaves name-hint findings that a
+look at the shape shows are false alarms, and email and phone columns take
+the same fakers every time. An owner can let an agent accept named kinds of
+decision with `POST /grants/agents`
+([API](refine-api.md#post-grants-agents)):
+
+```json
+{"agent": "survey-agent", "accept": ["handling/false_alarm"], "within": ["crm.contacts"], "reasoning": "Its name-hint calls on contacts were right every time.", "if_version": 90}
+```
+
+A kind is a channel, such as `relations`, or a channel and a method or
+disposition, such as `handling/false_alarm`, `handling/fake` or
+`disposition/exclude`. `within` limits the grant to some subjects, as a role
+grant's does. With `lock` set, the grant also lets the agent place locks
+there. The agent still can't reject, supersede or close.
+
+What the agent accepts names it as the decider, so the survey marks it as
+the agent's, and it counts as **unreviewed by a human**, as a session's
+acceptances do. A person who accepts it again reviews it. The grant is an
+event, `agent.granted`, so it travels with the survey, and the owner revokes
+it with `POST /grants/{id}/revoke`.
 
 ### The MCP server {#mcp-server}
 
@@ -1044,8 +1174,8 @@ delete its state directory and run the survey again.
 A session is the first part of a larger design, and some of it isn't there
 yet:
 
-- Two roles only. Roles scoped to part of a survey, sign-in through an
-  identity provider, and agents allowed to accept decisions come later.
+- A policy lock records the policy it names, and holds no subject's
+  channel.
 - A row preview shows at most the 50 rows the session samples at once, five
   at a time. Asking again takes a new sample.
 - The web view doesn't show the row preview yet. The session serves it at
@@ -1054,8 +1184,9 @@ yet:
 - The web view reads, accepts, rejects and confirms. Changing and undoing
   decisions, editing sizes and table patterns, proposing, amending, asking
   and running inquiries from it come later; people and agents do those
-  through the API or the [MCP server](#mcp-server). It doesn't show claims
-  or budgets yet.
+  through the API or the [MCP server](#mcp-server). It doesn't show claims,
+  budgets, grants or locks yet, and shows its buttons to the owner's role
+  only.
 - Code bases and sources are not decisions, so adding a code base or moving
   it to a new revision isn't a change that can be undone.
 - An inquiry's whole answer is kept in memory only. After a restart, its facts

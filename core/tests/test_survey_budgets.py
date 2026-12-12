@@ -25,7 +25,7 @@ from datadouble.classify import Brief, Judged, Judgement, Row
 from datadouble.engine import Sample, SampleMethod, SampleRow, Selection, TableStats
 from datadouble.names import ColumnName, TableName
 from datadouble.survey import judging
-from datadouble.survey.access import Grant, Role
+from datadouble.survey.access import Grant
 from datadouble.survey.budgets import (
     WINDOW,
     Ledger,
@@ -39,7 +39,7 @@ from datadouble.survey.budgets import (
 )
 from datadouble.survey.inquiries import example, verdict
 from datadouble.survey.keys import parse_key
-from datadouble.survey.model import Actor, ActorKind, Budget, BudgetSet, KeyContext
+from datadouble.survey.model import Actor, ActorKind, Budget, BudgetSet, KeyContext, Role
 from datadouble.survey.serve import application
 from datadouble.survey.session import (
     SURVEY_ACTOR,

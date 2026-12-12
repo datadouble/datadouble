@@ -41,13 +41,18 @@ export const EVENT_TYPES = [
   "spec.adopted",
   "budget.set",
   "preview.viewed",
+  "role.granted",
+  "agent.granted",
+  "grant.revoked",
+  "lock.placed",
+  "lock.lifted",
 ];
 
 /** Events that move subjects between keys: the page reads every subject again. */
 export const RESHAPING = new Set(["subject.renamed", "fact.remapped", "session.opened"]);
 
-/** The actor kinds whose decisions no person has looked at. */
-const UNREVIEWED_KINDS = new Set(["session", "unknown"]);
+/** The actor kinds whose acceptances no person has looked at. */
+const UNREVIEWED_KINDS = new Set(["session", "unknown", "agent"]);
 
 /**
  * The parts of a dotted name such as `crm."order items".id`, unquoted.

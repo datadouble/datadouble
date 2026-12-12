@@ -49,12 +49,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Annotated, Protocol, Self
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
 
 from datadouble.catalog import Catalog
 from datadouble.classify import Judged
 from datadouble.names import SpecName
+from datadouble.survey import rights
 from datadouble.survey.adopt import Start, adopt, catalog_facts, table_keys
+from datadouble.survey.authority import LockRecord
 from datadouble.survey.budgets import Ledger, Spend, charging, metered
 from datadouble.survey.changes import Change, changes, extending, slot, undoing, why_not
 from datadouble.survey.claims import Claim, Claims
@@ -66,6 +68,7 @@ from datadouble.survey.model import (
     Actor,
     ActorId,
     ActorKind,
+    AgentGranted,
     Budget,
     BudgetSet,
     Channel,
@@ -96,14 +99,19 @@ from datadouble.survey.model import (
     Fact,
     FactContradicted,
     FactObserved,
+    GrantRevoked,
     HandlingChoice,
     InquiryAsked,
     InquiryEnded,
     InquiryKind,
     InquiryOutcome,
+    KindRef,
     LabelFact,
     Location,
+    LockLifted,
+    LockPlaced,
     Method,
+    PolicyRef,
     PreviewRules,
     PreviewViewed,
     QuestionAnswered,
@@ -111,7 +119,10 @@ from datadouble.survey.model import (
     QuestionWithdrawn,
     Reasoning,
     ReferenceFact,
+    Role,
+    RoleGranted,
     RuleTrialFact,
+    Scope,
     Seq,
     SessionClosed,
     SessionMode,
@@ -198,10 +209,6 @@ class NotFoundError(SessionError):
     """A decision, question, inquiry or subject the survey doesn't have."""
 
 
-class ForbiddenError(SessionError):
-    """A write the caller's role allows, that this caller may still not make, such as an undo."""
-
-
 class ClosedError(SessionError):
     """A write after the session closed."""
 
@@ -232,9 +239,14 @@ class Background(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class Caller:
-    """Who makes a request. The API's authorization hook says who."""
+    """Who makes a request, and the role their token or sign-in gives them.
+
+    The API's authorization hook says who. The survey's role grants add to
+    ``role`` within the subjects they name (:mod:`datadouble.survey.rights`).
+    """
 
     actor: Actor
+    role: Role = Role.OWNER
 
 
 @dataclass(frozen=True, slots=True)
@@ -548,6 +560,38 @@ class AddCode(Note):
     subject: CodeRef
     location: Location | None = None
     uses: tuple[CodeUseFound, ...] = ()
+
+
+class GrantRole(Note):
+    """A role to give a person, in the whole survey or within some subjects."""
+
+    holder: ActorId
+    role: Role
+    within: tuple[Scope, ...] = ()
+
+
+class GrantAgent(Note):
+    """Kinds of decision an agent may accept, and whether it may lock, within some subjects."""
+
+    agent: ActorId
+    accept: tuple[KindRef, ...] = ()
+    lock: bool = False
+    within: tuple[Scope, ...] = ()
+
+
+class Lock(Note):
+    """A lock to place: on an accepted decision, on a subject and all inside it, or on a policy."""
+
+    decision: Seq | None = None
+    subject: Subject | None = None
+    policy: PolicyRef | None = None
+
+    @model_validator(mode="after")
+    def _one_scope(self) -> Self:
+        if (self.policy is None) == (self.decision is None and self.subject is None):
+            message = "a lock names a decision, a subject, or a policy, and only one of them"
+            raise ValueError(message)
+        return self
 
 
 def operator() -> str:
@@ -873,9 +917,17 @@ class Refine:
     # Writing
 
     def propose(self, caller: Caller, request: Propose) -> Written:
-        """Propose a decision on one of a subject's channels."""
+        """Propose a decision on one of a subject's channels.
+
+        A proposal where a lock holds the channel, from anyone but its locker
+        or an owner, is written as a question to the locker instead.
+        """
         with self._mutex:
             self._check_ground(request.rests_on)
+            channel = Channel(request.choice.channel)
+            lock = rights.holding(self.state, caller, request.subject, channel)
+            if lock is not None:
+                return self._to_locker(caller, request, lock)
             event = DecisionProposed(
                 actor=caller.actor,
                 subject=request.subject,
@@ -890,6 +942,7 @@ class Refine:
         """Change a proposed decision's choice before anyone accepts or rejects it."""
         with self._mutex:
             record = self._decision(decision)
+            self._unlocked(caller, record, "amend a decision")
             self._check_ground(request.rests_on)
             event = DecisionAmended(
                 actor=caller.actor,
@@ -907,6 +960,9 @@ class Refine:
         with self._mutex:
             record = self._decision(decision)
             _check_reason(record.choice, request.reasoning)
+            rights.decide(self.state, caller, record, "accept")
+            if record.status is DecisionStatus.PROPOSED:
+                self._unlocked(caller, record, "accept a decision")
             event = DecisionAccepted(
                 actor=caller.actor,
                 subject=record.subject,
@@ -919,6 +975,7 @@ class Refine:
         """Confirm a decision adopted from a starting spec: a person says it looks right."""
         with self._mutex:
             record = self._decision(decision)
+            rights.require(self.state, caller, record.subject, Role.DECIDER, "confirm a decision")
             event = DecisionConfirmed(
                 actor=caller.actor,
                 subject=record.subject,
@@ -950,6 +1007,9 @@ class Refine:
             raise RefusedError(message)
         _check_reason(choice, request.reasoning)
         channel = Channel(choice.channel)
+        key = self.state.resolve(subject)
+        rights.require(self.state, caller, key, Role.DECIDER, "change a decision")
+        rights.unlocked(self.state, caller, key, channel, "change a decision")
         current = self.state.decision(subject, channel)
         if current is not None and current.choice == choice:
             message = (
@@ -1049,6 +1109,8 @@ class Refine:
         return record
 
     def _remove(self, caller: Caller, record: DecisionRecord, request: Decide) -> Written:
+        rights.decide(self.state, caller, record, "supersede")
+        self._unlocked(caller, record, "supersede a decision")
         event = DecisionSuperseded(
             actor=caller.actor,
             subject=record.subject,
@@ -1073,13 +1135,29 @@ class Refine:
     def _why_not(self, caller: Caller, change: Change, found: list[Change]) -> str | None:
         if caller.actor.id not in {change.actor.id, self.owner.id}:
             return f"only {change.actor.id}, who made it, or the session's owner can undo it"
+        try:
+            self._may_undo(caller, change)
+        except RefusedError as error:
+            return str(error)
         return why_not(self.state, change, found)
+
+    def _may_undo(self, caller: Caller, change: Change) -> None:
+        """Refuse an undo by someone who no longer decides there, or whom a lock binds.
+
+        The session's owner undoes anyone's change; its maker undoes it while
+        they still decide at its subject.
+        """
+        subject, channel = slot(self.state, change)
+        if caller.actor.id != self.owner.id:
+            rights.require(self.state, caller, subject, Role.DECIDER, "undo a change")
+        rights.unlocked(self.state, caller, subject, channel, "undo a change")
 
     def undo(self, caller: Caller, seq: int, request: Decide) -> Written:
         """Undo change ``seq``: write the events that put back what it replaced.
 
-        Only the person who made the change, or the session's owner, can undo
-        it, and only while no later change on its subject and channel stands.
+        Only the person who made the change, while they decide there, or the
+        session's owner, can undo it, and only while no later change on its
+        subject and channel stands and no lock binds the caller there.
         """
         with self._mutex:
             self._writable()
@@ -1093,7 +1171,8 @@ class Refine:
                     f"only {change.actor.id}, who made change {seq}, or the session's owner"
                     " can undo it"
                 )
-                raise ForbiddenError(message)
+                raise rights.ForbiddenError(message)
+            self._may_undo(caller, change)
             subject, _ = slot(self.state, change)
             self._check_version(subject, request.if_version)
             reason = why_not(self.state, change, found)
@@ -1112,6 +1191,7 @@ class Refine:
         """Reject a proposed decision."""
         with self._mutex:
             record = self._decision(decision)
+            rights.decide(self.state, caller, record, "reject")
             event = DecisionRejected(
                 actor=caller.actor,
                 subject=record.subject,
@@ -1127,6 +1207,8 @@ class Refine:
         """
         with self._mutex:
             record = self._decision(decision)
+            rights.decide(self.state, caller, record, "supersede")
+            self._unlocked(caller, record, "supersede a decision")
             event = DecisionSuperseded(
                 actor=caller.actor,
                 subject=record.subject,
@@ -1149,9 +1231,10 @@ class Refine:
         return self._write(request.subject, request.if_version, event)
 
     def answer(self, caller: Caller, question: int, request: Reply) -> Written:
-        """Answer an open question."""
+        """Answer an open question; one addressed to deciders or owners needs one to answer it."""
         with self._mutex:
             subject = self._question(question)
+            rights.answer(self.state, caller, self.state.questions[question])
             event = QuestionAnswered(
                 actor=caller.actor,
                 subject=subject,
@@ -1286,6 +1369,81 @@ class Refine:
                 raise NotFoundError(str(error)) from None
             self._notify()
             return released
+
+    def grant_role(self, caller: Caller, request: GrantRole) -> Written:
+        """Give a person a role, in the whole survey or within some subjects; owners only."""
+        with self._mutex:
+            rights.require(self.state, caller, None, Role.OWNER, "grant roles")
+            event = RoleGranted(
+                actor=caller.actor,
+                holder=request.holder,
+                role=request.role,
+                within=request.within,
+                reasoning=request.reasoning,
+            )
+            return self._write(None, request.if_version, event)
+
+    def grant_agent(self, caller: Caller, request: GrantAgent) -> Written:
+        """Let an agent accept some kinds of decision, or lock, in some subjects; owners only."""
+        with self._mutex:
+            rights.require(self.state, caller, None, Role.OWNER, "grant agents rights")
+            event = AgentGranted(
+                actor=caller.actor,
+                agent=request.agent,
+                accept=request.accept,
+                lock=request.lock,
+                within=request.within,
+                reasoning=request.reasoning,
+            )
+            return self._write(None, request.if_version, event)
+
+    def revoke_grant(self, caller: Caller, grant: int, request: Note) -> Written:
+        """Revoke a role or an agent's grant; owners only."""
+        with self._mutex:
+            rights.require(self.state, caller, None, Role.OWNER, "revoke grants")
+            authority = self.state.authority
+            if grant not in authority.roles and grant not in authority.agents:
+                message = f"{grant} is not a grant"
+                raise NotFoundError(message)
+            event = GrantRevoked(actor=caller.actor, grant=grant, reasoning=request.reasoning)
+            return self._write(None, request.if_version, event)
+
+    def lock(self, caller: Caller, request: Lock) -> Written:
+        """Lock an accepted decision, a subject and all inside it, or a policy.
+
+        Deciders and owners lock where they decide, and agents where an
+        owner's grant lets them.
+        """
+        with self._mutex:
+            subject = request.subject
+            if request.decision is not None:
+                record = self._decision(request.decision)
+                if subject is not None and self.state.resolve(subject) != record.subject:
+                    message = f"decision {record.id} is about {record.subject}, not {subject}"
+                    raise RefusedError(message)
+                subject = record.subject
+            rights.place(self.state, caller, subject)
+            event = LockPlaced(
+                actor=caller.actor,
+                subject=subject,
+                decision=request.decision,
+                policy=request.policy,
+                reasoning=request.reasoning,
+            )
+            return self._write(subject, request.if_version, event)
+
+    def lift(self, caller: Caller, lock: int, request: Note) -> Written:
+        """Lift a lock: its locker, an owner, or for an agent's lock, a person who decides there."""
+        with self._mutex:
+            record = self.state.authority.locks.get(lock)
+            if record is None:
+                message = f"{lock} is not a lock"
+                raise NotFoundError(message)
+            rights.lift(self.state, caller, record)
+            event = LockLifted(
+                actor=caller.actor, subject=record.subject, lock=lock, reasoning=request.reasoning
+            )
+            return self._write(record.subject, request.if_version, event)
 
     def close(self, caller: Caller, request: Note) -> Written:
         """Close the session: end running inquiries as interrupted, then write who closed it."""
@@ -1464,6 +1622,29 @@ class Refine:
             if decision is not None and decision.status is DecisionStatus.SUPERSEDED:
                 message = f"decision {seq} was superseded; rest the decision on what replaced it"
                 raise RefusedError(message)
+
+    def _unlocked(self, caller: Caller, record: DecisionRecord, doing: str) -> None:
+        rights.unlocked(self.state, caller, record.subject, record.channel, doing)
+
+    def _to_locker(self, caller: Caller, request: Propose, lock: LockRecord) -> Written:
+        """Keep a proposal a lock holds back as a question to the locker, and write that."""
+        subject = self.state.resolve(request.subject)
+        channel = Channel(request.choice.channel)
+        current = self.state.current.get((subject, channel))
+        choice = request.choice.model_dump_json(exclude_none=True)
+        event = QuestionAsked(
+            actor=caller.actor,
+            subject=request.subject,
+            to=lock.by.id,
+            about=(*(() if current is None else (current,)), *request.rests_on),
+            question=(
+                f"Lock {lock.id} holds {subject}'s {channel} as it is ({lock.reasoning})."
+                f" {caller.actor.id} proposes this instead: {choice}. Change it?"
+            ),
+            reasoning=request.reasoning,
+            evidence=request.evidence,
+        )
+        return self._write(request.subject, request.if_version, event)
 
     # Stale flags
 

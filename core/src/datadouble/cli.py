@@ -339,6 +339,13 @@ def _session_arguments(serving: argparse.ArgumentParser) -> None:
         " recorded in the survey; the browser must count as inside the privacy boundary",
     )
     serving.add_argument(
+        "--oidc",
+        metavar="FILE",
+        help="a sign-in file that lets people sign in through the organization's OpenID"
+        " Connect provider: its issuer, the client id, the environment variable holding the"
+        " client secret, and who may sign in, with their actors and roles",
+    )
+    serving.add_argument(
         "--owner",
         help="the person starting the session, as a login or address (default: the"
         " operating-system user)",
@@ -379,6 +386,7 @@ def _refine_serve_fields(arguments: _Arguments) -> dict[str, JsonValue]:
         "allow_real_preview",
         "restart_help",
         "owner",
+        "oidc",
         "workers",
         "queue",
         "timeout",

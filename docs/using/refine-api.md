@@ -9,12 +9,13 @@ questions, and run inquiries. An agent can use it through the
 [MCP server](refine.md#mcp-server) instead. This page covers the conventions every
 endpoint shares, how a caller presents a token, then the endpoints that
 read, the event stream, the endpoints that write, claims and budgets, the
-token endpoints, the web view's files, and the errors.
+endpoints for roles, agents' grants and locks, the token endpoints, signing
+in through an organization's provider, the web view's files, and the errors.
 
 ## Conventions {#conventions}
 
-Requests and responses are JSON. Every request carries a token, and the
-token's role decides which endpoints the caller may use. The
+Requests and responses are JSON. Every request carries a token or a
+browser's sign-in, and the caller's role decides what they may do. The
 [refine session](refine.md#reach) page explains tokens, roles and TLS.
 
 **Subjects** are written as [subject keys](../survey-format.md#keys), such as
@@ -336,8 +337,15 @@ optional where the body column says so; everywhere else it is required.
 | `POST /patterns/remove` | `glob`, optional `reasoning` | `decision.superseded` | the pattern |
 
 A contributor may propose, amend, ask, answer, withdraw, inquire, claim and
-release subjects, add code and render. Every other write decides something
-or sets a budget, and needs the owner's role.
+release subjects, add code and render. Accepting, rejecting, superseding,
+confirming and changing a decision, adding or removing a size or a table
+pattern, and undoing one's own change take a decider's role at the subject.
+Setting a budget and closing take the owner's role. An agent may accept a
+decision of a kind an owner's grant names, within the grant's subjects
+([agents' grants](#post-grants-agents)), and never does the rest. A question
+addressed `to` `role/decider` asks whoever decides its subject, and only a
+decider there, or an owner, may answer it; one addressed to `role/owner`
+takes an owner.
 
 A decision's `choice` is one of the [decision channels](../survey-format.md#decisions):
 
@@ -346,8 +354,7 @@ A decision's `choice` is one of the [decision channels](../survey-format.md#deci
 ```
 
 The [survey format](../survey-format.md) gives the rules each write follows.
-Only a person accepts, rejects or supersedes; an agent proposes. A decision
-can't rest on a contradicted fact or a superseded decision. Superseding a
+A decision can't rest on a contradicted fact or a superseded decision. Superseding a
 decision flags each live decision that rests on it stale and asks its decider
 about it, in the response's `also`.
 
@@ -429,7 +436,9 @@ carrying `undoes`, the change's number, that put back what was there:
 
 A decision accepted again by an undo comes back as it was: whoever accepted
 it, adopted or reviewed, confirmed or not. Only the person who made a
-change, or the session's owner, may undo it; anyone else gets `403`. Undo
+change, while they still decide at its subject, or the session's owner, may
+undo it; anyone else gets `403`. A lock binds an undo as it binds the
+change, with `423`. Undo
 goes from the newest back: a change on a subject and channel that a later
 change, not yet undone, also touched is refused with `422`, naming the later
 one. So is a change already undone, one whose decision the session itself
@@ -462,6 +471,14 @@ exits once it answers. Since nothing can pull the survey after that,
 `POST /close?pull=true` also returns the log as it closed, as `log`, the
 text of `events.jsonl` with `session.closed` at its end, and counts as a
 pull. `refine pull --close` uses it.
+
+Where a [lock](#locks) holds a subject's channel, a proposal from anyone
+but its locker or an owner is written as a `question.asked` event to the
+locker instead of a decision. The question quotes the proposed choice, and
+its `about` names the locked decision and the proposal's `rests_on`. The
+answer has that event as its `event`, so a caller reads its `type` to tell
+which it got. Amending, accepting or superseding where a lock holds answers
+`423`.
 
 ### `POST /render` {#post-render}
 
@@ -524,12 +541,85 @@ budget. `used` counts what it used in the window, and `over` names the limit
 it has used up, if any, and when that frees up; a `resets_at` of null means
 a limit of 0. Any caller may read it.
 
+## Roles, agents' grants and locks {#access}
+
+These endpoints change who may decide what. Each takes `reasoning` and
+`if_version` too, and writes an event the [survey
+format](../survey-format.md#access) describes, so what they set travels with
+the survey into every later session.
+
+| Endpoint | Body | Writes | Version of |
+| --- | --- | --- | --- |
+| `POST /grants/roles` | `holder`, `role`, optional `within` | `role.granted` | the survey |
+| `POST /grants/agents` | `agent`, `accept`, `lock`, optional `within` | `agent.granted` | the survey |
+| `POST /grants/{id}/revoke` | | `grant.revoked` | the survey |
+| `POST /locks` | `decision`, `subject` or `policy` | `lock.placed` | the subject, or the survey for a policy |
+| `POST /locks/{id}/lift` | | `lock.lifted` | the lock's subject, or the survey |
+
+Grants answer `201 Created`, and so does placing a lock.
+
+### `GET /access` {#get-access}
+
+Every role grant, agent's grant and lock, revoked and lifted ones included,
+as `roles`, `agents` and `locks`. A grant has its `id`, who it names, what
+it gives, its `within`, who granted it (`by`), when, and the event that
+`revoked` it, if one did. A lock has its `id`, its `subject`, `decision` or
+`policy`, who placed it (`by`), whether an agent did (`agents`), its
+`reasoning`, and the event that `lifted` it, if one did. Each subject's
+summary in `GET /subjects` also lists, as `locks`, the ids of the live locks
+that hold anything of it.
+
+### `POST /grants/roles` {#post-grants-roles}
+
+Owner only. Gives a person a role, `contributor`, `decider` or `owner`, on
+top of the one their token or sign-in carries. `within` lists the subjects it
+holds in, as subject keys or globs such as `crm.leads.*`; without it, the
+role holds in the whole survey. A role grant never takes a role away.
+
+```json
+{"holder": "ben@example.com", "role": "decider", "within": ["crm.leads"], "reasoning": "Ben owns the leads tables.", "if_version": 88}
+```
+
+### `POST /grants/agents` {#post-grants-agents}
+
+Owner only. Lets an agent accept the decision kinds `accept` names, and with
+`lock` set, place locks, within `within`. A kind is a channel, such as
+`relations`, or a channel and a method or disposition, such as
+`handling/false_alarm` or `disposition/exclude`. What the agent accepts names
+it as `decided_by` and stays unreviewed until a person accepts it again.
+
+```json
+{"agent": "survey-agent", "accept": ["handling/false_alarm"], "within": ["crm.contacts"], "reasoning": "Its name-hint calls on contacts were right every time.", "if_version": 90}
+```
+
+### `POST /grants/{id}/revoke` {#post-grants-revoke}
+
+Owner only. Ends a role grant or an agent's grant.
+
+### Locks {#locks}
+
+`POST /locks` places a lock with its `reasoning`, which says why the
+decision is settled. It names one of:
+
+- `decision`, an accepted decision, whose channel it holds while the
+  decision is accepted;
+- `subject`, which it holds with everything inside it, every channel;
+- `policy`, a policy's id, with no subject.
+
+A decider places locks where they decide, an owner anywhere, and an agent
+where its grant lets it lock. `POST /locks/{id}/lift` lifts a lock. Its
+locker and owners may lift it, and any person who decides where it holds
+may lift a lock an agent placed.
+
 ## Callers and tokens {#tokens}
 
 ### `GET /me` {#get-me}
 
-Who the caller is: their `actor`, their `role`, and their `token`'s record,
-as below.
+Who the caller is: their `actor`, their `role` in the survey as a whole,
+what the survey grants them, as `granted` (`roles` for a person, `agents`
+for an agent, as `GET /access` shows them), and their `token`'s record, as
+below. A browser signed in through the organization's provider has no
+token, so `token` is `null`.
 
 ### `POST /sign-out` {#post-sign-out}
 
@@ -557,7 +647,7 @@ keeps its digest.
 | `kind` | `human` or `agent`. |
 | `model` | For an agent, the model it runs on. |
 | `sponsor` | For an agent, the person it acts for, who must hold a live token. Default: the caller. |
-| `role` | `contributor` (the default) or `owner`. An agent's token is always a contributor's. |
+| `role` | `contributor` (the default), `decider` or `owner`. An agent's token is always a contributor's. |
 | `expires_in_hours` | How long the token lasts, 1 to 2160 hours. Default: 168, a week. |
 
 ```json
@@ -577,6 +667,29 @@ or its digest.
 Owner only. Revokes a token at once, and answers with its record. Revoking
 a token again changes nothing. The owner's own token can't be revoked
 here: serve the session again with `--new-owner-token` to replace it.
+
+## Signing in through a provider {#oidc}
+
+A session started with `--oidc` ([signing in](refine.md#oidc)) also signs
+browsers in through the organization's OpenID Connect provider. Neither
+endpoint needs a token.
+
+### `GET /oidc/sign-in` {#get-oidc-sign-in}
+
+Sends the browser to the provider's sign-in page with `303 See Other`, using
+the authorization-code flow with PKCE. It sets a short-lived cookie,
+`datadouble_refine_8750_oidc`, that ties the sign-in to this browser. A
+session without a sign-in file answers `404`.
+
+### `GET /oidc/callback` {#get-oidc-callback}
+
+Where the provider sends the browser back. The session trades the code for
+an ID token, checks it, and finds the person in the sign-in file. It then
+sets the same sign-in cookie a token's URL sets and answers with a page that
+moves on to `/` by itself. A sign-in this browser didn't start, or one older
+than 10 minutes, answers `401`. A token that doesn't hold also answers `401`.
+A person the file doesn't list answers `403`, and a provider that can't be
+reached or answers wrongly answers `502`.
 
 ## The web view's files {#web-view}
 
@@ -599,7 +712,7 @@ that explains it:
 | Status | `error` | When |
 | --- | --- | --- |
 | 401 | `unauthorized` | The request has no token, or one that is unknown, expired or revoked, or an agent's whose sponsor holds no live token. The response has a `WWW-Authenticate: Bearer` header. |
-| 403 | `forbidden` | The caller's role doesn't allow the endpoint, the `Origin` is another site's, a write carried only the cookie and no `Origin`, or a real preview was asked of a session that doesn't serve one, or by someone other than its owner, or an undo of someone else's change by a person who isn't the session's owner. |
+| 403 | `forbidden` | The caller's role doesn't allow the endpoint, or the write at that subject, or an agent's grants don't; the `Origin` is another site's; a write carried only the cookie and no `Origin`; a real preview was asked of a session that doesn't serve one, or by someone other than its owner; or an undo of someone else's change by a person who isn't the session's owner. |
 | 404 | `not_found` | No decision, question, inquiry, subject, token or preview sample has that id or key. |
 | 409 | `claimed` | A claim on a subject another actor holds a live claim on, or on one inside or around it. The body also has their `claim`. |
 | 409 | `stale_version` | `if_version` is not the subject's version. The body also has the `subject`, its `version`, and the `events` the caller missed. |
@@ -608,8 +721,10 @@ that explains it:
 | 421 | `misdirected` | The `Host` doesn't name the session. |
 | 422 | `invalid_request` | The body doesn't fit the endpoint. `details` lists each problem's `location` and `problem`. |
 | 422 | `refused` | The survey's rules refuse the write, a key or a spec file can't be read, or a preview's parameters, table or sample can't be used. |
+| 423 | `locked` | A lock holds what the write would change, and the caller is not its locker or an owner. Propose the change instead. |
 | 429 | `over_budget` | An inquiry while one of its actor's budget limits is used up. The body also has the `actor`, the `limit`, how much is `allowed` and `used`, and `resets_at`, when it frees up, or null for a limit of 0. A `Retry-After` header gives the seconds to wait. |
 | 429 | `too_many_inquiries` | An inquiry, while as many are running or waiting as the session takes (`--workers` plus `--queue`). Ask again once some have ended. |
+| 502 | `provider` | Signing in through the organization's provider, which couldn't be reached or answered with something the session can't use. |
 | 503 | `no_source` | An inquiry or a preview, in a session started without a spec. |
 
 A 409 is not a failure to report: the caller reads the missed events, decides

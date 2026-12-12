@@ -9,11 +9,17 @@ API, lists them and revokes them. A token is a random secret; the session
 keeps only its SHA-256 digest, in ``tokens.json`` in the state directory,
 so tokens survive a restart and a copy of the directory gives none away.
 
-Two roles exist: an **owner** may do everything, and a **contributor** may
-read, propose, ask, answer, run inquiries and add code, but not accept,
-reject or supersede a decision, close the session or touch tokens. An
-agent's token is always a contributor's, and works only while the person it
-acts for, its sponsor, holds a live token.
+A token carries a role (:class:`~datadouble.survey.model.Role`): an
+**owner** may do everything, a **decider** may also accept, reject and
+supersede decisions and place locks, and a **contributor** may read, propose,
+ask, answer, run inquiries and add code. The survey's role grants add to a
+person's role within the subjects they name. An agent's token is always a
+contributor's, and works only while the person it acts for, its sponsor,
+holds a live token.
+
+A person may also sign a browser in through the organization's OpenID
+Connect provider (:mod:`datadouble.survey.oidc`), with the actor and role the
+session's sign-in file gives them; such a sign-in holds no token.
 """
 
 import datetime as dt
@@ -24,7 +30,6 @@ import secrets
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
-from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Literal, Protocol, Self
 from urllib.parse import urlsplit
@@ -32,7 +37,8 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
 from starlette.requests import Request
 
-from datadouble.survey.model import Actor, ActorId, ActorKind, ModelName
+from datadouble.survey.model import Actor, ActorId, ActorKind, ModelName, Role
+from datadouble.survey.oidc import Oidc
 from datadouble.survey.session import Caller, NotFoundError
 from datadouble.survey.state import RefusedError, SurveyError
 from datadouble.survey.tls import write_private
@@ -66,23 +72,6 @@ class AuthError(Exception):
         """A refusal with ``status``, 401 or 403. The message never quotes a token."""
         self.status = status
         super().__init__(message)
-
-
-class Role(StrEnum):
-    """What a token's holder may do.
-
-    - ``owner``: everything, including deciding, closing the session and
-      issuing tokens.
-    - ``contributor``: read, propose and amend, ask and answer, run
-      inquiries and add code.
-    """
-
-    OWNER = "owner"
-    CONTRIBUTOR = "contributor"
-
-    def covers(self, needed: "Role") -> bool:
-        """Whether this role may do what ``needed`` may."""
-        return self is Role.OWNER or needed is Role.CONTRIBUTOR
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,10 +167,11 @@ class Issue(_Model):
         if self.kind is ActorKind.AGENT and not self.model:
             message = "an agent's token names the model the agent runs on"
             raise ValueError(message)
-        if self.kind is ActorKind.AGENT and self.role is Role.OWNER:
+        if self.kind is ActorKind.AGENT and self.role is not Role.CONTRIBUTOR:
             message = (
                 "an agent's token is a contributor's: agents propose, and people decide,"
-                " close the session and issue tokens"
+                " close the session and issue tokens; an owner's grant lets an agent accept"
+                " some kinds of decision"
             )
             raise ValueError(message)
         return self
@@ -207,9 +197,12 @@ class _Browser:
     """A browser's sign-in: a short-lived credential standing in for a token in a cookie."""
 
     digest: str
-    token: str
-    """The id of the token it was made from; revoking the token ends it."""
+    source: str | Actor
+    """The id of the token it was made from, whose revoking ends it; or the person the
+    organization's provider vouched for."""
     expires_at: dt.datetime
+    role: Role = Role.CONTRIBUTOR
+    """The role a provider's sign-in carries; a token's sign-in carries the token's."""
 
 
 _SIGNED_OUT = "the browser's sign-in is not one this session made, or it has ended"
@@ -348,7 +341,7 @@ class Tokens:
                 record = record.model_copy(update={"revoked_at": self._clock()})
                 self._records[ident] = record
                 self._save()
-            for browser in [b for b, made in self._browsers.items() if made.token == ident]:
+            for browser in [b for b, made in self._browsers.items() if made.source == ident]:
                 del self._browsers[browser]
             return record
 
@@ -381,7 +374,7 @@ class Tokens:
         if sponsor is not None and not self._holds(sponsor, now):
             message = f"token {ident} acts for {sponsor}, who no longer holds a live token"
             raise AuthError(401, message)
-        return Grant(Caller(record.actor), record.role, record, browser)
+        return Grant(Caller(record.actor, record.role), record.role, record, browser)
 
     def sign_in(self, token: str) -> tuple[str, dt.datetime]:
         """A browser sign-in for ``token``, and when it ends.
@@ -397,10 +390,24 @@ class Tokens:
             ends = now + dt.timedelta(hours=BROWSER_HOURS)
             if record.expires_at is not None:
                 ends = min(ends, record.expires_at)
-            ident = secrets.token_hex(_ID_LENGTH // 2)
-            secret = secrets.token_urlsafe(32)
-            self._browsers[ident] = _Browser(_digest(secret), record.id, ends)
-        return f"{BROWSER_PREFIX}{ident}_{secret}", ends
+            return self._browser(_Browser("", record.id, ends))
+
+    def sign_in_as(self, actor: Actor, role: Role) -> tuple[str, dt.datetime]:
+        """A browser sign-in for a person the organization's provider vouched for, and its end.
+
+        It holds no token: it lasts :data:`BROWSER_HOURS` and ends when the
+        browser signs out or the session restarts.
+        """
+        with self._mutex:
+            ends = self._clock() + dt.timedelta(hours=BROWSER_HOURS)
+            return self._browser(_Browser("", actor, ends, role))
+
+    def _browser(self, made: _Browser) -> tuple[str, dt.datetime]:
+        """Keep a new sign-in like ``made``, with a secret of its own; call it holding the mutex."""
+        ident = secrets.token_hex(_ID_LENGTH // 2)
+        secret = secrets.token_urlsafe(32)
+        self._browsers[ident] = _Browser(_digest(secret), made.source, made.expires_at, made.role)
+        return f"{BROWSER_PREFIX}{ident}_{secret}", made.expires_at
 
     def check_browser(self, credential: str) -> Grant:
         """The grant a browser's sign-in carries, while it and its token both still work."""
@@ -419,7 +426,9 @@ class Tokens:
         if now >= known.expires_at:
             del self._browsers[ident]
             raise AuthError(401, f"{_SIGNED_OUT}; open the session's URL with ?token= again")
-        return self._grant(self._records[known.token], now, ident)
+        if isinstance(known.source, Actor):
+            return Grant(Caller(known.source, known.role), known.role, None, ident)
+        return self._grant(self._records[known.source], now, ident)
 
     def sign_out(self, grant: Grant) -> None:
         """End the browser sign-in ``grant`` came with, if it came with one."""
@@ -432,19 +441,17 @@ class Tokens:
 
         Its token may have been revoked or have expired since, its agent's
         sponsor may hold no live token any more, and its browser sign-in may
-        have ended. A grant with no token, from a session without tokens,
-        always holds.
+        have ended. A grant with neither a token nor a browser sign-in, from a
+        session without tokens, always holds.
         """
-        if grant.token is None:
-            return
         with self._mutex:
             if grant.browser is not None:
                 known = self._browsers.get(grant.browser)
                 if known is None:
                     raise AuthError(401, _SIGNED_OUT)
                 self._browser_grant(grant.browser, known)
-                return
-            self._grant(self._records[grant.token.id], self._clock())
+            elif grant.token is not None:
+                self._grant(self._records[grant.token.id], self._clock())
 
 
 @dataclass(frozen=True, slots=True)
@@ -458,6 +465,8 @@ class TokenAuth:
     """
 
     tokens: Tokens
+    oidc: Oidc | None = None
+    """How people also sign in through the organization's provider, if they may."""
 
     def __call__(self, request: Request) -> Grant:
         """The caller of ``request``, from its token."""

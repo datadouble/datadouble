@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 
 from datadouble.resolve import ends_with
 from datadouble.spec import ExpressionRule, FakerRule
+from datadouble.survey.authority import Authority, AuthorityError
 from datadouble.survey.keys import (
     CodeKey,
     ColumnKey,
@@ -36,6 +37,7 @@ from datadouble.survey.model import (
     Actor,
     ActorId,
     ActorKind,
+    AgentGranted,
     Budget,
     BudgetSet,
     Channel,
@@ -63,16 +65,20 @@ from datadouble.survey.model import (
     FactContradicted,
     FactObserved,
     FactRemapped,
+    GrantRevoked,
     HandlingChoice,
     Header,
     InquiryAsked,
     InquiryEnded,
     InquiryKind,
     InquiryOutcome,
+    LockLifted,
+    LockPlaced,
     PreviewViewed,
     QuestionAnswered,
     QuestionAsked,
     QuestionWithdrawn,
+    RoleGranted,
     SessionClosed,
     SessionMode,
     SessionOpened,
@@ -120,7 +126,8 @@ class Review(StrEnum):
     - ``reviewed``: a person accepted it in a session, or confirmed it.
     - ``adopted``: its owner accepted it from a starting spec, and nobody has
       confirmed it in a session.
-    - ``unreviewed``: a session accepted it, and no person has since.
+    - ``unreviewed``: a session, or an agent an owner's grant lets accept it, accepted
+      it, and no person has since.
     """
 
     REVIEWED = "reviewed"
@@ -379,6 +386,8 @@ class State:
         """Each actor's budget, and under None the default of every person and agent."""
         self._adoptions: set[int] = set()
         """The sequence numbers of the ``spec.adopted`` events."""
+        self.authority = Authority()
+        """Role grants, agents' grants and locks."""
         self._aliases: dict[SubjectKey, SubjectKey] = {}
 
     # Reading
@@ -533,7 +542,17 @@ class State:
                 change = self._inquiry(event)
             case SessionOpened() | SessionClosed():
                 change = self._session(event)
-            case SpecRendered() | SpecAdopted() | BudgetSet() | PreviewViewed():
+            case (
+                SpecRendered()
+                | SpecAdopted()
+                | BudgetSet()
+                | PreviewViewed()
+                | RoleGranted()
+                | AgentGranted()
+                | GrantRevoked()
+                | LockPlaced()
+                | LockLifted()
+            ):
                 change = self._setting(event)
             case _:
                 change = self._decide(event)
@@ -553,8 +572,21 @@ class State:
 
         return change
 
-    def _setting(self, event: SpecRendered | SpecAdopted | BudgetSet | PreviewViewed) -> _Change:
-        """A spec rendered or adopted, a budget set, or a table's real rows viewed."""
+    def _setting(
+        self,
+        event: SpecRendered
+        | SpecAdopted
+        | BudgetSet
+        | PreviewViewed
+        | RoleGranted
+        | AgentGranted
+        | GrantRevoked
+        | LockPlaced
+        | LockLifted,
+    ) -> _Change:
+        """A spec rendered or adopted, a budget set, real rows viewed, or a grant or a lock."""
+        if isinstance(event, RoleGranted | AgentGranted | GrantRevoked | LockPlaced | LockLifted):
+            return self._kept(event)
         if isinstance(event, BudgetSet):
             return self._budget(event)
         if isinstance(event, PreviewViewed):
@@ -570,6 +602,15 @@ class State:
             message = f"event {event.seq}: only a person views real rows, not {event.actor.id}"
             raise RefusedError(message)
         return _unchanged
+
+    def _kept(
+        self, event: RoleGranted | AgentGranted | GrantRevoked | LockPlaced | LockLifted
+    ) -> _Change:
+        """A grant or a lock, which the authority keeps."""
+        try:
+            return self.authority.plan(event, self)
+        except AuthorityError as error:
+            raise RefusedError(str(error)) from None
 
     def _spec(self, event: SpecRendered | SpecAdopted) -> _Change:
         if isinstance(event, SpecRendered):
@@ -805,11 +846,19 @@ class State:
                 message = f"event {event.seq} rests on {seq}, which is not a fact or a decision"
                 raise RefusedError(message)
 
-    def _check_decider(self, event: Event, verb: str) -> None:
-        if event.actor.kind in {ActorKind.AGENT, ActorKind.UNKNOWN}:
+    def _check_decider(self, event: Event, verb: str, record: DecisionRecord | None = None) -> None:
+        actor = event.actor
+        if (
+            record is not None
+            and actor.kind is ActorKind.AGENT
+            and self.authority.accepting(actor.id, record.subject, record.choice) is not None
+        ):
+            return
+        if actor.kind in {ActorKind.AGENT, ActorKind.UNKNOWN}:
             message = (
-                f"event {event.seq}: {event.actor.kind} {event.actor.id} can't {verb} a decision;"
-                " agents and unknown actors propose, and people decide"
+                f"event {event.seq}: {actor.kind} {actor.id} can't {verb} a decision;"
+                " agents and unknown actors propose, and people decide, unless an owner"
+                " lets an agent accept the decision's kind"
             )
             raise RefusedError(message)
 
@@ -862,7 +911,7 @@ class State:
 
     def _accepted(self, event: DecisionAccepted) -> _Change:
         record = self._decision(event, event.decision)
-        self._check_decider(event, "accept")
+        self._check_decider(event, "accept", record)
         slot = (record.subject, record.channel)
         reinstated = record.status is DecisionStatus.SUPERSEDED
         if reinstated != (event.undoes is not None):
