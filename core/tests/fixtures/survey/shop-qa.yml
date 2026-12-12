@@ -1,0 +1,177 @@
+# Copyright (c) 2026- Tight Line LLC
+# SPDX-License-Identifier: MIT
+
+# The shop's sanitized copy, three months of orders, for QA and staging.
+#
+# Written by hand before the shop had a survey. The survey's round trip
+# test reads this file, renders it back, and expects every byte to stay.
+name: shop-qa
+
+sources:
+  shop:
+    engine: mysql
+    connection:
+      url:                  # mysql://user:password@db.example.com:3306/shop
+        env: SHOP_MYSQL_URL
+
+# Three months of orders. Every other kept table is copied whole.
+subset:
+  unselected: all
+  # The seeds window the activity tables, in the order they grow.
+  seeds:
+    orders: "`placed_at` >= :as_of - INTERVAL 90 DAY"
+    order_events: "`created_at` >= :as_of - INTERVAL 90 DAY"
+    # Reviews trail orders by a few weeks.
+    reviews: "created_at >= :as_of - INTERVAL 120 DAY"
+  follow:
+    down:
+      - orders -> order_lines
+  # The app joins these without declaring them.
+  virtual_fks:
+    # Every order line names its product.
+    order_lines.product_id -> products.id: {}
+    # Notes hang off orders or customers.
+    notes.subject_id -> orders.id:
+      when: "subject_type = 'Order'"
+    notes.subject_id->customers: {}   # the parent's key: stays as written
+
+# Tables no environment needs. The order is the team's, not the alphabet's.
+exclude:
+  - sessions
+  - audit_log          # raw logins
+  - password_resets
+  # Scratch and backup tables, by pattern.
+  - "*_backup"
+  - "tmp_*"
+  - "old_*"
+  - "TABLE *"          # imported by hand, named by the import tool
+  # And a few named ones the patterns miss.
+  - export_queue
+  - carts_archive
+  # A table nobody could explain.
+  - zz_misc
+
+# Tables copied without rows.
+structure_only:
+  - payment_attempts
+  # Free text the support team typed.
+  - support_tickets
+  - email_outbox
+  - webhooks_log
+  - "log_*"
+
+anonymize:
+  # A customer is one person across tables: the same real value gets the same
+  # fake everywhere.
+  customers:
+    email:
+      faker: email
+      unique: true
+    # Names come from the shop's own faker.
+    first_name:
+      faker: first_name
+    last_name:
+      faker: last_name
+    phone:
+      format_preserving: {}
+    birth_date:
+      "null": {}
+    login:
+      expression: "CONCAT('user-', id)"
+      where: "role <> 'staff'"
+    notes:
+      scrub: [email, phone_number, person]
+  # Addresses keep their city, so maps still look right.
+  addresses:
+    street:
+      faker: street_address
+    postcode:
+      faker: postcode
+    # The building's door code is no one's business.
+    door_code:
+      "null": {}
+  # Partner payloads. Paths a document doesn't have are left alone.
+  partner_events:
+    payload:
+      paths:
+        $.buyer.email:
+          faker: email
+        $.buyer.phone:
+          faker: phone_number
+        # Every answer of every question: one rule says .*, the other [*].
+        $.answers.*.text:
+          "null": {}
+        $.answers[*].text:
+          scrub: [email, phone_number]
+        $.items[*].gift_note:
+          scrub: [person]
+        "$.meta.ip":
+          faker: ipv4
+        # The partner's API token, sent back on every retry.
+        $.auth.token:
+          hash: {}
+        $.tags.*:
+          scrub: [email]
+  orders:
+    shipping_name:
+      faker: name
+    # Gift messages are free text.
+    gift_message:
+      scrub: [email, phone_number, person]
+    coupon_code:
+      expression: "'COUPON'"
+  reviews:
+    # Reviewers sign their reviews.
+    body:
+      scrub: [person, email]
+    reviewer_ip:
+      faker: ipv4
+  order_events:
+    # Each event carries the request that made it.
+    request:
+      paths:
+        $.headers.cookie:
+          "null": {}
+        $.client.ip:
+          faker: ipv4
+        $.client.user_agent:
+          hash:
+            length: 16
+  payments:
+    card_last4:
+      format_preserving: {}
+    holder:
+      faker: name
+
+hooks:
+  # The app caches a customer's full name; clear it after anonymizing.
+  after_transform:
+    - sql: "UPDATE customers SET display_name = NULL"
+
+verify:
+  pii_scan:
+    locales: [us, gb]
+    # Findings the team looked at and accepted.
+    allow:
+      # Support addresses are the shop's own.
+      support_agents.email:
+        email: ['%']
+      partner_events.payload$.seller.phone:
+        phone: ['%']
+      # Store pages link to the shop's own domain.
+      products.description:
+        email: ['%@shop.example']
+  assertions:
+    # No staff login survives the copy.
+    - name: no staff logins
+      sql: "SELECT 1 FROM customers WHERE login LIKE '%@staff.example'"
+
+replicate:
+  using:
+    docker-volume: {}
+  mode: pool
+
+# Built every night.
+store:
+  - filesystem:
+      path: /srv/datadouble/shop

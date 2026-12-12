@@ -2864,6 +2864,34 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 
 **Why:** Discover's output was a report for a person to copy from, and nothing carried its findings into the next round. Writing them into the survey makes them facts that decisions rest on, so a later inquiry that finds otherwise flags the decisions it undermines, and every first-pass rule is visibly unreviewed until someone owns it.
 
+### 202. Agents drive a refine session through an MCP server that is a client of its API {#decision-202}
+
+**Decided:** `datadouble refine mcp` is a stdio MCP server, run where the agent runs, that calls a session's HTTP API with one token. The [refine session](using/refine.md#mcp) page documents it.
+
+- **A client, not part of the session.** It reaches the session through the same client code as `refine pull`, with the same options, environment variables and certificate checks, so the session keeps one port and one way in.
+- **One tool per contributor action, and none for people's.** There is no tool to accept, reject, supersede or close, whatever token it holds. A tool reading the events since a sequence number stands in for the event stream, which a tool call can't hold open.
+- **Tools return the API's JSON.** Refusals become tool errors that say what to do: a stale version lists the missed events and the new version, and a full inquiry queue says to wait.
+- **The token never reaches the model.** No output, error or description quotes it, and a URL carrying a token is refused.
+- **The official `mcp` SDK, as an optional extra.** `datadouble[mcp]` installs it; only `refine mcp` imports it, and without it the command says how to install it.
+
+**Why:** An agent outside the boundary should need no glue code to take part, and it should have no more power than a contributor's token gives it. Wrapping the API keeps every rule in the session, where people's tools meet the same checks. A session with tools for accepting would let an agent decide; leaving them out keeps "agents propose, people decide" true even when someone gives the server an owner's token. The SDK and its dependencies matter only to people running an agent, so the core library doesn't carry them.
+
+### 203. A new survey adopts the spec files it starts from {#decision-203}
+
+**Decided:** A refine session that starts a new survey with `--spec` and the pipeline's spec files takes the files as its owner's accepted decisions, and then judges, in the background, the columns they give no rule. The [refine session](using/refine.md#start-from-specs) page documents it.
+
+- **The catalog first.** Before it writes anything, the session reads the live catalog of the spec's sources and records the structure of every column of every table, with catalog queries only, so the survey names the whole database.
+- **Proposed by `unknown`, accepted by the owner.** Drift proposes what the files say, as it always does, and the owner accepts each proposal with the reason "in the spec the survey started from". The proposals keep the `unknown` actor because nobody knows who wrote the specs; the owner's acceptance makes them reviewed. A `spec.adopted` event per file records its name and hash, and every acceptance cites those events.
+- **The specs' silence is adopted too.** Every table no spec excludes or copies without rows is kept, and every column of a kept table that no spec names keeps real values. Rendering writes no line for either, so the survey renders the files back byte for byte.
+- **What drift can't settle stays open.** Drift's questions stay questions, and nothing is adopted for a subject one is about. Rules for a column and a path inside it, and a size that extends one not adopted, stay proposals.
+- **No flag.** A new survey with spec files always adopts them. Later opens run drift alone, as before.
+- **A pattern is one decision.** A glob in `exclude` or `structure_only` is a subject of its own, `pattern/<glob>`, adopted like any other setting. Each table it matches takes its disposition, derived when read, with no decision per table, so the specs still render byte for byte, a new table that matches is covered as soon as it appears, and changing the pattern is one drift proposal, not hundreds. The web view and `GET /subjects` show such a table as decided by the pattern.
+- **The first open is all or nothing.** A new survey's log is held in memory until its first open is complete, then written as a new file renamed into place. A process that fails or is killed partway leaves no log, so the next start begins again; a half-adopted survey, which later opens would take for a finished one, can't happen.
+- **A judge pass over the rest.** Right after serving starts, the session, as `session/survey`, does what `datadouble survey` does for each kept table with columns that keep real values by default. It writes facts as a `survey` inquiry and proposes rules on top of `keep_real`, never accepting them. It judges one table fewer at once than the judge model allows, leaving room for people's inquiries. A restarted session carries it on from the tables not yet answered, and `GET /survey` reports its progress.
+- **An outage is waited out.** Unlike `datadouble survey`, which stops using a model after three tables in a row fail, the pass backs off, from a minute up to ten, and carries on when the model answers. A table whose own calls fail three times while the model answers others ends as failed, for the next start.
+
+**Why:** A pipeline's hand-written specs are decisions its owner already made. Making the owner accept hundreds of them one by one buys no review, and leaving them as proposals hides the few things that do need a person among many that don't. But the specs say nothing about most columns, and "nobody wrote a rule" is not evidence that a column holds nothing personal. The judge pass gathers that evidence without blocking the session, and its proposals sit beside the adopted default, so the difference between what the specs say and what the data shows is plain to see. Asking for a flag would only make people choose between two ways of doing the same thing.
+
 ## Open
 
 No questions are open at present.

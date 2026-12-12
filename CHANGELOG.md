@@ -45,9 +45,16 @@ entry here says how to move to it.
   that narrows another a spec that `extends` it; dispositions become
   `exclude` and `structure_only`; handling becomes `anonymize` rules; and
   false alarms that a PII scan finding backs become
-  `verify.pii_scan.allow` entries. Each rendered line has a comment with
-  its decision's reasoning and id. Rendering replaces only the settings a
-  survey owns in a spec file and keeps every other line, comments included.
+  `verify.pii_scan.allow` entries. A changed or new entry, and one whose
+  decision a person or agent reasoned, has a comment with its decision's
+  reasoning and id. Rendering writes again only the entries whose values
+  changed and keeps every other line, with its comments, quotes, order and
+  JSON path spelling, so a survey started from hand-written specs renders
+  them back byte for byte. A JSON path written twice as `.*` and `[*]`,
+  which mean the same, stays as written, and drift asks which rule it
+  should have. `--table-parts` follows how the pipeline's specs name
+  tables, 1 for bare names, and inquiries find a key's table from the
+  right, as specs do.
   `datadouble.survey.drift` compares spec files with what the survey
   renders and proposes each difference as a decision by a new `unknown`
   actor, so a survey can start from specs written by hand. Until someone
@@ -126,6 +133,80 @@ entry here says how to move to it.
   site's `Origin`, and send `POST` bodies as `application/json`, so a web page
   can't drive a session on loopback through cross-site requests or DNS
   rebinding.
+- **The refine session's web view**
+  ([#297](https://github.com/datadouble/datadouble/issues/297)).
+  A refine session serves a web page at `/`, where the owner URL now lands.
+  It shows the survey as one tree of databases, schemas, tables, columns and
+  JSON paths. Each node shows its decisions, who made them and when, and
+  opens to their reasoning and evidence, its facts as counts and shapes, its
+  questions and its audit trail. Toggles show or hide each level and show
+  only what is unresolved, a filter finds what no person has reviewed or what
+  changed since the session opened or the last pull, and both are kept in
+  the address so a view can be shared. A person with the owner's role
+  accepts and rejects proposals from it, each with a reason. A Sign out
+  button ends the browser's sign-in, and when a sign-in ends for any reason
+  the page says so and stops rather than reconnect. The page is
+  plain HTML, CSS and JavaScript modules in the core package, loads nothing
+  from elsewhere and runs under a strict Content-Security-Policy, and it
+  reads only the API and its event stream. `GET /subjects` summaries now
+  carry each subject's `live` decisions with who last acted on them and
+  when, `GET /subjects/{key}` returns its `events` in full rather than their
+  numbers, the event stream prefers `Last-Event-ID` to `?since=` so a
+  browser resumes where it left off, and `GET /` serves the page rather
+  than answering as `GET /me`. `make check` now also runs the web view's
+  JavaScript tests with Node's own test runner (`make test-js`). The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/#web-view)
+  page describes it.
+- **`datadouble refine mcp` and the `datadouble-refine` skill**
+  ([#298](https://github.com/datadouble/datadouble/issues/298), decision 202).
+  An MCP server over standard input and output wraps a refine session's
+  API, so any MCP client can drive a session as an agent with no code of
+  its own. It has a tool for each thing a contributor may do: read the
+  survey, its unresolved subjects and one subject in full, read the events
+  since a sequence number in place of the event stream, run and read
+  inquiries, propose and amend decisions, ask, answer and withdraw
+  questions, and add code. It has none to accept, reject, supersede or
+  close. It reaches the session as `refine pull` does, with the same
+  options and environment variables, holds one token and never quotes it,
+  and turns `409 stale_version` and `429 too_many_inquiries` into errors
+  that say what to do next. It needs the new `mcp` extra,
+  `pip install 'datadouble[mcp]'`. The `datadouble-refine` agent skill
+  teaches the loop and how to add the server to Claude Code or another
+  client. The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/#mcp)
+  page describes it.
+- **A refine session starts a survey from hand-written specs, and judges
+  what they leave out** (decision 203).
+  A new survey served with `--spec` and the pipeline's spec files reads
+  the live catalog of the spec's sources and records every table and
+  column. Its owner then accepts what the files say, with every other table
+  kept and every other column of a kept table keeping real values, so the
+  survey renders the files back byte for byte and only drift's questions
+  wait for a person. A new `spec.adopted` event records each file's name
+  and hash, and the acceptances cite them. Right after it starts serving,
+  the session runs a judge pass in the background: for each kept table with
+  such columns it does what `datadouble survey` does, as a new `survey`
+  inquiry, writes the facts and proposes rules on top of `keep_real`. It
+  judges one table fewer at once than the judge model allows, waits out a
+  model that goes away, carries on after a restart from the tables it
+  hasn't finished without writing a fact twice, and runs the detectors
+  alone when there is no judge model. A new survey's first open is written
+  whole or not at all, so a session killed partway starts it over. A table
+  pattern in `exclude` or `structure_only`, such as `"tmp_*"`, is a subject
+  of its own, `pattern/tmp_*`, adopted, rendered and drifted like a table's
+  disposition. Each table it matches takes its disposition with no decision
+  of its own: `GET /subjects` and `GET /subjects/{key}` report it as
+  `covered`, and the web view shows such a table as decided, naming the
+  pattern. `GET /survey` reports its progress as
+  `judge_pass`, which the MCP server's `get_survey` passes on, and the web
+  view shows it as a line that updates as the pass goes. `GET
+  /subjects/{key}` now answers for a table or column with no history of its
+  own when something under it has some, as an empty subject, rather than
+  `404`. The web view no longer marks a JSON path whose column has a
+  handling as unresolved, nor a column of an excluded or structure-only
+  table. The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/#start-from-specs)
+  page describes it.
 
 ### Changed
 

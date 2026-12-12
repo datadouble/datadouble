@@ -63,12 +63,15 @@ from datadouble.survey.render import (
     allow_subject,
     allowed_kinds,
     known_tables,
+    listed,
     lookup,
     owned_table,
     read_document,
     scan_kinds,
+    settled,
     size_of,
     spec_file,
+    spelled_twice,
     strings,
     table_key,
     virtual_reference,
@@ -148,6 +151,10 @@ class _Drift:
     known: Known
     proposals: list[DecisionProposed] = field(default_factory=list[DecisionProposed])
     questions: list[QuestionAsked] = field(default_factory=list[QuestionAsked])
+    settled: frozenset[SubjectKey] = frozenset()
+    """Subjects someone decided after drift last asked about them."""
+    unsure: set[SubjectKey] = field(default_factory=set[SubjectKey])
+    """Subjects a file gives more than one rule, which drift asks about and proposes nothing for."""
 
     @property
     def parts(self) -> int:
@@ -227,14 +234,14 @@ class _Drift:
     # Dispositions
 
     def given(self, document: Mapping[str, JsonValue]) -> dict[SubjectKey, Disposition]:
-        """The dispositions a spec file gives the tables it names in full."""
+        """The dispositions a spec file gives the tables it names in full, and its patterns."""
         given: dict[SubjectKey, Disposition] = {}
         for setting, disposition in (
             ("structure_only", Disposition.STRUCTURE_ONLY),
             ("exclude", Disposition.EXCLUDE),
         ):
             for name in strings(document.get(setting)):
-                key = table_key(name, self.parts, self.known)
+                key = listed(name, self.parts, self.known)
                 if key is not None:
                     given[self.state.resolve(key)] = disposition
         return given
@@ -328,11 +335,33 @@ class _Drift:
             for column, rule in table_rules.items():
                 key = ColumnKey(owned[name][0], ColumnName(column))
                 if isinstance(rule, PathsRule):
+                    twice = self.spelled_twice(file, key, rule)
                     for path, inner in rule.paths.items():
-                        self.found(found, PathKey(key, normal_path(path)), handling_of(inner), file)
+                        subject = PathKey(key, normal_path(path))
+                        if subject not in twice:
+                            self.found(found, subject, handling_of(inner), file)
                 else:
                     self.found(found, key, handling_of(rule), file)
         return found
+
+    def spelled_twice(self, file: str, column: ColumnKey, rule: PathsRule) -> set[PathKey]:
+        """The paths ``rule`` writes twice, spelled two ways; asks which rule each should have."""
+        twice: set[PathKey] = set()
+        for spellings in spelled_twice({"paths": dict.fromkeys(rule.paths)}):
+            subject = PathKey(column, normal_path(spellings[0]))
+            twice.add(subject)
+            self.unsure.add(self.state.resolve(subject))
+            if self.state.resolve(subject) in self.settled:
+                continue  # decided since drift asked: rendering writes it once
+            written = " and ".join(repr(spelling) for spelling in spellings)
+            self.ask(
+                subject,
+                f"{file} gives {column} a rule for each of the JSON paths {written}, which name"
+                " the same values, since .* and [*] are the same step. A survey holds one"
+                " rule a path, so rendering leaves the column as written. Which rule should"
+                " it have?",
+            )
+        return twice
 
     def found(
         self,
@@ -349,12 +378,28 @@ class _Drift:
         self, file: str, document: Mapping[str, JsonValue], found: dict[SubjectKey, _Found]
     ) -> None:
         written = lookup(document, ("verify", "pii_scan", "allow"))
+        allowed: dict[SubjectKey, str] = {}
         for name, value in written.items() if isinstance(written, dict) else ():
             subject = allow_subject(name, self.parts, self.known)
             kinds = allowed_kinds(value)
             if subject is None or kinds is None:
                 continue
             key = self.state.resolve(subject)
+            earlier = allowed.setdefault(key, name)
+            if earlier != name:
+                found.pop(key, None)
+                self.unsure.add(key)
+                if key in self.settled:
+                    continue
+                self.ask(
+                    key,
+                    f"{file} allows findings in {key} twice, as {earlier!r} and {name!r}. A"
+                    " survey holds one handling for it, so rendering leaves both as written."
+                    " Which should it be?",
+                )
+                continue
+            if key in self.unsure:
+                continue
             if key in found:
                 self.ask(
                     key,
@@ -389,6 +434,8 @@ class _Drift:
         for record in self.state.accepted(Channel.HANDLING):
             choice = record.choice
             keeps = isinstance(choice, HandlingChoice) and choice.rule is None
+            if record.subject in self.unsure:
+                continue
             if record.subject not in found and not (keeps and not _scans(record)):
                 reasoning = (
                     f"no spec anonymizes {record.subject} or allows findings in it, so it keeps"
@@ -407,7 +454,7 @@ def drift(state: State, files: Mapping[str, str]) -> list[Drift]:
     first, sizes then dispositions then handling then references, and
     questions last.
     """
-    run = _Drift(state, known_tables(state))
+    run = _Drift(state, known_tables(state), settled=settled(state))
     pipeline = state.header.pipeline
     documents = {file: read_document(text, file) for file, text in sorted(files.items())}
     sizes: dict[str, str] = {}

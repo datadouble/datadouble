@@ -14,6 +14,10 @@ wrote because of it, and the subject's new version. A stale ``if_version``
 gets ``409`` and the events the caller missed. ``GET /events/stream`` sends
 every event as a server-sent event whose id is its sequence number, so a
 watcher that reconnects with ``Last-Event-ID`` or ``since`` misses nothing.
+
+The session also serves its web view: ``GET /`` and ``GET /ui/{name}`` send
+the static files in the ``ui`` directory beside this module, a page and the
+modules it loads, which read and write through the same API.
 """
 
 import asyncio
@@ -21,9 +25,12 @@ import contextlib
 import ipaddress
 import json
 import socket
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from hashlib import sha256
 from http import HTTPStatus
+from importlib.resources import files
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import uvicorn
@@ -44,7 +51,7 @@ from datadouble.survey.access import (
     Tokens,
     cookie_name,
 )
-from datadouble.survey.keys import SubjectKey, SubjectKeyError, parent, parse_key
+from datadouble.survey.keys import SubjectKey, SubjectKeyError, TableKey, parent, parse_key
 from datadouble.survey.model import DecisionStatus, Event, KeyContext
 from datadouble.survey.render import RenderError, SpecFileError
 from datadouble.survey.session import (
@@ -69,6 +76,7 @@ from datadouble.survey.session import (
     json_of,
 )
 from datadouble.survey.state import (
+    Coverage,
     DecisionRecord,
     FactRecord,
     InquiryRecord,
@@ -290,11 +298,47 @@ def _unresolved(state: State, record: SubjectRecord) -> bool:
     return any(state.questions[seq].status is QuestionStatus.OPEN for seq in record.questions)
 
 
-def _summary(state: State, record: SubjectRecord) -> JsonValue:
-    decisions = [state.decisions[seq] for seq in record.decisions]
-    current = {
-        str(channel): seq for (key, channel), seq in state.current.items() if key == record.key
+def _brief(record: DecisionRecord, at: str) -> JsonValue:
+    """A live decision in brief: what it chooses, who last acted on it and when."""
+    by = record.decided_by or record.proposed_by
+    return {
+        "id": record.id,
+        "channel": str(record.channel),
+        "status": str(record.status),
+        "choice": _dump(record.choice),
+        "by": _dump(by),
+        "at": at,
+        "reviewed": record.reviewed,
+        "stale": bool(record.stale),
     }
+
+
+type _Currents = Mapping[SubjectKey, Mapping[str, int]]
+
+
+def _currents(state: State) -> _Currents:
+    """Each subject's current decision on each channel, read once for a whole response."""
+    found: dict[SubjectKey, dict[str, int]] = {}
+    for (key, channel), seq in state.current.items():
+        found.setdefault(key, {})[str(channel)] = seq
+    return found
+
+
+def _current_of(state: State, record: SubjectRecord) -> _Currents:
+    """One subject's current decisions, from its own decisions alone: no scan of the state."""
+    found: dict[str, int] = {}
+    for seq in record.decisions:
+        channel = state.decisions[seq].channel
+        if state.current.get((record.key, channel)) == seq:
+            found[str(channel)] = seq
+    return {record.key: found}
+
+
+def _summary(
+    state: State, record: SubjectRecord, currents: _Currents, when: Callable[[int], str]
+) -> JsonValue:
+    decisions = [state.decisions[seq] for seq in record.decisions]
+    current = currents.get(record.key, {})
     return {
         "key": str(record.key),
         "kind": _noun(record.key),
@@ -313,14 +357,66 @@ def _summary(state: State, record: SubjectRecord) -> JsonValue:
         ],
         "inquiries": [seq for seq in record.inquiries if state.inquiries[seq].outcome is None],
         "unresolved": _unresolved(state, record),
+        "live": [_brief(d, when(d.version)) for d in decisions if d.status in _LIVE],
     }
 
 
-def _held(state: State, record: SubjectRecord) -> JsonValue:
+def _coverage(found: Coverage | None) -> JsonValue:
+    """The table pattern a table takes its disposition from, if any."""
+    if found is None:
+        return None
+    return {
+        "pattern": str(found.pattern),
+        "glob": found.pattern.glob,
+        "disposition": str(found.disposition),
+        "decision": found.decision,
+    }
+
+
+def _table_of(key: SubjectKey) -> TableKey | None:
+    """The table a subject is, or is in; None for a subject outside the data."""
+    current: SubjectKey | None = key
+    while current is not None and not isinstance(current, TableKey):
+        current = parent(current)
+    return current
+
+
+def _covered(state: State, keys: Iterable[SubjectKey], *, case_sensitive: bool) -> JsonValue:
+    """Each table of ``keys``, or that holds one, that a table pattern covers."""
+    found: dict[str, JsonValue] = {}
+    for table in sorted({t for key in keys if (t := _table_of(key)) is not None}):
+        coverage = state.covering(table, case_sensitive=case_sensitive)
+        if coverage is not None:
+            found[str(table)] = _coverage(coverage)
+    return found
+
+
+def _unrecorded(key: SubjectKey) -> JsonValue:
+    """A subject with no history of its own, such as a table only its columns' facts name."""
+    return {
+        "key": str(key),
+        "kind": _noun(key),
+        "parent": _key(parent(key)),
+        "version": 0,
+        "aliases": [],
+        "fact_count": 0,
+        "current": {},
+        "proposed": [],
+        "stale": [],
+        "unreviewed": [],
+        "questions": [],
+        "inquiries": [],
+        "unresolved": False,
+        "live": [],
+        "events": [],
+        "facts": [],
+        "decisions": [],
+    }
+
+
+def _held(state: State, record: SubjectRecord, currents: _Currents) -> JsonValue:
     """What holds for a subject now: its facts, live decisions and open questions."""
-    current: dict[str, JsonValue] = {
-        str(channel): seq for (key, channel), seq in state.current.items() if key == record.key
-    }
+    current: JsonValue = dict(currents.get(record.key, {}))
     return {
         "kind": _noun(record.key),
         "parent": _key(parent(record.key)),
@@ -355,6 +451,7 @@ def state_document(state: State, last: str) -> bytes:
     header = state.header
     unresolved = state.unresolved()
     session = state.session
+    currents = _currents(state)
     document: JsonValue = {
         "format_version": header.format_version,
         "pipeline": header.pipeline,
@@ -384,7 +481,7 @@ def state_document(state: State, last: str) -> bytes:
         "questions": [
             _question(record) for record in state.open_questions() if record.subject is None
         ],
-        "subjects": {str(record.key): _held(state, record) for record in state.walk()},
+        "subjects": {str(record.key): _held(state, record, currents) for record in state.walk()},
     }
     text = json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False)
     return f"{text}\n".encode()
@@ -480,6 +577,55 @@ class _Render(BaseModel):
 type _Handler = Callable[[Request, Caller], Awaitable[Response]]
 
 
+# The web view
+
+UI_CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self';"
+    " connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none';"
+    " frame-ancestors 'none'"
+)
+"""The Content-Security-Policy of the web view's files: its own files only, no inline script."""
+
+_MEDIA = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class Asset:
+    """One of the web view's files, as it is served."""
+
+    body: bytes
+    media_type: str
+    etag: str
+
+
+def ui_assets() -> dict[str, Asset]:
+    """The web view's files by name, from the ``ui`` directory in the package."""
+    found: dict[str, Asset] = {}
+    for entry in files("datadouble.survey").joinpath("ui").iterdir():
+        media = _MEDIA.get(Path(entry.name).suffix)
+        if media is not None and entry.is_file():
+            body = entry.read_bytes()
+            found[entry.name] = Asset(body, media, f'"{sha256(body).hexdigest()[:32]}"')
+    return found
+
+
+def _served(request: Request, asset: Asset) -> Response:
+    headers = {
+        "Content-Security-Policy": UI_CSP,
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+        "Cache-Control": "no-cache",
+        "ETag": asset.etag,
+    }
+    if request.headers.get("if-none-match") == asset.etag:
+        return Response(status_code=304, headers=headers)
+    return Response(asset.body, media_type=asset.media_type, headers=headers)
+
+
 _NO_TOKENS = "this session has no tokens: every caller acts as its owner"
 
 
@@ -498,6 +644,7 @@ class _Api:
         self.tokens = tokens
         self.stopping = stopping
         self.closed: Callable[[], None] = lambda: None
+        self.assets = ui_assets()
 
     @property
     def context(self) -> KeyContext:
@@ -520,6 +667,31 @@ class _Api:
                     raise AuthError(403, message)
                 request.state.grant = grant
                 return await handler(request, grant.caller)
+            except _EXPLAINED as error:
+                return _failed(error)
+
+        return answered
+
+    def page(self, name: str | None = None) -> Callable[[Request], Awaitable[Response]]:
+        """An endpoint for the web view's file ``name``, or the one its path names.
+
+        The files hold nothing about the survey, so they need no token: the
+        page asks the API who the caller is, and explains how to sign in when
+        the answer is no one. The guard still checks every request, and a
+        ``?token=`` signs the browser in, as on any other path.
+        """
+
+        async def answered(request: Request) -> Response:
+            try:
+                self.guard(request)
+                if "token" in request.query_params:
+                    return self._welcome(request)
+                wanted = name or request.path_params["name"]
+                asset = self.assets.get(wanted)
+                if asset is None:
+                    message = f"the web view has no file {wanted!r}"
+                    raise NotFoundError(message)
+                return _served(request, asset)
             except _EXPLAINED as error:
                 return _failed(error)
 
@@ -548,6 +720,10 @@ class _Api:
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
         return response
+
+    def _when(self, seq: int) -> str:
+        """The time of event ``seq``."""
+        return self.refine.event(seq).at.isoformat()
 
     def _subject(self, request: Request) -> SubjectKey:
         return parse_key(request.path_params["key"], self.refine.state.header.table_parts)
@@ -619,6 +795,7 @@ class _Api:
 
     async def survey(self, request: Request, caller: Caller) -> Response:
         del request, caller
+        background = self.refine.background
         with self.refine.reading() as state:
             header = state.header
             unresolved = state.unresolved()
@@ -653,6 +830,7 @@ class _Api:
                 "inquiries": [record.id for record in state.running()],
                 "source": self.refine.inquirer is not None,
                 "pulled": _pulled(self.refine.last_pull),
+                "judge_pass": None if background is None else background.report(),
             }
         return JSONResponse(body)
 
@@ -670,25 +848,45 @@ class _Api:
             under = None
             if under_text is not None:
                 under = state.resolve(parse_key(under_text, state.header.table_parts))
-            found = [
-                _summary(state, record)
-                for record in state.walk()
-                if (under is None or _within(record.key, under))
-                and (not unresolved or _unresolved(state, record))
+            currents = _currents(state)
+            inside = [
+                record for record in state.walk() if under is None or _within(record.key, under)
             ]
-        return JSONResponse({"subjects": found})
+            found = [
+                _summary(state, record, currents, self._when)
+                for record in inside
+                if not unresolved or _unresolved(state, record)
+            ]
+            covered = _covered(
+                state,
+                (record.key for record in inside),
+                case_sensitive=self.refine.case_sensitive,
+            )
+        return JSONResponse({"subjects": found, "covered": covered})
 
     async def subject(self, request: Request, caller: Caller) -> Response:
         del caller
         key = self._subject(request)
         with self.refine.reading() as state:
             record = state.subject(key)
+            resolved = state.resolve(key)
+            table = resolved if isinstance(resolved, TableKey) else None
+            covered = (
+                None
+                if table is None
+                else state.covering(table, case_sensitive=self.refine.case_sensitive)
+            )
             if record is None:
-                message = f"{key} has no history in the survey"
-                raise NotFoundError(message)
+                if not any(_within(other, resolved) for other in state.subjects):
+                    message = f"{key} has no history in the survey"
+                    raise NotFoundError(message)
+                return JSONResponse(
+                    {**_as_dict(_unrecorded(resolved)), "covered": _coverage(covered)}
+                )
             body: JsonValue = {
-                **_as_dict(_summary(state, record)),
-                "events": list(record.events),
+                **_as_dict(_summary(state, record, _current_of(state, record), self._when)),
+                "covered": _coverage(covered),
+                "events": [json_of(self.refine.event(seq)) for seq in record.events],
                 "facts": [_fact(state.facts[seq]) for seq in record.facts],
                 "decisions": [_decision(state.decisions[seq]) for seq in record.decisions],
                 "questions": [_question(state.questions[seq]) for seq in record.questions],
@@ -710,8 +908,10 @@ class _Api:
 
     async def stream(self, request: Request, caller: Caller) -> Response:
         del caller
-        header = request.headers.get("last-event-id")
-        since = self._number(request, "since", int(header) if header and header.isdigit() else 0)
+        # A browser's EventSource reconnects to the URL it first opened, ?since= and all, and
+        # says where it got to in Last-Event-ID; so the header, when it has a number, wins.
+        header = request.headers.get("last-event-id", "")
+        since = int(header) if header.isdigit() else self._number(request, "since", 0)
         grant: Grant = request.state.grant
         return StreamingResponse(
             self._streamed(since, lambda: self._holds(grant)),
@@ -894,7 +1094,8 @@ def application(
         return Route(path, api.endpoint(handler, needs), methods=methods)
 
     routes = [
-        route("/", api.me, get),
+        Route("/", api.page("index.html"), methods=get),
+        Route("/ui/{name}", api.page(), methods=get),
         route("/me", api.me, get),
         route("/sign-out", api.sign_out, post),
         route("/tokens", api.list_tokens, get, owner),

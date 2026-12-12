@@ -16,13 +16,16 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from datadouble.classify import ClassifyError, Judge, load_models, select
+from datadouble.catalog import Catalog
+from datadouble.classify import ClassifyError, Judge, ModelEntry, load_models, select
 from datadouble.engine import Inquiring, Profiling
-from datadouble.names import TableName
+from datadouble.planner import SourceCatalog, collisions, merge
 from datadouble.registry import Registry, RegistryError
+from datadouble.run import catalogs
 from datadouble.spec import Spec
-from datadouble.survey.inquiries import InquiryError, Inside
+from datadouble.survey.inquiries import InquiryError, Inside, find_table
 from datadouble.survey.keys import SubjectKey, TableKey, parent
+from datadouble.survey.state import SurveyError
 
 
 def table_of(subject: SubjectKey) -> TableKey:
@@ -51,13 +54,12 @@ class SpecSource:
     def inside(self, subject: SubjectKey) -> Generator[Inside]:
         """A profiling session on the source that holds ``subject``'s table."""
         table = table_of(subject)
-        name = TableName.of(*table.parts)
         engine = self.registry.engine(self.spec.engine)
         with ExitStack() as stack:
             for source in self.spec.sources.values():
                 session = stack.enter_context(engine.connect(source.connection))
                 catalog = session.catalog()
-                if catalog.table(name) is None:
+                if find_table(catalog, table) is None:
                     continue
                 if not isinstance(session, Profiling):
                     message = f"{self.spec.engine} sources don't take inquiries yet"
@@ -79,6 +81,26 @@ class SpecSource:
         raise InquiryError(message)
 
 
+def sources(spec: Spec, registry: Registry) -> tuple[SourceCatalog, ...]:
+    """The live catalog of every source of ``spec``, read on connections closed again at once."""
+    engine = registry.engine(spec.engine)
+    with ExitStack() as stack:
+        sessions = {
+            name: stack.enter_context(engine.connect(source.connection))
+            for name, source in spec.sources.items()
+        }
+        found = catalogs(sessions)
+    problems = collisions(found)
+    if problems:
+        raise SurveyError("; ".join(problems))
+    return found
+
+
+def read_catalog(spec: Spec, registry: Registry) -> Catalog:
+    """Every source's live catalog, merged: what a new survey records before it adopts specs."""
+    return merge(sources(spec, registry))
+
+
 def start_judge(
     spec: Spec,
     registry: Registry,
@@ -86,7 +108,7 @@ def start_judge(
     *,
     work: Path,
     log: Callable[[str], None],
-) -> tuple[Judge | None, str | None]:
+) -> tuple[Judge, ModelEntry] | None:
     """Start the judge model ``spec`` names from the machine's model list, kept open on ``stack``.
 
     A model that isn't a judge, or that won't start, leaves the session
@@ -95,7 +117,7 @@ def start_judge(
     try:
         entry = select(load_models(), spec.survey.model)
         if entry is None:
-            return None, None
+            return None
         factory = registry.classifier(entry.kind)
         runtime = None
         if spec.runtime is not None:
@@ -104,7 +126,7 @@ def start_judge(
         started = stack.enter_context(factory(entry, runtime, (work / ".model").resolve()))
     except (ClassifyError, RegistryError) as error:
         log(f"the judge model didn't start, so verdicts and examples can't be asked for: {error}")
-        return None, None
+        return None
     if not isinstance(started, Judge):
-        return None, None
-    return started, entry.model
+        return None
+    return started, entry

@@ -46,9 +46,14 @@ The first line is the **header**:
   version it found.
 - `pipeline` is the pipeline's name. Specs rendered from the survey are named
   from it.
-- `table_parts` is how many parts a table's name has for the source's engine:
-  2 for MySQL (database and table), 3 for PostgreSQL (database, schema and
-  table). The next section explains why the log needs it.
+- `table_parts` is how many parts the survey names a table with, which
+  follows how the pipeline's specs name tables. Specs whose MySQL source URL
+  names a database can name tables bare, `contacts`, so their survey takes 1.
+  Specs that write `crm.contacts` take 2, and PostgreSQL's
+  `crm.public.contacts` takes 3. A survey that `datadouble survey` starts
+  takes every part the source's catalog gives a table, 2 for MySQL and 3 for
+  PostgreSQL, and its rendered specs name tables in full. The next section
+  explains why the log needs it.
 - `created_at` is when the survey was started.
 
 Every line after the header is one **event**. An event records one thing that
@@ -69,15 +74,25 @@ names that thing in a form a person can read and type.
 | JSON path | a column's key, `:`, and a path | `crm.leads.payload:$.consumer.phone` |
 | size | `size/` and the size's name | `size/qa` |
 | code base | `code/`, a name, `@` and a revision | `code/web-app@4f2a1c` |
+| table pattern | `pattern/` and the glob | `pattern/tmp_*` |
 
 A size is one of the specs the survey renders, such as the `qa` size of the
 `crm` pipeline. A code base is a repository whose code uses the source, at
-one revision.
+one revision. A table pattern is a glob a spec's `exclude` or
+`structure_only` lists, such as `"tmp_*"` or `"TABLE *"`, written after the
+prefix exactly as the spec writes it, spaces and all. It matches tables as a
+build matches them, part by part from the right, and with the spec's
+`case_sensitive` setting.
 
-A table's name has a fixed number of parts for each engine, so the key
-`crm.contacts.email` is a column for MySQL and a table for PostgreSQL. That
-is why the header records `table_parts`: with it, a key's number of parts says
-whether it names a table or a column.
+Every table key in one survey has the same number of parts, so the key
+`crm.contacts.email` is a column in a survey that names tables in two parts
+and a table in one that names them in three. That is why the header records
+`table_parts`: with it, a key's number of parts says whether it names a table
+or a column. An inquiry finds a key's table in the source the way a spec
+does, matching its parts from the right, so `contacts` finds
+`crm.contacts`. A table whose whole name is the key wins, and a key that
+fits several tables fails, naming them. A reference whose parent the
+survey's number of parts can't name alone is left unchecked.
 
 A JSON path uses the same small subset of JSONPath as anonymization's
 `paths` rules: `.name` or `["name"]` for a member, `[0]` for an element, and
@@ -182,6 +197,7 @@ decision.
 | `session.opened` | `mode`, `owner` | A session of mode `survey` or `refine`, and the person who started it. |
 | `session.closed` | | The session ended. |
 | `spec.rendered` | `spec`, `digest` | A spec rendered from the accepted decisions, and its file's hash. |
+| `spec.adopted` | `file`, `digest` | A spec file a new survey started from, by its name, and its hash. Only a person adopts a spec. |
 
 Facts, decisions and questions are named by the sequence number of the event
 that created them. So `rests_on: [40, 51]` points at whatever events 40 and 51
@@ -195,6 +211,16 @@ An inquiry is named by its `inquiry.asked` event, and ends once. The facts an
 `inquiry.ended` event lists must come after the inquiry, and only an answered
 inquiry has facts. A session can't close while an inquiry is still running,
 so whatever ends a session first ends its inquiries as `interrupted`.
+
+A `survey` inquiry is one table's turn in a refine session's
+[judge pass](using/refine.md#judge-pass). Only the session asks one, as
+`session/survey`, and it takes no parameters. Its answer is the facts its
+`inquiry.ended` lists, and it has no answer of its own.
+
+A survey started from hand-written specs begins with a `spec.adopted` event
+for each spec file, written by the session's owner. The owner's
+`decision.accepted` events for what the files say cite them as evidence, so
+the log shows which files, at which hash, each adopted decision came from.
 
 ## Facts {#facts}
 
@@ -233,7 +259,7 @@ current decision.
 | Channel | Subject | Choice |
 | --- | --- | --- |
 | `sizes` | size | The size's `seeds`, and the size it `extends`, if it only narrows another. |
-| `disposition` | table | `keep`, `structure_only` or `exclude`. |
+| `disposition` | table, table pattern | `keep`, `structure_only` or `exclude`. A pattern's `keep` means no spec lists it. |
 | `handling` | column, JSON path | A `method`, its `rule`, and an optional `where` condition. |
 | `relations` | column | The column it references, and an optional `when` condition; or none. |
 

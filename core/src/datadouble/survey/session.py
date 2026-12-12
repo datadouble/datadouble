@@ -47,8 +47,10 @@ from typing import IO, Annotated, Protocol, Self
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
+from datadouble.catalog import Catalog
 from datadouble.classify import Judged
 from datadouble.names import SpecName
+from datadouble.survey.adopt import Start, adopt, catalog_facts, table_keys
 from datadouble.survey.drift import drift
 from datadouble.survey.inquiries import Answer, InquiryError, Inside, ask, events
 from datadouble.survey.keys import SubjectKey
@@ -196,6 +198,14 @@ class Inquirer(Protocol):
         ...
 
 
+class Background(Protocol):
+    """Work the session does by itself in the background, such as its judge pass."""
+
+    def report(self) -> JsonValue:
+        """How far the work has got, for ``GET /survey``."""
+        ...
+
+
 @dataclass(frozen=True, slots=True)
 class Caller:
     """Who makes a request. The API's authorization hook says who."""
@@ -234,6 +244,11 @@ class Options:
     """Inquiries that may wait for a worker; past that, asking another is refused."""
     mode: SessionMode = SessionMode.REFINE
     """Which command opens the session: ``refine``, or ``survey``, which closes itself."""
+    catalog: Callable[[], Catalog] | None = None
+    """Reads the live catalog of the sources the session's spec names. A new survey with
+    spec files reads it, records every table and column, and adopts what the specs say."""
+    case_sensitive: bool = False
+    """Whether the spec matches table and column names case-sensitively."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -324,17 +339,21 @@ def _busy(directory: Path, text: str) -> str:
     )
 
 
-def _question_of(fact: Fact) -> tuple[object, ...] | None:
+type _Question = tuple[str, object, object]
+"""A fact's kind and the two things that say which question of that kind it answers."""
+
+
+def _question_of(fact: Fact) -> _Question | None:
     """What question a fact answers, so a newer answer can contradict it; None if none can."""
     match fact:
         case CountFact():
-            return ("count", fact.condition)
+            return ("count", fact.condition, None)
         case ShapeFact() | DistinctFact():
-            return (fact.fact,)
+            return (fact.fact, None, None)
         case VerdictFact() | LabelFact():
-            return (fact.fact, fact.model)
+            return (fact.fact, fact.model, None)
         case ReferenceFact():
-            return ("reference", str(fact.parent))
+            return ("reference", str(fact.parent), None)
         case RuleTrialFact():
             return ("rule_trial", fact.rule.model_dump_json(), fact.where)
         case _:
@@ -493,6 +512,11 @@ class Refine:
         self._loose = 0
         self._flagged: set[tuple[int, int]] = set()
         self._asked: set[tuple[int, int]] = set()
+        self._catalog = options.catalog
+        self.case_sensitive = options.case_sensitive
+        """Whether the spec matches names case-sensitively, as its table patterns do."""
+        self.background: Background | None = None
+        """The session's own work in the background, such as its judge pass, if it has any."""
         for event in self.survey.events:
             self._remember(event)
 
@@ -567,6 +591,13 @@ class Refine:
         with self._mutex:
             if self.survey.dropped is not None:
                 self.log(self.survey.dropped)
+            # A survey with no events yet starts from its spec files, if the session can read
+            # the source's catalog; the catalog is read before anything is written.
+            catalog = (
+                self._catalog()
+                if self._catalog is not None and specs and self.state.seq == 0
+                else None
+            )
             session = self.state.session
             if session is not None and session.mode is not self.mode:
                 message = (
@@ -597,8 +628,37 @@ class Refine:
                 )
             for cause in self._changed():
                 self._flag(cause)
-            for found in drift(self.state, specs):
-                self._append(found)
+            if catalog is not None:
+                try:
+                    self._adopt(owner, catalog, specs)
+                except Exception as error:
+                    message = (
+                        f"{error}; the survey didn't start and nothing of it was written, so"
+                        " serving the state directory again starts it over"
+                    )
+                    raise SessionError(message) from error
+            else:
+                for found in drift(self.state, specs):
+                    self._append(found)
+            # A new survey reaches the disk only now, whole: a process that stopped before
+            # this point left nothing, and the next one starts the survey over.
+            self.survey.commit()
+
+    def _adopt(self, owner: str, catalog: Catalog, specs: Mapping[str, str]) -> None:
+        """Record the catalog, then take what the spec files say as the owner's decisions."""
+        keys, notes = table_keys(catalog, self.state.header.table_parts)
+        for note in notes:
+            self.log(note)
+        for fact in catalog_facts(catalog, keys):
+            self._append(fact)
+        drifted = [self._append(found) for found in drift(self.state, specs)]
+        start = Start(catalog, keys, specs, owner, case_sensitive=self.case_sensitive)
+        adopted = adopt(self.state, self._append, start, drifted)
+        self.log(
+            f"started the survey from {len(specs)} spec files and the catalog's"
+            f" {len(keys)} tables: {owner} accepted {adopted.decisions} decisions as the specs"
+            f" make them, and {adopted.proposals} proposals wait for a person"
+        )
 
     def _facts_of(self, inquiry: int) -> list[int]:
         """The facts written as the answer to ``inquiry``, which name it as their evidence."""
@@ -632,6 +692,11 @@ class Refine:
         with self._mutex:
             found = self.survey.since(seq)
         return found if limit is None else found[:limit]
+
+    def event(self, seq: int) -> Event:
+        """The event with sequence number ``seq``, which the log holds."""
+        with self._mutex:
+            return self.survey.events[seq - 1]
 
     def version(self, subject: SubjectKey | None) -> int:
         """A subject's version, or the survey-wide version for None."""
@@ -783,6 +848,9 @@ class Refine:
 
     def inquire(self, caller: Caller, request: Inquire) -> Written:
         """Ask an inquiry. It runs in the background; the log says how it ends."""
+        if request.inquiry is InquiryKind.SURVEY:
+            message = "only the session asks survey inquiries, in its judge pass"
+            raise RefusedError(message)
         inquirer = self.inquirer
         if inquirer is None:
             message = (
@@ -875,16 +943,35 @@ class Refine:
             self.closed = True
             return Written(closed, tuple(ended))
 
-    def record(self, event: Event) -> Event:
-        """Write an event the session makes as itself, such as a survey's facts and decisions."""
+    def record(self, event: Event, *, contradict: bool = False) -> Event:
+        """Write an event the session makes as itself, such as a survey's facts and decisions.
+
+        A refine session also writes as ``session/survey``, in its judge pass.
+        With ``contradict``, a fact contradicts older facts that answer the
+        same question differently, as an inquiry's answer does.
+        """
         with self._mutex:
             self._writable()
-            if event.actor != self.actor:
+            if event.actor not in (self.actor, SURVEY_ACTOR) or (
+                self.mode is SessionMode.SURVEY and event.actor != self.actor
+            ):
                 message = (
                     f"a {self.mode} session records only its own events, not {event.actor.id}'s"
                 )
                 raise RefusedError(message)
-            return self._append(event)
+            written = self._append(event)
+            if contradict and isinstance(written, FactObserved):
+                self._contradict_older(written.seq, written.fact)
+            return written
+
+    @contextmanager
+    def batched(self) -> Generator[None]:
+        """Hold the session while many events are written, and sync them to disk once.
+
+        Nobody reads the survey until the batch is written and synced.
+        """
+        with self._mutex, self.survey.batched():
+            yield
 
     def finish(self, reasoning: str) -> Event:
         """Close a survey session as itself, once its work is written."""
@@ -1172,7 +1259,7 @@ def _open_survey(path: Path, options: Options) -> Survey:
                 " parts its tables' names have"
             )
             raise SessionError(message)
-        return Survey.create(path, options.pipeline, options.table_parts)
+        return Survey.start(path, options.pipeline, options.table_parts)
     survey = Survey.open(path)
     header = survey.state.header
     mismatched = [

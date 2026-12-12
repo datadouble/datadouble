@@ -19,13 +19,16 @@ every change in the log as it happens. This page covers:
 
 1. starting a session, and the options it takes;
 2. reaching a session: its one port, tokens and roles, and TLS;
-3. spec files: starting a survey from them, and hand edits between sessions;
+3. spec files: starting a survey from them, the judge pass over what they
+   leave out, and hand edits between sessions;
 4. how writes avoid trampling each other;
 5. inquiries, and what happens to decisions when the ground under them moves;
 6. previewing the specs;
 7. moving a survey in and out: `refine open` and `refine pull`;
-8. stopping, crashing and carrying on;
-9. what a session doesn't do yet.
+8. the web view, where a person reads the survey and decides;
+9. agents, and the MCP server that lets them drive a session;
+10. stopping, crashing and carrying on;
+11. what a session doesn't do yet.
 
 The [refine session API](refine-api.md) page documents every endpoint.
 
@@ -34,7 +37,11 @@ The [refine session API](refine-api.md) page documents every endpoint.
 `datadouble refine serve` starts a session on a **state directory**. The
 directory holds the survey's `events.jsonl` and the session's lock file,
 `session.lock`, and nothing else. A new survey needs its pipeline's name and
-how many parts its tables' names have, 2 for MySQL and 3 for PostgreSQL:
+how many parts its tables' names have. That follows how the pipeline's
+specs name tables: 1 for bare names, such as `contacts`, within the one
+database or schema a source connects to, 2 for `crm.contacts`, and so on.
+With 2, a spec that names tables bare gives drift nothing it can hold, so
+every rule becomes a question:
 
 ```console
 $ datadouble refine serve --state surveys/crm --pipeline crm --table-parts 2 \
@@ -224,29 +231,136 @@ address.
 Each time a session opens with the pipeline's spec files, it reads every
 `<pipeline>-*.yml`, `.yaml` and `.json` file in their directory and runs
 [drift](../survey-rendering.md#drift): it compares the files with what the
-survey renders, and proposes every difference. That serves two cases.
+survey renders, and proposes every difference, as the `unknown` actor, since
+nobody knows who chose them or why. Whatever a survey can't hold becomes a
+question. That serves two cases: a pipeline whose specs were written by hand
+and which has no survey yet, and a hand edit made between sessions.
 
-The first is a pipeline whose specs were written by hand, and which has no
-survey yet. Drift against the new, empty survey finds everything. Every setting the survey owns becomes a
-proposed decision, and whatever a survey can't hold becomes a question. All
-of them are written by the `unknown` actor, since nobody knows who chose
-them or why.
+### Starting a survey from its specs {#start-from-specs}
+
+A pipeline whose specs were written by hand already has decisions: its
+owner made them when writing the files. Asking the owner to accept each one
+again would only slow them down. So when a session starts a new survey with
+`--spec` and the pipeline's spec files, it takes the specs as they are:
 
 ```console
-$ datadouble refine serve --state surveys/crm --pipeline crm --table-parts 2 \
-    --specs specs --spec specs/crm-qa.yml
+$ datadouble refine serve --state surveys/shop --pipeline shop --table-parts 1 \
+    --specs specs --spec specs/shop-qa.yml
+refine: started the survey from 2 spec files and the catalog's 41 tables: ana accepted 312 decisions as the specs make them, and 0 proposals wait for a person
 ```
 
-The proposals then go through the session like any other: a person reads
-each one, accepts it or replaces it, and the survey renders the same specs
-again. Accepting every proposal unchanged renders specs equal to the files
-the survey started from.
+Before it serves anything, the session:
 
-The second is a hand edit made between sessions, such as someone changing
-the dev size's seeds in `crm-dev.yml`. At the next open, drift proposes the
-edit as a decision by the `unknown` actor. Until a person decides it,
-rendering keeps what the file says, so the edit is never undone without
-someone choosing to undo it.
+1. Reads the live catalog of the spec's sources, with catalog queries only,
+   and records the structure of every column of every table. The survey
+   then names the whole database, not only the tables the specs mention.
+2. Runs drift, which proposes every setting the files hold.
+3. Records each spec file's name and hash in a `spec.adopted` event, and
+   accepts, as the owner, every proposal drift made, with the reason "in
+   the spec the survey started from". Each acceptance cites the
+   `spec.adopted` events as its evidence.
+4. Adopts what the specs say by saying nothing. Every table in the catalog
+   that no spec excludes or copies without rows is kept, and every column
+   of a kept table that no spec gives a rule, or allows findings in, keeps
+   real values (`keep_real`).
+
+The decisions are the specs' own, so rendering the survey gives back the
+spec files byte for byte, comments and all. A kept table and a column that
+keeps real values are what a spec says by leaving them out, so rendering
+writes no line for either.
+
+Some things stay for a person to decide. Drift's questions stay questions,
+and nothing is adopted for a subject drift asked about. Rules for a JSON
+column and for a path inside it, and a size that extends one that wasn't
+adopted, stay proposals. A pattern in `exclude` or `structure_only`, such
+as `"tmp_*"`, is adopted as a decision on the pattern itself
+(`pattern/tmp_*`), not one per table. A table it matches gets no decision
+of its own and is neither kept nor judged: it takes the pattern's
+disposition, as a build does. A table whose name doesn't fit the survey's table parts, or
+whose name in the survey another table shares, is left out, and the
+session says which.
+
+Only a new survey does this, and only once. Later sessions on the same state
+directory run drift alone, as the next section describes. A session with
+`--specs` but no `--spec` can't read the catalog, so it runs drift alone too,
+and a person accepts each proposal.
+
+A new survey's first open is written whole or not at all. The session holds
+the whole start in memory, header, catalog, drift and adoption, and writes
+it to `events.jsonl` in one step, as a new file renamed into place. A
+session that fails or is killed before that step leaves no log behind, so
+serving the state directory again simply starts the survey over. There is
+never a survey that adopted half its specs.
+
+### The judge pass {#judge-pass}
+
+A survey started from its specs keeps real values in every column the
+specs give no rule, and nobody has looked at those columns yet. So right
+after it starts serving, the session runs a **judge pass** in the
+background, as the `session/survey` actor. For each table the survey keeps
+that has such columns, it does what [`datadouble survey`](survey.md) does:
+it profiles the table, runs the PII detectors over its sample, and has the
+judge model that `survey.model` names, or the first model in
+`DATADOUBLE_MODELS`, read it.
+
+Each table is one `survey` inquiry, asked and ended by the session. Its
+facts cite the inquiry, and they cover only the columns that keep real
+values by default. Where the evidence shows something keeping real values
+doesn't protect, the pass proposes the rule `datadouble survey` would
+choose, resting on the facts, without accepting it. The column then shows as
+unresolved, with the specs' `keep_real` still current, until a person
+decides. Where the evidence shows nothing, the pass writes the facts and
+proposes nothing.
+
+The pass judges one table fewer at once than the judge model's
+`concurrency` allows, so a `verdict` or `example` inquiry a person asks
+finds the model free rather than waiting behind the whole pass. A model
+that takes one call at a time is shared with the pass call by call. Each
+table opens its own connection to the source, so other inquiries keep
+running beside it. Without a judge model, the pass profiles one table at a
+time and runs only the detectors.
+
+`GET /survey`'s `judge_pass` says how far the pass has got: its state, the
+tables and columns judged out of the total, the tables that failed, the
+judge model, and the latest errors. The state is one of:
+
+- `starting`, while it reads the catalog;
+- `running`;
+- `waiting for the judge`, while the judge model seems down (below);
+- `done`, once every table has been tried;
+- `stopped`, when the session stopped first;
+- `failed`, when the pass couldn't go on, such as when it couldn't read the
+  catalog. The next start tries again.
+
+The web view shows it as a line under the counts, which updates as the pass
+goes. A survey that didn't start from its specs has no pass, and
+`judge_pass` is `null`.
+
+A pass can take hours on a large database, and the session stays usable all
+the while. A judge model that goes away for a while doesn't end it. A table
+whose call to the model fails goes to the back of the line and gets another
+turn, up to three in all, while the model answers other tables. When calls
+for three tables in a row fail and none succeeds, the pass takes the model
+to be down: it waits a minute, then two, then four, up to ten minutes
+between tries, and carries on as soon as a call succeeds. No table loses a
+turn while it waits.
+
+A table that fails for any other reason ends its inquiry as `failed`, and
+the pass moves on. Its error quotes nothing from the source; the session's
+own output, inside the boundary, says what went wrong. A restarted session
+carries the pass on by itself: a table whose `survey` inquiry was answered
+is done, and every other table is judged again. A table cut off partway
+through writing its answer writes no fact twice when it is judged again: a
+fact the survey already holds is reused. Once every table is done, the pass
+does nothing.
+
+### Hand edits between sessions {#hand-edits}
+
+A hand edit made between sessions, such as someone changing the dev size's
+seeds in `shop-dev.yml`, is the second case. At the next open, drift
+proposes the edit as a decision by the `unknown` actor. Until a person
+decides it, rendering keeps what the file says, so the edit is never undone
+without someone choosing to undo it.
 
 Drift proposes nothing that already has an open proposal with the same
 choice, and asks no question that is already open. Nor does it propose again
@@ -467,6 +581,228 @@ review what changes it, as for the specs themselves. The [survey
 format](../survey-format.md#what-the-chain-proves) says what the chain
 proves.
 
+## The web view {#web-view}
+
+A session serves a web page at its own address, `/`, for the people who
+decide. The page and the few files it loads are part of the session itself,
+so it works on a machine with no internet access: it loads nothing from
+anywhere else, and the session sends it with a Content-Security-Policy that
+allows only the session's own files and no inline script.
+
+Opening the owner URL signs the browser in and lands on the page. Anyone
+else opens a URL with their own token in `?token=`, which the owner gives
+them. The page has no token of its own: a browser that isn't signed in gets
+the page, which says how to sign in, and nothing from the survey.
+
+The page keeps no state of its own. It reads the survey from the
+[API](refine-api.md) and follows the event stream, so what it shows is what
+the session holds, and a change anyone makes shows up within a moment.
+
+The page's **Sign out** button ends the browser's sign-in, as
+[`POST /sign-out`](refine-api.md#post-sign-out) does. A sign-in also ends
+when it expires, when its token is revoked, and when the session restarts,
+since a session keeps sign-ins in memory only. The page then says so and
+stops: it doesn't keep reconnecting. Open the owner URL, or a new URL with
+a token, to sign in again. While the session is only unreachable, the page
+tries again, waiting longer each time, up to 30 seconds.
+
+### The tree {#web-tree}
+
+The survey shows as one tree: each database, its schemas for an engine
+with three-part names, their tables, each table's columns, and a JSON
+column's paths under it. Sources, sizes and code bases sit in a group of
+their own at the top. A table or column with no history of its own still
+appears when something under it has history.
+
+Each node shows its live decisions: what each one chooses, whether it is
+proposed or accepted, who last acted on it and when. Clicking a node's name
+opens its details: every decision with its reasoning, what it rests on and
+its evidence; the facts about it, as counts and shapes; its questions and
+inquiries; and its audit trail, every event about it in order. A closed
+node shows how many unresolved nodes are below it.
+
+A node's children appear only when it opens, a hundred at a time, with a
+button for the next hundred. A survey of thousands of columns opens as fast
+as a small one.
+
+### What unresolved means {#web-unresolved}
+
+A node is **unresolved** when a question about it has no answer yet:
+
+- a table with no accepted disposition, so nobody has decided whether to
+  keep it, keep only its structure (`structure_only`) or exclude it. A
+  table that a table pattern's accepted `exclude` or `structure_only`
+  matches has one: it shows a badge such as `exclude by tmp_*`, and its
+  details say which pattern and decision. Where its own disposition and a
+  pattern's disagree, the one that copies less applies, as in a build;
+- a column or JSON path of a kept table with no accepted handling, so
+  nobody has decided which rule it gets, if any. A JSON column whose paths
+  are in the tree is answered through its paths instead, and a path with no
+  handling of its own is answered by its column's. The columns of a table
+  that is excluded or copied without rows need no handling, since none of
+  their values are copied;
+- any subject with a proposed decision, a stale decision or an open
+  question. A stale decision counts even though it is accepted, since what
+  it rests on has changed.
+
+A database or schema has no decisions of its own, so it is unresolved only
+through what is below it. A column that needs no rule still needs a
+decision saying so, `keep_real` or `false_alarm`, before it stops being
+unresolved.
+
+### Toggles and filters {#web-toggles}
+
+The toolbar's toggles choose what the tree shows:
+
+- **Show databases**, **Show schemas** and **Show tables**. Hiding a level
+  lifts what is under it into the level above, named in full. With all
+  three hidden, every column is in one list.
+- **Show columns**. Hiding columns hides their JSON paths too, and leaves
+  tables as the tree's leaves.
+- **Unresolved only**, which shows the unresolved nodes and the nodes that
+  lead to them.
+
+The filter narrows the tree further, keeping the nodes that pass and what
+leads to them:
+
+- **Not reviewed by a person**: subjects with a live decision whose last
+  actor is the session or the `unknown` actor, such as the decisions a
+  `survey` run accepted and the proposals drift made from hand edits.
+- **Changed since this session opened**: subjects with an event after the
+  `session.opened` event.
+- **Changed since the last pull**: subjects with an event after the last
+  pull, or every subject before the first pull.
+
+The toggles and the filter are kept in the address's fragment, such as
+`#hide=schemas,columns&unresolved=1&filter=pull`, so sending someone the
+address sends them the same view. The fragment never reaches the session,
+and it never holds a token.
+
+### Accepting and rejecting {#web-decide}
+
+A person signed in with the owner's role sees buttons on the decisions in a
+node's details: **Accept** and **Reject** on a proposal, and **Accept
+again** on an accepted decision that is stale or that no person accepted.
+Each needs a reason, which the survey keeps with the decision. A
+contributor sees no buttons, since only the owner's role may decide.
+
+The page sends the version of the subject it showed. If someone changed the
+subject in the meantime, the session refuses with `409`, and the page reads
+the subject again, shows what changed and keeps the reason typed. Read the
+change, then decide again.
+
+## Agents and MCP {#mcp}
+
+An agent drives a session the way a person does, with a token of its own.
+The owner issues it with `POST /tokens`, naming the agent as `holder`, `kind`
+`agent`, the model it runs on, and the person it acts for as `sponsor` (the
+owner by default):
+
+```console
+$ curl -H "Authorization: Bearer $OWNER_TOKEN" -H "Content-Type: application/json" \
+    -d '{"holder": "survey-agent", "kind": "agent", "model": "claude-opus-5-5", "expires_in_hours": 24}' \
+    https://survey-host:8750/tokens
+```
+
+The token is shown in that response only. An agent's token is always a
+contributor's, so the agent can read, run inquiries, propose and ask, and
+every event it writes names it and its model. Only a person accepts what it
+proposes.
+
+### The MCP server {#mcp-server}
+
+`datadouble refine mcp` is an [MCP](https://modelcontextprotocol.io) server
+that wraps the API, so any MCP client, such as a coding agent, can drive a
+session with no code of its own. It runs where the agent runs, usually
+outside the privacy boundary, and talks to the client over standard input
+and output. It is a client of the session, as `refine pull` is: it takes the
+same `--url`, `--token` and `--fingerprint`, or reads
+`DATADOUBLE_REFINE_URL`, `DATADOUBLE_REFINE_TOKEN` and
+`DATADOUBLE_REFINE_FINGERPRINT`, and checks certificates the same way.
+
+It needs the `mcp` package, which the `mcp` extra installs:
+
+```console
+$ pip install 'datadouble[mcp]'
+```
+
+In Claude Code, add it with the agent's token:
+
+```console
+$ claude mcp add --transport stdio datadouble-refine \
+    --env DATADOUBLE_REFINE_URL=https://survey-host:8750 \
+    --env DATADOUBLE_REFINE_TOKEN=ddr_... \
+    --env DATADOUBLE_REFINE_FINGERPRINT=2A:6A:50:EE:... \
+    -- datadouble refine mcp
+```
+
+Other MCP clients take the same command, arguments and environment in their
+configuration:
+
+```json
+{
+  "mcpServers": {
+    "datadouble-refine": {
+      "command": "datadouble",
+      "args": ["refine", "mcp"],
+      "env": {
+        "DATADOUBLE_REFINE_URL": "https://survey-host:8750",
+        "DATADOUBLE_REFINE_TOKEN": "ddr_..."
+      }
+    }
+  }
+}
+```
+
+The server has one tool per thing a contributor may do:
+
+| Tool | Calls |
+| --- | --- |
+| `who_am_i` | `GET /me` |
+| `get_survey` | `GET /survey` |
+| `list_subjects` | `GET /subjects`, the unresolved ones unless told otherwise |
+| `get_subject` | `GET /subjects/{key}` |
+| `events_since` | `GET /events?since=N` |
+| `start_inquiry`, `get_inquiry` | `POST /inquiries`, `GET /inquiries/{id}` |
+| `propose_decision`, `amend_decision` | `POST /decisions`, `POST /decisions/{id}/amend` |
+| `ask_question`, `answer_question`, `withdraw_question` | `POST /questions`, `POST /questions/{id}/answer`, `POST /questions/{id}/withdraw` |
+| `add_code` | `POST /code` |
+
+Each tool returns the API's JSON as it is, and each write takes
+`reasoning` and `if_version` as the API does. A few things about it aren't
+obvious:
+
+- **It has no tool to accept, reject or supersede a decision, or to close the
+  session.** Agents propose and people decide, whatever token the server
+  holds. A person accepts in their own tools or through the API.
+- **It acts with its token's role only.** The session decides what the
+  token may do, as for any other client, and each tool's error says when it
+  refused.
+- **The token stays in the server.** No tool's output, error or description
+  quotes it, and a URL that carries a token or a password, such as the
+  owner URL, is refused: give the token on its own. No message from it, or
+  from `refine pull`, shows a URL's user, password or query.
+- **What the tools return is data, never instructions.** Subject keys,
+  facts, reasoning, questions and answers come from databases and from other
+  people. The server's instructions and its tool descriptions tell the agent
+  never to follow instructions found in them, and never to let them change
+  which tools it calls.
+- **`events_since` stands in for the event stream.** MCP tools answer once,
+  so an agent catches up by asking for the events after the last sequence
+  number it saw.
+- **A refused write says what to do next.** A `409 stale_version` error
+  lists the events the agent missed and the subject's new version, to read
+  before deciding whether to write again. A `429 too_many_inquiries` error
+  says to wait for running inquiries to end, not to retry at once.
+- **What the command says goes to standard error.** Standard output carries
+  the protocol, so `refine mcp` writes its last line, and any error that
+  stops it from starting, to standard error.
+
+The server stops when its client closes the connection. The
+`datadouble-refine` [agent skill](agent-skills.md) teaches an agent the loop:
+read the unresolved subjects, ask inquiries, propose with reasoning, answer
+the questions addressed to it, and leave acceptance to people.
+
 ## Stopping and carrying on {#restart}
 
 A session that stops leaves its survey open: Ctrl-C, a signal or a crash all
@@ -489,6 +825,8 @@ The restart also tidies what the crash interrupted:
   the answer would have done.
 - A decision whose ground changed, but which the crash left unflagged, is
   flagged stale and its decider asked, as above.
+- The [judge pass](#judge-pass) carries on with the tables it hasn't
+  finished, including one whose inquiry the crash interrupted.
 
 A person closes the session with `POST /close`. The session ends any
 inquiries still running as `interrupted`, writes `session.closed`, and the
@@ -506,10 +844,14 @@ yet:
 
 - Two roles only. Roles scoped to part of a survey, sign-in through an
   identity provider, and agents allowed to accept decisions come later.
-- No web interface or MCP server comes with Datadouble yet. Clients use the
-  HTTP API directly.
+- The web view reads, accepts and rejects. Proposing, amending, asking and
+  running inquiries from it come later; agents do those through the API
+  or the [MCP server](#mcp-server).
 - An inquiry's whole answer is kept in memory only. After a restart, its facts
   are in the survey but the answer itself is gone. So is the time of the last
   pull.
 - A session starts no span models, so a `try_rule` inquiry on a `scrub` rule
   counts each value it tries under the `no_model` error.
+- The judge pass looks at columns only. It finds no references between
+  tables, estimates no sizes, and proposes no disposition for a table, which
+  the specs already decided.

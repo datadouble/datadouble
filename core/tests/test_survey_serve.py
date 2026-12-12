@@ -20,7 +20,7 @@ from pathlib import Path
 import httpx
 import pytest
 import uvicorn
-from pydantic import TypeAdapter
+from pydantic import JsonValue, TypeAdapter
 from starlette.applications import Starlette
 from starlette.requests import Request
 from test_survey_inquiries import Source
@@ -157,6 +157,8 @@ def test_the_survey_and_its_subjects_read_back(client: httpx.Client) -> None:
         "at": (survey["session"])["at"],
     }
     assert survey["source"].value is True
+    # A session with no judge pass says so.
+    assert survey["judge_pass"].value is None
     proposed = write(client, "/decisions", EMAIL, subject=EMAIL, choice=HANDLING)
     seq = number(event(proposed)["seq"])
     assert proposed["version"] == seq
@@ -174,7 +176,14 @@ def test_the_survey_and_its_subjects_read_back(client: httpx.Client) -> None:
     assert keys == [EMAIL]
     everything = get(client, "/subjects")
     assert {s["key"] for s in items(everything["subjects"])} == {EMAIL, "crm.leads"}
-    assert get(client, "/subjects?under=crm.orders") == {"subjects": []}
+    assert get(client, "/subjects?under=crm.orders") == {"subjects": [], "covered": {}}
+    # A table with no history of its own, under which a column has some, reads as empty.
+    table = get(client, "/subjects/crm.contacts")
+    assert table["kind"] == "table"
+    assert table["version"] == 0
+    assert table["parent"].value is None
+    assert items(table["facts"]) == []
+    assert table["current"] == {}
     detail = get(client, f"/subjects/{EMAIL}")
     assert detail["kind"] == "column"
     assert detail["parent"] == "crm.contacts"
@@ -367,6 +376,20 @@ def test_reads_the_api_refuses(client: httpx.Client) -> None:
     assert broken.json()["details"][0]["location"] == "(body)"
 
 
+@dataclass
+class Progress:
+    """A background pass that reports how far it has got."""
+
+    def report(self) -> JsonValue:
+        return {"state": "running", "tables": 3, "judged": 1}
+
+
+def test_the_survey_reports_its_judge_pass(refine: Refine) -> None:
+    refine.background = Progress()
+    with served(application(refine, AsOwner(refine))) as found:
+        assert get(found, "/survey")["judge_pass"] == {"state": "running", "tables": 3, "judged": 1}
+
+
 def test_a_session_without_a_source_answers_503(tmp_path: Path) -> None:
     refine = Refine.start(tmp_path / "state", NEW)
     with served(application(refine, AsOwner(refine))) as client:
@@ -429,7 +452,7 @@ def test_a_session_refuses_other_addresses(text: str, error: str) -> None:
 # The event stream
 
 
-def _frames(lines: Iterator[str], count: int) -> list[Frame]:
+def read_frames(lines: Iterator[str], count: int) -> list[Frame]:
     found: list[Frame] = []
     frame: Frame = {}
     for line in lines:
@@ -454,14 +477,14 @@ def test_a_closed_sessions_stream_ends_after_its_last_event(
     write(client, "/close", None)
     with client.stream("GET", "/events/stream", headers={"Last-Event-ID": "1"}) as response:
         assert response.headers["content-type"].startswith("text/event-stream")
-        frames = _frames(response.iter_lines(), 10)
+        frames = read_frames(response.iter_lines(), 10)
     assert [(f["id"], f["event"]) for f in frames] == [
         ("2", "decision.proposed"),
         ("3", "session.closed"),
     ]
     assert json.loads(frames[0]["data"])["subject"] == EMAIL
     with client.stream("GET", "/events/stream?since=2") as response:
-        assert [f["id"] for f in _frames(response.iter_lines(), 10)] == ["3"]
+        assert [f["id"] for f in read_frames(response.iter_lines(), 10)] == ["3"]
     assert refine.closed
 
 
@@ -485,7 +508,7 @@ def test_a_stream_sends_what_a_close_wrote_while_it_read(
         served(application(refine, AsOwner(refine))) as client,
         client.stream("GET", "/events/stream", params={"since": 1}) as response,
     ):
-        frames = _frames(response.iter_lines(), 10)
+        frames = read_frames(response.iter_lines(), 10)
     assert [f["event"] for f in frames] == ["session.closed"]
 
 
@@ -528,14 +551,14 @@ def test_a_live_session_streams_events_as_they_are_written(
         http.stream("GET", "/events/stream", params={"since": 1}) as stream,
     ):
         lines = stream.iter_lines()
-        assert _frames(lines, 1) == [{"comment": ": the session is still here"}]
+        assert read_frames(lines, 1) == [{"comment": ": the session is still here"}]
         body = {"subject": EMAIL, "choice": HANDLING, "reasoning": "r", "if_version": 0}
         assert http.post("/decisions", json=body).status_code == 200
-        (frame,) = _frames(lines, 1)
+        (frame,) = read_frames(lines, 1)
         assert (frame["id"], frame["event"]) == ("2", "decision.proposed")
         closed = http.post("/close", json={"reasoning": "done", "if_version": 1})
         assert closed.status_code == 200
-        (last,) = _frames(lines, 1)
+        (last,) = read_frames(lines, 1)
         assert last["event"] == "session.closed"
     server.join(10)
     assert not server.is_alive()
@@ -624,7 +647,7 @@ def test_a_killed_session_restarts_where_its_log_ends(tmp_path: Path) -> None:
                 "if_version": 0,
             }
             assert http.post("/decisions", json=city).status_code == 200
-            (frame,) = _frames(lines, 1)
+            (frame,) = read_frames(lines, 1)
             assert frame["id"] == str(seen + 1)
             assert (
                 http.post("/close", json={"reasoning": "done", "if_version": 1}).status_code == 200

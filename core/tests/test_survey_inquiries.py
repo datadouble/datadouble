@@ -56,10 +56,12 @@ from datadouble.survey.inquiries import (
     Answer,
     InquiryError,
     Inside,
+    ask,
     count,
     distinct,
     events,
     example,
+    find_table,
     references,
     shape,
     try_rule,
@@ -70,6 +72,7 @@ from datadouble.survey.log import EVENTS, Survey
 from datadouble.survey.model import (
     Actor,
     ActorKind,
+    InquiryAsked,
     InquiryKind,
     RuleError,
     RuleTrialFact,
@@ -469,7 +472,8 @@ def every_kind_source() -> Source:
 
 def test_no_answer_or_event_holds_a_sampled_value(tmp_path: Path) -> None:
     found = answers_of_every_kind(every_kind_source())
-    assert {a.inquiry for a in found} == set(InquiryKind)
+    # A judge pass's survey inquiry answers with the facts it writes, not an answer of its own.
+    assert {a.inquiry for a in found} == set(InquiryKind) - {InquiryKind.SURVEY}
     path = tmp_path / EVENTS
     with Survey.create(path, SpecName("crm"), 2) as survey:
         survey.append(SessionOpened(actor=REFINE, mode=SessionMode.REFINE, owner=ANA.id))
@@ -484,9 +488,17 @@ def test_no_answer_or_event_holds_a_sampled_value(tmp_path: Path) -> None:
     assert "Quarrington" in json.dumps(ROWS[CONTACTS])
 
 
+def test_a_survey_inquiry_is_not_asked_here() -> None:
+    asked = InquiryAsked(
+        actor=REFINE, subject=CONTACTS_KEY, inquiry=InquiryKind.SURVEY, reasoning="judged"
+    )
+    with pytest.raises(InquiryError, match="only a session asks survey inquiries"):
+        ask(inside(), asked)
+
+
 def test_answers_have_a_schema_and_read_back() -> None:
     schema = ANSWER.json_schema(mode="serialization")
-    assert set(schema["discriminator"]["mapping"]) == set(InquiryKind)
+    assert set(schema["discriminator"]["mapping"]) == set(InquiryKind) - {InquiryKind.SURVEY}
     answer = count(inside(), CONTACTS_KEY)
     assert json.loads(ANSWER.dump_json(answer)) == {
         "inquiry": "count",
@@ -964,6 +976,39 @@ def test_references_check_the_parents_asked_for() -> None:
     found = references(inside(), orders, (key(CONTACTS_KEY, "id"), key(LEADS_KEY, "id")))
     assert [(str(r.parent), r.declared) for r in found.references] == [("crm.contacts.id", True)]
     assert found.unchecked == 1
+
+
+def test_a_survey_that_names_tables_bare_finds_them_from_the_right() -> None:
+    # A survey of a source whose URL names the database: one part a table.
+    account = key(TableKey(("contacts",)), "account_id")
+    found = references(inside(), account)
+    assert [(str(r.parent), r.checked) for r in found.references] == [("accounts.id", 3)]
+    rows = count(inside(), CONTACTS_KEY).fact.rows
+    assert count(inside(), TableKey(("contacts",))).fact.rows == rows
+    assert find_table(CATALOG, TableKey(("public", "contacts"))) is None
+
+
+def _renamed(table: Table, *parts: str) -> Table:
+    return table.model_copy(update={"name": TableName.of(*parts)})
+
+
+def test_a_bare_name_that_fits_two_tables_is_refused() -> None:
+    accounts = next(table for table in CATALOG.tables if table.name == ACCOUNTS)
+    contacts = next(table for table in CATALOG.tables if table.name == CONTACTS)
+    other = _renamed(contacts, "other", "contacts")
+    twice = CATALOG.model_copy(update={"tables": (*CATALOG.tables, other)})
+    with pytest.raises(InquiryError, match=r"ambiguous: it matches crm\.contacts, other\.contacts"):
+        find_table(twice, TableKey(("contacts",)))
+    # A table whose whole name is the key wins over names that only end with it.
+    bare = _renamed(contacts, "contacts")
+    with_bare = CATALOG.model_copy(update={"tables": (*twice.tables, bare)})
+    assert find_table(with_bare, TableKey(("contacts",))) is bare
+    # Named bare, crm.accounts and other.accounts are one name, so neither is checked.
+    two = CATALOG.model_copy(
+        update={"tables": (*CATALOG.tables, _renamed(accounts, "other", "accounts"))}
+    )
+    found = references(inside(catalog=two), key(TableKey(("contacts",)), "account_id"))
+    assert (found.references, found.unchecked) == ((), 2)
 
 
 # Recording answers

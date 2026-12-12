@@ -22,7 +22,8 @@ from datadouble.runtime import ContainerRuntime
 from datadouble.spec import Locale, Spec, parse_spec
 from datadouble.survey.inquiries import InquiryError, shape
 from datadouble.survey.keys import ColumnKey, PathKey, SizeKey, TableKey
-from datadouble.survey.source import SpecSource, start_judge, table_of
+from datadouble.survey.source import SpecSource, read_catalog, start_judge, table_of
+from datadouble.survey.state import SurveyError
 from fake_engine import FakeEngine, FakeRuntime, FakeSession
 from fakes import FakeSource
 
@@ -178,7 +179,9 @@ def test_the_judge_starts_once_with_the_session(tmp_path: Path) -> None:
             work=tmp_path,
             log=notes.append,
         )
-    assert found == (judge, "judge-small")
+    assert found is not None
+    assert found[0] is judge
+    assert found[1].model == "judge-small"
     ((entry, given, owner),) = factory.given
     assert (entry.name, given, owner) == ("local", runtime, (tmp_path / ".model").resolve())
     assert notes == []
@@ -188,7 +191,7 @@ def test_the_judge_starts_once_with_the_session(tmp_path: Path) -> None:
 def test_a_model_that_isnt_a_judge_leaves_the_session_without_one(tmp_path: Path) -> None:
     registry = Registry(engines={}, stores={}, classifiers={"fake": Factory(NotAJudge())})
     with ExitStack() as stack:
-        assert start_judge(spec(), registry, stack, work=tmp_path, log=print) == (None, None)
+        assert start_judge(spec(), registry, stack, work=tmp_path, log=print) is None
 
 
 @pytest.mark.usefixtures("models")
@@ -199,7 +202,7 @@ def test_a_judge_that_wont_start_is_noted(tmp_path: Path) -> None:
         found = start_judge(
             named, Registry(engines={}, stores={}), stack, work=tmp_path, log=notes.append
         )
-    assert found == (None, None)
+    assert found is None
     (note,) = notes
     assert note == (
         "the judge model didn't start, so verdicts and examples can't be asked for: no classifier"
@@ -217,4 +220,19 @@ def test_an_empty_model_list_names_no_judge(
         found = start_judge(
             spec(), Registry(engines={}, stores={}), stack, work=tmp_path, log=print
         )
-    assert found == (None, None)
+    assert found is None
+
+
+def test_the_catalog_is_every_sources_merged() -> None:
+    found = engine()
+    catalog = read_catalog(spec(), Registry(engines={"fake": lambda: found}, stores={}))
+    assert [str(table.name) for table in catalog.tables] == [
+        str(table.name) for table in CATALOG.tables
+    ]
+    assert found.opened == ["primary", "archive", "closed archive", "closed primary"]
+
+
+def test_a_database_two_sources_hold_is_refused() -> None:
+    found = engine("plain")
+    with pytest.raises(SurveyError, match="crm is in sources crm and archive"):
+        read_catalog(spec(), Registry(engines={"fake": lambda: found}, stores={}))

@@ -32,7 +32,7 @@ describe it:
 | --- | --- |
 | `extends`, `name` | the size |
 | `subset.seeds` | the size's seeds |
-| `exclude`, `structure_only` | table dispositions |
+| `exclude`, `structure_only` | the dispositions of tables and table patterns |
 | `anonymize` | column and JSON path handling |
 | `verify.pii_scan.allow` | false alarms that a PII scan finding backs |
 | `subset.virtual_fks` | the references columns make |
@@ -72,6 +72,15 @@ A table decided `exclude` goes into `exclude`, and one decided
 `crm.audit_log`. A table decided `keep` renders nothing, since the spec copies
 a table unless it says otherwise.
 
+A table pattern, such as `"tmp_*"`, is a subject of its own
+([`pattern/tmp_*`](survey-format.md#keys)), with a disposition like a
+table's. Decided `exclude` or `structure_only`, it renders into that list as
+the glob itself, so a spec that excludes hundreds of scratch tables by one
+pattern still has one line for them. Decided `keep`, it renders nothing: no
+spec names it any more. Each table the pattern matches takes its disposition
+without a decision of its own, as a build applies the pattern, and the
+[web view](using/refine.md#web-unresolved) shows the table as decided by it.
+
 ### Handling {#handling}
 
 A column's handling becomes its rule under `anonymize`, keyed by its table's
@@ -85,9 +94,17 @@ rule a spec can limit to some rows. The condition becomes the expression's
 rendering.
 
 JSON paths inside a column render as the column's `paths` rule, one entry a
-path, under the path's normal form, such as `$.items[*].sku`. A column can
-have a rule for the whole column or rules for paths inside it, not both, and
-a survey that has both fails to render.
+path. `.*` and `[*]` are the same step, every member of an object or every
+element of an array, so `$.items.*.sku` and `$.items[*].sku` name the same
+values. The survey keys a path by its normal form, `$.items[*].sku`, and a
+new path renders that way, but a path the spec file already writes keeps the
+file's spelling. When a file writes one path twice, spelled two ways, both
+entries stay as written: the two rules may differ, and a survey holds one
+rule a path, so drift asks which it should be. The other paths of the column
+render as usual. Once someone decides the path after drift asked, the first
+spelling takes the decided rule and the second goes. A column can have a rule for the
+whole column or rules for paths inside it, not both, and a survey that has
+both fails to render.
 
 `keep_real` and `false_alarm` decisions keep the column's real values, so
 they render no rule. Each renders a comment instead, where the rule would
@@ -130,12 +147,20 @@ A decision that a column refers to nothing renders no entry.
 
 ### Comments {#comments}
 
-Every rendered rule, table entry, seed list and allow entry has a comment
+A rendered rule, table entry, seed list or allow entry can have a comment
 above it: the decision's reasoning on one line, cut to 100 characters, and
 the decision's id. A decision only a session accepted says so, as in
 `(decision 12, unreviewed)`, until a person accepts it too. So a pull
-request that changes a spec shows why each line is there, and which lines no
-person has looked at.
+request that changes a spec shows why each changed line is there, and which
+lines no person has looked at.
+
+Rendering writes the comment where the entry is new or its value changed,
+and where a person or an agent gave the decision's reasoning. Drift's own
+reasoning only says what the file said, such as `crm-qa.yml gives
+crm.audit_log exclude`, so an entry whose decision came from drift and whose
+value didn't change gets no comment. Nor does an entry whose file already
+has the same comment above it. A `keep_real` or `false_alarm` comment is
+written only for a decision a person or agent proposed.
 
 A comment is always one line. A name can hold a line break, since quoted
 identifiers in SQL and member names in JSON allow one, so every character a
@@ -148,13 +173,30 @@ holds can start a line of its own in the spec.
 
 A rendered spec has only the owned settings, but its file has the rest too:
 the sources, the hooks, and the comments that explain them. Rendering keeps
-all of it. It reads the file, replaces the lines of each owned setting with
-the rendered ones, and leaves every other line as it was, byte for byte. A
-file with Windows line endings keeps them, and its new lines get them too.
+all of it. It leaves every line outside the owned settings as it was, byte
+for byte, and inside them it changes only the entries whose values changed:
+
+- An entry whose value means the same as the survey's keeps its lines, its
+  quotes and flow style, and the comments above and beside it. A rule that
+  spells out a default, such as `hash: {length: 16}`, means the same as the
+  survey's `hash: {}`.
+- An entry whose value changed is written again where it was, in block
+  style. The comments above it stay, except an earlier rendering's comment,
+  which the new one replaces.
+- An entry the survey no longer renders goes. The comments above it and
+  inside it stay, for the entry after it.
+- A new entry goes last in its list or mapping, so `exclude` keeps the order
+  a person gave it.
+
+A file with Windows line endings keeps them, and its new lines get them too.
 An owned setting the file lacks goes where a spec usually writes it, such as
-`subset.seeds` before `subset.follow`. Comments above an owned setting stay,
-except an earlier rendering's comment, which the new one replaces. Comments
-inside an owned setting are replaced with the rendered comments.
+`subset.seeds` before `subset.follow`, unless the survey has nothing for it:
+rendering never adds an empty `seeds: {}` or `anonymize: {}`. Rendering matches a written entry
+with a rendered one by what it names: a table by its current name, a JSON
+path whatever its spelling, an allow entry by its column or path, and a
+virtual reference whatever its spacing around `->`. A table renamed in the
+survey takes its new name. So a survey that holds exactly what its spec
+files say renders them back unchanged, byte for byte.
 
 Rendering then reads the result back and checks that it holds exactly the
 settings it should. A file whose layout it can't follow fails that check:
@@ -168,8 +210,11 @@ fails and names the file instead of writing it.
 Some entries in the owned settings are things a survey can't hold. Rendering
 leaves those as written:
 
-- patterns and short names in `exclude` and `structure_only`, such as
-  `"*.archived_*"`, since a disposition is about one table;
+- short names in `exclude` and `structure_only`, such as `archived_logs`,
+  since a survey names every table in full, and a pattern no key can hold,
+  such as one with a space at either end;
+- a `structure_only` entry for a table the survey excludes, since a table in
+  both lists is excluded either way;
 - `anonymize` tables named by a pattern or a short name, such as
   `tickets`, since a survey names every table in full;
 - `anonymize` tables with a rule that rewrites JSON inside JSON (a `paths`
@@ -177,6 +222,9 @@ leaves those as written:
 - `allow` entries with patterns of their own, such as
   `crm.contacts.website: ["%.example.com"]`, since a false alarm allows every
   value its detector flags;
+- two `allow` entries for one JSON path spelled two ways, and the two
+  entries of a path a `paths` rule writes twice, until someone decides the
+  path after drift asked about it;
 - `virtual_fks` entries that name a parent table without its column, such as
   `crm.tickets.contact_id -> crm.contacts`, or several columns, or a table
   by a short name, since a reference decision is from one column to one
@@ -200,15 +248,19 @@ what it says about that subject, and the survey's own entry for it waits:
 
 - a table in `exclude` or `structure_only` stays in the list it is in;
 - a column's rule under `anonymize` stays as written, whole, when the
-  column or a JSON path inside it has one open, with the comment
-  `as written: a proposal or question about it is open`;
+  column has one open. In a column written as a `paths` rule, only the
+  paths with one open stay as written, and the others render;
 - an `allow` entry for the column or path stays;
-- a `virtual_fks` entry from the column stays, with the same comment.
+- a `virtual_fks` entry from the column stays.
 
 Where the file says nothing about such a subject, the accepted decision, if
 there is one, renders as usual. A size that extends another keeps its own
 `exclude`, `structure_only`, `anonymize`, `allow` and `virtual_fks` while a question or
 proposal about the size is open.
+
+A decision someone makes about a subject after a question about it was
+asked answers that question for rendering, even while the question itself
+stays open.
 
 So drift's proposals are safe to leave for later. A hand edit that added a
 rule stays in the spec until a person decides, and only a rejected proposal
@@ -235,9 +287,11 @@ Drift reads each difference this way:
 
 - A size's `extends` and seeds that differ from its decision propose a new
   sizes decision.
-- A table in `exclude` or `structure_only` proposes that disposition. A
-  table the survey excludes or keeps without rows, and no spec lists,
-  proposes `keep`. A table in both lists is excluded.
+- A table or table pattern in `exclude` or `structure_only` proposes that
+  disposition. A table or pattern the survey excludes or keeps without rows,
+  and no spec lists, proposes `keep`. One in both lists is excluded. So a
+  pattern changed from `"temp_*"` to `"tmp_*"` proposes `keep` for the old
+  one and `exclude` for the new.
 - A rule under `anonymize` proposes that handling. An expression's `where`
   moves to the handling's `where`, and each path of a `paths` rule is its own
   proposal.
@@ -254,8 +308,13 @@ What a survey can't hold, drift asks about instead, as a question by the
 same actor: a spec file not named `<pipeline>-<size>.yml`, a spec that
 extends a file that isn't another size's, a narrower size with its own
 `exclude` or `anonymize`, two specs that disagree about one table or column,
-a column with both a rule and an `allow` entry, and the `anonymize` tables
-and `virtual_fks` entries that stay as written.
+a column with both a rule and an `allow` entry, a JSON path a column's rule
+or `allow` writes twice, spelled two ways, and the `anonymize` tables and
+`virtual_fks` entries that stay as written. Drift proposes no handling for
+such a path, and while the file writes it twice, it doesn't propose that the
+path keep real values either. A decision about the path made after drift
+asked settles it, and drift doesn't ask again. An answer alone doesn't, so
+drift asks again at the next open.
 
 Drift proposes nothing it has already proposed that nobody has decided yet,
 and asks nothing it has already asked that nobody has answered. It also
@@ -276,10 +335,16 @@ proposal is open. A hand edit is never undone without a person deciding to.
 
 A spec with no survey behind it is all drift: every owned setting is a
 difference. So a survey can start from specs written by hand. Start a
-refine session with `--specs` on an empty state directory, and accept the
-proposals. The survey then renders the same specs, with each rule's comment naming the
-decision it came from. Datadouble's tests check this round trip on a spec
-with sizes, excludes, structure-only tables, rules for columns and JSON
-paths, an expression with a condition, allowed findings, and virtual
-references: the rendered
-specs load to the same settings as the hand-written ones.
+refine session with `--spec` and the spec files on an empty state
+directory, with `--table-parts` set to how the specs name tables, and the
+session [adopts them](using/refine.md#start-from-specs): its owner accepts
+what drift proposes, every other table in the catalog is kept, and every
+other column of a kept table keeps real values. None of those adds a line,
+so the survey renders the same specs, byte for byte, comments, quotes and
+order included. Datadouble's tests check this round trip on a spec of more
+than 150 lines with comments in every section, sizes, excludes in a
+hand-chosen order with patterns among them, structure-only tables, rules for
+columns and JSON paths, one path spelled two ways, an expression with a
+condition, allowed findings, and virtual references. They also check that
+changing one decision afterwards changes only that entry's lines and its
+comment.

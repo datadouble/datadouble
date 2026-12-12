@@ -282,6 +282,8 @@ TEXT_FIELDS = {
     "SessionOpened.owner": "a person's name",
     "SpecRendered.spec": "a spec's name",
     "SpecRendered.digest": "a hash",
+    "SpecAdopted.file": "a spec file's name, with no directory",
+    "SpecAdopted.digest": "a hash",
     "Header.pipeline": "a pipeline's name",
 }
 

@@ -21,12 +21,26 @@ from datadouble.engine import (
     SampleMethod,
     Selection,
 )
-from datadouble.names import ColumnName, TableName
+from datadouble.names import ColumnName, SpecName, TableName
 from datadouble.spec import ExpressionRule, FakerKind, FakerRule, parse_spec
 from datadouble.survey import profiling
-from datadouble.survey.inquiries import Inside, count, shape, try_rule
+from datadouble.survey import session as refining
+from datadouble.survey.inquiries import Inside, count, references, shape, try_rule
+from datadouble.survey.judging import JudgePass
 from datadouble.survey.keys import ColumnKey, PathKey, TableKey
-from datadouble.survey.model import RuleError
+from datadouble.survey.model import (
+    Channel,
+    DecisionStatus,
+    Disposition,
+    DispositionChoice,
+    FactObserved,
+    HandlingChoice,
+    Method,
+    RuleError,
+    ShapeFact,
+)
+from datadouble.survey.render import render
+from datadouble.survey.source import SpecSource, read_catalog
 from datadouble_mysql import MysqlEngine
 from datadouble_mysql.profile import MysqlProfile, lost
 from test_mysql_conformance import MysqlScratch, scratch
@@ -329,3 +343,117 @@ def test_inquiries_run_against_a_mysql_source(source: MysqlScratch) -> None:
             written = json.dumps([shown.model_dump(mode="json"), tried.model_dump(mode="json")])
             assert "Quarrington" not in written
             assert "867-53" not in written
+
+
+def test_inquiries_find_tables_a_survey_names_bare() -> None:
+    """A source URL that names its database lets specs, and so surveys, name tables bare."""
+    spec = parse_spec(
+        "name: sakila\n"
+        "sources: {app: {engine: mysql, connection: {url: {env: DATADOUBLE_TEST_MYSQL_URL}}}}\n"
+    )
+    source = SpecSource(spec, registry())
+    customer = TableKey(("customer",))
+    store_id = ColumnKey(customer, ColumnName("store_id"))
+    with source.inside(store_id) as inside:
+        assert count(inside, customer).fact.rows == 599
+        found = references(inside, store_id)
+    # The declared parent, then any the column's name suggests, all named bare like the survey.
+    parents = [(str(r.parent), r.declared) for r in found.references]
+    assert parents[0] == ("store.store_id", True)
+    assert all(len(r.parent.table.parts) == 1 for r in found.references)
+
+
+SAKILA_QA = """\
+# Sakila's copy for QA, written by hand before it had a survey.
+name: sakila-qa
+
+sources:
+  app:
+    engine: mysql
+    connection:
+      url:
+        env: DATADOUBLE_TEST_MYSQL_URL
+
+# Nobody tests against the staff's passwords or pictures.
+exclude:
+  - staff
+
+structure_only:
+  - payment
+
+anonymize:
+  customer:
+    email:
+      faker: email
+    last_name:
+      faker: last_name
+"""
+
+
+def test_a_survey_started_from_sakilas_specs_adopts_them_and_judges_the_rest(
+    tmp_path: Path,
+) -> None:
+    specs = tmp_path / "specs"
+    specs.mkdir()
+    (specs / "sakila-qa.yml").write_text(SAKILA_QA, encoding="utf-8")
+    spec = parse_spec(SAKILA_QA)
+    found = registry()
+    options = refining.Options(
+        owner="ana",
+        pipeline=SpecName("sakila"),
+        table_parts=1,
+        specs=specs,
+        catalog=lambda: read_catalog(spec, found),
+    )
+    refine = refining.Refine.start(tmp_path / "state", options, None)
+    try:
+        state = refine.state
+        rendered = {f"{n}.yml": s.text(SAKILA_QA) for n, s in render(state).items()}
+        assert rendered == {"sakila-qa.yml": SAKILA_QA}
+        # Every table is recorded; the ones the spec leaves alone are kept, their columns real.
+        film = TableKey(("film",))
+        kept = state.decision(film, Channel.DISPOSITION)
+        assert kept is not None
+        assert kept.choice == DispositionChoice(disposition=Disposition.KEEP)
+        address = state.decision(
+            ColumnKey(TableKey(("address",)), ColumnName("phone")), Channel.HANDLING
+        )
+        assert address is not None
+        assert address.choice == HandlingChoice(method=Method.KEEP_REAL)
+        assert (
+            state.decision(ColumnKey(TableKey(("staff",)), ColumnName("email")), Channel.HANDLING)
+            is None
+        )
+        # No judge model here: the pass profiles and runs the detectors.
+        judge_pass = JudgePass(
+            refine,
+            SpecSource(spec, found),
+            entry=None,
+            options=profiling.Options(work=tmp_path / "state", windows=(), models=()),
+        )
+        judge_pass.start().join(timeout=600)
+        report = judge_pass.report()
+        assert isinstance(report, dict)
+        assert report["state"] == "done"
+        assert report["failed"] == 0
+        assert report["judged"] == report["tables"]
+        assert report["model"] is None
+        # The pass wrote what it found about the columns kept real, as the survey session.
+        phone = ColumnKey(TableKey(("address",)), ColumnName("phone"))
+        shapes = [
+            event
+            for event in refine.survey.events
+            if isinstance(event, FactObserved)
+            and event.subject == phone
+            and isinstance(event.fact, ShapeFact)
+        ]
+        assert [event.actor.id for event in shapes] == ["session/survey"]
+        # It proposes, and leaves deciding to a person: what the spec says stays current.
+        assert all(
+            record.status is DecisionStatus.PROPOSED
+            for record in refine.state.decisions.values()
+            if record.proposed_by.id == "session/survey"
+        )
+        assert refine.state.decision(phone, Channel.HANDLING) == address
+    finally:
+        refine.stop()

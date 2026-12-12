@@ -21,6 +21,10 @@ function here and an answer type, and :func:`ask` runs the one an
 - :func:`try_rule`: what a proposed anonymization rule does to sampled values.
 - :func:`references`: which other columns a column's values match, and how well.
 
+A ``survey`` inquiry is not asked here: only a refine session's judge pass
+(:mod:`datadouble.survey.judging`) asks one, and its answer is the facts it
+writes, with no answer type of its own.
+
 No value read from the source can reach an answer, by construction: the
 answer types hold only counts, enums, keys, the driver's own conditions and
 rules, model names and the judge's synthetic examples. The work reuses
@@ -325,8 +329,35 @@ def events(
 # Finding subjects in the catalog
 
 
+def find_table(catalog: Catalog, key: TableKey) -> Table | None:
+    """The catalog's table ``key`` names, matching its parts from the right, as a spec does.
+
+    A survey names tables the way its pipeline's specs do, so a survey of a
+    MySQL source whose URL names the database calls ``shop.users`` just
+    ``users``. A table whose whole name is the key wins; otherwise a key that
+    fits more than one table is refused, naming them.
+    """
+    exact = catalog.table(TableName.of(*key.parts))
+    if exact is not None:
+        return exact
+    found = [table for table in catalog.tables if table.name.parts[-len(key.parts) :] == key.parts]
+    if len(found) > 1:
+        names = ", ".join(str(table.name) for table in found)
+        message = f"{key} is ambiguous: it matches {names}"
+        raise InquiryError(message)
+    return found[0] if found else None
+
+
+def _named_table(catalog: Catalog, key: TableKey) -> TableName | None:
+    try:
+        found = find_table(catalog, key)
+    except InquiryError:
+        return None
+    return None if found is None else found.name
+
+
 def _table(inside: Inside, key: TableKey) -> Table:
-    found = inside.catalog.table(TableName.of(*key.parts))
+    found = find_table(inside.catalog, key)
     if found is None:
         message = f"{key} is not a table of the source"
         raise InquiryError(message)
@@ -859,6 +890,12 @@ def references(
     found: list[ReferenceFact] = []
     unchecked = 0
     for parent, key, declared in _candidates(inside, table, column, parents):
+        # The survey names the parent with as many parts as the column's table, which must
+        # still name that one table; one it can't name stays unchecked.
+        named = TableKey(parent.parts[-len(subject.table.parts) :])
+        if _named_table(inside.catalog, named) != parent:
+            unchecked += 1
+            continue
         with _engine(f"checking {subject} against {parent}.{key}"):
             measured = inside.profile.matched(table.name, column.name, parent, key, inside.rows)
         if measured is None:
@@ -867,7 +904,7 @@ def references(
         checked, matched = measured
         found.append(
             ReferenceFact(
-                parent=ColumnKey(TableKey(parent.parts), key),
+                parent=ColumnKey(named, key),
                 checked=checked,
                 matched=matched,
                 declared=declared,
@@ -935,5 +972,12 @@ _ASKED: dict[InquiryKind, Callable[[Inside, InquiryAsked], Answer]] = {
 
 
 def ask(inside: Inside, asked: InquiryAsked) -> Answer:
-    """Run the inquiry an ``inquiry.asked`` event names, with its parameters."""
-    return _ASKED[asked.inquiry](inside, asked)
+    """Run the inquiry an ``inquiry.asked`` event names, with its parameters.
+
+    A ``survey`` inquiry isn't one of them: a session's judge pass runs it itself.
+    """
+    found = _ASKED.get(asked.inquiry)
+    if found is None:
+        message = f"only a session asks {asked.inquiry} inquiries, in its judge pass"
+        raise InquiryError(message)
+    return found(inside, asked)

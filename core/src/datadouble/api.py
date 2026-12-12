@@ -114,6 +114,7 @@ from datadouble.staging import Fetched, StagingError, activate, fetch
 from datadouble.storage import StoreError
 from datadouble.strict import StrictReport
 from datadouble.survey import first as surveying
+from datadouble.survey import judging as judging_pass
 from datadouble.survey import profiling
 from datadouble.survey import pull as pulling
 from datadouble.survey import session as refining
@@ -150,6 +151,7 @@ class Command(StrEnum):
     REFINE_SERVE = "refine.serve"
     REFINE_OPEN = "refine.open"
     REFINE_PULL = "refine.pull"
+    REFINE_MCP = "refine.mcp"
 
 
 class ErrorCode(StrEnum):
@@ -506,16 +508,18 @@ class _RefineSession(_Request):
     pipeline: str | None = None
     """The pipeline, to start a survey in an empty state directory; it must match a survey's."""
     table_parts: int | None = Field(default=None, ge=1, le=8)
-    """How many parts a table's name has for the source's engine, to start a survey: 2 for
-    MySQL, 3 for PostgreSQL."""
+    """How many parts the pipeline's specs name a table with, to start a survey: 1 for bare
+    names within the one database or schema a source connects to, 2 for ``database.table``,
+    and so on."""
     spec: Path | None = None
     """One of the pipeline's specs, whose sources and judge model answer inquiries. Without
     it, the session takes no inquiries. Without ``specs``, drift reads the spec files beside
-    it."""
+    it. A new survey with spec files reads the catalog of its sources, adopts what the specs
+    say, and runs a judge pass over the columns they give no rule."""
     specs: Path | None = None
     """The directory of the pipeline's spec files, ``<pipeline>-<size>.yml``. Each time a
     session opens, it proposes every owned setting they hold that the survey doesn't, as
-    the unknown actor (drift)."""
+    the unknown actor (drift); a new survey with ``spec`` accepts them as its owner's."""
     listen: str = DEFAULT_LISTEN
     """The address and port to listen on, such as ``0.0.0.0:8750``; port 0 picks a free one.
     Every caller needs a token, on any address."""
@@ -583,6 +587,22 @@ class RefinePullRequest(_Request):
     """Close the session with this reasoning, and pull the log as it closed."""
 
 
+class RefineMcpRequest(_Request):
+    """Serve an MCP server over standard input and output that calls a refine session's API."""
+
+    command: Literal[Command.REFINE_MCP]
+    url: str | None = None
+    """The session's URL, with no token in it (default: the ``DATADOUBLE_REFINE_URL``
+    environment variable)."""
+    token: str | None = None
+    """The token every tool calls the session with, usually an agent's (default: the
+    ``DATADOUBLE_REFINE_TOKEN`` environment variable). The server acts with its role only,
+    and no tool's output quotes it."""
+    fingerprint: str | None = None
+    """The SHA-256 fingerprint of the session's TLS certificate, as ``refine pull`` takes it
+    (default: the ``DATADOUBLE_REFINE_FINGERPRINT`` environment variable)."""
+
+
 type Request = (
     VersionRequest
     | SchemaRequest
@@ -605,6 +625,7 @@ type Request = (
     | RefineServeRequest
     | RefineOpenRequest
     | RefinePullRequest
+    | RefineMcpRequest
 )
 
 _REQUEST: TypeAdapter[Request] = TypeAdapter(
@@ -629,7 +650,8 @@ _REQUEST: TypeAdapter[Request] = TypeAdapter(
         | CiInitRequest
         | RefineServeRequest
         | RefineOpenRequest
-        | RefinePullRequest,
+        | RefinePullRequest
+        | RefineMcpRequest,
         Field(discriminator="command"),
     ]
 )
@@ -838,6 +860,15 @@ class RefinePullResponse(_Message):
     """Whether the pull closed the session."""
 
 
+class RefineMcpResponse(_Message):
+    """An MCP server that stopped because its client went away."""
+
+    command: Literal[Command.REFINE_MCP] = Command.REFINE_MCP
+    outcome: Literal[Outcome.SUCCESS] = Outcome.SUCCESS
+    url: str
+    """The session the server called."""
+
+
 type Response = (
     VersionResponse
     | SchemaResponse
@@ -855,6 +886,7 @@ type Response = (
     | CiInitResponse
     | RefineServeResponse
     | RefinePullResponse
+    | RefineMcpResponse
     | ErrorResponse
 )
 
@@ -1306,6 +1338,38 @@ def _build(
             assert_never(request)
 
 
+def _catalog_of(spec: Spec, registry: Registry) -> Callable[[], Catalog]:
+    """What reads the live catalog of ``spec``'s sources, for a new survey to start from."""
+
+    def read() -> Catalog:
+        return sourcing.read_catalog(spec, registry)
+
+    return read
+
+
+def _sources(
+    refine: refining.Refine,
+    spec: Spec,
+    registry: Registry,
+    serving: tuple[RefineServeRequest | RefineOpenRequest, ExitStack],
+    note: Callable[[str], None],
+) -> judging_pass.JudgePass | None:
+    """Give a session its spec's sources and judge, and its judge pass if its survey has one."""
+    request, stack = serving
+    model = sourcing.start_judge(spec, registry, stack, work=request.state, log=note)
+    judge, entry = (None, None) if model is None else model
+    source = sourcing.SpecSource(
+        spec, registry, request.timeout, judge, None if entry is None else entry.model
+    )
+    refine.inquirer = source
+    if not judging_pass.wanted(refine.state):
+        return None
+    options = profiling.Options(work=request.state, timeout=request.timeout, windows=(), models=())
+    found = judging_pass.JudgePass(refine, source, entry=entry, options=options, log=note)
+    refine.background = found
+    return found
+
+
 def _refine_serve(
     request: RefineServeRequest | RefineOpenRequest, registry: Registry
 ) -> RefineServeResponse:
@@ -1332,15 +1396,17 @@ def _refine_serve(
         survey=request.survey if isinstance(request, RefineOpenRequest) else None,
         workers=request.workers,
         queue=request.queue,
+        catalog=None if spec is None else _catalog_of(spec, registry),
+        case_sensitive=spec is not None and spec.case_sensitive,
     )
     with ExitStack() as stack:
         # The session takes its directory's lock first: a second session on a busy directory
         # fails before it starts a model there.
         refine = refining.Refine.start(request.state, options, None, note)
         stack.callback(refine.stop)
+        judging = None
         if spec is not None:
-            judge, model = sourcing.start_judge(spec, registry, stack, work=request.state, log=note)
-            refine.inquirer = sourcing.SpecSource(spec, registry, request.timeout, judge, model)
+            judging = _sources(refine, spec, registry, (request, stack), note)
         header = refine.state.header
 
         def ready(listening: Listening) -> None:
@@ -1349,6 +1415,8 @@ def _refine_serve(
                 f"serving the {header.pipeline} survey at {listening.url}, from {request.state}"
                 f" (event {refine.state.seq}); a person ends the session with POST /close"
             )
+            if judging is not None:
+                judging.start()
             if listening.encryption is not None:
                 made = (
                     " (self-signed, in the state directory)"
@@ -1382,12 +1450,30 @@ def _refine_serve(
 
 
 def _refine(
-    request: RefineServeRequest | RefineOpenRequest | RefinePullRequest, registry: Registry | None
-) -> RefineServeResponse | RefinePullResponse:
-    """Serve a refine session, or pull one's survey; only serving needs the adapters."""
+    request: RefineServeRequest | RefineOpenRequest | RefinePullRequest | RefineMcpRequest,
+    registry: Registry | None,
+) -> RefineServeResponse | RefinePullResponse | RefineMcpResponse:
+    """Serve a refine session, pull its survey or serve MCP for it; only serving needs adapters."""
     if isinstance(request, RefinePullRequest):
         return _refine_pull(request)
+    if isinstance(request, RefineMcpRequest):
+        return _refine_mcp(request)
     return _refine_serve(request, registry or installed())
+
+
+def _refine_mcp(request: RefineMcpRequest) -> RefineMcpResponse:
+    """Serve the refine MCP server over standard input and output until its client goes away."""
+    session = pulling.Session.find(request.url, request.token, request.fingerprint, bare=True)
+    try:
+        from datadouble.survey import mcp_server  # noqa: PLC0415 - mcp is an optional extra
+    except ImportError:
+        message = (
+            "the refine MCP server needs the mcp package: install datadouble with its mcp"
+            " extra, such as pip install 'datadouble[mcp]'"
+        )
+        raise pulling.PullError(message) from None
+    mcp_server.run(session)
+    return RefineMcpResponse(url=session.url)
 
 
 def _refine_pull(request: RefinePullRequest) -> RefinePullResponse:
@@ -1446,7 +1532,12 @@ def handle(request: Request, registry: Registry | None = None) -> Response:
                 | CiInitRequest()
             ):
                 return _operate(request, registry or installed())
-            case RefineServeRequest() | RefineOpenRequest() | RefinePullRequest():
+            case (
+                RefineServeRequest()
+                | RefineOpenRequest()
+                | RefinePullRequest()
+                | RefineMcpRequest()
+            ):
                 return _refine(request, registry)
             case _:
                 assert_never(request)
@@ -1601,6 +1692,7 @@ def notify(
             | RefineServeRequest()
             | RefineOpenRequest()
             | RefinePullRequest()
+            | RefineMcpRequest()
         ):
             return ()
         case _:
