@@ -258,8 +258,8 @@ Serve a refine session's HTTP API on a survey, until a person closes the session
 | `--state` `DIR` | The session's state directory, which holds the survey's events.jsonl and the session's lock. Serving it again after a stop carries the session on (required). |
 | `--pipeline` `PIPELINE` | The pipeline, to start a survey in a state directory that has none; it must match an existing survey's. |
 | `--table-parts` `N` | How many parts the pipeline's specs name a table with, to start a survey: 1 for bare names within the one database or schema a source connects to, 2 for database.table, and so on. |
-| `--spec` `SPEC` | One of the pipeline's specs, whose sources and judge model answer inquiries. Without it, the session takes no inquiries. Without --specs, drift reads the spec files beside it. |
-| `--specs` `DIR` | The directory of the pipeline's spec files, named <pipeline>-<size>.yml. Each time a session opens, it proposes every owned setting they hold that the survey doesn't, as the unknown actor (drift). |
+| `--spec` `SPEC` | One of the pipeline's specs, whose sources and judge model answer inquiries. Without it, the session takes no inquiries. Without --specs, drift reads the spec files beside it. A new survey reads its sources' catalog, adopts the spec files, and runs a judge pass over the columns they give no rule. |
+| `--specs` `DIR` | The directory of the pipeline's spec files, named <pipeline>-<size>.yml. Each time a session opens, it proposes every owned setting they hold that the survey doesn't, as the unknown actor (drift); a new survey with --spec accepts them as its owner's. |
 | `--listen` `HOST:PORT` | The address and port to listen on, such as 0.0.0.0:8750; port 0 picks a free one. Every caller needs a token, on any address (default: 127.0.0.1:8750). |
 | `--tls-cert` `PEM` | A certificate to serve TLS with, and --tls-key its key. Without them, a session listening beyond loopback makes a self-signed certificate in the state directory and prints its fingerprint. |
 | `--tls-key` `PEM` | The private key of --tls-cert. |
@@ -281,8 +281,8 @@ Start a refine session from a committed survey, then serve it as serve does.
 | `--state` `DIR` | The session's state directory, which holds the survey's events.jsonl and the session's lock. Serving it again after a stop carries the session on (required). |
 | `--pipeline` `PIPELINE` | The pipeline, to start a survey in a state directory that has none; it must match an existing survey's. |
 | `--table-parts` `N` | How many parts the pipeline's specs name a table with, to start a survey: 1 for bare names within the one database or schema a source connects to, 2 for database.table, and so on. |
-| `--spec` `SPEC` | One of the pipeline's specs, whose sources and judge model answer inquiries. Without it, the session takes no inquiries. Without --specs, drift reads the spec files beside it. |
-| `--specs` `DIR` | The directory of the pipeline's spec files, named <pipeline>-<size>.yml. Each time a session opens, it proposes every owned setting they hold that the survey doesn't, as the unknown actor (drift). |
+| `--spec` `SPEC` | One of the pipeline's specs, whose sources and judge model answer inquiries. Without it, the session takes no inquiries. Without --specs, drift reads the spec files beside it. A new survey reads its sources' catalog, adopts the spec files, and runs a judge pass over the columns they give no rule. |
+| `--specs` `DIR` | The directory of the pipeline's spec files, named <pipeline>-<size>.yml. Each time a session opens, it proposes every owned setting they hold that the survey doesn't, as the unknown actor (drift); a new survey with --spec accepts them as its owner's. |
 | `--listen` `HOST:PORT` | The address and port to listen on, such as 0.0.0.0:8750; port 0 picks a free one. Every caller needs a token, on any address (default: 127.0.0.1:8750). |
 | `--tls-cert` `PEM` | A certificate to serve TLS with, and --tls-key its key. Without them, a session listening beyond loopback makes a self-signed certificate in the state directory and prints its fingerprint. |
 | `--tls-key` `PEM` | The private key of --tls-cert. |

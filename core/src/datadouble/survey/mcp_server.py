@@ -221,7 +221,10 @@ class Tools:
 
         "seq" is the last event's sequence number, a starting point for events_since.
         "version" is the if_version for questions about the survey as a whole. "source" says
-        whether the session can run inquiries.
+        whether the session can run inquiries. "judge_pass" says how far the session's judge
+        pass over the columns the starting spec gave no rule has got: its state (starting,
+        running, done or stopped), tables and columns judged, the judge model, and its latest
+        errors; it is null when the session runs none.
         """
         return self._call("/survey")
 

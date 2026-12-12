@@ -89,7 +89,13 @@ a self-signed certificate, the fingerprint.
 2. **Find the work.** `list_subjects` lists the unresolved subjects: those
    with a proposed or stale decision, or an open question. `get_survey`
    says how much is unresolved overall and whether the session can run
-   inquiries (`source`). Pass `under` to work one table at a time.
+   inquiries (`source`). Pass `under` to work one table at a time. A survey
+   that started from its spec files runs a judge pass in the background,
+   which proposes rules for the columns the specs give none
+   (`docs/using/refine.md#judge-pass`); `get_survey`'s `judge_pass` says
+   how far it has got. Its proposals come from `session/survey`. Work
+   through what it has proposed so far, and check `judge_pass` again before
+   saying the survey is done.
 3. **Read a subject in full.** `get_subject` returns its facts, decisions,
    questions, inquiries and events, and its `version`. Every write about it
    sends that version as `if_version`.

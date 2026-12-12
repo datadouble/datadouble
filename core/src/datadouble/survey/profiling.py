@@ -26,7 +26,7 @@ import re
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -1307,17 +1307,9 @@ class _Run:
         workers = self.entry.concurrency if self.entry is not None else 1
 
         def one(table: TableProfile) -> TableProfile:
-            kept = self.kept.get(table.table)
-            if kept is None:
+            if table.table not in self.kept:
                 return table
-            started = time.monotonic()
-            verdicts = self._judge(table.table, kept)
-            if verdicts is None:
-                return table
-            took = progress.duration(time.monotonic() - started)
-            order = [c.name for c in kept[0].columns]
-            progress.note(f"survey: judged {table.table} in {took}: {findings(verdicts, order)}")
-            return self._with_verdicts(table, verdicts)
+            return self.judge_one(table) or table
 
         if workers == 1:
             found = [one(table) for table in profiled]
@@ -1336,6 +1328,18 @@ class _Run:
             f" {progress.duration(time.monotonic() - began)}"
         )
         return found
+
+    def judge_one(self, table: TableProfile) -> TableProfile | None:
+        """One table kept for the judge, with its verdicts; None if the model gave it none."""
+        kept = self.kept[table.table]
+        started = time.monotonic()
+        verdicts = self._judge(table.table, kept)
+        if verdicts is None:
+            return None
+        took = progress.duration(time.monotonic() - started)
+        order = [c.name for c in kept[0].columns]
+        progress.note(f"survey: judged {table.table} in {took}: {findings(verdicts, order)}")
+        return self._with_verdicts(table, verdicts)
 
     def _judge(
         self, table: str, kept: "_Kept"
@@ -1454,7 +1458,7 @@ class _Run:
                 self._skip(f"the newest {table}.{column.name}", error)
         cutoffs = tuple(self.as_of - dt.timedelta(days=days) for days in self.options.windows)
         counts: tuple[int | None, ...] = (None,) * len(cutoffs)
-        if is_indexed:
+        if is_indexed and cutoffs:
             try:
                 counts = tuple(profile.counts_since(table, column.name, cutoffs))
             except EngineError as error:
@@ -1505,6 +1509,85 @@ class _Run:
                         )
                     )
         return found
+
+
+class TableProfiler:
+    """Profiles and judges one table at a time, for a refine session's judge pass.
+
+    :func:`profile` reads every table of a spec in one run. A judge pass
+    takes one table at a time instead, in the background, each on its own
+    connection: :meth:`profile` reads a table as :func:`profile` would,
+    :meth:`judge` has the judge model read what it sampled once the
+    connection is closed, and :meth:`findings` says which of its columns
+    look personal and the rule each should get. Several threads may use one
+    profiler, each on its own table.
+    """
+
+    def __init__(
+        self,
+        spec: Spec,
+        sources: Sequence[SourceCatalog],
+        options: Options,
+        *,
+        json_text: bool,
+        model: tuple[Judge, ModelEntry] | None,
+    ) -> None:
+        """A profiler of the tables in ``sources``, judged by ``model`` if there is one."""
+        self._run = _Run(spec, sources, options, json_text=json_text)
+        if model is not None:
+            self._run.judge, self._run.entry = model
+        self._run.covered = set()
+
+    @property
+    def catalog(self) -> Catalog:
+        """Every source's catalog, merged."""
+        return self._run.catalog
+
+    @property
+    def judging(self) -> bool:
+        """Whether the judge model still judges: it stops after several tables in a row fail."""
+        return self._run.judge is not None
+
+    @property
+    def skipped(self) -> tuple[str, ...]:
+        """Queries and model calls that failed or ran past the time limit, each with the reason."""
+        return tuple(self._run.skipped)
+
+    def source_of(self, table: TableName) -> SourceName:
+        """The source that holds ``table``."""
+        return self._run.source_of[table]
+
+    def profile(
+        self, reading: Profile, table: Table, stats: TableStats | None, ruled: Iterable[ColumnName]
+    ) -> TableProfile:
+        """What sampling ``table`` shows, as :func:`profile` records it for a copied table.
+
+        The ``ruled`` columns already have a rule, so :meth:`findings` passes them by.
+        """
+        self._run.treatments[table.name] = Treatment.COPIED
+        self._run.covered.update((table.name, column) for column in ruled)
+        return self._run.table(reading, table, stats)
+
+    def judge(self, profiled: TableProfile) -> TableProfile | None:
+        """``profiled`` with the judge's verdicts; None when the judge read it and gave none.
+
+        A table the judge has nothing to read of, or that no judge runs for,
+        comes back as it was. Either way the values kept for the judge go.
+        """
+        name = profiled.table
+        try:
+            if self._run.judge is None or name not in self._run.kept:
+                return profiled
+            return self._run.judge_one(profiled)
+        finally:
+            self._run.kept.pop(name, None)
+            self._run.unlisted.pop(name, None)
+            self._run.pending.pop(name, None)
+
+    def findings(self, profiled: TableProfile) -> tuple[tuple[Gap, ...], Suggestions]:
+        """The columns of ``profiled`` that look personal and have no rule, and their rules."""
+        found = gaps([profiled], self._run.catalog, json_text=self._run.json_text)
+        return tuple(found), _suggestions([profiled], (), self._run)
 
 
 def _shapes(columns: Sequence[Column], sampled: Sequence[SampleRow]) -> tuple[ColumnShape, ...]:

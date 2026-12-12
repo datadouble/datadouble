@@ -175,11 +175,22 @@ revocation or expiry; ask the owner for a new token rather than retrying.
 
 Each time a session opens with the pipeline's spec files (`--specs DIR`, or
 the files beside `--spec`), drift compares them with the survey and
-proposes each hand edit made since as a decision by `unknown`. A survey
-started this way from hand-written specs needs `--table-parts` to match how
-those specs name tables: 1 when they name tables bare (a MySQL URL that
-names the database), 2 for `database.table`, and so on. With the wrong
-number every rule becomes a question instead of a proposal.
+proposes each hand edit made since as a decision by `unknown`.
+
+A pipeline with hand-written specs and no survey can skip `datadouble
+survey`: a refine session with `--spec` on an empty state directory starts
+the survey from the specs (`docs/using/refine.md#start-from-specs`). It
+records the whole catalog, and the owner accepts what the specs say, with
+every other table kept and every other column of a kept table keeping real
+values. Only drift's questions wait for a person. Then, in the background,
+its judge pass (`#judge-pass`) does what `datadouble survey` does for the
+tables with such columns, and proposes rules on top of `keep_real` where it
+finds something. `GET /survey`'s `judge_pass` says how far it has got; wait
+for `done` before telling the person the survey is complete. Such a survey
+needs `--table-parts` to match how the specs name tables: 1 when they name
+tables bare (a MySQL URL that names the database), 2 for `database.table`,
+and so on. With the wrong number every rule becomes a question instead of
+a proposal.
 
 A session also serves a web view at `/` (`docs/using/refine.md#web-view`),
 where a person reviews the survey as a tree and accepts or rejects

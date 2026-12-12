@@ -37,6 +37,11 @@ parameters.
 The facts are the ones the [survey format](survey-format.md#facts)
 describes. The rest of this section explains each kind.
 
+The log knows one more kind, `survey`, which nobody asks through the API. A
+refine session asks it itself, for each table of its
+[judge pass](using/refine.md#judge-pass), and answers it with what
+`datadouble survey` finds in the table.
+
 ### count {#count}
 
 `count` counts a table's rows, every row or those that match a condition.

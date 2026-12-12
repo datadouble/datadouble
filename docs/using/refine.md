@@ -19,7 +19,8 @@ every change in the log as it happens. This page covers:
 
 1. starting a session, and the options it takes;
 2. reaching a session: its one port, tokens and roles, and TLS;
-3. spec files: starting a survey from them, and hand edits between sessions;
+3. spec files: starting a survey from them, the judge pass over what they
+   leave out, and hand edits between sessions;
 4. how writes avoid trampling each other;
 5. inquiries, and what happens to decisions when the ground under them moves;
 6. previewing the specs;
@@ -230,29 +231,107 @@ address.
 Each time a session opens with the pipeline's spec files, it reads every
 `<pipeline>-*.yml`, `.yaml` and `.json` file in their directory and runs
 [drift](../survey-rendering.md#drift): it compares the files with what the
-survey renders, and proposes every difference. That serves two cases.
+survey renders, and proposes every difference, as the `unknown` actor, since
+nobody knows who chose them or why. Whatever a survey can't hold becomes a
+question. That serves two cases: a pipeline whose specs were written by hand
+and which has no survey yet, and a hand edit made between sessions.
 
-The first is a pipeline whose specs were written by hand, and which has no
-survey yet. Drift against the new, empty survey finds everything. Every setting the survey owns becomes a
-proposed decision, and whatever a survey can't hold becomes a question. All
-of them are written by the `unknown` actor, since nobody knows who chose
-them or why.
+### Starting a survey from its specs {#start-from-specs}
+
+A pipeline whose specs were written by hand already has decisions: its
+owner made them when writing the files. Asking the owner to accept each one
+again would only slow them down. So when a session starts a new survey with
+`--spec` and the pipeline's spec files, it takes the specs as they are:
 
 ```console
-$ datadouble refine serve --state surveys/crm --pipeline crm --table-parts 2 \
-    --specs specs --spec specs/crm-qa.yml
+$ datadouble refine serve --state surveys/shop --pipeline shop --table-parts 1 \
+    --specs specs --spec specs/shop-qa.yml
+refine: started the survey from 2 spec files and the catalog's 41 tables: ana accepted 312 decisions as the specs make them, and 0 proposals wait for a person
 ```
 
-The proposals then go through the session like any other: a person reads
-each one, accepts it or replaces it, and the survey renders the same specs
-again. Accepting every proposal unchanged renders specs equal to the files
-the survey started from.
+Before it serves anything, the session:
 
-The second is a hand edit made between sessions, such as someone changing
-the dev size's seeds in `crm-dev.yml`. At the next open, drift proposes the
-edit as a decision by the `unknown` actor. Until a person decides it,
-rendering keeps what the file says, so the edit is never undone without
-someone choosing to undo it.
+1. Reads the live catalog of the spec's sources, with catalog queries only,
+   and records the structure of every column of every table. The survey
+   then names the whole database, not only the tables the specs mention.
+2. Runs drift, which proposes every setting the files hold.
+3. Records each spec file's name and hash in a `spec.adopted` event, and
+   accepts, as the owner, every proposal drift made, with the reason "in
+   the spec the survey started from". Each acceptance cites the
+   `spec.adopted` events as its evidence.
+4. Adopts what the specs say by saying nothing. Every table in the catalog
+   that no spec excludes or copies without rows is kept, and every column
+   of a kept table that no spec gives a rule, or allows findings in, keeps
+   real values (`keep_real`).
+
+The decisions are the specs' own, so rendering the survey gives back the
+spec files byte for byte, comments and all. A kept table and a column that
+keeps real values are what a spec says by leaving them out, so rendering
+writes no line for either.
+
+Some things stay for a person to decide. Drift's questions stay questions,
+and nothing is adopted for a subject drift asked about. Rules for a JSON
+column and for a path inside it, and a size that extends one that wasn't
+adopted, stay proposals. A table that a spec excludes only by a pattern,
+such as `"tmp_*"`, has no decision of its own, so the web view shows it with
+no disposition. A table whose name doesn't fit the survey's table parts, or
+whose name in the survey another table shares, is left out, and the
+session says which.
+
+Only a new survey does this, and only once. Later sessions on the same state
+directory run drift alone, as the next section describes. A session with
+`--specs` but no `--spec` can't read the catalog, so it runs drift alone too,
+and a person accepts each proposal. If the session stops before it has
+written the start, delete the state directory and serve it again.
+
+### The judge pass {#judge-pass}
+
+A survey started from its specs keeps real values in every column the
+specs give no rule, and nobody has looked at those columns yet. So right
+after it starts serving, the session runs a **judge pass** in the
+background, as the `session/survey` actor. For each table the survey keeps
+that has such columns, it does what [`datadouble survey`](survey.md) does:
+it profiles the table, runs the PII detectors over its sample, and has the
+judge model that `survey.model` names, or the first model in
+`DATADOUBLE_MODELS`, read it.
+
+Each table is one `survey` inquiry, asked and ended by the session. Its
+facts cite the inquiry, and they cover only the columns that keep real
+values by default. Where the evidence shows something keeping real values
+doesn't protect, the pass proposes the rule `datadouble survey` would
+choose, resting on the facts, without accepting it. The column then shows as
+unresolved, with the specs' `keep_real` still current, until a person
+decides. Where the evidence shows nothing, the pass writes the facts and
+proposes nothing.
+
+The pass judges as many tables at once as the judge model's `concurrency`
+allows, and each table opens its own connection to the source, so
+inquiries people ask keep running beside it. Without a judge model, it
+profiles one table at a time and runs only the detectors.
+
+`GET /survey`'s `judge_pass` says how far the pass has got: its state
+(`starting`, `running`, `done`, or `stopped`), the tables and columns judged
+out of the total, the tables that failed, the judge model, and the latest
+errors. The web view shows it as a line under the counts, which updates as
+the pass goes. A survey that didn't start from its specs has no pass, and
+`judge_pass` is `null`.
+
+A pass can take hours on a large database, and the session stays usable all
+the while. A table that fails ends its inquiry as `failed`, and the pass
+moves on. Its error quotes nothing from the source; the session's own
+output, inside the boundary, says what went wrong. When the judge model
+fails for three tables in a row, the pass stops. A restarted session carries
+the pass on by itself: a table whose `survey` inquiry was answered is done,
+and every other table is judged again. Once every table is done, the pass
+does nothing.
+
+### Hand edits between sessions {#hand-edits}
+
+A hand edit made between sessions, such as someone changing the dev size's
+seeds in `shop-dev.yml`, is the second case. At the next open, drift
+proposes the edit as a decision by the `unknown` actor. Until a person
+decides it, rendering keeps what the file says, so the edit is never undone
+without someone choosing to undo it.
 
 Drift proposes nothing that already has an open proposal with the same
 choice, and asks no question that is already open. Nor does it propose again
@@ -523,9 +602,12 @@ A node is **unresolved** when a question about it has no answer yet:
 
 - a table with no accepted disposition, so nobody has decided whether to
   keep it, keep only its structure (`structure_only`) or exclude it;
-- a column or JSON path with no accepted handling, so nobody has decided
-  which rule it gets, if any. A JSON column whose paths are in the tree is
-  answered through its paths instead;
+- a column or JSON path of a kept table with no accepted handling, so
+  nobody has decided which rule it gets, if any. A JSON column whose paths
+  are in the tree is answered through its paths instead, and a path with no
+  handling of its own is answered by its column's. The columns of a table
+  that is excluded or copied without rows need no handling, since none of
+  their values are copied;
 - any subject with a proposed decision, a stale decision or an open
   question. A stale decision counts even though it is accepted, since what
   it rests on has changed.
@@ -710,6 +792,8 @@ The restart also tidies what the crash interrupted:
   the answer would have done.
 - A decision whose ground changed, but which the crash left unflagged, is
   flagged stale and its decider asked, as above.
+- The [judge pass](#judge-pass) carries on with the tables it hasn't
+  finished, including one whose inquiry the crash interrupted.
 
 A person closes the session with `POST /close`. The session ends any
 inquiries still running as `interrupted`, writes `session.closed`, and the
@@ -735,3 +819,6 @@ yet:
   pull.
 - A session starts no span models, so a `try_rule` inquiry on a `scrub` rule
   counts each value it tries under the `no_model` error.
+- The judge pass looks at columns only. It finds no references between
+  tables, estimates no sizes, and proposes no disposition for a table, which
+  the specs already decided.

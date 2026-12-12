@@ -175,6 +175,30 @@ entry here says how to move to it.
   client. The
   [refine session](https://datadouble.tightlinesoftware.com/using/refine/#mcp)
   page describes it.
+- **A refine session starts a survey from hand-written specs, and judges
+  what they leave out** (decision 203).
+  A new survey served with `--spec` and the pipeline's spec files reads
+  the live catalog of the spec's sources and records every table and
+  column. Its owner then accepts what the files say, with every other table
+  kept and every other column of a kept table keeping real values, so the
+  survey renders the files back byte for byte and only drift's questions
+  wait for a person. A new `spec.adopted` event records each file's name
+  and hash, and the acceptances cite them. Right after it starts serving,
+  the session runs a judge pass in the background: for each kept table with
+  such columns it does what `datadouble survey` does, as a new `survey`
+  inquiry, writes the facts and proposes rules on top of `keep_real`. It
+  judges as many tables at once as the judge model allows, carries on after
+  a restart from the tables it hasn't finished, and runs the detectors alone
+  when there is no judge model. `GET /survey` reports its progress as
+  `judge_pass`, which the MCP server's `get_survey` passes on, and the web
+  view shows it as a line that updates as the pass goes. `GET
+  /subjects/{key}` now answers for a table or column with no history of its
+  own when something under it has some, as an empty subject, rather than
+  `404`. The web view no longer marks a JSON path whose column has a
+  handling as unresolved, nor a column of an excluded or structure-only
+  table. The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/#start-from-specs)
+  page describes it.
 
 ### Changed
 

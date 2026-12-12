@@ -2876,6 +2876,19 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 
 **Why:** An agent outside the boundary should need no glue code to take part, and it should have no more power than a contributor's token gives it. Wrapping the API keeps every rule in the session, where people's tools meet the same checks. A session with tools for accepting would let an agent decide; leaving them out keeps "agents propose, people decide" true even when someone gives the server an owner's token. The SDK and its dependencies matter only to people running an agent, so the core library doesn't carry them.
 
+### 203. A new survey adopts the spec files it starts from {#decision-203}
+
+**Decided:** A refine session that starts a new survey with `--spec` and the pipeline's spec files takes the files as its owner's accepted decisions, and then judges, in the background, the columns they give no rule. The [refine session](using/refine.md#start-from-specs) page documents it.
+
+- **The catalog first.** Before it writes anything, the session reads the live catalog of the spec's sources and records the structure of every column of every table, with catalog queries only, so the survey names the whole database.
+- **Proposed by `unknown`, accepted by the owner.** Drift proposes what the files say, as it always does, and the owner accepts each proposal with the reason "in the spec the survey started from". The proposals keep the `unknown` actor because nobody knows who wrote the specs; the owner's acceptance makes them reviewed. A `spec.adopted` event per file records its name and hash, and every acceptance cites those events.
+- **The specs' silence is adopted too.** Every table no spec excludes or copies without rows is kept, and every column of a kept table that no spec names keeps real values. Rendering writes no line for either, so the survey renders the files back byte for byte.
+- **What drift can't settle stays open.** Drift's questions stay questions, and nothing is adopted for a subject one is about. Rules for a column and a path inside it, and a size that extends one not adopted, stay proposals.
+- **No flag.** A new survey with spec files always adopts them. Later opens run drift alone, as before.
+- **A judge pass over the rest.** Right after serving starts, the session, as `session/survey`, does what `datadouble survey` does for each kept table with columns that keep real values by default. It writes facts as a `survey` inquiry and proposes rules on top of `keep_real`, never accepting them. It judges as many tables at once as the judge model allows, so people's inquiries keep running. A restarted session carries it on from the tables not yet answered, and `GET /survey` reports its progress.
+
+**Why:** A pipeline's hand-written specs are decisions its owner already made. Making the owner accept hundreds of them one by one buys no review, and leaving them as proposals hides the few things that do need a person among many that don't. But the specs say nothing about most columns, and "nobody wrote a rule" is not evidence that a column holds nothing personal. The judge pass gathers that evidence without blocking the session, and its proposals sit beside the adopted default, so the difference between what the specs say and what the data shows is plain to see. Asking for a flag would only make people choose between two ways of doing the same thing.
+
 ## Open
 
 No questions are open at present.

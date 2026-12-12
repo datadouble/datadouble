@@ -308,6 +308,10 @@ function renderHeader() {
     state.closed || survey.closed ? "Session closed" : session ? `Session of ${session.owner}, opened ${model.shortTime(session.at)} UTC (event ${session.opened})` : "No open session",
     pulled ? `last pulled ${model.shortTime(pulled.at)} UTC by ${pulled.by} (event ${pulled.seq})` : "not pulled since the session started",
   ].join(" · ");
+  const judging = model.describePass(survey.judge_pass);
+  $("judging").hidden = judging === null;
+  $("judging").textContent = judging ?? "";
+  watchPass();
   const connection = {
     connecting: "Connecting…",
     live: "Live",
@@ -319,6 +323,25 @@ function renderHeader() {
   if (state.me !== null) {
     $("whoami").textContent = `You are ${model.describeActor(state.me.actor)}, ${state.me.role}`;
   }
+}
+
+// The judge pass reports how far it has got in GET /survey. Each event it
+// writes brings a fresh copy; between them, and when it ends, the page asks.
+let passTimer = null;
+
+function watchPass() {
+  if (passTimer !== null || state.closed || state.signedOut || !model.passMoving(state.survey?.judge_pass)) {
+    return;
+  }
+  passTimer = setTimeout(async () => {
+    passTimer = null;
+    try {
+      state.survey = await get("survey");
+    } catch {
+      return;
+    }
+    renderHeader();
+  }, 5000);
 }
 
 function bindToolbar() {

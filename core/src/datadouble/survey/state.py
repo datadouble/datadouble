@@ -64,6 +64,7 @@ from datadouble.survey.model import (
     SessionClosed,
     SessionMode,
     SessionOpened,
+    SpecAdopted,
     SpecRendered,
     SubjectRenamed,
 )
@@ -243,6 +244,7 @@ _INQUIRY_SUBJECTS: dict[InquiryKind, tuple[type, ...]] = {
     InquiryKind.EXAMPLE: (ColumnKey, PathKey),
     InquiryKind.TRY_RULE: (ColumnKey, PathKey),
     InquiryKind.REFERENCES: (ColumnKey,),
+    InquiryKind.SURVEY: (TableKey,),
 }
 
 _LIVE = frozenset({DecisionStatus.PROPOSED, DecisionStatus.ACCEPTED})
@@ -301,6 +303,8 @@ class State:
         self.session: SessionRecord | None = None
         self.rendered: dict[SpecName, SpecRendered] = {}
         """The last rendering of each spec."""
+        self.adopted: dict[str, SpecAdopted] = {}
+        """The spec files a new survey started from, by name, whose settings it accepted."""
         self._aliases: dict[SubjectKey, SubjectKey] = {}
 
     # Reading
@@ -423,17 +427,29 @@ class State:
                 change = self._inquiry(event)
             case SessionOpened() | SessionClosed():
                 change = self._session(event)
-            case SpecRendered():
-                change = self._rendered(event)
+            case SpecRendered() | SpecAdopted():
+                change = self._spec(event)
             case _:
                 change = self._decide(event)
         return change
 
-    def _rendered(self, event: SpecRendered) -> _Change:
-        def change() -> None:
-            self.rendered[event.spec] = event
+    def _spec(self, event: SpecRendered | SpecAdopted) -> _Change:
+        if isinstance(event, SpecRendered):
+            rendered = event
 
-        return change
+            def change() -> None:
+                self.rendered[rendered.spec] = rendered
+
+            return change
+        if event.actor.kind is not ActorKind.HUMAN:
+            message = f"event {event.seq}: only a person adopts a spec, not {event.actor.id}"
+            raise RefusedError(message)
+        adopted = event
+
+        def adopt() -> None:
+            self.adopted[adopted.file] = adopted
+
+        return adopt
 
     def _decide(
         self,

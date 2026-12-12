@@ -192,6 +192,7 @@ decision.
 | `session.opened` | `mode`, `owner` | A session of mode `survey` or `refine`, and the person who started it. |
 | `session.closed` | | The session ended. |
 | `spec.rendered` | `spec`, `digest` | A spec rendered from the accepted decisions, and its file's hash. |
+| `spec.adopted` | `file`, `digest` | A spec file a new survey started from, by its name, and its hash. Only a person adopts a spec. |
 
 Facts, decisions and questions are named by the sequence number of the event
 that created them. So `rests_on: [40, 51]` points at whatever events 40 and 51
@@ -205,6 +206,16 @@ An inquiry is named by its `inquiry.asked` event, and ends once. The facts an
 `inquiry.ended` event lists must come after the inquiry, and only an answered
 inquiry has facts. A session can't close while an inquiry is still running,
 so whatever ends a session first ends its inquiries as `interrupted`.
+
+A `survey` inquiry is one table's turn in a refine session's
+[judge pass](using/refine.md#judge-pass). Only the session asks one, as
+`session/survey`, and it takes no parameters. Its answer is the facts its
+`inquiry.ended` lists, and it has no answer of its own.
+
+A survey started from hand-written specs begins with a `spec.adopted` event
+for each spec file, written by the session's owner. The owner's
+`decision.accepted` events for what the files say cite them as evidence, so
+the log shows which files, at which hash, each adopted decision came from.
 
 ## Facts {#facts}
 

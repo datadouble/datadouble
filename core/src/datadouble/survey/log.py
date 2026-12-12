@@ -25,6 +25,8 @@ import fcntl
 import hashlib
 import os
 import threading
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
@@ -267,6 +269,8 @@ class Survey:
         self._lock = threading.Lock()
         self._torn: str | None = None
         """Why the file may hold bytes of a failed write, if it may."""
+        self._batched = False
+        """Whether appends wait for the end of a batch to sync."""
 
     @classmethod
     def create(cls, path: Path, pipeline: SpecName, table_parts: int) -> Self:
@@ -335,7 +339,8 @@ class Survey:
             size = os.lseek(descriptor, 0, os.SEEK_END)
             try:
                 _write(descriptor, line + b"\n")
-                os.fsync(descriptor)
+                if not self._batched:
+                    os.fsync(descriptor)
             except OSError as error:
                 try:
                     os.ftruncate(descriptor, size)
@@ -347,6 +352,31 @@ class Survey:
             self.events.append(written)
             self._last = digest(line)
             return written
+
+    @contextmanager
+    def batched(self) -> Generator[None]:
+        """Append many events with one sync at the end, as when a session starts a survey.
+
+        Each event is still checked and applied as it is appended. None of them
+        is acknowledged until the batch ends and the file is synced, so the
+        caller holds back from anyone else what the batch wrote until then. If
+        the sync fails, the survey refuses every later append, as after a
+        failed write.
+        """
+        with self._lock:
+            outer = self._batched
+            self._batched = True
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._batched = outer
+                if not outer and self._torn is None:
+                    try:
+                        os.fsync(self._handle.fileno())
+                    except OSError as error:
+                        self._torn = str(error)
+                        raise
 
     def snapshot(self) -> bytes:
         """The log's bytes as written so far, ending at its last whole line."""

@@ -56,6 +56,7 @@ from datadouble.survey.inquiries import (
     Answer,
     InquiryError,
     Inside,
+    ask,
     count,
     distinct,
     events,
@@ -71,6 +72,7 @@ from datadouble.survey.log import EVENTS, Survey
 from datadouble.survey.model import (
     Actor,
     ActorKind,
+    InquiryAsked,
     InquiryKind,
     RuleError,
     RuleTrialFact,
@@ -470,7 +472,8 @@ def every_kind_source() -> Source:
 
 def test_no_answer_or_event_holds_a_sampled_value(tmp_path: Path) -> None:
     found = answers_of_every_kind(every_kind_source())
-    assert {a.inquiry for a in found} == set(InquiryKind)
+    # A judge pass's survey inquiry answers with the facts it writes, not an answer of its own.
+    assert {a.inquiry for a in found} == set(InquiryKind) - {InquiryKind.SURVEY}
     path = tmp_path / EVENTS
     with Survey.create(path, SpecName("crm"), 2) as survey:
         survey.append(SessionOpened(actor=REFINE, mode=SessionMode.REFINE, owner=ANA.id))
@@ -485,9 +488,17 @@ def test_no_answer_or_event_holds_a_sampled_value(tmp_path: Path) -> None:
     assert "Quarrington" in json.dumps(ROWS[CONTACTS])
 
 
+def test_a_survey_inquiry_is_not_asked_here() -> None:
+    asked = InquiryAsked(
+        actor=REFINE, subject=CONTACTS_KEY, inquiry=InquiryKind.SURVEY, reasoning="judged"
+    )
+    with pytest.raises(InquiryError, match="only a session asks survey inquiries"):
+        ask(inside(), asked)
+
+
 def test_answers_have_a_schema_and_read_back() -> None:
     schema = ANSWER.json_schema(mode="serialization")
-    assert set(schema["discriminator"]["mapping"]) == set(InquiryKind)
+    assert set(schema["discriminator"]["mapping"]) == set(InquiryKind) - {InquiryKind.SURVEY}
     answer = count(inside(), CONTACTS_KEY)
     assert json.loads(ANSWER.dump_json(answer)) == {
         "inquiry": "count",

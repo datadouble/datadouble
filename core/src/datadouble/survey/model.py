@@ -176,6 +176,9 @@ CharsetName = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.-]{1,64}$")]
 Location = Annotated[str, Field(min_length=1, max_length=1000, pattern=r"^[^\r\n]+$")]
 """Where a code base lives, such as its repository's URL."""
 
+SpecFile = Annotated[str, Field(min_length=1, max_length=255, pattern=r"^[^/\\\r\n]+$")]
+"""A spec file's name, without its directory, such as ``crm-qa.yml``."""
+
 
 # Actors
 
@@ -589,6 +592,8 @@ class InquiryKind(StrEnum):
     EXAMPLE = "example"
     TRY_RULE = "try_rule"
     REFERENCES = "references"
+    SURVEY = "survey"
+    """What ``datadouble survey`` finds in one table; only a session asks it, in its judge pass."""
 
 
 class InquiryOutcome(StrEnum):
@@ -777,6 +782,7 @@ _INQUIRY_PARAMETERS: dict[InquiryKind, frozenset[str]] = {
     InquiryKind.EXAMPLE: frozenset({"judged"}),
     InquiryKind.TRY_RULE: frozenset({"rule", "where"}),
     InquiryKind.REFERENCES: frozenset({"parents"}),
+    InquiryKind.SURVEY: frozenset(),
 }
 _REQUIRED_PARAMETERS: dict[InquiryKind, frozenset[str]] = {
     InquiryKind.EXAMPLE: frozenset({"judged"}),
@@ -865,6 +871,15 @@ class SpecRendered(_Free):
     """The rendered file's hash."""
 
 
+class SpecAdopted(_Free):
+    """A spec file a new survey started from, whose settings its owner accepted as decisions."""
+
+    type: Literal["spec.adopted"] = "spec.adopted"
+    file: SpecFile
+    digest: Digest
+    """The file's hash, as it was when the survey adopted it."""
+
+
 type Event = Annotated[
     FactObserved
     | FactContradicted
@@ -885,7 +900,8 @@ type Event = Annotated[
     | InquiryEnded
     | SessionOpened
     | SessionClosed
-    | SpecRendered,
+    | SpecRendered
+    | SpecAdopted,
     Field(discriminator="type"),
 ]
 """Any event."""
