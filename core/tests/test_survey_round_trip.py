@@ -25,6 +25,7 @@ from datadouble.survey.model import (
     DispositionChoice,
     HandlingChoice,
     Method,
+    QuestionAnswered,
     QuestionAsked,
     SessionMode,
     SessionOpened,
@@ -150,3 +151,83 @@ def test_a_new_path_goes_last_and_a_dropped_table_keeps_its_comment(survey: Surv
         "+          faker: name",
     ]
     assert "  # A table nobody could explain.\n\n# Tables copied without rows." in after
+
+
+HASHED = HandlingChoice(method=Method.HASH, rule=HashRule(hash=HashOptions()))
+ANSWERS = PathKey(PAYLOAD, "$.answers[*].text")
+
+
+def test_a_path_beside_one_written_twice_renders(survey: Survey) -> None:
+    seq = _decide(survey, PathKey(PAYLOAD, "$.buyer.email"), HASHED, "Hashes join the CRM.")
+    assert _changes(FILES["shop-qa.yml"], _rendered(survey)["shop-qa.yml"]) == [
+        f"+        # Hashes join the CRM. (decision {seq})",
+        "-          faker: email",
+        "+          hash: {}",
+    ]
+
+
+def test_deciding_a_path_written_twice_writes_it_once(survey: Survey) -> None:
+    seq = _decide(survey, ANSWERS, HASHED, "Answers hold names.")
+    after = _rendered(survey)["shop-qa.yml"]
+    # The first spelling takes the decided rule, and the second goes.
+    assert _changes(FILES["shop-qa.yml"], after) == [
+        f"+        # Answers hold names. (decision {seq})",
+        '-          "null": {}',
+        "-        $.answers[*].text:",
+        "-          scrub: [email, phone_number]",
+        "+          hash: {}",
+    ]
+    assert "        # Every answer of every question: one rule says .*, the other [*].\n" in after
+    # Decided since drift asked, the path written twice is no question any more.
+    assert drift(survey.state, FILES) == []
+    files = {**FILES, "shop-qa.yml": after}
+    assert drift(survey.state, files) == []
+    assert _rendered(survey)["shop-qa.yml"] == render(survey.state)[SpecName("shop-qa")].text(after)
+
+
+def test_an_answer_alone_leaves_a_path_written_twice_as_written(survey: Survey) -> None:
+    (question,) = [record for record in survey.state.open_questions() if record.subject == ANSWERS]
+    survey.append(
+        QuestionAnswered(actor=ANA, subject=ANSWERS, question=question.id, answer="Both, for now.")
+    )
+    assert _rendered(survey) == FILES
+    # Nobody decided the path, so drift asks again.
+    asked = [event.subject for event in drift(survey.state, FILES)]
+    assert asked == [ANSWERS]
+
+
+def test_a_table_that_goes_keeps_the_comments_inside_it(survey: Survey) -> None:
+    for path in ("$.headers.cookie", "$.client.ip", "$.client.user_agent"):
+        _decide(survey, PathKey(REQUEST, path), HandlingChoice(method=Method.KEEP_REAL), "Fine.")
+    after = _rendered(survey)["shop-qa.yml"]
+    assert "  order_events:\n" not in after
+    assert "  # Each event carries the request that made it.\n" in after
+    assert "    # Each event carries" not in after
+
+
+SMALL = """\
+# A spec with no seeds and no anonymize section.
+name: shop-qa
+sources:
+  shop:
+    engine: mysql
+    connection:
+      url:
+        env: SHOP_MYSQL_URL
+exclude:
+  # Logs.
+  - audit_log
+verify:
+  pii_scan:
+    allow:
+      # The shop's own support address.
+      support_agents.email:
+        email: ['%']
+"""
+
+
+def test_a_spec_without_seeds_or_anonymize_gains_neither(tmp_path: Path) -> None:
+    with Survey.create(tmp_path / EVENTS, SpecName("shop"), 1) as survey:
+        survey.append(SessionOpened(actor=REFINE, mode=SessionMode.REFINE, owner=ANA.id))
+        accept_all(survey, drift(survey.state, {"shop-qa.yml": SMALL}))
+        assert render(survey.state)[SpecName("shop-qa")].text(SMALL) == SMALL

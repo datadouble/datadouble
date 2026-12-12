@@ -67,6 +67,7 @@ from datadouble.survey.render import (
     owned_table,
     read_document,
     scan_kinds,
+    settled,
     size_of,
     spec_file,
     spelled_twice,
@@ -149,6 +150,8 @@ class _Drift:
     known: Known
     proposals: list[DecisionProposed] = field(default_factory=list[DecisionProposed])
     questions: list[QuestionAsked] = field(default_factory=list[QuestionAsked])
+    settled: frozenset[SubjectKey] = frozenset()
+    """Subjects someone decided after drift last asked about them."""
     unsure: set[SubjectKey] = field(default_factory=set[SubjectKey])
     """Subjects a file gives more than one rule, which drift asks about and proposes nothing for."""
 
@@ -347,6 +350,8 @@ class _Drift:
             subject = PathKey(column, normal_path(spellings[0]))
             twice.add(subject)
             self.unsure.add(self.state.resolve(subject))
+            if self.state.resolve(subject) in self.settled:
+                continue  # decided since drift asked: rendering writes it once
             written = " and ".join(repr(spelling) for spelling in spellings)
             self.ask(
                 subject,
@@ -383,6 +388,8 @@ class _Drift:
             if earlier != name:
                 found.pop(key, None)
                 self.unsure.add(key)
+                if key in self.settled:
+                    continue
                 self.ask(
                     key,
                     f"{file} allows findings in {key} twice, as {earlier!r} and {name!r}. A"
@@ -446,7 +453,7 @@ def drift(state: State, files: Mapping[str, str]) -> list[Drift]:
     first, sizes then dispositions then handling then references, and
     questions last.
     """
-    run = _Drift(state, known_tables(state))
+    run = _Drift(state, known_tables(state), settled=settled(state))
     pipeline = state.header.pipeline
     documents = {file: read_document(text, file) for file, text in sorted(files.items())}
     sizes: dict[str, str] = {}
