@@ -394,7 +394,7 @@ def test_questions_are_answered_or_withdrawn(refine: Refine) -> None:
 
 def test_the_rules_still_refuse_what_they_refuse(refine: Refine) -> None:
     seq = propose(refine, EMAIL, FAKE_EMAIL)
-    with pytest.raises(RefusedError, match="agents and unknown actors propose"):
+    with pytest.raises(RefusedError, match="agents propose, and people decide"):
         refine.accept(MAPPER, seq, note(refine, EMAIL))
     assert refine.state.decisions[seq].status is DecisionStatus.PROPOSED
 

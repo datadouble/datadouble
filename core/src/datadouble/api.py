@@ -9,6 +9,7 @@ requests for this module, so behavior cannot differ between them.
 """
 
 import dataclasses
+import os
 import platform
 import sys
 from collections.abc import Callable
@@ -115,6 +116,7 @@ from datadouble.storage import StoreError
 from datadouble.strict import StrictReport
 from datadouble.survey import first as surveying
 from datadouble.survey import judging as judging_pass
+from datadouble.survey import oidc as signing_in
 from datadouble.survey import profiling
 from datadouble.survey import pull as pulling
 from datadouble.survey import session as refining
@@ -547,6 +549,10 @@ class _RefineSession(_Request):
     """Let the session's owner preview a table's real rows in the web view. Each real
     preview is recorded in the survey, and the browser must count as inside the privacy
     boundary. Without it, previews show only stand-ins for real values."""
+    oidc: Path | None = None
+    """A sign-in file, which lets people sign a browser in through the organization's
+    OpenID Connect provider: its issuer, the session's client id, the environment variable
+    holding the client secret, and the people who may sign in, with their actors and roles."""
     workers: int = Field(default=2, ge=1, le=64)
     """Inquiries that run at once."""
     queue: int = Field(default=100, ge=0, le=10000)
@@ -903,6 +909,7 @@ type Response = (
 
 _ERRORS: tuple[tuple[type[Exception], ErrorCode], ...] = (
     (SettingsError, ErrorCode.INVALID_SETTINGS),
+    (signing_in.OidcFileError, ErrorCode.INVALID_SETTINGS),
     (CatalogError, ErrorCode.CATALOG_LOCK),
     (RegistryError, ErrorCode.ADAPTER_MISSING),
     (SecretError, ErrorCode.UNRESOLVED_REFERENCE),
@@ -1400,6 +1407,7 @@ def _refine_serve(
 
     parse_listen(request.listen)
     restart_help = _restart_help(request.restart_help)
+    sign_in = None if request.oidc is None else signing_in.load(request.oidc, os.environ)
     spec = None
     if request.spec is not None:
         spec = load_spec(request.spec)
@@ -1462,7 +1470,7 @@ def _refine_serve(
                 )
 
         tls = TlsOptions(request.tls_cert, request.tls_key, plain=request.no_tls)
-        reach = Reach(tls, request.new_owner_token, request.allow_hosts, note)
+        reach = Reach(tls, request.new_owner_token, request.allow_hosts, note, oidc=sign_in)
         serve(refine, request.listen, ready, reach)
         return RefineServeResponse(
             command=request.command,
