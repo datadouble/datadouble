@@ -7,7 +7,7 @@ import datetime as dt
 import shutil
 import subprocess
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 import httpx
@@ -29,11 +29,13 @@ from test_survey_session import NEW, Rows
 
 from datadouble.survey import serve as serving
 from datadouble.survey.access import TokenAuth, Tokens
+from datadouble.survey.keys import SubjectKey
 from datadouble.survey.serve import UI_CSP, AsOwner, application, ui_assets
 from datadouble.survey.session import Refine
+from datadouble.survey.state import State
 
 ROOT = Path(__file__).resolve().parents[2]
-FILES = ("api.js", "app.css", "app.js", "index.html", "model.js")
+FILES = ("api.js", "app.css", "app.js", "index.html", "model.js", "sync.js")
 
 
 @pytest.fixture
@@ -174,3 +176,27 @@ def test_the_web_view_ships_in_the_wheel(tmp_path: Path) -> None:
             assert f"datadouble/survey/ui/{name}" in names
         shipped = archive.read("datadouble/survey/ui/index.html")
     assert shipped == ui_assets()["index.html"].body
+
+
+def _no_scan(state: State) -> Mapping[SubjectKey, Mapping[str, int]]:
+    del state
+    message = "one subject's details read the whole state's current decisions"
+    raise AssertionError(message)
+
+
+def test_one_subjects_details_read_only_its_own_decisions(
+    client: httpx.Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = number(event(write(client, "/decisions", EMAIL, subject=EMAIL, choice=HANDLING))["seq"])
+    write(client, f"/decisions/{first}/accept", EMAIL)
+    rival = number(event(write(client, "/decisions", EMAIL, subject=EMAIL, choice=HANDLING))["seq"])
+    write(client, f"/decisions/{first}/supersede", EMAIL, by=rival)
+    write(client, f"/decisions/{rival}/accept", EMAIL)
+    rejected = number(
+        event(write(client, "/decisions", EMAIL, subject=EMAIL, choice=HANDLING))["seq"]
+    )
+    write(client, f"/decisions/{rejected}/reject", EMAIL)
+    (listed,) = items(get(client, "/subjects")["subjects"])
+    assert listed["current"] == {"handling": rival}
+    monkeypatch.setattr(serving, "_currents", _no_scan)
+    assert get(client, f"/subjects/{EMAIL}")["current"] == {"handling": rival}

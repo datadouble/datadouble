@@ -55,8 +55,3 @@ export async function post(path, body, fetcher = fetch) {
 export function subjectPath(key) {
   return `subjects/${encodeURIComponent(key)}`;
 }
-
-/** Accept or reject a decision, with the reason a person gave and the version they read. */
-export function decide(id, action, reasoning, version, fetcher = fetch) {
-  return post(`decisions/${id}/${action}`, { reasoning, if_version: version }, fetcher);
-}

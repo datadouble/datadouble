@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 
-import { ApiError, decide, get, post, subjectPath } from "../../src/datadouble/survey/ui/api.js";
+import { ApiError, get, post, subjectPath } from "../../src/datadouble/survey/ui/api.js";
 
 const UI = new URL("../../src/datadouble/survey/ui/", import.meta.url);
 
@@ -38,9 +38,9 @@ test("a read is a same-origin request at a path relative to the page", async () 
   assert.equal(calls[0].init.credentials, "same-origin");
 });
 
-test("every write is JSON, with the reason and the version read", async () => {
+test("every write is JSON", async () => {
   const { fake, calls } = fetcher(200, { version: 9 });
-  await decide(12, "accept", "Looks right.", 8, fake);
+  await post("decisions/12/accept", { reasoning: "Looks right.", if_version: 8 }, fake);
   const { path, init } = calls[0];
   assert.equal(path, "decisions/12/accept");
   assert.equal(init.method, "POST");
@@ -68,7 +68,7 @@ test("a subject's key is encoded whole into its path", () => {
 
 test("the web view's files never write markup from strings, and load nothing from elsewhere", () => {
   const names = readdirSync(UI);
-  assert.deepEqual(names.sort(), ["api.js", "app.css", "app.js", "index.html", "model.js"]);
+  assert.deepEqual(names.sort(), ["api.js", "app.css", "app.js", "index.html", "model.js", "sync.js"]);
   for (const name of names) {
     const text = readFileSync(new URL(name, UI), "utf8");
     for (const banned of ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"]) {

@@ -8,8 +8,9 @@
 // again from what the session says. Every string from the API goes into the
 // page as text, never as HTML: subject names come from a database.
 
-import { ApiError, decide, get, post, subjectPath } from "./api.js";
+import { ApiError, get, post, subjectPath } from "./api.js";
 import * as model from "./model.js";
+import { decisionRequest, readAll, readDetails } from "./sync.js";
 
 const state = {
   me: null,
@@ -86,14 +87,35 @@ function rebuild() {
 }
 
 async function loadAll() {
-  const [survey, listed] = await Promise.all([get("survey"), get("subjects")]);
+  const { survey, subjects } = await readAll(get);
   state.survey = survey;
   state.seq = Math.max(state.seq, survey.seq);
-  state.summaries = new Map(listed.subjects.map((summary) => [summary.key, summary]));
-  for (const key of state.details) {
-    state.detailData.delete(key);
-  }
+  state.summaries = new Map(subjects.map((summary) => [summary.key, summary]));
   rebuild();
+  // Open panels keep showing what they had until their subjects are read again.
+  await reloadDetails();
+}
+
+async function reloadDetails() {
+  if (state.details.size === 0) {
+    return;
+  }
+  for (const [key, detail] of await readDetails(get, state.details)) {
+    if (detail === null) {
+      state.details.delete(key);
+      state.detailData.delete(key);
+      continue;
+    }
+    if (detail.key !== key) {
+      // Renamed: the panel follows the subject to its new key.
+      state.details.delete(key);
+      state.detailData.delete(key);
+      state.details.add(detail.key);
+    }
+    state.detailData.set(detail.key, detail);
+    state.summaries.set(detail.key, detail);
+  }
+  render();
 }
 
 async function refreshSubjects(keys) {
@@ -562,7 +584,7 @@ function decideForm(decision, subject, actions) {
   const buttons = actions.map((action) =>
     el(
       "button",
-      { type: "button", class: `act ${action}`, focus: `${action}:${decision.id}`, onclick: () => act(decision, action, input, subject.key) },
+      { type: "button", class: `act ${action}`, focus: `${action}:${decision.id}`, onclick: () => act(decision, action, input, subject) },
       action === "accept" ? (decision.status === "proposed" ? "Accept" : "Accept again") : "Reject",
     ),
   );
@@ -577,15 +599,17 @@ function decideForm(decision, subject, actions) {
   return el("div", { class: "decide" }, input, buttons);
 }
 
-async function act(decision, action, input, key) {
+async function act(decision, action, input, subject) {
+  const key = subject.key;
   const reasoning = input.value.trim();
   if (reasoning === "") {
     notify("Give a reason first: every decision records why.", "warn");
     return;
   }
-  const version = state.summaries.get(key)?.version ?? 0;
+  // The version of the details the person read, not of whatever arrived since.
+  const request = decisionRequest(subject, decision, action, reasoning);
   try {
-    await decide(decision.id, action, reasoning, version);
+    await post(request.path, request.body);
     state.drafts.delete(decision.id);
     notify(`${action === "accept" ? "Accepted" : "Rejected"} decision #${decision.id} on ${key}.`, "ok");
     await refreshSubjects([key]);

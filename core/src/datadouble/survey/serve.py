@@ -323,6 +323,16 @@ def _currents(state: State) -> _Currents:
     return found
 
 
+def _current_of(state: State, record: SubjectRecord) -> _Currents:
+    """One subject's current decisions, from its own decisions alone: no scan of the state."""
+    found: dict[str, int] = {}
+    for seq in record.decisions:
+        channel = state.decisions[seq].channel
+        if state.current.get((record.key, channel)) == seq:
+            found[str(channel)] = seq
+    return {record.key: found}
+
+
 def _summary(
     state: State, record: SubjectRecord, currents: _Currents, when: Callable[[int], str]
 ) -> JsonValue:
@@ -800,7 +810,7 @@ class _Api:
                 message = f"{key} has no history in the survey"
                 raise NotFoundError(message)
             body: JsonValue = {
-                **_as_dict(_summary(state, record, _currents(state), self._when)),
+                **_as_dict(_summary(state, record, _current_of(state, record), self._when)),
                 "events": [json_of(self.refine.event(seq)) for seq in record.events],
                 "facts": [_fact(state.facts[seq]) for seq in record.facts],
                 "decisions": [_decision(state.decisions[seq]) for seq in record.decisions],
