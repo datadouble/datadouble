@@ -592,12 +592,13 @@ class Refine:
             for name, spec in rendered.items()
         }
 
-    def pull(self, caller: Caller) -> bytes:
-        """The log as written so far, byte for byte; records the pull as the last one."""
+    def pull(self, caller: Caller, *, record: bool = False) -> bytes:
+        """The log as written so far, byte for byte; with ``record``, it counts as the last pull."""
         with self._mutex:
             data = self.survey.snapshot()
-            at = dt.datetime.now(dt.UTC)
-            self.last_pull = Pull(at=at, seq=self.state.seq, by=caller.actor.id)
+            if record:
+                at = dt.datetime.now(dt.UTC)
+                self.last_pull = Pull(at=at, seq=self.state.seq, by=caller.actor.id)
         return data
 
     def subscribe(self, wake: Callable[[], None]) -> Callable[[], None]:

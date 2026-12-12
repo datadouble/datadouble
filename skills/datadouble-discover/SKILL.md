@@ -277,13 +277,14 @@ or supersede decisions or close the session, so leave those to a person.
 Send every `POST` as JSON with `Content-Type: application/json`, `{}` when
 it has no body, and reach the session by the address it printed: a request
 naming another host gets `421`, and the session's owner adds names with
-`--allow-host`.
+`--allow-host`. An event stream ends when your token stops working, by
+revocation or expiry; ask the owner for a new token rather than retrying.
 
 A committed survey is a directory beside the specs, `<pipeline>.survey/`,
 with `events.jsonl` and `state.json`. `datadouble refine open --survey
 specs/crm.survey --state DIR` starts a session from it, and refuses a state
 directory whose log disagrees with it rather than overwrite either.
-`datadouble refine pull --url URL --to specs` writes the session's survey
+`datadouble refine pull --url URL --pipeline crm --to specs` writes the session's survey
 and the specs it renders into the checkout, keeping hand-written lines; the
 URL and token can also come from `DATADOUBLE_REFINE_URL` and
 `DATADOUBLE_REFINE_TOKEN`; every pull needs a token. For a session serving a

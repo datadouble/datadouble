@@ -129,6 +129,7 @@ def generated(directory: Path, host: str) -> Encryption:
     now = dt.datetime.now(dt.UTC)
     if cert.exists() and key.exists():
         loaded = x509.load_pem_x509_certificate(cert.read_bytes())
+        _check_pair(loaded, key, directory)
         if loaded.not_valid_after_utc - _RENEW > now:
             return Encryption(cert, key, fingerprint(cert), generated=True)
     directory.mkdir(parents=True, exist_ok=True)
@@ -173,9 +174,31 @@ def generated(directory: Path, host: str) -> Encryption:
         serialization.PrivateFormat.PKCS8,
         serialization.NoEncryption(),
     )
-    write_private(key, pem)
-    cert.write_bytes(made.public_bytes(serialization.Encoding.PEM))
+    # Both are written in full before either replaces its old file, so a crash leaves at worst
+    # a new key beside an old certificate, which the check above names when it next starts.
+    staged = (_stage(key, pem), _stage(cert, made.public_bytes(serialization.Encoding.PEM)))
+    for path, ready in zip((key, cert), staged, strict=True):
+        ready.replace(path)
     return Encryption(cert, key, fingerprint(cert), generated=True)
+
+
+def _check_pair(cert: x509.Certificate, key: Path, directory: Path) -> None:
+    """Refuse a generated certificate whose key isn't its own."""
+    try:
+        private = serialization.load_pem_private_key(key.read_bytes(), password=None)
+        matched = private.public_key().public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+        ) == cert.public_key().public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+    except (ValueError, TypeError):
+        matched = False
+    if not matched:
+        message = (
+            f"the key in {directory} doesn't belong to the certificate beside it, perhaps"
+            f" from an interrupted write; delete {directory} and serve again to make a new pair"
+        )
+        raise TlsError(message)
 
 
 def _names(host: str) -> list[x509.GeneralName]:
@@ -196,6 +219,11 @@ def _names(host: str) -> list[x509.GeneralName]:
 
 def write_private(path: Path, data: bytes) -> None:
     """Write ``data`` to ``path``, readable by its owner only, replacing it whole."""
+    _stage(path, data).replace(path)
+
+
+def _stage(path: Path, data: bytes) -> Path:
+    """Write ``data`` beside ``path``, readable by its owner only, synced; the file written."""
     staged = path.with_name(f".{path.name}.new")
     staged.unlink(missing_ok=True)
     handle = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -203,4 +231,4 @@ def write_private(path: Path, data: bytes) -> None:
         written.write(data)
         written.flush()
         os.fsync(written.fileno())
-    staged.replace(path)
+    return staged

@@ -225,6 +225,12 @@ def _refine_parsers(add: _Add) -> None:
         " DATADOUBLE_REFINE_FINGERPRINT environment variable)",
     )
     pulling.add_argument(
+        "--pipeline",
+        help="the pipeline whose survey the session must hold; a session holding another is"
+        " refused. Without it, a directory that holds other pipelines' surveys and none of"
+        " the session's is refused",
+    )
+    pulling.add_argument(
         "--to",
         metavar="DIR",
         help="the directory to write <pipeline>.survey/ and the rendered specs into, usually"
@@ -357,7 +363,7 @@ def _refine_open_fields(arguments: _Arguments) -> dict[str, JsonValue]:
 
 
 def _refine_pull_fields(arguments: _Arguments) -> dict[str, JsonValue]:
-    return _set({}, arguments, "url", "token", "fingerprint", "to", "close")
+    return _set({}, arguments, "url", "token", "fingerprint", "pipeline", "to", "close")
 
 
 def _discover_parser(add: _Add) -> None:

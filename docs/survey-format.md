@@ -338,6 +338,21 @@ event where it broke:
 A survey is never repaired automatically. Edit `events.jsonl` only through
 Datadouble, since any change by hand breaks the chain.
 
+### What the chain proves {#what-the-chain-proves}
+
+The chain catches accidents: a bad merge, an editor that changed a line, a
+copy cut short in the middle. It doesn't catch forgery. The hashes need no
+key, so anyone who can write the file can write a whole new chain, with
+events attributed to anyone, and it replays as well as a real one. Dropping
+whole lines from the end also leaves a shorter log that is still a whole
+chain; a committed survey's `state.json` names the last event and its hash,
+so a review can see when the log and it disagree.
+
+So an actor's name on an event says who the session that wrote it
+believed it was, and a committed survey's history is only as trustworthy as
+the repository it is committed to: who may push to it, and who reviews what
+they push.
+
 ## No real values {#no-real-values}
 
 The survey leaves the privacy boundary, so it must never hold a value read
