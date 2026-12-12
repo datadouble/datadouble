@@ -20,7 +20,7 @@ from pathlib import Path
 import httpx
 import pytest
 import uvicorn
-from pydantic import TypeAdapter
+from pydantic import JsonValue, TypeAdapter
 from starlette.applications import Starlette
 from starlette.requests import Request
 from test_survey_inquiries import Source
@@ -157,6 +157,8 @@ def test_the_survey_and_its_subjects_read_back(client: httpx.Client) -> None:
         "at": (survey["session"])["at"],
     }
     assert survey["source"].value is True
+    # A session with no judge pass says so.
+    assert survey["judge_pass"].value is None
     proposed = write(client, "/decisions", EMAIL, subject=EMAIL, choice=HANDLING)
     seq = number(event(proposed)["seq"])
     assert proposed["version"] == seq
@@ -175,6 +177,13 @@ def test_the_survey_and_its_subjects_read_back(client: httpx.Client) -> None:
     everything = get(client, "/subjects")
     assert {s["key"] for s in items(everything["subjects"])} == {EMAIL, "crm.leads"}
     assert get(client, "/subjects?under=crm.orders") == {"subjects": []}
+    # A table with no history of its own, under which a column has some, reads as empty.
+    table = get(client, "/subjects/crm.contacts")
+    assert table["kind"] == "table"
+    assert table["version"] == 0
+    assert table["parent"].value is None
+    assert items(table["facts"]) == []
+    assert table["current"] == {}
     detail = get(client, f"/subjects/{EMAIL}")
     assert detail["kind"] == "column"
     assert detail["parent"] == "crm.contacts"
@@ -365,6 +374,20 @@ def test_reads_the_api_refuses(client: httpx.Client) -> None:
     broken = client.post("/questions", content=b"[", headers={"Content-Type": "application/json"})
     assert broken.status_code == 422
     assert broken.json()["details"][0]["location"] == "(body)"
+
+
+@dataclass
+class Progress:
+    """A background pass that reports how far it has got."""
+
+    def report(self) -> JsonValue:
+        return {"state": "running", "tables": 3, "judged": 1}
+
+
+def test_the_survey_reports_its_judge_pass(refine: Refine) -> None:
+    refine.background = Progress()
+    with served(application(refine, AsOwner(refine))) as found:
+        assert get(found, "/survey")["judge_pass"] == {"state": "running", "tables": 3, "judged": 1}
 
 
 def test_a_session_without_a_source_answers_503(tmp_path: Path) -> None:

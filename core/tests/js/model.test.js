@@ -91,6 +91,56 @@ test("unresolved means a question has no answer yet", () => {
   assert.deepEqual(question.nodes.get("size/qa").reasons, ["open question"]);
 });
 
+test("a JSON path is answered by its column's handling", () => {
+  const { nodes } = model.buildTree(
+    [
+      summary("crm.leads", "table", null, { decided: { disposition: HUMAN } }),
+      summary("crm.leads.payload", "column", "crm.leads", { decided: { handling: HUMAN } }),
+      summary("crm.leads.payload:$.city", "path", "crm.leads.payload"),
+    ],
+    2,
+  );
+  assert.deepEqual(nodes.get("crm.leads.payload").reasons, []);
+  assert.deepEqual(nodes.get("crm.leads.payload:$.city").reasons, []);
+});
+
+test("the columns of an excluded or structure-only table need no handling", () => {
+  function under(disposition) {
+    const table = summary("crm.audit", "table", null, { decided: { disposition: HUMAN } });
+    table.live[0].choice = { channel: "disposition", disposition };
+    return model.buildTree(
+      [table, summary("crm.audit.who", "column", "crm.audit"), summary("crm.audit.body:$.ip", "path", "crm.audit.body")],
+      2,
+    ).nodes;
+  }
+  for (const disposition of ["exclude", "structure_only"]) {
+    const nodes = under(disposition);
+    assert.deepEqual(nodes.get("crm.audit.who").reasons, [], disposition);
+    assert.deepEqual(nodes.get("crm.audit.body:$.ip").reasons, [], disposition);
+  }
+  const kept = under("keep");
+  assert.deepEqual(kept.get("crm.audit.who").reasons, ["no handling"]);
+  assert.deepEqual(kept.get("crm.audit.body:$.ip").reasons, ["no handling"]);
+});
+
+test("the judge pass's progress reads as one line", () => {
+  const pass = { state: "running", tables: 12, judged: 3, failed: 0, columns: 140, columns_judged: 30, model: "judge-small", skipped: 0, errors: [] };
+  assert.equal(model.describePass(null), null);
+  assert.equal(model.describePass(undefined), null);
+  assert.equal(model.describePass(pass), "Judge pass running with judge-small: 3 of 12 tables, 30 of 140 columns judged");
+  assert.equal(model.describePass({ ...pass, state: "starting" }), "Judge pass starting");
+  assert.equal(
+    model.describePass({ ...pass, state: "done", judged: 11, failed: 1, model: null, errors: ["crm.orders: it failed"] }),
+    "Judge pass done with no judge model, so only the detectors ran: 11 of 12 tables, 30 of 140 columns judged, 1 failed; latest error: crm.orders: it failed",
+  );
+  assert.equal(model.describePass({ ...pass, state: "stopped" }), "Judge pass stopped: 3 of 12 tables, 30 of 140 columns judged");
+  assert.equal(model.passMoving(pass), true);
+  assert.equal(model.passMoving({ ...pass, state: "starting" }), true);
+  assert.equal(model.passMoving({ ...pass, state: "done" }), false);
+  assert.equal(model.passMoving(null), false);
+  assert.equal(model.passMoving(undefined), false);
+});
+
 test("a node counts the unresolved nodes below it", () => {
   const { root, nodes } = small();
   assert.equal(nodes.get("database:crm").below, 3);

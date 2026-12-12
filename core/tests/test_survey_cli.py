@@ -21,7 +21,7 @@ from datadouble.names import SpecName
 from datadouble.outcome import ExitCode
 from datadouble.registry import Registry
 from datadouble.runtime import ContainerRuntime
-from datadouble.survey.model import Actor, ActorKind, DecisionProposed
+from datadouble.survey.model import Actor, ActorKind, DecisionProposed, DecisionStatus
 from datadouble.survey.serve import Listening, Reach
 from datadouble.survey.session import Caller, Note, Options, Refine
 from datadouble.survey.source import SpecSource
@@ -221,9 +221,35 @@ def test_a_session_with_a_spec_inquires_its_sources(
     assert (inquirer.timeout, inquirer.judge, inquirer.spec.name) == (9, None, "crm-qa")
     said = capsys.readouterr().err
     assert "refine: the judge model didn't start" in said
-    # Without --specs, drift reads the spec files beside the spec.
+    # Without --specs, drift reads the spec files beside the spec, and a new survey adopts them.
     proposed = [e for e in refine.survey.events if isinstance(e, DecisionProposed)]
-    assert [str(e.subject) for e in proposed] == ["size/qa"]
+    assert str(proposed[0].subject) == "size/qa"
+    assert refine.state.decisions[proposed[0].seq].status is DecisionStatus.ACCEPTED
+    assert list(refine.state.adopted) == ["crm-qa.yml"]
+    assert refine.background is not None
+
+
+def test_a_survey_that_didnt_start_from_specs_has_no_judge_pass(
+    tmp_path: Path, served: list[Refine], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine = FakeEngine(catalog=CATALOG, source=FakeSource(rows={}))
+    registry = Registry(engines={"fake": lambda: engine}, stores={})
+    monkeypatch.setattr(api, "installed", lambda: registry)
+    monkeypatch.delenv("DATADOUBLE_MODELS", raising=False)
+    state = tmp_path / "state"
+    code, out = run(
+        "refine", "serve", "--state", str(state), "--pipeline", "crm", "--table-parts", "2"
+    )
+    assert code == ExitCode.SUCCESS, out
+    spec = tmp_path / "crm-qa.yml"
+    spec.write_text(SPEC, encoding="utf-8")
+    code, out = run("refine", "serve", "--state", str(state), "--spec", str(spec))
+    assert code == ExitCode.SUCCESS, out
+    first, second = served
+    assert first.background is None
+    assert second.background is None
+    assert isinstance(second.inquirer, SpecSource)
+    assert second.state.adopted == {}
 
 
 @pytest.mark.parametrize(

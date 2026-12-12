@@ -114,6 +114,7 @@ from datadouble.staging import Fetched, StagingError, activate, fetch
 from datadouble.storage import StoreError
 from datadouble.strict import StrictReport
 from datadouble.survey import first as surveying
+from datadouble.survey import judging as judging_pass
 from datadouble.survey import profiling
 from datadouble.survey import pull as pulling
 from datadouble.survey import session as refining
@@ -513,11 +514,12 @@ class _RefineSession(_Request):
     spec: Path | None = None
     """One of the pipeline's specs, whose sources and judge model answer inquiries. Without
     it, the session takes no inquiries. Without ``specs``, drift reads the spec files beside
-    it."""
+    it. A new survey with spec files reads the catalog of its sources, adopts what the specs
+    say, and runs a judge pass over the columns they give no rule."""
     specs: Path | None = None
     """The directory of the pipeline's spec files, ``<pipeline>-<size>.yml``. Each time a
     session opens, it proposes every owned setting they hold that the survey doesn't, as
-    the unknown actor (drift)."""
+    the unknown actor (drift); a new survey with ``spec`` accepts them as its owner's."""
     listen: str = DEFAULT_LISTEN
     """The address and port to listen on, such as ``0.0.0.0:8750``; port 0 picks a free one.
     Every caller needs a token, on any address."""
@@ -1336,6 +1338,38 @@ def _build(
             assert_never(request)
 
 
+def _catalog_of(spec: Spec, registry: Registry) -> Callable[[], Catalog]:
+    """What reads the live catalog of ``spec``'s sources, for a new survey to start from."""
+
+    def read() -> Catalog:
+        return sourcing.read_catalog(spec, registry)
+
+    return read
+
+
+def _sources(
+    refine: refining.Refine,
+    spec: Spec,
+    registry: Registry,
+    serving: tuple[RefineServeRequest | RefineOpenRequest, ExitStack],
+    note: Callable[[str], None],
+) -> judging_pass.JudgePass | None:
+    """Give a session its spec's sources and judge, and its judge pass if its survey has one."""
+    request, stack = serving
+    model = sourcing.start_judge(spec, registry, stack, work=request.state, log=note)
+    judge, entry = (None, None) if model is None else model
+    source = sourcing.SpecSource(
+        spec, registry, request.timeout, judge, None if entry is None else entry.model
+    )
+    refine.inquirer = source
+    if not judging_pass.wanted(refine.state):
+        return None
+    options = profiling.Options(work=request.state, timeout=request.timeout, windows=(), models=())
+    found = judging_pass.JudgePass(refine, source, entry=entry, options=options, log=note)
+    refine.background = found
+    return found
+
+
 def _refine_serve(
     request: RefineServeRequest | RefineOpenRequest, registry: Registry
 ) -> RefineServeResponse:
@@ -1362,15 +1396,17 @@ def _refine_serve(
         survey=request.survey if isinstance(request, RefineOpenRequest) else None,
         workers=request.workers,
         queue=request.queue,
+        catalog=None if spec is None else _catalog_of(spec, registry),
+        case_sensitive=spec is not None and spec.case_sensitive,
     )
     with ExitStack() as stack:
         # The session takes its directory's lock first: a second session on a busy directory
         # fails before it starts a model there.
         refine = refining.Refine.start(request.state, options, None, note)
         stack.callback(refine.stop)
+        judging = None
         if spec is not None:
-            judge, model = sourcing.start_judge(spec, registry, stack, work=request.state, log=note)
-            refine.inquirer = sourcing.SpecSource(spec, registry, request.timeout, judge, model)
+            judging = _sources(refine, spec, registry, (request, stack), note)
         header = refine.state.header
 
         def ready(listening: Listening) -> None:
@@ -1379,6 +1415,8 @@ def _refine_serve(
                 f"serving the {header.pipeline} survey at {listening.url}, from {request.state}"
                 f" (event {refine.state.seq}); a person ends the session with POST /close"
             )
+            if judging is not None:
+                judging.start()
             if listening.encryption is not None:
                 made = (
                     " (self-signed, in the state directory)"

@@ -278,14 +278,16 @@ def _session_arguments(serving: argparse.ArgumentParser) -> None:
         "--spec",
         help="one of the pipeline's specs, whose sources and judge model answer inquiries."
         " Without it, the session takes no inquiries. Without --specs, drift reads the spec"
-        " files beside it",
+        " files beside it. A new survey reads its sources' catalog, adopts the spec files,"
+        " and runs a judge pass over the columns they give no rule",
     )
     serving.add_argument(
         "--specs",
         metavar="DIR",
         help="the directory of the pipeline's spec files, named <pipeline>-<size>.yml. Each"
         " time a session opens, it proposes every owned setting they hold that the survey"
-        " doesn't, as the unknown actor (drift)",
+        " doesn't, as the unknown actor (drift); a new survey with --spec accepts them as its"
+        " owner's",
     )
     serving.add_argument(
         "--listen",

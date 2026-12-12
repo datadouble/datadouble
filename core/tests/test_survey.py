@@ -300,6 +300,44 @@ def test_a_failed_write_leaves_the_log_as_it_was(
     assert replay(path).state.seq == 2
 
 
+def test_a_batch_syncs_once_at_its_end(
+    survey: Survey, path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    synced: list[int] = []
+    sync = os.fsync
+
+    def counted(descriptor: int) -> None:
+        synced.append(descriptor)
+        sync(descriptor)
+
+    monkeypatch.setattr(os, "fsync", counted)
+    with survey.batched():
+        observe(survey, EMAIL)
+        with survey.batched():
+            observe(survey, EMAIL)
+        assert synced == []
+    assert len(synced) == 1
+    assert replay(path).state.seq == 3
+
+
+def test_a_batch_that_cant_sync_leaves_the_log_torn(
+    survey: Survey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(_descriptor: int) -> None:
+        raise OSError(5, "disk on fire")
+
+    def batch() -> None:
+        with survey.batched():
+            observe(survey, EMAIL)
+            monkeypatch.setattr(os, "fsync", broken)
+
+    with pytest.raises(OSError, match="disk on fire"):
+        batch()
+    monkeypatch.undo()
+    with pytest.raises(SurveyError, match="disk on fire"):
+        observe(survey, EMAIL)
+
+
 def _short_writes() -> Callable[[int, bytes], int]:
     """An ``os.write`` that writes five bytes, then fails as a full disk does."""
     write = os.write

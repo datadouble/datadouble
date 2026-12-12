@@ -21,6 +21,10 @@ function here and an answer type, and :func:`ask` runs the one an
 - :func:`try_rule`: what a proposed anonymization rule does to sampled values.
 - :func:`references`: which other columns a column's values match, and how well.
 
+A ``survey`` inquiry is not asked here: only a refine session's judge pass
+(:mod:`datadouble.survey.judging`) asks one, and its answer is the facts it
+writes, with no answer type of its own.
+
 No value read from the source can reach an answer, by construction: the
 answer types hold only counts, enums, keys, the driver's own conditions and
 rules, model names and the judge's synthetic examples. The work reuses
@@ -968,5 +972,12 @@ _ASKED: dict[InquiryKind, Callable[[Inside, InquiryAsked], Answer]] = {
 
 
 def ask(inside: Inside, asked: InquiryAsked) -> Answer:
-    """Run the inquiry an ``inquiry.asked`` event names, with its parameters."""
-    return _ASKED[asked.inquiry](inside, asked)
+    """Run the inquiry an ``inquiry.asked`` event names, with its parameters.
+
+    A ``survey`` inquiry isn't one of them: a session's judge pass runs it itself.
+    """
+    found = _ASKED.get(asked.inquiry)
+    if found is None:
+        message = f"only a session asks {asked.inquiry} inquiries, in its judge pass"
+        raise InquiryError(message)
+    return found(inside, asked)

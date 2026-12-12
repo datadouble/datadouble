@@ -323,9 +323,12 @@ proposal is open. A hand edit is never undone without a person deciding to.
 
 A spec with no survey behind it is all drift: every owned setting is a
 difference. So a survey can start from specs written by hand. Start a
-refine session with `--specs` on an empty state directory, with
-`--table-parts` set to how the specs name tables, and accept the proposals.
-The survey then renders the same specs, byte for byte, comments, quotes and
+refine session with `--spec` and the spec files on an empty state
+directory, with `--table-parts` set to how the specs name tables, and the
+session [adopts them](using/refine.md#start-from-specs): its owner accepts
+what drift proposes, every other table in the catalog is kept, and every
+other column of a kept table keeps real values. None of those adds a line,
+so the survey renders the same specs, byte for byte, comments, quotes and
 order included. Datadouble's tests check this round trip on a spec of more
 than 150 lines with comments in every section, sizes, excludes in a
 hand-chosen order with patterns among them, structure-only tables, rules for

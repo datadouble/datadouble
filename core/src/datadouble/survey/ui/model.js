@@ -35,6 +35,7 @@ export const EVENT_TYPES = [
   "session.opened",
   "session.closed",
   "spec.rendered",
+  "spec.adopted",
 ];
 
 /** Events that move subjects between keys: the page reads every subject again. */
@@ -110,12 +111,42 @@ function hasCurrent(summary, channel) {
   return summary !== null && Object.hasOwn(summary.current, channel);
 }
 
+/** The choice of a node's current decision on a channel, or null. */
+function currentChoice(node, channel) {
+  const summary = node?.summary ?? null;
+  if (!hasCurrent(summary, channel)) {
+    return null;
+  }
+  const id = summary.current[channel];
+  return summary.live.find((brief) => brief.id === id)?.choice ?? null;
+}
+
+/** Whether a column or JSON path waits for a handling of its own. */
+function needsHandling(node) {
+  if (node.level !== "column" && node.level !== "path") {
+    return false;
+  }
+  const column = node.level === "path" ? node.parent : node;
+  const table = column?.parent;
+  const disposition = table?.level === "table" ? currentChoice(table, "disposition")?.disposition : undefined;
+  if (disposition === "exclude" || disposition === "structure_only") {
+    return false;
+  }
+  if (node.level === "path") {
+    return !hasCurrent(column?.summary ?? null, "handling");
+  }
+  return !node.children.some((child) => child.level === "path");
+}
+
 /**
  * Why a node is unresolved: each question about it that has no answer yet.
  *
  * - A table needs an accepted disposition: keep, structure_only or exclude.
- * - A column or JSON path needs an accepted handling. A column whose JSON
- *   paths are in the tree is answered through them instead.
+ * - A column or JSON path of a kept table needs an accepted handling. A
+ *   column whose JSON paths are in the tree is answered through them, and a
+ *   JSON path is answered by its column's handling when it has none of its
+ *   own. The columns of an excluded or structure-only table copy no values,
+ *   so they need none.
  * - Any node with a proposed decision, a stale decision or an open question.
  *
  * A database or schema has no decisions of its own; it is unresolved only
@@ -127,11 +158,7 @@ export function reasonsOf(node) {
   if (node.level === "table" && !hasCurrent(summary, "disposition")) {
     reasons.push("no disposition");
   }
-  const pathsBelow = node.children.some((child) => child.level === "path");
-  if (
-    (node.level === "path" || (node.level === "column" && !pathsBelow)) &&
-    !hasCurrent(summary, "handling")
-  ) {
+  if (needsHandling(node) && !hasCurrent(summary, "handling")) {
     reasons.push("no handling");
   }
   if (summary !== null) {
@@ -400,6 +427,33 @@ export function visibleRows(tree, view, marks, open, shown) {
 }
 
 /** A decision's choice in a few words. */
+/**
+ * The header's line about the session's judge pass, from GET /survey's
+ * `judge_pass`, or null when the session runs none.
+ */
+export function describePass(pass) {
+  if (pass === null || pass === undefined) {
+    return null;
+  }
+  const columns = `${pass.columns_judged} of ${pass.columns} columns`;
+  const tables = `${pass.judged} of ${pass.tables} tables`;
+  const judge = pass.model === null ? "with no judge model, so only the detectors ran" : `with ${pass.model}`;
+  const failed = pass.failed > 0 ? `, ${pass.failed} failed` : "";
+  const latest = pass.errors.length > 0 ? `; latest error: ${pass.errors.at(-1)}` : "";
+  const state = {
+    starting: "Judge pass starting",
+    running: `Judge pass running ${judge}: ${tables}, ${columns} judged${failed}`,
+    done: `Judge pass done ${judge}: ${tables}, ${columns} judged${failed}`,
+    stopped: `Judge pass stopped: ${tables}, ${columns} judged${failed}`,
+  }[pass.state];
+  return `${state}${latest}`;
+}
+
+/** Whether the page should ask the session again how far its judge pass has got. */
+export function passMoving(pass) {
+  return pass !== null && pass !== undefined && (pass.state === "starting" || pass.state === "running");
+}
+
 export function describeChoice(choice) {
   switch (choice.channel) {
     case "disposition":

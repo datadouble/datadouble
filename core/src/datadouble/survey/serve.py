@@ -360,6 +360,29 @@ def _summary(
     }
 
 
+def _unrecorded(key: SubjectKey) -> JsonValue:
+    """A subject with no history of its own, such as a table only its columns' facts name."""
+    return {
+        "key": str(key),
+        "kind": _noun(key),
+        "parent": _key(parent(key)),
+        "version": 0,
+        "aliases": [],
+        "fact_count": 0,
+        "current": {},
+        "proposed": [],
+        "stale": [],
+        "unreviewed": [],
+        "questions": [],
+        "inquiries": [],
+        "unresolved": False,
+        "live": [],
+        "events": [],
+        "facts": [],
+        "decisions": [],
+    }
+
+
 def _held(state: State, record: SubjectRecord, currents: _Currents) -> JsonValue:
     """What holds for a subject now: its facts, live decisions and open questions."""
     current: JsonValue = dict(currents.get(record.key, {}))
@@ -741,6 +764,7 @@ class _Api:
 
     async def survey(self, request: Request, caller: Caller) -> Response:
         del request, caller
+        background = self.refine.background
         with self.refine.reading() as state:
             header = state.header
             unresolved = state.unresolved()
@@ -775,6 +799,7 @@ class _Api:
                 "inquiries": [record.id for record in state.running()],
                 "source": self.refine.inquirer is not None,
                 "pulled": _pulled(self.refine.last_pull),
+                "judge_pass": None if background is None else background.report(),
             }
         return JSONResponse(body)
 
@@ -807,8 +832,11 @@ class _Api:
         with self.refine.reading() as state:
             record = state.subject(key)
             if record is None:
-                message = f"{key} has no history in the survey"
-                raise NotFoundError(message)
+                resolved = state.resolve(key)
+                if not any(_within(other, resolved) for other in state.subjects):
+                    message = f"{key} has no history in the survey"
+                    raise NotFoundError(message)
+                return JSONResponse(_unrecorded(resolved))
             body: JsonValue = {
                 **_as_dict(_summary(state, record, _current_of(state, record), self._when)),
                 "events": [json_of(self.refine.event(seq)) for seq in record.events],

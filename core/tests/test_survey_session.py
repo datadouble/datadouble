@@ -637,6 +637,13 @@ def test_a_crash_between_an_answers_facts_and_its_contradictions_is_mended(
     again.stop()
 
 
+def test_only_the_session_asks_survey_inquiries(state: Path) -> None:
+    refine = Refine.start(state, NEW, Rows())
+    with pytest.raises(RefusedError, match="only the session asks survey inquiries"):
+        inquire(refine, CONTACTS, InquiryKind.SURVEY)
+    refine.stop()
+
+
 def test_a_session_without_a_source_takes_no_inquiries(state: Path) -> None:
     refine = Refine.start(state, NEW)
     with pytest.raises(NoSourceError, match="no source to ask"):
