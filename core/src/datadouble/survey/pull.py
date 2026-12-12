@@ -29,7 +29,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from email.message import Message
 from pathlib import Path
+from typing import IO, override
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
@@ -77,6 +79,27 @@ def parse_fingerprint(text: str) -> bytes:
 def _shown(digest: bytes) -> str:
     text = digest.hex().upper()
     return ":".join(text[i : i + 2] for i in range(0, len(text), 2))
+
+
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    """Refuses every redirect: following one would send the token wherever it points."""
+
+    @override
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: Message,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        del msg
+        reason = (
+            f"it answered with a redirect to {newurl}, which a pull never follows, since"
+            " that would send the token there; use the session's own URL"
+        )
+        raise urllib.error.HTTPError(req.full_url, code, reason, headers, fp)
 
 
 class _Call(urllib.request.Request):
@@ -145,6 +168,13 @@ class Session:
             message = f"a refine session's URL starts with http:// or https://, not {found!r}"
             raise PullError(message)
         pinned = fingerprint or os.environ.get(FINGERPRINT_VARIABLE)
+        if pinned and urllib.parse.urlsplit(found).scheme != "https":
+            message = (
+                f"a certificate fingerprint pins an https:// session, and {found} is plain"
+                " HTTP, where the token would cross the network unencrypted; use the session's"
+                " https:// URL, or drop the fingerprint for a session on loopback"
+            )
+            raise PullError(message)
         return cls(
             found.rstrip("/"),
             token or os.environ.get(TOKEN_VARIABLE) or None,
@@ -156,7 +186,9 @@ class Session:
 
         A POST always carries a JSON body, as the session requires.
         """
-        handlers = [] if self.pin is None else [_Pinned(self.pin)]
+        handlers: list[urllib.request.BaseHandler] = [_NoRedirects()]
+        if self.pin is not None:
+            handlers.append(_Pinned(self.pin))
         opener = urllib.request.build_opener(*handlers)
         headers = {"Accept": "application/json, application/x-ndjson"}
         data = None
@@ -209,32 +241,70 @@ class Pulled:
     """Whether the pull closed the session."""
 
 
-def pull(session: Session, to: Path, close: str | None = None) -> Pulled:
+def pull(
+    session: Session, to: Path, close: str | None = None, pipeline: str | None = None
+) -> Pulled:
     """Fetch the session's survey and write it, and the specs it renders, into ``to``.
 
     With ``close``, the reasoning, close the session first and take the log as
-    the session closed it: closing is a session's last pull.
+    the session closed it: closing is a session's last pull. ``pipeline``, when
+    given, is the pipeline the session must hold (:func:`check_pipeline`);
+    with ``close``, it is checked before the session closes.
     """
     if close is None:
-        data = session.call("/survey/events.jsonl")
+        data = session.call("/survey/events.jsonl?record=true")
     else:
-        version = session.json("/survey")["version"]
-        closed = session.json("/close?pull=true", {"reasoning": close, "if_version": version})
-        data = str(closed["log"]).encode()
-    return write(data, to, origin=f"{session.url}/survey/events.jsonl", closed=close is not None)
+        survey = session.json("/survey")
+        check_pipeline(str(survey["pipeline"]), to, pipeline)
+        body: JsonValue = {"reasoning": close, "if_version": survey["version"]}
+        data = str(session.json("/close?pull=true", body)["log"]).encode()
+    origin = f"{session.url}/survey/events.jsonl"
+    return write(data, to, origin=origin, closed=close is not None, pipeline=pipeline)
 
 
-def write(data: bytes, to: Path, *, origin: str, closed: bool = False) -> Pulled:
+def check_pipeline(found: str, to: Path, expected: str | None) -> None:
+    """Refuse to write ``found``'s survey into ``to`` when it looks like the wrong session.
+
+    With ``expected``, the session's survey must be that pipeline's. Without
+    it, ``to`` must not hold other pipelines' surveys and none of ``found``'s:
+    a checkout of other pipelines suggests the URL names the wrong session.
+    """
+    if expected is not None:
+        if found != expected:
+            message = (
+                f"the session holds the {found} survey, not {expected}'s; check the session's URL"
+            )
+            raise PullError(message)
+        return
+    others = sorted(
+        path.name.removesuffix(SUFFIX)
+        for path in to.glob(f"*{SUFFIX}")
+        if path.is_dir() and path.name != f"{found}{SUFFIX}"
+    )
+    if others and not (to / f"{found}{SUFFIX}").exists():
+        message = (
+            f"the session holds the {found} survey, but {to} holds surveys of"
+            f" {', '.join(others)} and none of {found}; check the session's URL, or pull"
+            f" with --pipeline {found} to add it here"
+        )
+        raise PullError(message)
+
+
+def write(
+    data: bytes, to: Path, *, origin: str, closed: bool = False, pipeline: str | None = None
+) -> Pulled:
     """Check the log ``data`` came from ``origin``, and write it and what it renders into ``to``.
 
-    Nothing is written unless the whole log replays, every spec renders, and
-    the log already in ``to`` is one the new log continues.
+    Nothing is written unless the whole log replays, it is the pipeline
+    :func:`check_pipeline` expects, every spec renders, and the log already in
+    ``to`` is one the new log continues.
     """
     done = replay(origin, data)
     if done.dropped is not None:
         message = f"the survey log from {origin} ends in an incomplete line; pull again"
         raise PullError(message)
     state = done.state
+    check_pipeline(state.header.pipeline, to, pipeline)
     pipeline = state.header.pipeline
     directory = to / f"{pipeline}{SUFFIX}"
     log = directory / EVENTS

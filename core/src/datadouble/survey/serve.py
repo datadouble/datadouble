@@ -35,7 +35,6 @@ from starlette.responses import JSONResponse, RedirectResponse, Response, Stream
 from starlette.routing import Route
 
 from datadouble.survey.access import (
-    COOKIE,
     AuthError,
     Authorize,
     Grant,
@@ -43,6 +42,7 @@ from datadouble.survey.access import (
     Role,
     TokenAuth,
     Tokens,
+    cookie_name,
 )
 from datadouble.survey.keys import SubjectKey, SubjectKeyError, parent, parse_key
 from datadouble.survey.model import DecisionStatus, Event, KeyContext
@@ -125,6 +125,10 @@ class Guard:
 
     names: frozenset[str] = LOOPBACK_NAMES
     any_address: bool = False
+    proxied: frozenset[str] = frozenset()
+    """Names given with ``--allow-host``. A proxy in front of the session may serve them over
+    HTTPS while it talks plain HTTP to the session, so a browser's ``Origin`` for them may be
+    ``https://`` with the same host."""
 
     def __call__(self, request: Request) -> None:
         """Refuse ``request`` with :class:`GuardError` unless it passes."""
@@ -137,7 +141,7 @@ class Guard:
             )
             raise GuardError(421, "misdirected", message)
         origin = request.headers.get("origin")
-        if origin is not None and origin.lower() != f"{request.url.scheme}://{host}".lower():
+        if origin is not None and origin.lower() not in self._origins(request, host):
             message = "the request comes from another site's page, which may not call the session"
             raise GuardError(403, "forbidden", message)
         if request.method == "POST":
@@ -145,6 +149,17 @@ class Guard:
             if media != "application/json":
                 message = "a POST's body is JSON, sent with Content-Type: application/json"
                 raise GuardError(415, "unsupported_media_type", message)
+
+    def _origins(self, request: Request, host: str) -> set[str]:
+        """The origins a page of this session has, seen in a request to ``host``."""
+        own = {f"{request.url.scheme}://{host}".lower()}
+        if _host_name(host) in self.proxied:
+            own.add(f"https://{host}".lower())
+        return own
+
+    def behind_proxy(self, request: Request) -> bool:
+        """Whether ``request`` names a host a TLS proxy may serve (``--allow-host``)."""
+        return _host_name(request.headers.get("host", "")) in self.proxied
 
     def _known(self, name: str) -> bool:
         if name in self.names:
@@ -511,20 +526,23 @@ class _Api:
         return answered
 
     def _welcome(self, request: Request) -> Response:
-        """A browser opening a URL with ``?token=``: keep the token in a cookie, off the URL."""
+        """A browser opening a URL with ``?token=``: sign it in with a cookie, off the URL.
+
+        The cookie holds a short-lived sign-in made from the token, not the token.
+        """
         if self.tokens is None:
             raise NotFoundError(_NO_TOKENS)
-        token = request.query_params["token"]
-        self.tokens.check(token)
+        credential, ends = self.tokens.sign_in(request.query_params["token"])
         url = request.url.remove_query_params("token")
         target = url.path + (f"?{url.query}" if url.query else "")
         response = RedirectResponse(target, status_code=303)
         response.set_cookie(
-            COOKIE,
-            token,
+            cookie_name(request),
+            credential,
+            max_age=max(int((ends - self.tokens.now()).total_seconds()), 0),
             path="/",
             httponly=True,
-            secure=request.url.scheme == "https",
+            secure=request.url.scheme == "https" or self.guard.behind_proxy(request),
             samesite="strict",
         )
         response.headers["Cache-Control"] = "no-store"
@@ -567,6 +585,15 @@ class _Api:
         if self.tokens is None:
             raise NotFoundError(_NO_TOKENS)
         return self.tokens
+
+    async def sign_out(self, request: Request, caller: Caller) -> Response:
+        del caller
+        grant: Grant = request.state.grant
+        if self.tokens is not None:
+            self.tokens.sign_out(grant)
+        response = JSONResponse({"signed_out": grant.browser is not None})
+        response.delete_cookie(cookie_name(request), path="/")
+        return response
 
     async def list_tokens(self, request: Request, caller: Caller) -> Response:
         del request, caller
@@ -630,8 +657,9 @@ class _Api:
         return JSONResponse(body)
 
     async def log(self, request: Request, caller: Caller) -> Response:
-        del request
-        data = await run_in_threadpool(self.refine.pull, caller)
+        # Only a pull that asks counts as one, and never a HEAD, which reads nothing.
+        record = request.method == "GET" and request.query_params.get("record") in _TRUE
+        data = await run_in_threadpool(lambda: self.refine.pull(caller, record=record))
         return Response(data, media_type="application/x-ndjson")
 
     async def subjects(self, request: Request, caller: Caller) -> Response:
@@ -684,13 +712,24 @@ class _Api:
         del caller
         header = request.headers.get("last-event-id")
         since = self._number(request, "since", int(header) if header and header.isdigit() else 0)
+        grant: Grant = request.state.grant
         return StreamingResponse(
-            self._streamed(since),
+            self._streamed(since, lambda: self._holds(grant)),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
-    async def _streamed(self, since: int) -> AsyncIterator[str]:
+    def _holds(self, grant: Grant) -> bool:
+        """Whether ``grant`` still holds: its token, its sponsor's, and its browser sign-in."""
+        if self.tokens is None:
+            return True
+        try:
+            self.tokens.recheck(grant)
+        except AuthError:
+            return False
+        return True
+
+    async def _streamed(self, since: int, holds: Callable[[], bool]) -> AsyncIterator[str]:
         loop = asyncio.get_running_loop()
         wake = asyncio.Event()
 
@@ -705,6 +744,11 @@ class _Api:
         try:
             while True:
                 wake.clear()
+                # Checked on every wake and every second: a token revoked or expired, or an
+                # agent's sponsor gone, ends the stream instead of feeding it events.
+                if not holds():
+                    yield ": the token no longer works; the stream ends\n\n"
+                    return
                 # Read the stop first: close writes its last events before it sets closed, so
                 # the events read after a stop is seen include them.
                 ending = self.refine.closed or self.refine.stopped or self.stopping()
@@ -800,7 +844,7 @@ class _Api:
             # One hold of the session's lock: nothing is written between the close and the pull.
             with self.refine.reading():
                 written = self.refine.close(caller, body)
-                return written, self.refine.pull(caller) if pull else None
+                return written, self.refine.pull(caller, record=True) if pull else None
 
         written, log = await run_in_threadpool(closing)
         answer = _as_dict(_written(self.refine, written))
@@ -852,6 +896,7 @@ def application(
     routes = [
         route("/", api.me, get),
         route("/me", api.me, get),
+        route("/sign-out", api.sign_out, post),
         route("/tokens", api.list_tokens, get, owner),
         route("/tokens", api.issue, post, owner),
         route("/tokens/{id}/revoke", api.revoke, post, owner),
@@ -900,15 +945,18 @@ def shown_host(host: str) -> str:
 def guard_for(host: str, allow: tuple[str, ...] = ()) -> Guard:
     """The guard of a session listening on ``host``.
 
-    It always answers to the loopback names, ``host`` and ``allow``. Beyond
+    It always answers to the loopback names, ``host`` and ``allow``, and takes
+    an ``https://`` page's ``Origin`` for a name in ``allow``, which a proxy
+    may serve over TLS. Beyond
     loopback it also answers to this machine's names and to any IP address,
     since no page can rebind a name it doesn't control to an address.
     """
-    names = {*LOOPBACK_NAMES, host.lower(), *(name.lower() for name in allow)}
+    proxied = frozenset(name.lower() for name in allow)
+    names = {*LOOPBACK_NAMES, host.lower(), *proxied}
     if is_loopback(host):
-        return Guard(frozenset(names))
+        return Guard(frozenset(names), proxied=proxied)
     names |= {socket.gethostname().lower(), socket.getfqdn().lower()}
-    return Guard(frozenset(names), any_address=True)
+    return Guard(frozenset(names), any_address=True, proxied=proxied)
 
 
 @dataclass(frozen=True, slots=True)

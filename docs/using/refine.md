@@ -198,6 +198,24 @@ the session a name of its own needs that name in `--allow-host`. A browser
 signs in at the tunnel's address, since its cookie belongs to the host it
 was set on.
 
+The cookie is named for the port the browser reaches, such as
+`datadouble_refine_8750`, so two sessions forwarded to one machine keep
+separate sign-ins. Browsers send a host's cookies to every port on it,
+though, so any other web server reachable at the same name, such as
+another forward to `localhost`, receives the cookie too. The cookie holds a
+sign-in that lasts at most 12 hours and ends when its token is revoked, not
+the token itself; sign out with `POST /sign-out` when done
+([API](refine-api.md#post-sign-out)).
+
+A proxy that serves the session over HTTPS and talks plain HTTP to it,
+such as a tunnel service's or a load balancer's, works the same way. Give
+its name with `--allow-host`. The session then also takes a browser page's
+`Origin` of `https://` and that name, which a page served by the proxy
+sends even though the request reaches the session as plain HTTP, and marks
+the browser's cookie `Secure`. Only names given with `--allow-host` get this:
+the session never takes an `https://` origin for its own plain-HTTP
+address.
+
 ## Spec files and hand edits {#from-specs}
 
 Each time a session opens with the pipeline's spec files, it reads every
@@ -407,6 +425,13 @@ The options are:
   matter. Without one, an HTTPS session's certificate must chain to an
   authority the machine trusts, and a self-signed one is refused. Neither
   case turns checking off.
+- `--pipeline NAME`, the pipeline whose survey the session must hold. A
+  session that holds another pipeline's survey is refused before anything is
+  written, and with `--close` before the session closes, so a URL that names
+  the wrong session can't write its survey and specs into your checkout.
+  Without `--pipeline`, a pull is refused when the directory holds other
+  pipelines' surveys and none of the session's; once the directory holds
+  the session's survey, a pull needs no `--pipeline`.
 - `--to DIR`, where to write. The default is the current directory.
 - `--close REASONING`, which closes the session with that reasoning and
   pulls the survey as it closed (next section).
@@ -427,6 +452,17 @@ Closing a session is its last pull. A session's process exits once it is
 closed, so `refine pull --close REASONING` closes the session and takes the
 log as it closed in one step, `session.closed` included. Commit what it
 wrote, and the next `refine open` starts a new session from there.
+
+### Trusting a committed survey {#trust}
+
+`refine open` checks a committed log's hash chain, which catches a damaged
+or hand-edited file. It can't tell a forged log from a real one: anyone
+who can push to the repository can write a log whose events name anyone,
+with a chain that holds. A survey's history is only as trustworthy as the
+repository it is committed to, so protect the branch it lives on and
+review what changes it, as for the specs themselves. The [survey
+format](../survey-format.md#what-the-chain-proves) says what the chain
+proves.
 
 ## Stopping and carrying on {#restart}
 

@@ -10,7 +10,7 @@ import socket
 import ssl
 import stat
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -24,10 +24,19 @@ from test_survey_session import NEW, Rows
 
 from datadouble.survey import serve as serving
 from datadouble.survey import tls as tlsing
-from datadouble.survey.access import COOKIE, TOKENS, AuthError, TokenAuth, TokenError, Tokens
+from datadouble.survey.access import (
+    COOKIE,
+    TOKENS,
+    AuthError,
+    Grant,
+    Role,
+    TokenAuth,
+    TokenError,
+    Tokens,
+)
 from datadouble.survey.model import Actor, ActorKind
 from datadouble.survey.serve import AsOwner, Listening, application
-from datadouble.survey.session import Refine
+from datadouble.survey.session import Caller, Refine
 from datadouble.survey.tls import TlsError, TlsOptions, encryption, fingerprint, generated
 
 type Json = dict[str, object]
@@ -534,3 +543,173 @@ def test_a_session_serves_tls_with_a_certificate(refine: Refine, tmp_path: Path)
         assert closed.status_code == 200
     server.join(10)
     assert not server.is_alive()
+
+
+# A stream re-checks its token
+
+
+def _stream_ends(session: Session, token: str, end: Callable[[], None]) -> list[str]:
+    """Open the event stream with ``token``, run ``end``, and read until the stream ends."""
+    headers = {"Authorization": f"Bearer {token}"}
+    lines: list[str] = []
+    with session.http.stream("GET", "/events/stream?since=0", headers=headers) as stream:
+        assert stream.status_code == 200
+        found = stream.iter_lines()
+        lines.append(next(found))
+        end()
+        lines.extend(found)
+    return lines
+
+
+def test_a_stream_ends_when_its_token_is_revoked(session: Session) -> None:
+    ben = session.issue(holder="ben@example.com", kind="human")
+    ident = _text(_record(ben)["id"])
+
+    def revoke() -> None:
+        session.call("POST", f"/tokens/{ident}/revoke", session.owner)
+
+    lines = _stream_ends(session, _text(ben["token"]), revoke)
+    assert lines[0] == "id: 1"
+    assert ": the token no longer works; the stream ends" in lines
+
+
+def test_a_stream_ends_when_its_token_expires(session: Session) -> None:
+    ben = _text(session.issue(holder="ben", kind="human", expires_in_hours=1)["token"])
+
+    def later() -> None:
+        session.clock.now = START + dt.timedelta(hours=1)
+
+    assert ": the token no longer works; the stream ends" in _stream_ends(session, ben, later)
+
+
+def test_an_agents_stream_ends_when_its_sponsor_loses_their_token(session: Session) -> None:
+    ben = session.issue(holder="ben@example.com", kind="human")
+    agent = session.issue(holder="helper", kind="agent", model="gpt-5.4", sponsor="ben@example.com")
+    ident = _text(_record(ben)["id"])
+
+    def revoke() -> None:
+        session.call("POST", f"/tokens/{ident}/revoke", session.owner)
+
+    lines = _stream_ends(session, _text(agent["token"]), revoke)
+    assert ": the token no longer works; the stream ends" in lines
+
+
+# The browser's sign-in
+
+
+def _sign_in(session: Session, token: str) -> httpx.Response:
+    opened = session.http.get(f"/me?token={token}")
+    assert opened.status_code == 303
+    return opened
+
+
+def test_a_browsers_cookie_is_named_for_the_port_and_holds_no_token(session: Session) -> None:
+    opened = _sign_in(session, session.owner)
+    port = session.http.base_url.port
+    (name,) = session.http.cookies.keys()
+    assert name == f"datadouble_refine_{port}"
+    value = session.http.cookies[name]
+    assert value.startswith("ddb_")
+    assert session.owner.split("_")[2] not in value
+    assert "max-age=43200" in opened.headers["set-cookie"].lower()
+    assert session.http.get("/me").json()["role"] == "owner"
+    # The sign-in is no token: it doesn't work as one.
+    assert session.call("GET", "/me", value).status_code == 401
+
+
+def test_a_browsers_sign_in_ends_with_its_token(session: Session) -> None:
+    ben = session.issue(holder="ben@example.com", kind="human", expires_in_hours=24)
+    _sign_in(session, _text(ben["token"]))
+    assert session.http.get("/me").json()["actor"]["id"] == "ben@example.com"
+    ident = _text(_record(ben)["id"])
+    session.call("POST", f"/tokens/{ident}/revoke", session.owner)
+    ended = session.http.get("/me")
+    assert ended.status_code == 401
+    assert "sign-in is not one this session made, or it has ended" in ended.json()["message"]
+
+
+def test_a_browsers_sign_in_expires_before_its_token(session: Session) -> None:
+    ben = _text(session.issue(holder="ben", kind="human", expires_in_hours=2)["token"])
+    opened = _sign_in(session, ben)
+    # It lasts no longer than the token does.
+    assert "max-age=7200" in opened.headers["set-cookie"].lower()
+    _sign_in(session, session.owner)
+    session.clock.now = START + dt.timedelta(hours=12)
+    assert session.http.get("/me").status_code == 401
+    # The token itself still works.
+    assert session.call("GET", "/me", session.owner).status_code == 200
+
+
+def test_a_browser_signs_out(session: Session) -> None:
+    _sign_in(session, session.owner)
+    port = session.http.base_url.port
+    value = session.http.cookies[f"datadouble_refine_{port}"]
+    own = f"http://{session.http.base_url.netloc.decode()}"
+    out = session.http.post("/sign-out", json={}, headers={"Origin": own})
+    assert out.json() == {"signed_out": True}
+    session.http.cookies.set(f"datadouble_refine_{port}", value)
+    assert session.http.get("/me").status_code == 401
+    bearer = session.call("POST", "/sign-out", session.owner)
+    assert bearer.json() == {"signed_out": False}
+
+
+def test_an_embedded_api_signs_nobody_out(refine: Refine) -> None:
+    with served(application(refine, AsOwner(refine))) as http:
+        assert http.post("/sign-out", json={}).json() == {"signed_out": False}
+
+
+def test_a_stream_from_a_browser_ends_when_it_signs_out(session: Session) -> None:
+    _sign_in(session, session.owner)
+    with session.http.stream("GET", "/events/stream?since=0") as stream:
+        found = stream.iter_lines()
+        assert next(found) == "id: 1"
+        session.tokens.sign_out(
+            session.tokens.check_browser(
+                session.http.cookies[f"datadouble_refine_{session.http.base_url.port}"]
+            )
+        )
+        assert ": the token no longer works; the stream ends" in list(found)
+
+
+# A proxy that serves TLS
+
+
+def test_a_page_through_a_tls_proxy_may_call_the_session(refine: Refine) -> None:
+    guard = serving.guard_for("127.0.0.1", ("refine.example.com",))
+    with served(application(refine, AsOwner(refine), guard=guard)) as http:
+        proxied = {"Host": "refine.example.com", "Origin": "https://refine.example.com"}
+        assert http.get("/me", headers=proxied).status_code == 200
+        other = {"Host": "refine.example.com", "Origin": "https://attacker.example"}
+        assert http.get("/me", headers=other).status_code == 403
+        # Only names given with --allow-host: loopback's own https origin is still refused.
+        port = http.base_url.port
+        local = {"Host": f"127.0.0.1:{port}", "Origin": f"https://127.0.0.1:{port}"}
+        assert http.get("/me", headers=local).status_code == 403
+
+
+def test_a_browser_behind_a_tls_proxy_gets_a_secure_cookie(refine: Refine) -> None:
+    tokens, secret = Tokens.open(refine.directory, refine.owner)
+    assert secret is not None
+    guard = serving.guard_for("127.0.0.1", ("refine.example.com",))
+    with served(application(refine, TokenAuth(tokens), guard=guard)) as http:
+        opened = http.get(f"/me?token={secret}", headers={"Host": "refine.example.com"})
+        assert opened.status_code == 303
+        assert "secure" in opened.headers["set-cookie"].lower()
+
+
+# A generated certificate and its key
+
+
+def test_a_generated_key_that_isnt_its_certificates_is_refused(tmp_path: Path) -> None:
+    made = generated(tmp_path, "127.0.0.1")
+    other = generated(tmp_path / "other", "127.0.0.1")
+    made.key.write_bytes(other.key.read_bytes())
+    with pytest.raises(TlsError, match="doesn't belong to the certificate beside it"):
+        generated(tmp_path, "127.0.0.1")
+    made.key.write_text("not a key", encoding="ascii")
+    with pytest.raises(TlsError, match="doesn't belong to the certificate beside it"):
+        generated(tmp_path, "127.0.0.1")
+
+
+def test_a_grant_without_a_token_always_holds(session: Session) -> None:
+    session.tokens.recheck(Grant(Caller(ANA), Role.OWNER))

@@ -581,6 +581,9 @@ class RefinePullRequest(_Request):
     trust that certificate and only it, such as a self-signed one (default: the
     ``DATADOUBLE_REFINE_FINGERPRINT`` environment variable). Without one, an HTTPS session's
     certificate must chain to an authority this machine trusts."""
+    pipeline: str | None = None
+    """The pipeline whose survey the session must hold. Without it, a directory that holds
+    other pipelines' surveys and none of the session's is refused."""
     to: Path = Path()
     """The directory to write ``<pipeline>.survey/`` and the rendered specs into, usually
     the checkout that holds the pipeline's specs."""
@@ -1368,7 +1371,7 @@ def _refine(
 def _refine_pull(request: RefinePullRequest) -> RefinePullResponse:
     """Pull a refine session's survey into a directory."""
     session = pulling.Session.find(request.url, request.token, request.fingerprint)
-    pulled = pulling.pull(session, request.to, request.close)
+    pulled = pulling.pull(session, request.to, request.close, request.pipeline)
     return RefinePullResponse(
         survey=str(pulled.survey),
         pipeline=pulled.pipeline,

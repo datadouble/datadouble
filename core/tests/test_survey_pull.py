@@ -16,7 +16,7 @@ import httpx
 import pytest
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, RedirectResponse
 from starlette.routing import Route
 from test_survey_render import DEV, QA
 from test_survey_serve import NULLING, event, get, number, served, write
@@ -413,12 +413,13 @@ def test_the_command_line_makes_open_and_pull_requests() -> None:
         "queue": 5,
     }
     argv = ("pull", "--url", "http://127.0.0.1:8750", "--token", "t", "--to", "specs")
-    assert _dry(*argv, "--close", "done") == {
+    assert _dry(*argv, "--close", "done", "--pipeline", "crm") == {
         "command": "refine.pull",
         "url": "http://127.0.0.1:8750",
         "token": "t",
         "to": "specs",
         "close": "done",
+        "pipeline": "crm",
     }
     assert _dry("pull") == {"command": "refine.pull"}
 
@@ -444,3 +445,63 @@ def test_refine_open_serves_the_survey_it_opened(
     assert refine.owner.kind is ActorKind.HUMAN
     with Survey.open(tmp_path / "s" / EVENTS) as survey:
         assert survey.state.seq == 2
+
+
+def test_a_fingerprint_refuses_plain_http() -> None:
+    fingerprint = ":".join(["AB"] * 32)
+    with pytest.raises(PullError, match="pins an https:// session"):
+        Session.find("http://127.0.0.1:8750", "ddr_x", fingerprint)
+
+
+def test_a_pull_follows_no_redirect(tmp_path: Path) -> None:
+    seen: list[str | None] = []
+
+    async def elsewhere(request: Request) -> JSONResponse:
+        seen.append(request.headers.get("authorization"))
+        return JSONResponse({})
+
+    async def moved(request: Request) -> RedirectResponse:
+        del request
+        return RedirectResponse(target, status_code=302)
+
+    with served(Starlette(routes=[Route("/{rest:path}", elsewhere)])) as other:
+        target = f"{_url(other)}/survey/events.jsonl"
+        app = Starlette(routes=[Route("/survey/events.jsonl", moved)])
+        with served(app) as client, pytest.raises(PullError, match="refused \\(302\\)") as found:
+            pull(Session(_url(client), "ddr_secret"), tmp_path)
+    assert f"a redirect to {target}, which a pull never follows" in str(found.value)
+    assert seen == []
+
+
+def test_only_a_pull_that_asks_is_recorded(tmp_path: Path) -> None:
+    refine = Refine.start(tmp_path / "state", NEW)
+    with served(application(refine, AsOwner(refine))) as client:
+        assert client.get("/survey/events.jsonl").status_code == 200
+        assert client.head("/survey/events.jsonl?record=true").status_code == 200
+        assert get(client, "/survey")["pulled"].value is None
+        pull(Session(_url(client)), tmp_path)
+        assert number(get(client, "/survey")["pulled"]["seq"]) == 1
+    refine.stop()
+
+
+def test_a_pull_refuses_another_pipelines_session(tmp_path: Path) -> None:
+    refine = Refine.start(tmp_path / "state", NEW)
+    with served(application(refine, AsOwner(refine))) as client:
+        session = Session(_url(client))
+        with pytest.raises(PullError, match="holds the crm survey, not shop's"):
+            pull(session, tmp_path, pipeline="shop")
+        with pytest.raises(PullError, match="holds the crm survey, not shop's"):
+            pull(session, tmp_path, close="done", pipeline="shop")
+        # The refused close closed nothing.
+        assert not refine.closed
+        assert not (tmp_path / "crm.survey").exists()
+        (tmp_path / "shop.survey").mkdir()
+        (tmp_path / "web.survey").mkdir()
+        message = r"holds surveys of shop, web and none of crm; check the session's URL"
+        with pytest.raises(PullError, match=message):
+            pull(session, tmp_path)
+        assert not (tmp_path / "crm.survey").exists()
+        pull(session, tmp_path, pipeline="crm")
+        # Once the directory holds crm's survey too, a pull needs no --pipeline.
+        pull(session, tmp_path)
+    refine.stop()

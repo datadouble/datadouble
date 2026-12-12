@@ -303,6 +303,7 @@ Fetch a refine session's survey, and write it and the specs it renders into a di
 | `--url` `URL` | The session's URL, such as http://127.0.0.1:8750 (default: the DATADOUBLE_REFINE_URL environment variable). |
 | `--token` `TOKEN` | The token to call the session with (default: the DATADOUBLE_REFINE_TOKEN environment variable). |
 | `--fingerprint` `SHA256` | The SHA-256 fingerprint of the session's TLS certificate, as the session printed it, to trust that certificate and only it, such as a self-signed one (default: the DATADOUBLE_REFINE_FINGERPRINT environment variable). |
+| `--pipeline` `PIPELINE` | The pipeline whose survey the session must hold; a session holding another is refused. Without it, a directory that holds other pipelines' surveys and none of the session's is refused. |
 | `--to` `DIR` | The directory to write <pipeline>.survey/ and the rendered specs into, usually the checkout that holds the pipeline's specs (default: the current directory). |
 | `--close` `REASONING` | Close the session with this reasoning, and pull the survey as it closed. |
 

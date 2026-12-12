@@ -41,10 +41,16 @@ TOKENS = "tokens.json"
 """The file, in a state directory, of the digests of a session's tokens."""
 
 COOKIE = "datadouble_refine"
-"""The cookie a browser holds its token in, set when it opens a URL with ``?token=``."""
+"""How the cookie a browser signs in with is named, before its port: see :func:`cookie_name`."""
 
 PREFIX = "ddr_"
 """How every token starts, so secret scanners and people can tell one when they see it."""
+
+BROWSER_PREFIX = "ddb_"
+"""How every browser sign-in starts: the credential a browser's cookie holds."""
+
+BROWSER_HOURS = 12
+"""How long a browser stays signed in, at most; never longer than its token lasts."""
 
 _ID_LENGTH = 16
 _DAY_HOURS = 24
@@ -86,6 +92,19 @@ class Grant:
     caller: Caller
     role: Role
     token: "TokenRecord | None" = None
+    browser: str | None = None
+    """The id of the browser sign-in the request came with, if it came with one."""
+
+
+def cookie_name(request: Request) -> str:
+    """The cookie a browser signs in to the session at ``request``'s address with.
+
+    Browsers don't keep cookies apart by port, so every server on a host
+    would see one cookie name; the port in the name keeps two sessions on one
+    machine from overwriting each other's sign-ins.
+    """
+    port = request.url.port or (443 if request.url.scheme == "https" else 80)
+    return f"{COOKIE}_{port}"
 
 
 class Authorize(Protocol):
@@ -183,6 +202,19 @@ class TokenError(SurveyError):
     """A token file a session can't read."""
 
 
+@dataclass(frozen=True, slots=True)
+class _Browser:
+    """A browser's sign-in: a short-lived credential standing in for a token in a cookie."""
+
+    digest: str
+    token: str
+    """The id of the token it was made from; revoking the token ends it."""
+    expires_at: dt.datetime
+
+
+_SIGNED_OUT = "the browser's sign-in is not one this session made, or it has ended"
+
+
 class Tokens:
     """A session's tokens, kept as digests in its state directory. Safe to use from any thread."""
 
@@ -194,6 +226,8 @@ class Tokens:
         self._records = {record.id: record for record in records}
         self._clock = clock
         self._mutex = threading.Lock()
+        self._browsers: dict[str, _Browser] = {}
+        """Browser sign-ins, kept in memory only: a restart signs every browser out."""
 
     @classmethod
     def open(
@@ -314,6 +348,8 @@ class Tokens:
                 record = record.model_copy(update={"revoked_at": self._clock()})
                 self._records[ident] = record
                 self._save()
+            for browser in [b for b, made in self._browsers.items() if made.token == ident]:
+                del self._browsers[browser]
             return record
 
     def check(self, token: str) -> Grant:
@@ -330,18 +366,85 @@ class Tokens:
             )
             if record is None or not matched:
                 raise AuthError(401, _UNKNOWN)
+            return self._grant(record, self._clock())
+
+    def _grant(self, record: TokenRecord, now: dt.datetime, browser: str | None = None) -> Grant:
+        """The grant ``record`` carries at ``now``; call it holding the mutex."""
+        ident = record.id
+        if record.revoked_at is not None:
+            message = f"token {ident} was revoked; ask the session's owner for a new one"
+            raise AuthError(401, message)
+        if not record.live(now):
+            message = f"token {ident} has expired; ask the session's owner for a new one"
+            raise AuthError(401, message)
+        sponsor = record.actor.sponsor
+        if sponsor is not None and not self._holds(sponsor, now):
+            message = f"token {ident} acts for {sponsor}, who no longer holds a live token"
+            raise AuthError(401, message)
+        return Grant(Caller(record.actor), record.role, record, browser)
+
+    def sign_in(self, token: str) -> tuple[str, dt.datetime]:
+        """A browser sign-in for ``token``, and when it ends.
+
+        The browser's cookie holds this credential, never the token itself.
+        It lasts :data:`BROWSER_HOURS` at most, never past the token's own
+        expiry, and ends when the token is revoked or the browser signs out.
+        """
+        self.check(token)
+        with self._mutex:
+            record = self._records[token.removeprefix(PREFIX).partition("_")[0]]
             now = self._clock()
-            if record.revoked_at is not None:
-                message = f"token {ident} was revoked; ask the session's owner for a new one"
-                raise AuthError(401, message)
-            if not record.live(now):
-                message = f"token {ident} has expired; ask the session's owner for a new one"
-                raise AuthError(401, message)
-            sponsor = record.actor.sponsor
-            if sponsor is not None and not self._holds(sponsor, now):
-                message = f"token {ident} acts for {sponsor}, who no longer holds a live token"
-                raise AuthError(401, message)
-            return Grant(Caller(record.actor), record.role, record)
+            ends = now + dt.timedelta(hours=BROWSER_HOURS)
+            if record.expires_at is not None:
+                ends = min(ends, record.expires_at)
+            ident = secrets.token_hex(_ID_LENGTH // 2)
+            secret = secrets.token_urlsafe(32)
+            self._browsers[ident] = _Browser(_digest(secret), record.id, ends)
+        return f"{BROWSER_PREFIX}{ident}_{secret}", ends
+
+    def check_browser(self, credential: str) -> Grant:
+        """The grant a browser's sign-in carries, while it and its token both still work."""
+        ident, _, secret = credential.removeprefix(BROWSER_PREFIX).partition("_")
+        with self._mutex:
+            known = self._browsers.get(ident) if credential.startswith(BROWSER_PREFIX) else None
+            matched = hmac.compare_digest(
+                _digest(secret), _DUMMY if known is None else known.digest
+            )
+            if known is None or not matched:
+                raise AuthError(401, f"{_SIGNED_OUT}; open the session's URL with ?token= again")
+            return self._browser_grant(ident, known)
+
+    def _browser_grant(self, ident: str, known: _Browser) -> Grant:
+        now = self._clock()
+        if now >= known.expires_at:
+            del self._browsers[ident]
+            raise AuthError(401, f"{_SIGNED_OUT}; open the session's URL with ?token= again")
+        return self._grant(self._records[known.token], now, ident)
+
+    def sign_out(self, grant: Grant) -> None:
+        """End the browser sign-in ``grant`` came with, if it came with one."""
+        with self._mutex:
+            if grant.browser is not None:
+                self._browsers.pop(grant.browser, None)
+
+    def recheck(self, grant: Grant) -> None:
+        """Raise :class:`AuthError` if ``grant`` no longer holds: for a request that runs on.
+
+        Its token may have been revoked or have expired since, its agent's
+        sponsor may hold no live token any more, and its browser sign-in may
+        have ended. A grant with no token, from a session without tokens,
+        always holds.
+        """
+        if grant.token is None:
+            return
+        with self._mutex:
+            if grant.browser is not None:
+                known = self._browsers.get(grant.browser)
+                if known is None:
+                    raise AuthError(401, _SIGNED_OUT)
+                self._browser_grant(grant.browser, known)
+                return
+            self._grant(self._records[grant.token.id], self._clock())
 
 
 @dataclass(frozen=True, slots=True)
@@ -349,7 +452,8 @@ class TokenAuth:
     """The authorization hook of a session with tokens.
 
     A request carries its token as ``Authorization: Bearer <token>``, or, from
-    a browser, in the session's cookie. A browser's write must also come from
+    a browser, a sign-in made from a token (:meth:`Tokens.sign_in`) in the
+    session's cookie (:func:`cookie_name`). A browser's write must also come from
     the session's own page: its ``Origin`` must name the host it was sent to.
     """
 
@@ -364,14 +468,14 @@ class TokenAuth:
                 message = "the Authorization header takes the form: Bearer <token>"
                 raise AuthError(401, message)
             return self.tokens.check(token.strip())
-        cookie = request.cookies.get(COOKIE)
+        cookie = request.cookies.get(cookie_name(request))
         if cookie is None:
             message = (
                 "this session needs a token: send Authorization: Bearer <token>, or open the"
                 " URL with ?token= that the session's owner gave you"
             )
             raise AuthError(401, message)
-        grant = self.tokens.check(cookie)
+        grant = self.tokens.check_browser(cookie)
         if request.method not in _SAFE_METHODS:
             origin = request.headers.get("origin")
             if origin is None or urlsplit(origin).netloc != request.headers.get("host"):

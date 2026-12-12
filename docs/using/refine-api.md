@@ -54,11 +54,30 @@ $ curl -H "Authorization: Bearer ddr_5f0c2a9e41b7d368_..." https://survey-host:8
 A browser can't add that header to every request it makes, and an
 `EventSource` can't add headers at all. So a browser opens a URL with the
 token in its query, `?token=`, as in the owner URL. The session answers
-`303 See Other`, sets a cookie holding the token, and sends the browser to
-the same URL without it, so the token leaves the address bar and the
-history. The cookie is `HttpOnly`, `SameSite=Strict`, and `Secure` over
-HTTPS. From then on the browser's requests carry the cookie, the event
-stream's included.
+`303 See Other`, signs the browser in with a cookie, and sends the browser
+to the same URL without the token, so the token leaves the address bar and
+the history. From then on the browser's requests carry the cookie, the
+event stream's included.
+
+The cookie never holds the token. It holds a sign-in the session makes from
+the token, `ddb_...`, which:
+
+- lasts 12 hours at most, and never past the token's own expiry;
+- ends when the token is revoked, and when the browser sends
+  `POST /sign-out`;
+- is kept in the session's memory only, so a restart signs every browser
+  out; open the URL with `?token=` again.
+
+The cookie is named for the session's port, `datadouble_refine_8750`, and is
+`HttpOnly`, `SameSite=Strict`, and `Secure` over HTTPS or through a TLS
+proxy named with `--allow-host`. Browsers keep cookies apart by host but not
+by port, so the name keeps two sessions on one machine from signing each
+other's browsers out. What the name can't do is hide the cookie: the
+browser sends it to every server on the same host name, whatever its port.
+Another web server on that host can read the sign-in from its requests and
+act as its holder until the sign-in ends. That is why the cookie holds a
+short-lived sign-in and not the token. Don't sign in with a browser at a
+host name that serves pages you don't trust, and sign out when done.
 
 A write that carries only the cookie must also carry an `Origin` header
 naming the host it was sent to, as a browser's own `fetch` from the
@@ -128,8 +147,9 @@ that reads in pages asks again from the last event it got.
 
 The survey's log, `events.jsonl`, byte for byte as the session wrote it so
 far, as `application/x-ndjson`. It ends at the last whole line. This is what
-[`datadouble refine pull`](refine.md#pull) fetches, and each call counts as a
-pull in `GET /survey`'s `pulled`. A contributor may pull; `POST
+[`datadouble refine pull`](refine.md#pull) fetches. A `GET` with
+`?record=true`, as `refine pull` sends, counts as a pull in `GET /survey`'s
+`pulled`; other reads of the log, and any `HEAD`, don't. A contributor may pull; `POST
 /close?pull=true`, like any close, needs the owner. A client that writes the log anywhere
 should check its hash chain first, as `refine pull` does.
 
@@ -236,6 +256,20 @@ each spec is rendered into its file. It takes no `reasoning` or
 
 Who the caller is: their `actor`, their `role`, and their `token`'s record,
 as below. `GET /` answers the same, so the owner URL lands somewhere.
+
+### `POST /sign-out` {#post-sign-out}
+
+Ends the browser sign-in the request's cookie holds, and clears the cookie.
+It answers `{"signed_out": true}`, or `false` for a request that came with
+a bearer token, which it leaves alone. Revoke a token to end it.
+
+### Streams re-check their token {#stream-tokens}
+
+`GET /events/stream` checks its caller's token when it connects, and again
+on every event and every second after. When the token is revoked or
+expires, when an agent's sponsor no longer holds a live token, or when a
+browser's sign-in ends, the stream sends the comment
+`: the token no longer works; the stream ends` and ends.
 
 ### `POST /tokens` {#post-tokens}
 
