@@ -120,6 +120,7 @@ class OracleEngine:
         """Both image formats, SQL expressions, the nested strategy and hooks."""
         return Capabilities(
             formats=(ImageFormat.PHYSICAL, ImageFormat.LOGICAL),
+            sql_dialect="oracle",
             expressions=True,
             nested=True,
             limits=LIMITS,

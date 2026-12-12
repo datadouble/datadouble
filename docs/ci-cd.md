@@ -95,7 +95,7 @@ It usually leaves out:
 
 Production and the boundary can differ in both directions. A model platform
 outside your production network is inside the boundary when a data
-agreement puts it there, so discover may send it sampled rows to judge
+agreement puts it there, so a survey may send it sampled rows to judge
 ([choosing models](using/choosing-models.md#openai)). A production
 machine that a vendor operates may sit outside the boundary, if your
 organization doesn't let personal data reach that vendor.

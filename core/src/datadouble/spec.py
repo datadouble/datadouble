@@ -549,6 +549,35 @@ class FormatPreservingRule(_Model):
     """Options for the strategy. Write ``{}`` to take the defaults."""
 
 
+type FixedValue = Annotated[
+    bool | int | Annotated[float, Field(allow_inf_nan=False)] | str | None,
+    Field(union_mode="left_to_right"),
+]
+"""A value ``fixed`` writes: a string, number, boolean or null."""
+
+
+class FixedRule(_Model):
+    """Replace each value with one value, the same in every row, such as ``fixed: "0.0.0.0"``.
+
+    The plan checks the value against the column: a text column takes any
+    value, as its text, and an integer column takes an integer. The value
+    must fit the column's length and character set, and a column in a unique
+    index cannot take it. ``fixed: null`` is the same as ``null: {}``. Rows
+    whose value is null keep it, as with every strategy but ``null`` and
+    ``expression``.
+    """
+
+    fixed: FixedValue
+    """The value: a string, number, boolean or ``null``. Inside a JSON path,
+    it is written as that JSON value."""
+
+    def text(self) -> str | None:
+        """The value as a column stores it: its text, ``true`` or ``false``, or None."""
+        if self.fixed is None or isinstance(self.fixed, str):
+            return self.fixed
+        return json.dumps(self.fixed)
+
+
 class ExpressionRule(_Model):
     """Replace each value with an engine-native expression over the row.
 
@@ -602,7 +631,7 @@ class ScrubRule(_Model):
     them only for columns that hold names or addresses."""
     model: str | None = Field(default=None, min_length=1)
     """The name of the model, in the machine's model list, that finds
-    ``person`` and ``address``. By default the one ``discover.model`` names,
+    ``person`` and ``address``. By default the one ``survey.model`` names,
     or else the list's first entry. It must be a span model, such as one of
     kind ``builtin``. A name the machine doesn't list fails the plan;
     Datadouble never falls back to another model. Only a rule that lists
@@ -648,25 +677,32 @@ class PathsRule(_Model):
 
 
 type PathRule = Annotated[
-    FakerRule | HashRule | NullRule | FormatPreservingRule | ScrubRule | PathsRule,
+    FakerRule | HashRule | NullRule | FormatPreservingRule | FixedRule | ScrubRule | PathsRule,
     Field(
         union_mode="left_to_right",
         description=(
             "The rule for the values one JSON path finds. It names exactly one strategy: "
-            "`faker`, `hash`, `null`, `format_preserving`, `scrub` or, for a string or object "
-            "holding JSON, `paths`."
+            "`faker`, `hash`, `null`, `format_preserving`, `fixed`, `scrub` or, for a string "
+            "or object holding JSON, `paths`."
         ),
     ),
 ]
 
 
 type Rule = Annotated[
-    FakerRule | HashRule | NullRule | FormatPreservingRule | ExpressionRule | ScrubRule | PathsRule,
+    FakerRule
+    | HashRule
+    | NullRule
+    | FormatPreservingRule
+    | FixedRule
+    | ExpressionRule
+    | ScrubRule
+    | PathsRule,
     Field(
         union_mode="left_to_right",
         description=(
             "One column's anonymization rule. It names exactly one strategy: `faker`, "
-            "`hash`, `null`, `format_preserving`, `expression`, `scrub` or `paths`."
+            "`hash`, `null`, `format_preserving`, `fixed`, `expression`, `scrub` or `paths`."
         ),
     ),
 ]
@@ -675,6 +711,9 @@ type Rule = Annotated[
 class Hook(_Model):
     """A native script run before load, such as one that sets server settings or adds extensions."""
 
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    """A short name for the hook, such as ``seed test accounts``. A refine
+    session shows it wherever it shows the hook."""
     sql: str = Field(min_length=1)
     """The script, in the engine's own language. Must not be empty."""
 
@@ -682,6 +721,9 @@ class Hook(_Model):
 class TransformHook(_Model):
     """A native script run after the column rules, which declares the columns it rewrites."""
 
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    """A short name for the hook, such as ``blank shipping addresses``. A
+    refine session shows it wherever it shows the hook."""
     sql: str = Field(min_length=1)
     """The script, in the engine's own language. Must not be empty."""
     rewrites: tuple[str, ...] = ()
@@ -1028,16 +1070,17 @@ class Assertion(_Model):
     verification."""
 
 
-class Discover(_Model):
-    """How ``discover`` labels personal data with a model (decision 181)."""
+class SurveySettings(_Model):
+    """Which model a survey and refine sessions judge or label values with (decision 181)."""
 
     model: str | None = Field(default=None, min_length=1)
-    """The name of the model, in the machine's model list, that labels sampled
-    values. ``scrub`` rules that list ``person`` or ``address`` use it too,
-    unless they name their own ``model``. The list is the file
+    """The name of the model, in the machine's model list, that judges or labels sampled
+    values when a survey profiles the source, and answers a refine session's
+    ``verdict`` and ``example`` inquiries. ``scrub`` rules that list ``person`` or
+    ``address`` use it too, unless they name their own ``model``. The list is the file
     ``DATADOUBLE_MODELS`` names, never the spec, so the spec only names an
     entry and the machine decides what it is. By
-    default ``discover`` uses the list's first entry, and without a list the
+    default the list's first entry is used, and without a list the
     built-in model. A name the machine doesn't list fails the run; Datadouble
     never falls back to another model."""
 
@@ -1521,8 +1564,8 @@ class Spec(_Model):
     with the references not followed."""
     anonymize: dict[str, dict[str, Rule]] = Field(default_factory=dict[str, dict[str, Rule]])
     """Anonymization rules, by table and then by column. Each rule uses one
-    strategy: ``faker``, ``hash``, ``null``, ``format_preserving`` or
-    ``expression``."""
+    strategy: ``faker``, ``hash``, ``null``, ``format_preserving``, ``fixed``,
+    ``expression``, ``scrub`` or ``paths``."""
     transform: Transform = Transform()
     """How ``transform`` applies the anonymization rules: the rows each
     statement changes at most, as ``chunk_rows``."""
@@ -1549,8 +1592,8 @@ class Spec(_Model):
     scan's allowed values and the assertions. Allowed values under ``files.``
     and assertions with ``files: true`` apply to the spec's ``files``, and
     the rest to its sources."""
-    discover: Discover = Discover()
-    """How ``discover`` labels personal data with a model. Only ``discover`` reads it."""
+    survey: SurveySettings = SurveySettings()
+    """Which model a survey, and a refine session's inquiries, judge or label values with."""
     runtime: AdapterSettings | None = None
     """Where engine software runs, from extract on: ``{docker: {...}}`` or
     ``{kubernetes: {...}}``. Extract and the stages after it need it. The

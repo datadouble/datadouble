@@ -114,8 +114,8 @@ A few features address the problems above directly:
 
 - **Subsetting happens during extract,** pushed down to the source, so
   multi-terabyte databases never have to be copied in full.
-- **[AI-assisted discovery](using/ai-assisted-discovery.md)** finds the
-  personal data a spec has to cover. `datadouble discover` shows each table
+- **[AI-assisted surveys](using/ai-assisted-survey.md)** find the
+  personal data a spec has to cover. `datadouble survey` shows each table
   to a generative model inside your privacy boundary, and the model says which columns hold personal data and what
   kind. Reviewers check a judged list instead of reading every column, and
   the model catches what patterns can't see, such as a name in a column
@@ -160,8 +160,8 @@ reason.
 
 - To try it, follow the [quickstart](using/quickstart.md).
 - To write a first spec for a large database, read
-  [discovering what to copy](using/discover.md) and
-  [AI-assisted discovery](using/ai-assisted-discovery.md).
+  [surveying a pipeline's source](using/survey.md) and
+  [AI-assisted surveys](using/ai-assisted-survey.md).
 - To understand the design, read the [requirements](requirements.md), then
   the [architecture](architecture.md).
 - To see why things are the way they are, read the

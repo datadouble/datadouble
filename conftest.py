@@ -25,10 +25,10 @@ def inside_the_boundary(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def no_models(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
-    """An empty model list, so discover runs the detectors alone (decision 181).
+    """An empty model list, so a survey runs the detectors alone (decision 181).
 
-    Without it, discover would start the built-in span model's container. Tests
-    of model labelling give discover a list of their own.
+    Without it, a survey would start the built-in span model's container. Tests
+    of model labelling give the survey a list of their own.
     """
     listed = tmp_path_factory.mktemp("models") / "models.yml"
     listed.write_text("[]\n", encoding="utf-8")

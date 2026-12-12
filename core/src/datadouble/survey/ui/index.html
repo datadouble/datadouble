@@ -1,0 +1,39 @@
+<!doctype html>
+<!-- Copyright (c) 2026- Tight Line LLC -->
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>Datadouble refine</title>
+    <link rel="stylesheet" href="ui/app.css">
+    <script type="module" src="ui/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <h1>Survey <span id="pipeline"></span></h1>
+      <p><span id="connection" class="connection">Connecting…</span> <span id="whoami"></span> <button type="button" id="sign-out" hidden>Sign out</button></p>
+      <p id="session"></p>
+      <p id="counts"></p>
+      <p id="judging" role="status" aria-live="polite" hidden></p>
+    </header>
+    <div id="signin" class="signin" hidden>
+      <h2>Sign in</h2>
+      <p id="signin-why"></p>
+      <p>This page needs a token. To sign in again, open the owner URL the session printed when it started, or a new URL with <code>?token=</code> that the session's owner gives you. The session then keeps the token in a cookie and takes it off the address bar.</p>
+    </div>
+    <div id="main">
+      <nav class="toolbar" aria-label="View">
+        <label><input type="checkbox" id="show-databases"> Show databases</label>
+        <label><input type="checkbox" id="show-schemas"> Show schemas</label>
+        <label><input type="checkbox" id="show-tables"> Show tables</label>
+        <label><input type="checkbox" id="show-columns"> Show columns</label>
+        <label><input type="checkbox" id="show-unresolved"> Unresolved only</label>
+        <label>Filter <select id="filter"></select></label>
+      </nav>
+      <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+      <div id="tree" class="tree" role="tree" aria-label="Survey subjects"></div>
+    </div>
+  </body>
+</html>

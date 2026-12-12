@@ -33,7 +33,7 @@ A complete spec, which describes one pipeline.
 | `case_sensitive` | boolean | `false` | Whether table and column names match case-sensitively. |
 | `strict` | [Strict](#strict) | see type | How strict mode treats differences from the catalog lock, as a mapping of levels per kind. `data` takes `off`, `tables` or `columns`. `functions`, `views`, `triggers`, `types`, `sequences` and `events` take `off`, `warn` or `fail`. Kinds left out take their defaults. |
 | `subset` | [Subset](#subset) | see type | Which rows to copy: seeds, the references to follow, and what to do with the references not followed. |
-| `anonymize` | map of map of [Rule](#rule) |  | Anonymization rules, by table and then by column. Each rule uses one strategy: `faker`, `hash`, `null`, `format_preserving` or `expression`. |
+| `anonymize` | map of map of [Rule](#rule) |  | Anonymization rules, by table and then by column. Each rule uses one strategy: `faker`, `hash`, `null`, `format_preserving`, `fixed`, `expression`, `scrub` or `paths`. |
 | `transform` | [Transform](#transform) | see type | How `transform` applies the anonymization rules: the rows each statement changes at most, as `chunk_rows`. |
 | `hooks` | [Hooks](#hooks) | see type | Native scripts run before load and after transform. |
 | `files` | [Files](#files) |  | A file tree copied with the rows, as a second source. |
@@ -41,7 +41,7 @@ A complete spec, which describes one pipeline.
 | `objects` | list of [ObjectRoot](#objectroot) |  | Objects that code outside Datadouble expects in every image, such as `{view: reporting.daily}`. They join each image's closure. |
 | `package` | [Package](#package) | see type | The image formats to produce, and the database accounts built into physical images. |
 | `verify` | [Verify](#verify) | see type | Checks every image must pass. Each format of each image must restore, and its row counts and references must match. The PII scan, which runs on the first format that restores, must find nothing it doesn't allow, and every assertion must return no rows. This section sets the PII scan's allowed values and the assertions. Allowed values under `files.` and assertions with `files: true` apply to the spec's `files`, and the rest to its sources. |
-| `discover` | [Discover](#discover) | see type | How `discover` labels personal data with a model. Only `discover` reads it. |
+| `survey` | [SurveySettings](#surveysettings) | see type | Which model a survey, and a refine session's inquiries, judge or label values with. |
 | `runtime` | [AdapterSettings](#adaptersettings) |  | Where engine software runs, from extract on: `{docker: {...}}` or `{kubernetes: {...}}`. Extract and the stages after it need it. The `kubernetes` runtime reaches another cluster through `kubeconfig`, a secret reference. It starts pods in the namespace given by `namespace`. Without it, pods start where `kubectl` would put them: inside a cluster, the namespace of Datadouble's own pod, and otherwise the kubeconfig context's namespace. |
 | `store` | list of map of map of JSON |  | Where the build stores images, one adapter each: `{filesystem: ...}` or `{s3: ...}`. The filesystem store takes `path`, a directory, and `mode`, an octal string that defaults to `"0640"`. Every file it writes gets `mode`, whatever the umask. Directories it creates get `mode` plus the search bit wherever it has the read bit (`0750` for `0640`). Modes that let anyone but the owner write, or that don't let the owner read and write, are refused. |
 | `layout` | [Layout](#layout) | see type | How each generation's directory and files are named in the stores, as `directory` and `file` templates. By default a generation's directory is named for its start time and server version, such as `20261205T190134Z-8.4.11`, and its files have their fixed names, such as `summary.json`. |
@@ -112,14 +112,6 @@ Give either `public_key`, for key-pair signatures, or both `identity` and `issue
 | `identity` | string |  | For keyless signatures: the signer's certificate identity, matched exactly. Give `issuer` with it. |
 | `issuer` | string |  | For keyless signatures: the OpenID Connect (OIDC) issuer, matched exactly. Give `identity` with it. |
 | `transparency_log` | boolean | `true` | Whether to require a transparency log entry. Turn it off only for signatures made without one. |
-
-### Discover
-
-How `discover` labels personal data with a model (decision 181).
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `model` | string |  | The name of the model, in the machine's model list, that labels sampled values. `scrub` rules that list `person` or `address` use it too, unless they name their own `model`. The list is the file `DATADOUBLE_MODELS` names, never the spec, so the spec only names an entry and the machine decides what it is. By default `discover` uses the list's first entry, and without a list the built-in model. A name the machine doesn't list fails the run; Datadouble never falls back to another model. |
 
 ### EdgePolicy
 
@@ -222,6 +214,18 @@ The `files` engine adapter reads the tree. Each top-level directory is a table, 
 | `cleanup` | list of string |  | Shell commands run in the root of the tree's working copy during `transform`, before the image is packaged and verified, such as one that removes EXIF data. |
 | `image` | string |  | The container image that the cleanup commands run in. Defaults to a Debian image. |
 
+### FixedRule
+
+Replace each value with one value, the same in every row, such as `fixed: "0.0.0.0"`.
+
+The plan checks the value against the column: a text column takes any value, as its text, and an integer column takes an integer. The value must fit the column's length and character set, and a column in a unique index cannot take it. `fixed: null` is the same as `null: {}`. Rows whose value is null keep it, as with every strategy but `null` and `expression`.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `fixed` (required) | [FixedValue](#fixedvalue) |  | The value: a string, number, boolean or `null`. Inside a JSON path, it is written as that JSON value. |
+
+### FixedValue
+
 ### Follow
 
 Which references to follow down, from parent rows to their child rows.
@@ -270,6 +274,7 @@ A native script run before load, such as one that sets server settings or adds e
 
 | Field | Type | Default | Description |
 |---|---|---|---|
+| `name` | string |  | A short name for the hook, such as `seed test accounts`. A refine session shows it wherever it shows the hook. |
 | `sql` (required) | string |  | The script, in the engine's own language. Must not be empty. |
 
 ### Hooks
@@ -430,7 +435,7 @@ Which image formats to produce, and the database accounts built into physical im
 
 ### PathRule
 
-The rule for the values one JSON path finds. It names exactly one strategy: `faker`, `hash`, `null`, `format_preserving`, `scrub` or, for a string or object holding JSON, `paths`.
+The rule for the values one JSON path finds. It names exactly one strategy: `faker`, `hash`, `null`, `format_preserving`, `fixed`, `scrub` or, for a string or object holding JSON, `paths`.
 
 ### PathsFrom
 
@@ -520,7 +525,7 @@ With `keep_older_servers` false, a line also loses every generation that an olde
 
 ### Rule
 
-One column's anonymization rule. It names exactly one strategy: `faker`, `hash`, `null`, `format_preserving`, `expression`, `scrub` or `paths`.
+One column's anonymization rule. It names exactly one strategy: `faker`, `hash`, `null`, `format_preserving`, `fixed`, `expression`, `scrub` or `paths`.
 
 ### ScrubKind
 
@@ -537,7 +542,7 @@ Patterns find emails, phone numbers, card numbers and national IDs. A span model
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `scrub` (required) | list of [ScrubKind](#scrubkind) |  | What to find and replace: any of `email`, `phone_number`, `credit_card`, `national_id`, `person` and `address`. Phone numbers are found in the formats of every pack in `verify.pii_scan.locales`. Card numbers and national IDs are found with the PII scan's own detectors for those packs. Each of those gets a fake from the pack whose format it has. `person` and `address` are found by a span model and get fictional names and street addresses from the first pack. The model reads about 6,000 characters a second on a CPU, so list them only for columns that hold names or addresses. |
-| `model` | string |  | The name of the model, in the machine's model list, that finds `person` and `address`. By default the one `discover.model` names, or else the list's first entry. It must be a span model, such as one of kind `builtin`. A name the machine doesn't list fails the plan; Datadouble never falls back to another model. Only a rule that lists `person` or `address` can name one. |
+| `model` | string |  | The name of the model, in the machine's model list, that finds `person` and `address`. By default the one `survey.model` names, or else the list's first entry. It must be a span model, such as one of kind `builtin`. A name the machine doesn't list fails the plan; Datadouble never falls back to another model. Only a rule that lists `person` or `address` can name one. |
 
 ### SecretRef
 
@@ -630,6 +635,14 @@ You give starting conditions, called seeds, and say which references to follow. 
 | `unselected` | [Unselected](#unselected) |  | What happens to a kept table that no seed or followed reference selects: `fail`, `none` or `all`. Defaults to `fail`. With `jailer`, a table that Jailer doesn't reach keeps no rows, as with `none`. |
 | `jailer` | [JailerSubset](#jailersubset) |  | A subset designed in Jailer. It replaces `seeds`, `follow`, `edges`, `virtual_fks` and `unselected`, so a spec cannot give both. |
 
+### SurveySettings
+
+Which model a survey and refine sessions judge or label values with (decision 181).
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `model` | string |  | The name of the model, in the machine's model list, that judges or labels sampled values when a survey profiles the source, and answers a refine session's `verdict` and `example` inquiries. `scrub` rules that list `person` or `address` use it too, unless they name their own `model`. The list is the file `DATADOUBLE_MODELS` names, never the spec, so the spec only names an entry and the machine decides what it is. By default the list's first entry is used, and without a list the built-in model. A name the machine doesn't list fails the run; Datadouble never falls back to another model. |
+
 ### Transform
 
 How `transform` applies the anonymization rules.
@@ -644,6 +657,7 @@ A native script run after the column rules, which declares the columns it rewrit
 
 | Field | Type | Default | Description |
 |---|---|---|---|
+| `name` | string |  | A short name for the hook, such as `blank shipping addresses`. A refine session shows it wherever it shows the hook. |
 | `sql` (required) | string |  | The script, in the engine's own language. Must not be empty. |
 | `rewrites` | list of string |  | The columns the script rewrites, as `table.column`. The plan fails if one names a column the source doesn't have, and the transform stage records them. Datadouble takes the list on trust, and `verify` checks the result. |
 

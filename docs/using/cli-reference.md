@@ -72,21 +72,21 @@ Plan a build without extracting anything.
 | `--strategy` `STRATEGY` | Override the spec's subset strategy (one of auto, nested, keys). |
 | `--format` `FORMATS` | An image format to produce, in place of the spec's package.formats (repeatable) (one of physical, logical). |
 
-## `datadouble discover`
+## `datadouble survey`
 
-Profile a spec's sources and write evidence for deciding what the spec should say.
+Profile a pipeline's source, start its survey with what was found, and render its specs.
 
 | Argument | Description |
 |---|---|
-| `--spec` `SPEC` | The spec file, in YAML or JSON (required). |
-| `--output` `OUTPUT` | The directory to write bundle.json, summary.md, suggested.yml, sizes/ and, at the sample level, samples.json into (required). |
-| `--level` `LEVEL` | Profile (the default) writes counts, classes and shapes only; sample also writes a few rows per table to samples.json (one of profile, sample). |
-| `--acknowledge-destination` `TEXT` | Where the sampled values will go, such as the AI endpoint a reviewer uses. Required by --level sample, and recorded with who ran discover and when. |
+| `--spec` `SPEC` | One of the pipeline's specs, whose sources are profiled. A new size that extends no other starts from its text (required). |
+| `--state` `DIR` | The new survey's state directory, which must hold no survey yet (required). |
+| `--pipeline` `PIPELINE` | The pipeline the survey describes; its specs are named <pipeline>-<size>.yml (required). |
+| `--specs` `DIR` | The directory of the pipeline's spec files, which drift reads and the rendered specs are written to (default: the spec's directory). |
+| `--owner` `OWNER` | The person running the survey, as a login or address (default: the operating-system user). |
 | `--sample-rows` `N` | Rows sampled per table, and values checked per inferred reference (default: 1000). |
-| `--sample-values` `N` | Rows per table written to samples.json at the sample level (default: 5). |
-| `--timeout` `SECONDS` | How long each profiling query may run before discover moves on without it (default: 30). |
-| `--windows` `DAYS` | The time windows to count rows and estimate sizes for, comma-separated (default: 7,30,90,365). |
-| `--quiet` | Write no progress lines to standard error while discover works. |
+| `--timeout` `SECONDS` | How long each profiling query may run before the survey moves on without it (default: 30). |
+| `--windows` `DAYS` | The time windows to count rows and render sizes for, comma-separated (default: 7,30,90,365). |
+| `--quiet` | Write no progress lines to standard error while the survey works. |
 
 ## `datadouble run`
 
@@ -240,6 +240,88 @@ Write CI/CD configuration for a spec's jobs.
 | `--docker` `COMMAND` | The Docker command that steps run the image with (default: the runner's DATADOUBLE_DOCKER, or docker). |
 | `--docker-socket` `PATH` | The Docker daemon's socket on the runner, as an absolute path (default: the runner's DATADOUBLE_DOCKER_SOCKET, or /var/run/docker.sock). |
 | `--host-path` `PATH=HOST` | On docker agents, bind the spec's directory PATH, and every path under it, from HOST on the runner; jobs still see the spec's paths (repeatable). Not for paths a job hands to engine containers on the docker runtime. |
+
+## `datadouble refine`
+
+Hold a pipeline's survey and refine it with people and agents.
+
+| Argument | Description |
+|---|---|
+| `ACTION` | (one of serve, open, pull, mcp) (required). |
+
+## `datadouble refine serve`
+
+Serve a refine session's HTTP API on a survey, until a person closes the session.
+
+| Argument | Description |
+|---|---|
+| `--state` `DIR` | The session's state directory, which holds the survey's events.jsonl and the session's lock. Serving it again after a stop carries the session on (required). |
+| `--pipeline` `PIPELINE` | The pipeline, to start a survey in a state directory that has none; it must match an existing survey's. |
+| `--table-parts` `N` | How many parts the pipeline's specs name a table with, to start a survey: 1 for bare names within the one database or schema a source connects to, 2 for database.table, and so on. |
+| `--spec` `SPEC` | One of the pipeline's specs, whose sources and judge model answer inquiries. Without it, the session takes no inquiries. Without --specs, drift reads the spec files beside it. A new survey reads its sources' catalog, adopts the spec files, and runs a judge pass over the columns they give no rule. |
+| `--specs` `DIR` | The directory of the pipeline's spec files, named <pipeline>-<size>.yml. Each time a session opens, it proposes every owned setting they hold that the survey doesn't, as the unknown actor (drift); a new survey with --spec accepts them as its owner's. |
+| `--listen` `HOST:PORT` | The address and port to listen on, such as 0.0.0.0:8750; port 0 picks a free one. Every caller needs a token, on any address (default: 127.0.0.1:8750). |
+| `--tls-cert` `PEM` | A certificate to serve TLS with, and --tls-key its key. Without them, a session listening beyond loopback makes a self-signed certificate in the state directory and prints its fingerprint. |
+| `--tls-key` `PEM` | The private key of --tls-cert. |
+| `--no-tls` | Serve plain HTTP beyond loopback, with a warning: only behind a tunnel or proxy that encrypts the connection. |
+| `--allow-host` `NAME` | Another host name clients reach the session by, such as a proxy's or a tunnel's; a request whose Host the session doesn't answer to is refused. Repeat for more. |
+| `--restart-help` `FILE` | A Markdown file with this deployment's own steps to restart the session, which the web view shows wherever a source's connection variable needs setting. |
+| `--new-owner-token` | Replace the owner's token, revoking the old one, and print the new owner URL. |
+| `--allow-real-preview` | Let the session's owner preview a table's real rows in the web view, each view recorded in the survey; the browser must count as inside the privacy boundary. |
+| `--oidc` `FILE` | A sign-in file that lets people sign in through the organization's OpenID Connect provider: its issuer, the client id, the environment variable holding the client secret, and who may sign in, with their actors and roles. |
+| `--owner` `OWNER` | The person starting the session, as a login or address (default: the operating-system user). |
+| `--workers` `N` | Inquiries that run at once (default: 2). |
+| `--queue` `N` | Inquiries that may wait for a worker; asking for more answers 429 (default: 100). |
+| `--timeout` `SECONDS` | How long each profiling query of an inquiry may run (default: 30). |
+
+## `datadouble refine open`
+
+Start a refine session from a committed survey, then serve it as serve does.
+
+| Argument | Description |
+|---|---|
+| `--survey` `DIR` | The committed survey's directory, such as crm.survey, which holds its events.jsonl. Its log starts the state directory; a state directory whose survey continues it carries on instead, and one whose survey disagrees is refused (required). |
+| `--state` `DIR` | The session's state directory, which holds the survey's events.jsonl and the session's lock. Serving it again after a stop carries the session on (required). |
+| `--pipeline` `PIPELINE` | The pipeline, to start a survey in a state directory that has none; it must match an existing survey's. |
+| `--table-parts` `N` | How many parts the pipeline's specs name a table with, to start a survey: 1 for bare names within the one database or schema a source connects to, 2 for database.table, and so on. |
+| `--spec` `SPEC` | One of the pipeline's specs, whose sources and judge model answer inquiries. Without it, the session takes no inquiries. Without --specs, drift reads the spec files beside it. A new survey reads its sources' catalog, adopts the spec files, and runs a judge pass over the columns they give no rule. |
+| `--specs` `DIR` | The directory of the pipeline's spec files, named <pipeline>-<size>.yml. Each time a session opens, it proposes every owned setting they hold that the survey doesn't, as the unknown actor (drift); a new survey with --spec accepts them as its owner's. |
+| `--listen` `HOST:PORT` | The address and port to listen on, such as 0.0.0.0:8750; port 0 picks a free one. Every caller needs a token, on any address (default: 127.0.0.1:8750). |
+| `--tls-cert` `PEM` | A certificate to serve TLS with, and --tls-key its key. Without them, a session listening beyond loopback makes a self-signed certificate in the state directory and prints its fingerprint. |
+| `--tls-key` `PEM` | The private key of --tls-cert. |
+| `--no-tls` | Serve plain HTTP beyond loopback, with a warning: only behind a tunnel or proxy that encrypts the connection. |
+| `--allow-host` `NAME` | Another host name clients reach the session by, such as a proxy's or a tunnel's; a request whose Host the session doesn't answer to is refused. Repeat for more. |
+| `--restart-help` `FILE` | A Markdown file with this deployment's own steps to restart the session, which the web view shows wherever a source's connection variable needs setting. |
+| `--new-owner-token` | Replace the owner's token, revoking the old one, and print the new owner URL. |
+| `--allow-real-preview` | Let the session's owner preview a table's real rows in the web view, each view recorded in the survey; the browser must count as inside the privacy boundary. |
+| `--oidc` `FILE` | A sign-in file that lets people sign in through the organization's OpenID Connect provider: its issuer, the client id, the environment variable holding the client secret, and who may sign in, with their actors and roles. |
+| `--owner` `OWNER` | The person starting the session, as a login or address (default: the operating-system user). |
+| `--workers` `N` | Inquiries that run at once (default: 2). |
+| `--queue` `N` | Inquiries that may wait for a worker; asking for more answers 429 (default: 100). |
+| `--timeout` `SECONDS` | How long each profiling query of an inquiry may run (default: 30). |
+
+## `datadouble refine pull`
+
+Fetch a refine session's survey, and write it and the specs it renders into a directory.
+
+| Argument | Description |
+|---|---|
+| `--url` `URL` | The session's URL, such as http://127.0.0.1:8750 (default: the DATADOUBLE_REFINE_URL environment variable). |
+| `--token` `TOKEN` | The token to call the session with (default: the DATADOUBLE_REFINE_TOKEN environment variable). |
+| `--fingerprint` `SHA256` | The SHA-256 fingerprint of the session's TLS certificate, as the session printed it, to trust that certificate and only it, such as a self-signed one (default: the DATADOUBLE_REFINE_FINGERPRINT environment variable). |
+| `--pipeline` `PIPELINE` | The pipeline whose survey the session must hold; a session holding another is refused. Without it, a directory that holds other pipelines' surveys and none of the session's is refused. |
+| `--to` `DIR` | The directory to write <pipeline>.survey/ and the rendered specs into, usually the checkout that holds the pipeline's specs (default: the current directory). |
+| `--close` `REASONING` | Close the session with this reasoning, and pull the survey as it closed. |
+
+## `datadouble refine mcp`
+
+Serve an MCP server on standard input and output whose tools call a refine session's API, for an agent to drive the session with its own token.
+
+| Argument | Description |
+|---|---|
+| `--url` `URL` | The session's URL, such as http://127.0.0.1:8750 (default: the DATADOUBLE_REFINE_URL environment variable). |
+| `--token` `TOKEN` | The token to call the session with (default: the DATADOUBLE_REFINE_TOKEN environment variable). |
+| `--fingerprint` `SHA256` | The SHA-256 fingerprint of the session's TLS certificate, as the session printed it, to trust that certificate and only it, such as a self-signed one (default: the DATADOUBLE_REFINE_FINGERPRINT environment variable). |
 
 ## `datadouble api`
 

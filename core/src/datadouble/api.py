@@ -9,8 +9,10 @@ requests for this module, so behavior cannot differ between them.
 """
 
 import dataclasses
+import os
 import platform
 import sys
+import threading
 from collections.abc import Callable
 from contextlib import ExitStack
 from enum import StrEnum
@@ -19,6 +21,7 @@ from typing import Annotated, Literal, assert_never
 
 import yaml
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -29,7 +32,6 @@ from pydantic import (
 )
 
 from datadouble import __version__, jailer, progress
-from datadouble import discover as discovering
 from datadouble.announce import AnnounceError, announce, withdraw
 from datadouble.anonymize import AnonymizeError
 from datadouble.boundary import BoundaryError, require_inside
@@ -59,11 +61,11 @@ from datadouble.ci import (
     pipeline,
     spec_path,
 )
-from datadouble.discover import DEFAULT_WINDOWS, Bundle, DiscoverError, Level
+from datadouble.classify import HookReader
 from datadouble.engine import EngineError, RequirementError
 from datadouble.images import ImageError
 from datadouble.jailer import JailerError
-from datadouble.names import Generation, GroupName
+from datadouble.names import Generation, GroupName, SpecName, check_name
 from datadouble.notify import Notification, Post, post, recall, recovered, remember, send
 from datadouble.outcome import ExitCode, Outcome
 from datadouble.planner import (
@@ -114,6 +116,19 @@ from datadouble.spec import (
 from datadouble.staging import Fetched, StagingError, activate, fetch
 from datadouble.storage import StoreError
 from datadouble.strict import StrictReport
+from datadouble.survey import first as surveying
+from datadouble.survey import judging as judging_pass
+from datadouble.survey import oidc as signing_in
+from datadouble.survey import profiling
+from datadouble.survey import pull as pulling
+from datadouble.survey import session as refining
+from datadouble.survey import source as sourcing
+from datadouble.survey.first import SurveyRunError
+from datadouble.survey.profiling import DEFAULT_WINDOWS, ProfilingError
+from datadouble.survey.serve import DEFAULT_LISTEN, Listening, Reach, parse_listen, serve
+from datadouble.survey.session import operator
+from datadouble.survey.state import SurveyError
+from datadouble.survey.tls import TlsOptions
 
 
 class Command(StrEnum):
@@ -125,7 +140,7 @@ class Command(StrEnum):
     LOCK = "lock"
     IMPORT_JAILER = "import-jailer"
     PLAN = "plan"
-    DISCOVER = "discover"
+    SURVEY = "survey"
     RUN = "run"
     PROMOTE = "promote"
     FETCH = "fetch"
@@ -137,6 +152,10 @@ class Command(StrEnum):
     COPIES = "copies"
     PRUNE = "prune"
     CI_INIT = "ci.init"
+    REFINE_SERVE = "refine.serve"
+    REFINE_OPEN = "refine.open"
+    REFINE_PULL = "refine.pull"
+    REFINE_MCP = "refine.mcp"
 
 
 class ErrorCode(StrEnum):
@@ -165,7 +184,8 @@ class ErrorCode(StrEnum):
     OUTSIDE_BOUNDARY = "outside_boundary"
     CI_FAILED = "ci_failed"
     REQUIREMENT_UNMET = "requirement_unmet"
-    DISCOVER_FAILED = "discover_failed"
+    SURVEY_FAILED = "survey_failed"
+    SESSION_FAILED = "session_failed"
 
 
 class _Message(BaseModel):
@@ -273,43 +293,31 @@ class PlanRequest(_Overrides):
     command: Literal[Command.PLAN]
 
 
-class DiscoverRequest(_Request):
-    """Profile the spec's sources and write evidence for deciding what the spec should say."""
+class SurveyRequest(_Request):
+    """Profile a pipeline's source, start its survey with what was found, and render its specs."""
 
-    command: Literal[Command.DISCOVER]
+    command: Literal[Command.SURVEY]
     spec: Path
-    output: Path
-    """The directory to write ``bundle.json``, ``summary.md``, ``suggested.yml``, ``sizes/``
-    and, at the sample level, ``samples.json`` into."""
-    level: Level = Level.PROFILE
-    """``profile`` writes counts, classes and shapes only; ``sample`` also writes a few rows
-    per table to ``samples.json``."""
-    acknowledge_destination: str | None = Field(default=None, min_length=1)
-    """Where the sampled values will go, such as the AI endpoint a reviewer uses. The
-    sample level requires it and records it, with who ran discover and when."""
+    """One of the pipeline's specs, whose sources are profiled and whose judge model runs. A
+    new size that extends no other starts from its text."""
+    state: Path
+    """The new survey's state directory, which must hold no survey yet."""
+    pipeline: Annotated[str, AfterValidator(lambda name: check_name("pipeline", name))]
+    """The pipeline the survey describes; its specs are named ``<pipeline>-<size>``."""
+    specs: Path | None = None
+    """The directory of the pipeline's spec files (default: the spec's own directory). Drift
+    proposes what they hold, and the rendered specs are written there."""
+    owner: str | None = None
+    """The person running the survey (default: the operating-system user)."""
     sample_rows: int = Field(default=1000, ge=1, le=100_000)
     """Rows sampled per table, and values checked per inferred reference."""
-    sample_values: int = Field(default=5, ge=1, le=50)
-    """Rows per table written to ``samples.json`` at the sample level."""
     timeout: int = Field(default=30, ge=1, le=3600)
-    """Seconds each profiling query may run before discover moves on without it."""
+    """Seconds each profiling query may run before the survey moves on without it."""
     windows: tuple[Annotated[int, Field(ge=1)], ...] = Field(default=DEFAULT_WINDOWS, min_length=1)
-    """The time windows, in days, to count rows and estimate sizes for."""
+    """The time windows, in days, to count rows and render sizes for."""
     progress: bool = False
     """Write progress lines to standard error: each table sampled, each table the model
-    labelled with how long it took, and a reconnection to a source that dropped one."""
-
-    def options(self) -> discovering.Options:
-        """The request as discover's options."""
-        return discovering.Options(
-            output=self.output,
-            level=self.level,
-            destination=self.acknowledge_destination,
-            sample_rows=self.sample_rows,
-            sample_values=self.sample_values,
-            timeout=self.timeout,
-            windows=tuple(sorted(set(self.windows))),
-        )
+    labelled or judged with how long it took, and a reconnection to a source that dropped one."""
 
 
 class RunRequest(_Overrides):
@@ -496,6 +504,121 @@ class CiInitRequest(_Request):
     containers on the ``docker`` runtime."""
 
 
+class _RefineSession(_Request):
+    """What every request that serves a refine session takes."""
+
+    state: Path
+    """The session's state directory: the survey's ``events.jsonl`` and the session's lock."""
+    pipeline: str | None = None
+    """The pipeline, to start a survey in an empty state directory; it must match a survey's."""
+    table_parts: int | None = Field(default=None, ge=1, le=8)
+    """How many parts the pipeline's specs name a table with, to start a survey: 1 for bare
+    names within the one database or schema a source connects to, 2 for ``database.table``,
+    and so on."""
+    spec: Path | None = None
+    """One of the pipeline's specs, whose sources and judge model answer inquiries. Without
+    it, the session takes no inquiries. Without ``specs``, drift reads the spec files beside
+    it. A new survey with spec files reads the catalog of its sources, adopts what the specs
+    say, and runs a judge pass over the columns they give no rule."""
+    specs: Path | None = None
+    """The directory of the pipeline's spec files, ``<pipeline>-<size>.yml``. Each time a
+    session opens, it proposes every owned setting they hold that the survey doesn't, as
+    the unknown actor (drift); a new survey with ``spec`` accepts them as its owner's."""
+    listen: str = DEFAULT_LISTEN
+    """The address and port to listen on, such as ``0.0.0.0:8750``; port 0 picks a free one.
+    Every caller needs a token, on any address."""
+    tls_cert: Path | None = None
+    """A PEM certificate to serve TLS with, and ``tls_key`` its key. Without one, a session
+    listening beyond loopback serves a self-signed certificate it makes in the state
+    directory, and prints its fingerprint."""
+    tls_key: Path | None = None
+    """The PEM private key of ``tls_cert``."""
+    no_tls: bool = False
+    """Serve plain HTTP beyond loopback, with a warning: only behind a tunnel or proxy that
+    encrypts the connection."""
+    new_owner_token: bool = False
+    """Replace the owner's token, revoking the old one, and print the new owner URL."""
+    allow_hosts: tuple[str, ...] = ()
+    """More host names clients may reach the session by, such as a proxy's or a tunnel's.
+    A request whose ``Host`` names none of the session's names is refused."""
+    restart_help: Path | None = None
+    """A Markdown file with the deployment's own steps to restart the session. The web view
+    shows them wherever a source's connection variable must be set, which the session reads
+    only when it starts."""
+    owner: str | None = None
+    """The person starting the session (default: the operating-system user)."""
+    allow_real_preview: bool = False
+    """Let the session's owner preview a table's real rows in the web view. Each real
+    preview is recorded in the survey, and the browser must count as inside the privacy
+    boundary. Without it, previews show only stand-ins for real values."""
+    oidc: Path | None = None
+    """A sign-in file, which lets people sign a browser in through the organization's
+    OpenID Connect provider: its issuer, the session's client id, the environment variable
+    holding the client secret, and the people who may sign in, with their actors and roles."""
+    workers: int = Field(default=2, ge=1, le=64)
+    """Inquiries that run at once."""
+    queue: int = Field(default=100, ge=0, le=10000)
+    """Inquiries that may wait for a worker; asking past that gets 429."""
+    timeout: int = Field(default=30, ge=1, le=3600)
+    """Seconds each profiling query of an inquiry may run."""
+
+
+class RefineServeRequest(_RefineSession):
+    """Hold a pipeline's survey in a state directory, and serve its refine API until it closes."""
+
+    command: Literal[Command.REFINE_SERVE]
+
+
+class RefineOpenRequest(_RefineSession):
+    """Start a state directory from a committed survey, then serve it as ``refine.serve`` does."""
+
+    command: Literal[Command.REFINE_OPEN]
+    survey: Path
+    """The committed survey's directory, such as ``crm.survey``, which holds its
+    ``events.jsonl``. Its log seeds the state directory; a state directory whose log
+    continues it carries on instead, and one whose log disagrees is refused."""
+
+
+class RefinePullRequest(_Request):
+    """Fetch a refine session's survey, and write it and the specs it renders into a directory."""
+
+    command: Literal[Command.REFINE_PULL]
+    url: str | None = None
+    """The session's URL (default: the ``DATADOUBLE_REFINE_URL`` environment variable)."""
+    token: str | None = None
+    """The token to call the session with (default: the ``DATADOUBLE_REFINE_TOKEN``
+    environment variable)."""
+    fingerprint: str | None = None
+    """The SHA-256 fingerprint of the session's TLS certificate, as the session printed it, to
+    trust that certificate and only it, such as a self-signed one (default: the
+    ``DATADOUBLE_REFINE_FINGERPRINT`` environment variable). Without one, an HTTPS session's
+    certificate must chain to an authority this machine trusts."""
+    pipeline: str | None = None
+    """The pipeline whose survey the session must hold. Without it, a directory that holds
+    other pipelines' surveys and none of the session's is refused."""
+    to: Path = Path()
+    """The directory to write ``<pipeline>.survey/`` and the rendered specs into, usually
+    the checkout that holds the pipeline's specs."""
+    close: str | None = Field(default=None, min_length=1)
+    """Close the session with this reasoning, and pull the log as it closed."""
+
+
+class RefineMcpRequest(_Request):
+    """Serve an MCP server over standard input and output that calls a refine session's API."""
+
+    command: Literal[Command.REFINE_MCP]
+    url: str | None = None
+    """The session's URL, with no token in it (default: the ``DATADOUBLE_REFINE_URL``
+    environment variable)."""
+    token: str | None = None
+    """The token every tool calls the session with, usually an agent's (default: the
+    ``DATADOUBLE_REFINE_TOKEN`` environment variable). The server acts with its role only,
+    and no tool's output quotes it."""
+    fingerprint: str | None = None
+    """The SHA-256 fingerprint of the session's TLS certificate, as ``refine pull`` takes it
+    (default: the ``DATADOUBLE_REFINE_FINGERPRINT`` environment variable)."""
+
+
 type Request = (
     VersionRequest
     | SchemaRequest
@@ -503,7 +626,7 @@ type Request = (
     | LockRequest
     | ImportJailerRequest
     | PlanRequest
-    | DiscoverRequest
+    | SurveyRequest
     | RunRequest
     | PromoteRequest
     | FetchRequest
@@ -515,6 +638,10 @@ type Request = (
     | CopiesRequest
     | PruneRequest
     | CiInitRequest
+    | RefineServeRequest
+    | RefineOpenRequest
+    | RefinePullRequest
+    | RefineMcpRequest
 )
 
 _REQUEST: TypeAdapter[Request] = TypeAdapter(
@@ -525,7 +652,7 @@ _REQUEST: TypeAdapter[Request] = TypeAdapter(
         | LockRequest
         | ImportJailerRequest
         | PlanRequest
-        | DiscoverRequest
+        | SurveyRequest
         | RunRequest
         | PromoteRequest
         | FetchRequest
@@ -536,7 +663,11 @@ _REQUEST: TypeAdapter[Request] = TypeAdapter(
         | AnnounceRequest
         | CopiesRequest
         | PruneRequest
-        | CiInitRequest,
+        | CiInitRequest
+        | RefineServeRequest
+        | RefineOpenRequest
+        | RefinePullRequest
+        | RefineMcpRequest,
         Field(discriminator="command"),
     ]
 )
@@ -609,13 +740,23 @@ class PlanResponse(_Message):
     plan: Plan
 
 
-class DiscoverResponse(_Message):
-    """What discover found, and the files it wrote; ``warning`` when a query was skipped."""
+class SurveyResponse(_Message):
+    """What a survey wrote; ``warning`` when a profiling query was skipped."""
 
-    command: Literal[Command.DISCOVER] = Command.DISCOVER
+    command: Literal[Command.SURVEY] = Command.SURVEY
     outcome: Literal[Outcome.SUCCESS, Outcome.WARNING]
-    bundle: Bundle
+    state: str
+    pipeline: str
+    seq: int
+    """The survey's last event."""
+    facts: int
+    decisions: int
+    """Decisions the survey accepted, each unreviewed until a person accepts it."""
+    questions: int
     files: tuple[str, ...]
+    """The spec files rendered."""
+    skipped: tuple[str, ...]
+    """Profiling queries that failed or ran past the time limit, each with its reason."""
 
 
 class RunResponse(_Message):
@@ -705,6 +846,45 @@ class ErrorResponse(_Message):
     """For strict-mode failures: each new object and how to resolve it."""
 
 
+class RefineServeResponse(_Message):
+    """How a refine session ended: closed by a person, or stopped with the session still open."""
+
+    command: Literal[Command.REFINE_SERVE, Command.REFINE_OPEN] = Command.REFINE_SERVE
+    outcome: Literal[Outcome.SUCCESS] = Outcome.SUCCESS
+    state: str
+    pipeline: str
+    seq: int
+    """The survey's last event."""
+    closed: bool
+    """Whether a person closed the session; a stopped session carries on when served again."""
+
+
+class RefinePullResponse(_Message):
+    """What a pull wrote."""
+
+    command: Literal[Command.REFINE_PULL] = Command.REFINE_PULL
+    outcome: Literal[Outcome.SUCCESS] = Outcome.SUCCESS
+    survey: str
+    """The survey's directory, ``<pipeline>.survey``, holding ``events.jsonl`` and
+    ``state.json``."""
+    pipeline: str
+    seq: int
+    """The last event pulled."""
+    specs: tuple[str, ...]
+    """The spec files written."""
+    closed: bool
+    """Whether the pull closed the session."""
+
+
+class RefineMcpResponse(_Message):
+    """An MCP server that stopped because its client went away."""
+
+    command: Literal[Command.REFINE_MCP] = Command.REFINE_MCP
+    outcome: Literal[Outcome.SUCCESS] = Outcome.SUCCESS
+    url: str
+    """The session the server called."""
+
+
 type Response = (
     VersionResponse
     | SchemaResponse
@@ -712,7 +892,7 @@ type Response = (
     | LockResponse
     | ImportJailerResponse
     | PlanResponse
-    | DiscoverResponse
+    | SurveyResponse
     | RunResponse
     | PromoteResponse
     | FetchResponse
@@ -720,6 +900,9 @@ type Response = (
     | CopiesResponse
     | PruneResponse
     | CiInitResponse
+    | RefineServeResponse
+    | RefinePullResponse
+    | RefineMcpResponse
     | ErrorResponse
 )
 
@@ -728,6 +911,7 @@ type Response = (
 
 _ERRORS: tuple[tuple[type[Exception], ErrorCode], ...] = (
     (SettingsError, ErrorCode.INVALID_SETTINGS),
+    (signing_in.OidcFileError, ErrorCode.INVALID_SETTINGS),
     (CatalogError, ErrorCode.CATALOG_LOCK),
     (RegistryError, ErrorCode.ADAPTER_MISSING),
     (SecretError, ErrorCode.UNRESOLVED_REFERENCE),
@@ -745,7 +929,9 @@ _ERRORS: tuple[tuple[type[Exception], ErrorCode], ...] = (
     (PruneError, ErrorCode.PRUNE_FAILED),
     (BoundaryError, ErrorCode.OUTSIDE_BOUNDARY),
     (CiError, ErrorCode.CI_FAILED),
-    (DiscoverError, ErrorCode.DISCOVER_FAILED),
+    (ProfilingError, ErrorCode.SURVEY_FAILED),
+    (SurveyRunError, ErrorCode.SURVEY_FAILED),
+    (SurveyError, ErrorCode.SESSION_FAILED),
 )
 _HANDLED: tuple[type[Exception], ...] = (
     SpecError,
@@ -897,14 +1083,33 @@ def _plan(request: PlanRequest, registry: Registry) -> PlanResponse:
     return PlanResponse(outcome=Outcome.SUCCESS, plan=planned)
 
 
-def _discover(request: DiscoverRequest, registry: Registry) -> DiscoverResponse:
+def _survey(request: SurveyRequest, registry: Registry) -> SurveyResponse:
     reporter = progress.Reporter(sys.stderr) if request.progress else None
+    options = surveying.Options(
+        state=request.state,
+        pipeline=SpecName(request.pipeline),
+        specs=request.specs if request.specs is not None else request.spec.parent,
+        owner=request.owner or operator(),
+        profiling=profiling.Options(
+            work=request.state,
+            sample_rows=request.sample_rows,
+            timeout=request.timeout,
+            windows=tuple(sorted(set(request.windows))),
+        ),
+    )
     with progress.reporting(reporter):
-        found = discovering.discover(load_spec(request.spec), registry, request.options())
-    files = tuple(str(path) for path in found.files)
-    if found.bundle.skipped:
-        return DiscoverResponse(outcome=Outcome.WARNING, bundle=found.bundle, files=files)
-    return DiscoverResponse(outcome=Outcome.SUCCESS, bundle=found.bundle, files=files)
+        found = surveying.survey(request.spec, registry, options)
+    return SurveyResponse(
+        outcome=Outcome.WARNING if found.skipped else Outcome.SUCCESS,
+        state=str(request.state),
+        pipeline=found.pipeline,
+        seq=found.seq,
+        facts=found.facts,
+        decisions=found.decisions,
+        questions=found.questions,
+        files=tuple(str(path) for path in found.files),
+        skipped=found.skipped,
+    )
 
 
 def _run(request: RunRequest, registry: Registry) -> RunResponse:
@@ -1132,7 +1337,7 @@ def _operate(request: Request, registry: Registry) -> Response:
 
 
 def _build(
-    request: LockRequest | ImportJailerRequest | PlanRequest | DiscoverRequest | RunRequest,
+    request: LockRequest | ImportJailerRequest | PlanRequest | SurveyRequest | RunRequest,
     registry: Registry,
 ) -> Response:
     match request:
@@ -1142,12 +1347,186 @@ def _build(
             return _import_jailer(request, registry)
         case PlanRequest():
             return _plan(request, registry)
-        case DiscoverRequest():
-            return _discover(request, registry)
+        case SurveyRequest():
+            return _survey(request, registry)
         case RunRequest():
             return _run(request, registry)
         case _:
             assert_never(request)
+
+
+def _catalog_of(spec: Spec, registry: Registry) -> Callable[[], Catalog]:
+    """What reads the live catalog of ``spec``'s sources, for a new survey to start from."""
+
+    def read() -> Catalog:
+        return sourcing.read_catalog(spec, registry)
+
+    return read
+
+
+def _sources(
+    refine: refining.Refine,
+    spec: Spec,
+    registry: Registry,
+    serving: tuple[RefineServeRequest | RefineOpenRequest, ExitStack],
+    note: Callable[[str], None],
+) -> judging_pass.JudgePass | None:
+    """Give a session its spec's sources and judge, and its judge pass if its survey has one."""
+    request, stack = serving
+    model = sourcing.start_judge(spec, registry, stack, work=request.state, log=note)
+    judge, entry = (None, None) if model is None else model
+    source = sourcing.SpecSource(
+        spec, registry, request.timeout, judge, None if entry is None else entry.model
+    )
+    refine.inquirer = source
+    if model is not None and isinstance(reader := model[0], HookReader):
+        # The judge reads the hooks the parser couldn't, while the session serves.
+        threading.Thread(
+            target=refine.read_hooks, args=(reader, model[1].model), name="hook-reader", daemon=True
+        ).start()
+    if not judging_pass.wanted(refine.state):
+        return None
+    options = profiling.Options(work=request.state, timeout=request.timeout, windows=(), models=())
+    found = judging_pass.JudgePass(refine, source, entry=entry, options=options, log=note)
+    refine.background = found
+    return found
+
+
+def _restart_help(path: Path | None) -> str | None:
+    """The text of ``--restart-help``, read when the session starts; a file it can't read fails."""
+    if path is None:
+        return None
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        message = f"can't read --restart-help {path}: {error}"
+        raise refining.SessionError(message) from error
+
+
+def _refine_serve(
+    request: RefineServeRequest | RefineOpenRequest, registry: Registry
+) -> RefineServeResponse:
+    """Serve a refine session until a person closes it or a signal stops it."""
+
+    def note(text: str) -> None:
+        sys.stderr.write(f"refine: {text}\n")
+        sys.stderr.flush()
+
+    parse_listen(request.listen)
+    restart_help = _restart_help(request.restart_help)
+    sign_in = None if request.oidc is None else signing_in.load(request.oidc, os.environ)
+    spec = None
+    if request.spec is not None:
+        spec = load_spec(request.spec)
+        require_inside("a refine session that runs inquiries", registry)
+    specs = request.specs
+    if specs is None and request.spec is not None:
+        specs = request.spec.parent
+    options = refining.Options(
+        owner=request.owner or operator(),
+        pipeline=None if request.pipeline is None else SpecName(request.pipeline),
+        table_parts=request.table_parts,
+        specs=specs,
+        listen=request.listen,
+        survey=request.survey if isinstance(request, RefineOpenRequest) else None,
+        workers=request.workers,
+        queue=request.queue,
+        catalog=None if spec is None else _catalog_of(spec, registry),
+        case_sensitive=spec is not None and spec.case_sensitive,
+        dialect=None if spec is None else registry.engine(spec.engine).capabilities().sql_dialect,
+    )
+    with ExitStack() as stack:
+        # The session takes its directory's lock first: a second session on a busy directory
+        # fails before it starts a model there.
+        refine = refining.Refine.start(request.state, options, None, note)
+        stack.callback(refine.stop)
+        refine.real_preview = request.allow_real_preview
+        refine.restart_help = restart_help
+        if spec is not None:
+            refine.variables = sourcing.connection_variables(spec)
+        judging = None
+        if spec is not None:
+            judging = _sources(refine, spec, registry, (request, stack), note)
+        header = refine.state.header
+
+        def ready(listening: Listening) -> None:
+            refine.listening(listening.url)
+            note(
+                f"serving the {header.pipeline} survey at {listening.url}, from {request.state}"
+                f" (event {refine.state.seq}); a person ends the session with POST /close"
+            )
+            if judging is not None:
+                judging.start()
+            if listening.encryption is not None:
+                made = (
+                    " (self-signed, in the state directory)"
+                    if listening.encryption.generated
+                    else ""
+                )
+                note(
+                    f"TLS certificate SHA-256 fingerprint{made}: {listening.encryption.fingerprint}"
+                )
+            if listening.owner_url is None:
+                note(
+                    "the owner URL printed when this state directory was first served still"
+                    " works; serve with --new-owner-token to replace it"
+                )
+            else:
+                note(
+                    f"owner URL, which acts as {refine.owner.id}; keep it secret:"
+                    f" {listening.owner_url}"
+                )
+
+        tls = TlsOptions(request.tls_cert, request.tls_key, plain=request.no_tls)
+        reach = Reach(tls, request.new_owner_token, request.allow_hosts, note, oidc=sign_in)
+        serve(refine, request.listen, ready, reach)
+        return RefineServeResponse(
+            command=request.command,
+            state=str(request.state),
+            pipeline=header.pipeline,
+            seq=refine.state.seq,
+            closed=refine.closed,
+        )
+
+
+def _refine(
+    request: RefineServeRequest | RefineOpenRequest | RefinePullRequest | RefineMcpRequest,
+    registry: Registry | None,
+) -> RefineServeResponse | RefinePullResponse | RefineMcpResponse:
+    """Serve a refine session, pull its survey or serve MCP for it; only serving needs adapters."""
+    if isinstance(request, RefinePullRequest):
+        return _refine_pull(request)
+    if isinstance(request, RefineMcpRequest):
+        return _refine_mcp(request)
+    return _refine_serve(request, registry or installed())
+
+
+def _refine_mcp(request: RefineMcpRequest) -> RefineMcpResponse:
+    """Serve the refine MCP server over standard input and output until its client goes away."""
+    session = pulling.Session.find(request.url, request.token, request.fingerprint, bare=True)
+    try:
+        from datadouble.survey import mcp_server  # noqa: PLC0415 - mcp is an optional extra
+    except ImportError:
+        message = (
+            "the refine MCP server needs the mcp package: install datadouble with its mcp"
+            " extra, such as pip install 'datadouble[mcp]'"
+        )
+        raise pulling.PullError(message) from None
+    mcp_server.run(session)
+    return RefineMcpResponse(url=session.url)
+
+
+def _refine_pull(request: RefinePullRequest) -> RefinePullResponse:
+    """Pull a refine session's survey into a directory."""
+    session = pulling.Session.find(request.url, request.token, request.fingerprint)
+    pulled = pulling.pull(session, request.to, request.close, request.pipeline)
+    return RefinePullResponse(
+        survey=str(pulled.survey),
+        pipeline=pulled.pipeline,
+        seq=pulled.seq,
+        specs=tuple(str(path) for path in pulled.specs),
+        closed=pulled.closed,
+    )
 
 
 def _describe(
@@ -1176,7 +1555,7 @@ def handle(request: Request, registry: Registry | None = None) -> Response:
                 LockRequest()
                 | ImportJailerRequest()
                 | PlanRequest()
-                | DiscoverRequest()
+                | SurveyRequest()
                 | RunRequest()
             ):
                 return _build(request, registry or installed())
@@ -1193,6 +1572,13 @@ def handle(request: Request, registry: Registry | None = None) -> Response:
                 | CiInitRequest()
             ):
                 return _operate(request, registry or installed())
+            case (
+                RefineServeRequest()
+                | RefineOpenRequest()
+                | RefinePullRequest()
+                | RefineMcpRequest()
+            ):
+                return _refine(request, registry)
             case _:
                 assert_never(request)
     except _HANDLED as error:
@@ -1339,7 +1725,15 @@ def notify(
     if request.ci is None or request.ci.job is None:
         return ()
     match request:
-        case VersionRequest() | SchemaRequest() | SpecRequest():
+        case (
+            VersionRequest()
+            | SchemaRequest()
+            | SpecRequest()
+            | RefineServeRequest()
+            | RefineOpenRequest()
+            | RefinePullRequest()
+            | RefineMcpRequest()
+        ):
             return ()
         case _:
             path = request.spec

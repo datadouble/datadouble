@@ -10,10 +10,11 @@ Follow `../RULES.md` throughout.
 ## Start from what exists
 
 - **A first spec for a large or unfamiliar database** starts with the
-  `datadouble-discover` skill: `datadouble discover` profiles the source and
-  suggests excludes, sizes and anonymization rules, without values. With
-  AI-assisted discovery, a model inside the boundary also judges which
-  columns hold personal data.
+  `datadouble-survey` skill: `datadouble survey` profiles the source, makes
+  a first, unreviewed pass at excludes, sizes and anonymization rules
+  without values, and renders the specs for the person to review. In an
+  AI-assisted survey, a model inside the boundary also judges which columns
+  hold personal data.
 - `datadouble schema` prints the JSON Schema every spec is checked against;
   read it rather than guessing field names.
 - A Jailer extraction model translates with `datadouble import-jailer --spec
@@ -180,6 +181,15 @@ strategy. Points people miss:
   rule on those columns instead: for a column computed from a JSON
   document, a `paths` rule on the document. The copy recomputes the
   generated column from the anonymized values.
+- **A rule, not a hook, for one value in one column.** A statement such as
+  `UPDATE orders SET gift_message = NULL` is the `null` rule,
+  `UPDATE orders SET coupon_code = 'TEST'` a `fixed` rule, and
+  `UPDATE contacts SET status = 'active' WHERE status = 'admin'` an
+  `expression` with a `where`. Write those as column rules, which `verify`
+  and a refine session can see into. Keep hooks for what isn't
+  column-shaped, give each an optional `name` people will recognize, and
+  list every column it rewrites in `rewrites`: a refine session parses the
+  SQL and flags a hook that writes a column it doesn't declare.
 - **JSON columns take `paths`, not hooks.** When personal data sits inside
   JSON documents, give each JSON path a rule under `paths:`, one path per
   line, such as `$.Email:` with `faker: email` beneath it. Paths are `$`, `.name`, `["name"]`,
@@ -217,10 +227,10 @@ strategy. Points people miss:
   get `name` and `street_address` fakes (the same fake a `faker: name` rule
   gives the same name). The model reads about 6,000 characters a second on a
   CPU, so suggest them only for columns that hold names or addresses, such
-  as ones discover labelled `person` or `address`, and tell the person the
+  as ones a survey labelled `person` or `address`, and tell the person the
   build will take longer. The model comes from the machine's model list
   (`DATADOUBLE_MODELS`), never the spec: by default the entry
-  `discover.model` names, or the list's first. A rule may name another
+  `survey.model` names, or the list's first. A rule may name another
   listed entry with `model: <name>`, and only a rule listing `person` or
   `address` may. Never invent a name or add an entry to the list; if the
   text isn't English, or the plan fails with `this machine's model list
@@ -229,6 +239,20 @@ strategy. Points people miss:
   which can't mark spans. A model that won't start fails the build, never
   skips the column. The model misses some addresses, so it lowers the risk
   rather than removing it.
+- **One value in every row takes `fixed`.** For a column that can hold the
+  same value in every row, such as an IP address set to `0.0.0.0` or a
+  country set to `US`, suggest `fixed: "0.0.0.0"` rather than an
+  `expression` or a hook: it works on every engine and at JSON paths, and
+  the build knows the column is handled. It takes a string, number, boolean
+  or `null` (`fixed: null` is `null: {}`); a text column stores the value's
+  text, an integer column takes only an integer, and other kinds need an
+  `expression`. Nulls stay null. The plan refuses a value longer than the
+  column, one with characters its character set can't store (PostgreSQL
+  and MySQL record the set), and any value in a column in a unique index,
+  where two rows would share it: suggest a unique `faker` or `hash` there.
+  On engines whose catalog doesn't record those, the transform fails
+  instead. A fixed value that looks personal, such as a real email, still
+  fails the scan.
 - **Replacements are cut to fit their column.** A fake can be longer than
   what it replaces, so on MySQL, PostgreSQL, SQL Server and Oracle a
   `faker`, `hash`, `format_preserving` or `scrub` replacement longer than
@@ -547,7 +571,11 @@ fails with `requirement_unmet` when the working image lacks one.
   word with a digit. Answer them with a `paths` rule using `faker:
   first_name`, `last_name`, `name` or `street_address` (or `hash`: its hex
   text always holds a digit, which passes), not `format_preserving`, and
-  allow only values kept real on purpose. If a hook writes names, it must
+  allow only values kept real on purpose. Values that are public, such as
+  the names of the professionals a product lists, are kept on purpose:
+  allow their kind (`personal-name: ["%"]`) and say why in a comment above
+  the entry starting `# public data: `, which a survey reads back as a
+  `public_data` decision with that reason. If a hook writes names, it must
   take them from the fakes too.
 - **What warns** (`warning:` in the run output, the build still passes):
   `possible-phone`, bare phone digits in any other field; `postcode` and

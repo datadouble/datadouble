@@ -31,7 +31,8 @@ The agent picks the skill that fits:
 |---|---|
 | `datadouble-pipeline` | Everything, in order, with one summary at the end |
 | `datadouble-spec` | The spec, checked with `datadouble plan`, and re-locking through the `lock` job with the changes reviewed for personal data |
-| `datadouble-discover` | A first spec for a large database, from [`datadouble discover`](discover.md)'s evidence: sizes, excludes and the personal data the spec misses, judged by a model inside the boundary when one is listed ([AI-assisted discovery](ai-assisted-discovery.md)) |
+| `datadouble-survey` | A first spec for a large database, from [`datadouble survey`](survey.md) and a [refine session](refine.md): sizes, excludes and the personal data the spec misses, judged by a model inside the boundary when one is listed ([AI-assisted surveys](ai-assisted-survey.md)) |
+| `datadouble-refine` | An agent's part in a [refine session](refine.md#mcp), through its MCP server: inquiries, proposals with reasoning and answers, with acceptance left to people |
 | `datadouble-files` | File trees, with each `find` expression explained and tried first |
 | `datadouble-build`, `datadouble-promote` | The production jobs, `lock` among them |
 | `datadouble-verify` | A build that fails or warns at verify: what each finding means, and a rule, hook or narrow allow entry to fix it |
@@ -48,8 +49,7 @@ Every skill follows the same rules, in `skills/RULES.md`:
 - safety settings are never weakened to make a run pass;
 - production jobs never go on a vendor-hosted runner;
 - the skills never handle secrets or connect to production;
-- they read real values, such as `discover`'s samples or what a PII scan
-  flagged, only after you confirm that the model the conversation runs on is
+- they read real values, such as what a PII scan flagged, only after you confirm that the model the conversation runs on is
   approved for that data, and never repeat them;
 - a trial of a changed spec runs under a temporary name, and the skills
   remove what it leaves once it is finished.
@@ -62,7 +62,7 @@ through the provider and endpoint that serve it. Whether that endpoint may
 see personal or health data depends on your organization's agreement with
 the provider, which the agent cannot see. When the answer is no, or you
 don't know, the agent works from Datadouble's value-free output (the plan,
-the lock, `discover`'s bundle, the verification report) and writes scripts
+the lock, the pipeline's survey, the verification report) and writes scripts
 for you to run where the data is.
 
 ## Versions and other agents

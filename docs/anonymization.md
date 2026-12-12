@@ -34,6 +34,7 @@ Each rule picks one strategy:
 | hash | Replace with a keyed hash, so equal inputs stay equal | Join keys held in non-key columns |
 | null | Set to `NULL` | Free-text notes |
 | format-preserving | Replace with a value of the same shape | Card numbers, national IDs |
+| fixed | Replace with one value, the same in every row | An IP address set to `0.0.0.0`, a country set to `US` |
 | expression | Replace with an engine-native expression over the row, optionally only where a condition holds | `CONCAT('user-', id, '@example.com')` |
 | scrub | Replace the emails, phone numbers, card numbers, national IDs, and on request names and addresses, found inside text, and keep the rest | Support notes, survey answers |
 | paths | Apply a rule to each value a JSON path finds inside a JSON document | `$.Email`, `$.Contacts[*].Phone` |
@@ -65,6 +66,8 @@ The plan checks that each rule fits its column:
 - `faker` needs a text column, except `date_of_birth`, which also takes date
   and timestamp columns;
 - `hash` and `format_preserving` need a text or integer column;
+- `fixed` needs a text column, or an integer column for an integer value,
+  and a value the column can store (see [one value in every row](#fixed));
 - `null` needs a column that can be null;
 - `scrub` needs a text column;
 - `paths` needs a text column, or a JSON column on the SQL engines that
@@ -292,8 +295,8 @@ O'Brien` fail.
 
 ### How value-by-value strategies run
 
-The faker, hash, format-preserving, scrub and paths strategies work value by
-value.
+The faker, hash, format-preserving, fixed, scrub and paths strategies work
+value by value.
 Each distinct value of the column is read once and mapped in the Datadouble
 process. The engine then applies the mapping.
 
@@ -402,8 +405,8 @@ A path starts with `$`, the whole document, and continues with steps:
 
 A bad path fails when the spec is read.
 
-The rule at a path can be `faker`, `hash`, `format_preserving`, `scrub` or
-`null`. It can also be `paths` again, for a string that holds JSON of its own (`$.Extra`
+The rule at a path can be `faker`, `hash`, `format_preserving`, `fixed`,
+`scrub` or `null`. It can also be `paths` again, for a string that holds JSON of its own (`$.Extra`
 above), or to group rules under an object. `expression` is not allowed,
 because it runs in the engine, and neither is `unique`, which applies to
 whole columns.
@@ -417,14 +420,15 @@ Only the values a path finds change:
 
 - A path that finds nothing, because a member or element is missing, changes
   nothing. No member is ever added.
-- A JSON `null` or a boolean at a path stays as it is.
+- A JSON `null` at a path stays as it is, and so does a boolean, except
+  under `fixed` (see [one value in every row](#fixed)).
 - A number is read as its JSON text. When the replacement reads as a number,
   it stays a number. Otherwise it becomes a string. A `hash` of an integer
   is always a number. A `format_preserving` replacement keeps digits as
   digits, but turns the `e` of an exponent into another letter and can start
   a decimal with `0`, so `1.5e10` or `10.5` may become strings.
-- An object or array at a path fails the run under any rule except `null` and
-  `paths`. Replacing a whole object with a string is almost never what was
+- An object or array at a path fails the run under any rule except `null`,
+  `fixed` and `paths`. Replacing a whole object with a string is almost never what was
   meant. Give a path to the values inside it.
 - A value that is not valid JSON stays as it is. Verification's
   [personal data scan](#values-kept-on-purpose) still reads it.
@@ -569,19 +573,19 @@ anonymize:
 The model is slow, so these kinds are opt-in, per column. It reads about
 6,000 characters a second on a CPU, and some 100,000 notes of 2 KB can take
 it 20 hours. List them only on columns that hold names or addresses, such
-as the ones [discover](using/discover.md) labels.
+as the ones a [survey](using/survey.md) labels.
 
 Real values go only to a model the machine's owner listed, inside the
 privacy boundary. The list lives on the machine, in the file
 `DATADOUBLE_MODELS` names, never in the spec, and on a machine with no list
 it is the built-in model, which Datadouble runs in a container through the
 spec's `runtime`. A rule can name an entry of that list with `model`; by
-default it uses the one `discover.model` names, or else the list's first.
-[Choosing the models discover and verify use](using/choosing-models.md#scrub)
+default it uses the one `survey.model` names, or else the list's first.
+[Choosing the models survey and verify use](using/choosing-models.md#scrub)
 explains the list, the order and the errors. The plan fails when:
 
 - the machine's list has no entries;
-- the rule, or `discover.model`, names an entry the list doesn't hold.
+- the rule, or `survey.model`, names an entry the list doesn't hold.
   Datadouble never falls back to another model;
 - the entry is a generative model (kind `openai`), which can't mark where a
   name sits in the text.
@@ -606,6 +610,63 @@ synthetic text the built-in model found every name and about nine addresses
 in ten, and missed military addresses (APO and FPO) most. Treat a scrubbed
 column as reduced risk, not none, and check it with the spec's assertions
 where it matters.
+
+### One value in every row {#fixed}
+
+Some columns can hold one value in every row: an IP address set to
+`0.0.0.0`, a status set to `active`, a country set to `US`. The `fixed`
+strategy writes that value:
+
+```yaml
+anonymize:
+  survey_responses:
+    ip_address:
+      fixed: "0.0.0.0"
+  leads:
+    payload:
+      paths:
+        $.consumer.ip:
+          fixed: "0.0.0.0"
+```
+
+An [expression](#expressions) such as `"'0.0.0.0'"` does the same on a SQL
+engine, but it is written in the engine's own language, so it doesn't carry
+to MongoDB or Redis, and it can't apply at a JSON path. `fixed` works on
+every engine that has column rules, and at JSON paths, because Datadouble
+applies it value by value like the other strategies above.
+
+The value is a string, a number, a boolean or `null`, and `fixed: null` is
+the same rule as `null: {}`. A text column stores the value as its text, so
+`fixed: true` stores `true` and `fixed: 8080` stores `8080`. An integer
+column takes only an integer. Other kinds of column, such as dates or
+booleans, take an expression instead.
+
+The plan refuses a value the column can't store, before anything is copied:
+
+- a value longer than the column holds, measured as
+  [the engine measures it](#column-limits);
+- a value with characters the column's character set can't store, such as
+  `€` in a PostgreSQL database encoded `LATIN1` or a MySQL column in
+  `latin1`;
+- an integer beyond the 64-bit range;
+- any value in a column that is part of a unique index or constraint, since
+  two rows would then share it. Use a `faker` with `unique: true`, or `hash`,
+  there instead. A table with one row could take it, but the plan doesn't
+  know how many rows a copy will hold.
+
+PostgreSQL and MySQL record each column's character set and unique indexes
+in the catalog, so the last two checks run there. Other engines' catalogs
+don't record them yet: a value their columns can't store fails the
+transform instead, with the engine's own error.
+
+Like every value-by-value strategy, `fixed` replaces the values a column
+holds and leaves its nulls alone, so a row with no IP address keeps none.
+At a JSON path it replaces whatever the path finds, a string, number,
+boolean, object or array alike, with the value as JSON, and leaves a JSON
+`null` and a missing member as they are. The
+[personal data scan](#values-kept-on-purpose) reads the result like any
+other rule's, so a fixed value that looks personal, such as a real email
+address, still fails verification.
 
 ## Expressions
 
@@ -754,14 +815,24 @@ stage's manifest records them beside the columns the rules cover:
 ```yaml
 hooks:
   after_transform:
-    - sql: |
+    - name: shipping addresses from the map
+      sql: |
         UPDATE orders o SET shipping_address = a.anonymized
         FROM address_map a WHERE a.id = o.address_id
       rewrites: [orders.shipping_address]
 ```
 
 A hook's declared columns are taken on trust. `verify` is what checks the
-result.
+result. The optional `name` is for people: a
+[refine session](using/refine.md#hooks) shows it wherever it shows the hook.
+
+A refine session doesn't take the list on trust. It parses each hook's SQL
+and says which hooks write a column they don't declare, and which it can't
+read. It also proposes a column rule for each statement that only sets one
+column to one value, such as `UPDATE orders SET gift_message = NULL` (the
+`null` rule) or `UPDATE customers SET ip = '0.0.0.0'` (a `fixed` rule): a rule
+does the same in the open, and accepting it takes the statement out of the
+hook.
 
 ### Engines that don't run hooks
 

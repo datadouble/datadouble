@@ -27,7 +27,7 @@ data. Existing tools tend to cover one engine well (usually PostgreSQL), or are
 commercial platforms. Datadouble aims to be the open, pluggable toolkit that
 covers the whole estate.
 
-## AI-assisted discovery
+## AI-assisted surveys
 
 Every column that holds personal data needs an anonymization rule before a
 copy leaves production, and the column nobody noticed is how real data leaks.
@@ -35,20 +35,20 @@ Pattern detectors find emails and card numbers, but not a person's name in a
 column called `contact`, and they can't tell a `name` column that holds
 companies from one that holds people.
 
-`datadouble discover` can hand that search to a generative model inside
-your privacy boundary, such as a Llama or Qwen
-model behind an OpenAI-compatible API. Discover shows it each table's schema
-and a sample spread across the table, and the model says which columns hold
-personal data, of what kind, and how sure it is. Discover turns that into
-suggested rules. A reviewer checks a judged list instead of reading thousands
-of columns cold, and a second reader catches the column they would have
-skimmed past.
+`datadouble survey` can hand that search to a generative model inside your
+privacy boundary, such as a Llama or Qwen model behind an OpenAI-compatible
+API. The survey shows it each table's schema and a sample spread across the
+table, and the model says which columns hold personal data, of what kind,
+and how sure it is. The survey turns that into first decisions, each one
+unreviewed until a person accepts it. A reviewer checks a judged list
+instead of reading thousands of columns cold, and a second reader catches
+the column they would have skimmed past.
 
 The model answers with a kind from a fixed list and a confidence for each
-column. Discover drops anything else in the answer, so no value comes back
-out, and discover's output holds no values. Without a model,
-discover still runs on patterns and names, and says its suggestions are best
-effort. Read [AI-assisted discovery](docs/using/ai-assisted-discovery.md).
+column. The survey drops anything else in the answer, so no value comes back
+out, and the survey holds no values. Without a model, the survey still runs
+on patterns and names, and its findings are best effort. Read
+[AI-assisted surveys](docs/using/ai-assisted-survey.md).
 
 ## Shape of the tool
 
@@ -73,7 +73,7 @@ plan → extract → load → transform → package → verify → store → pro
 - **Strict mode** refuses to copy tables or columns that the reviewed catalog
   lock has never listed, the usual way unmasked personal data leaks into test
   copies.
-- **AI-assisted discovery** has a generative model inside the boundary judge
+- **AI-assisted surveys** have a generative model inside the boundary judge
   every table for personal data before the spec is written (above).
 
 Documentation: <https://datadouble.tightlinesoftware.com/> (published with

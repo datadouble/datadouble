@@ -1,9 +1,10 @@
 # Copyright (c) 2026- Tight Line LLC
 # SPDX-License-Identifier: MIT
 
-"""Profiling a MySQL source for ``datadouble discover``."""
+"""Profiling a MySQL source for ``datadouble survey``."""
 
 import datetime as dt
+import json
 from collections.abc import Generator
 from pathlib import Path
 
@@ -11,16 +12,35 @@ import pymysql
 import pytest
 from test_mysql import registry
 
-from datadouble.discover import Options, discover
 from datadouble.engine import (
     EngineError,
+    Inquiring,
     Profile,
     ProfileTimeoutError,
     Profiling,
     SampleMethod,
+    Selection,
 )
-from datadouble.names import ColumnName, TableName
-from datadouble.spec import parse_spec
+from datadouble.names import ColumnName, SpecName, TableName
+from datadouble.spec import ExpressionRule, FakerKind, FakerRule, parse_spec
+from datadouble.survey import profiling
+from datadouble.survey import session as refining
+from datadouble.survey.inquiries import Inside, count, references, shape, try_rule
+from datadouble.survey.judging import JudgePass
+from datadouble.survey.keys import ColumnKey, PathKey, TableKey
+from datadouble.survey.model import (
+    Channel,
+    DecisionStatus,
+    Disposition,
+    DispositionChoice,
+    FactObserved,
+    HandlingChoice,
+    Method,
+    RuleError,
+    ShapeFact,
+)
+from datadouble.survey.render import render
+from datadouble.survey.source import SpecSource, read_catalog
 from datadouble_mysql import MysqlEngine
 from datadouble_mysql.profile import MysqlProfile, lost
 from test_mysql_conformance import MysqlScratch, scratch
@@ -72,10 +92,10 @@ def source() -> Generator[MysqlScratch]:
         yield made
 
 
-def test_discover_profiles_a_mysql_source(source: MysqlScratch, tmp_path: Path) -> None:
+def test_survey_profiles_a_mysql_source(source: MysqlScratch, tmp_path: Path) -> None:
     spec = parse_spec(SPEC.replace("VARIABLE", source.variable))
-    options = Options(output=tmp_path / "out", sample_rows=50, timeout=10)
-    bundle = discover(spec, registry(), options).bundle
+    options = profiling.Options(work=tmp_path / "state", sample_rows=50, timeout=10)
+    bundle = profiling.profile(spec, registry(), options).bundle
     tables = {t.table: t for t in bundle.tables}
 
     contacts = tables[f"{source.database}.contacts"]
@@ -226,3 +246,229 @@ def test_lost_connections_are_recognized() -> None:
 def _connection_id(profile: MysqlProfile) -> object:
     ((found,),) = profile.fetch("SELECT CONNECTION_ID()", (), "asking for the connection")
     return found
+
+
+INQUIRED = [
+    """CREATE TABLE people (
+        id INT PRIMARY KEY,
+        nickname VARCHAR(40) CHARACTER SET utf8mb3,
+        city VARCHAR(40) CHARACTER SET latin1,
+        email VARCHAR(80) UNIQUE,
+        payload JSON
+    )""",
+    """INSERT INTO people
+        WITH RECURSIVE seq (g) AS (SELECT 1 UNION ALL SELECT g + 1 FROM seq WHERE g < 12)
+        SELECT g, CONCAT('Zeb', g), CONCAT('Quarrington', g),
+               CONCAT('zeb', g, '@quarrington-mail.net'),
+               IF(g % 2 = 0,
+                  JSON_OBJECT('phone', CONCAT('(415) 867-53', LPAD(g, 2, '0'))),
+                  JSON_OBJECT('phone', JSON_ARRAY(CONCAT('(415) 867-53', LPAD(g, 2, '0')))))
+        FROM seq""",
+    "CREATE TABLE `odd%name` (`pct%col` VARCHAR(10))",
+    "INSERT INTO `odd%name` VALUES ('a'), ('b')",
+]
+
+
+def test_the_catalog_names_narrow_charsets_and_unique_columns(source: MysqlScratch) -> None:
+    for statement in INQUIRED:
+        source.execute(statement)
+    with MysqlEngine().connect(source.connection) as session:
+        listed = session.catalog().table(TableName.of(source.database, "people"))
+    assert listed is not None
+    assert {c.name: (c.charset, c.unique) for c in listed.columns} == {
+        "id": (None, False),
+        "nickname": ("utf8mb3", False),
+        "city": ("latin1", False),
+        "email": (None, True),
+        "payload": (None, False),
+    }
+
+
+def test_inquiries_run_against_a_mysql_source(source: MysqlScratch) -> None:
+    for statement in INQUIRED:
+        source.execute(statement)
+    db = source.database
+    people = TableName.of(db, "people")
+    table = TableKey((db, "people"))
+    nickname = ColumnKey(table, ColumnName("nickname"))
+    payload = ColumnKey(table, ColumnName("payload"))
+    as_of = dt.datetime.now(dt.UTC)
+    engine = MysqlEngine()
+    with engine.connect(source.connection) as session:
+        assert isinstance(session, Profiling)
+        with session.profile(10) as profile:
+            assert isinstance(profile, Inquiring)
+            assert profile.count(people, None, as_of) == 12
+            assert profile.count(people, "id <= 5 AND email LIKE 'zeb%'", as_of) == 5
+            assert profile.count(people, ":as_of > '2000-01-01'", as_of) == 12
+            selection = Selection(as_of=as_of, where="id <= 2", expression="UPPER(nickname)")
+            assert sorted(profile.matching(people, ColumnName("nickname"), 5, selection)) == [
+                ("Zeb1", "ZEB1"),
+                ("Zeb2", "ZEB2"),
+            ]
+            only = Selection(as_of=as_of, where="id = 3")
+            assert profile.matching(people, ColumnName("city"), 5, only) == [("Quarrington3",)]
+            with pytest.raises(EngineError):
+                profile.matching(
+                    people, ColumnName("city"), 5, Selection(as_of, expression="nope()")
+                )
+            assert profile.charsets(people) == {"nickname": "utf8mb3", "city": "latin1"}
+            # A % in a name is no parameter.
+            odd = TableName.of(db, "odd%name")
+            assert profile.count(odd, "`pct%col` LIKE 'a%'", as_of) == 1
+            every = Selection(as_of=as_of, where="TRUE")
+            assert sorted(profile.matching(odd, ColumnName("pct%col"), 5, every)) == [
+                ("a",),
+                ("b",),
+            ]
+
+            inside = Inside(
+                profile=profile, catalog=session.catalog(), capabilities=engine.capabilities()
+            )
+            assert count(inside, table, "id > 6").fact.rows == 6
+            shown = shape(inside, payload)
+            assert sorted(str(p.subject) for p in shown.paths) == [
+                f"{db}.people.payload:$.phone",
+                f"{db}.people.payload:$.phone[*]",
+            ]
+            # A JSON path rule fails on the rows whose path holds an array.
+            phone = PathKey(payload, "$.phone")
+            tried = try_rule(inside, phone, FakerRule(faker=FakerKind.PHONE_NUMBER)).fact
+            assert (tried.errors, tried.changed) == ({RuleError.HOLDS_ARRAY: 6}, 6)
+            # MySQL refuses to mix the column's character set with a 4-byte character's.
+            mixed = ExpressionRule(expression="CONCAT(nickname, _utf8mb4 0xF09F9880)")
+            tried = try_rule(inside, nickname, mixed).fact
+            assert (tried.errors, tried.charset) == ({RuleError.ENGINE: 1}, "utf8mb3")
+            # Converted first, the rewrite has a 4-byte character, which utf8mb3 can't store.
+            emoji = ExpressionRule(
+                expression="CONCAT(CONVERT(nickname USING utf8mb4), _utf8mb4 0xF09F9880)"
+            )
+            tried = try_rule(inside, nickname, emoji).fact
+            assert (tried.charset, tried.unstorable, tried.changed) == ("utf8mb3", 12, 12)
+            # And one with a character latin1 lacks.
+            city = ColumnKey(table, ColumnName("city"))
+            omega = ExpressionRule(
+                expression="CONCAT(CONVERT(UPPER(city) USING utf8mb4), _utf8mb4 0xCEA9)"
+            )
+            tried = try_rule(inside, city, omega, where="id <= 4").fact
+            assert (tried.charset, tried.tried, tried.unstorable) == ("latin1", 4, 4)
+            # MySQL's latin1 stores the five characters Windows-1252 leaves undefined.
+            gaps = ExpressionRule(expression="CONCAT(CONVERT(city USING utf8mb4), _utf8mb4 0xC281)")
+            assert try_rule(inside, city, gaps).fact.unstorable == 0
+            written = json.dumps([shown.model_dump(mode="json"), tried.model_dump(mode="json")])
+            assert "Quarrington" not in written
+            assert "867-53" not in written
+
+
+def test_inquiries_find_tables_a_survey_names_bare() -> None:
+    """A source URL that names its database lets specs, and so surveys, name tables bare."""
+    spec = parse_spec(
+        "name: sakila\n"
+        "sources: {app: {engine: mysql, connection: {url: {env: DATADOUBLE_TEST_MYSQL_URL}}}}\n"
+    )
+    source = SpecSource(spec, registry())
+    customer = TableKey(("customer",))
+    store_id = ColumnKey(customer, ColumnName("store_id"))
+    with source.inside(store_id) as inside:
+        assert count(inside, customer).fact.rows == 599
+        found = references(inside, store_id)
+    # The declared parent, then any the column's name suggests, all named bare like the survey.
+    parents = [(str(r.parent), r.declared) for r in found.references]
+    assert parents[0] == ("store.store_id", True)
+    assert all(len(r.parent.table.parts) == 1 for r in found.references)
+
+
+SAKILA_QA = """\
+# Sakila's copy for QA, written by hand before it had a survey.
+name: sakila-qa
+
+sources:
+  app:
+    engine: mysql
+    connection:
+      url:
+        env: DATADOUBLE_TEST_MYSQL_URL
+
+# Nobody tests against the staff's passwords or pictures.
+exclude:
+  - staff
+
+structure_only:
+  - payment
+
+anonymize:
+  customer:
+    email:
+      faker: email
+    last_name:
+      faker: last_name
+"""
+
+
+def test_a_survey_started_from_sakilas_specs_adopts_them_and_judges_the_rest(
+    tmp_path: Path,
+) -> None:
+    specs = tmp_path / "specs"
+    specs.mkdir()
+    (specs / "sakila-qa.yml").write_text(SAKILA_QA, encoding="utf-8")
+    spec = parse_spec(SAKILA_QA)
+    found = registry()
+    options = refining.Options(
+        owner="ana",
+        pipeline=SpecName("sakila"),
+        table_parts=1,
+        specs=specs,
+        catalog=lambda: read_catalog(spec, found),
+    )
+    refine = refining.Refine.start(tmp_path / "state", options, None)
+    try:
+        state = refine.state
+        rendered = {f"{n}.yml": s.text(SAKILA_QA) for n, s in render(state).items()}
+        assert rendered == {"sakila-qa.yml": SAKILA_QA}
+        # Every table is recorded; the ones the spec leaves alone are kept, their columns real.
+        film = TableKey(("film",))
+        kept = state.decision(film, Channel.DISPOSITION)
+        assert kept is not None
+        assert kept.choice == DispositionChoice(disposition=Disposition.KEEP)
+        address = state.decision(
+            ColumnKey(TableKey(("address",)), ColumnName("phone")), Channel.HANDLING
+        )
+        assert address is not None
+        assert address.choice == HandlingChoice(method=Method.KEEP_REAL)
+        assert (
+            state.decision(ColumnKey(TableKey(("staff",)), ColumnName("email")), Channel.HANDLING)
+            is None
+        )
+        # No judge model here: the pass profiles and runs the detectors.
+        judge_pass = JudgePass(
+            refine,
+            SpecSource(spec, found),
+            entry=None,
+            options=profiling.Options(work=tmp_path / "state", windows=(), models=()),
+        )
+        judge_pass.start().join(timeout=600)
+        report = judge_pass.report()
+        assert isinstance(report, dict)
+        assert report["state"] == "done"
+        assert report["failed"] == 0
+        assert report["judged"] == report["tables"]
+        assert report["model"] is None
+        # The pass wrote what it found about the columns kept real, as the survey session.
+        phone = ColumnKey(TableKey(("address",)), ColumnName("phone"))
+        shapes = [
+            event
+            for event in refine.survey.events
+            if isinstance(event, FactObserved)
+            and event.subject == phone
+            and isinstance(event.fact, ShapeFact)
+        ]
+        assert [event.actor.id for event in shapes] == ["session/survey"]
+        # It proposes, and leaves deciding to a person: what the spec says stays current.
+        assert all(
+            record.status is DecisionStatus.PROPOSED
+            for record in refine.state.decisions.values()
+            if record.proposed_by.id == "session/survey"
+        )
+        assert refine.state.decision(phone, Channel.HANDLING) == address
+    finally:
+        refine.stop()

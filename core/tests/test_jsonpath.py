@@ -24,7 +24,7 @@ from datadouble.jsonpath import (
 )
 from datadouble.locales import packs
 from datadouble.pii import Detectors
-from datadouble.spec import FakerKind, Locale, PathsRule
+from datadouble.spec import FakerKind, FixedRule, Locale, PathsRule
 
 KEY = b"k" * 32
 
@@ -175,6 +175,30 @@ def test_paths_refuse_objects_under_value_rules() -> None:
     with pytest.raises(AnonymizeError, match=r"JSON path \$.Contacts holds an array"):
         a.rewrite_json(paths({"$.Contacts": {"hash": {}}}), LEAD)
     assert json.loads(a.rewrite_json(paths({"$.Contacts": {"null": {}}}), LEAD))["Contacts"] is None
+
+
+def test_fixed_values_at_paths_and_in_columns() -> None:
+    a = Anonymizer(KEY)
+    document = '{"ip": "10.1.2.3", "n": 7, "on": false, "gone": null, "x": {"y": 1}, "r": 2.5}'
+    rule = paths(
+        {
+            "$.ip": {"fixed": "192.0.2.1"},
+            "$.n": {"fixed": 0},
+            "$.on": {"fixed": True},
+            "$.gone": {"fixed": "set"},
+            "$.x": {"fixed": None},
+            "$.r": {"fixed": 1.5},
+            "$.missing": {"fixed": "new"},
+        }
+    )
+    out = a.rewrite_json(rule, document)
+    # Every value a path finds takes the value, as JSON; a null stays null, and a
+    # member that isn't there stays missing.
+    assert out == ('{"ip": "192.0.2.1", "n": 0, "on": true, "gone": null, "x": null, "r": 1.5}')
+    column = a.mapping(FixedRule(fixed=8080), ColumnKind.TEXT, ["a", "b"], unique=False)
+    assert column == {"a": "8080", "b": "8080"}
+    with pytest.raises(AnonymizeError, match="fixed: null sets a column to null"):
+        a.replacement(FixedRule(fixed=None), ColumnKind.TEXT, "a", 0)
 
 
 def test_paths_through_the_mapping() -> None:

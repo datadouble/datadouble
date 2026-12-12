@@ -40,6 +40,7 @@ cut short would not be JSON, so one that does not fit fails instead.
 
 import hashlib
 import hmac
+import json
 import re
 import secrets
 import time
@@ -56,6 +57,7 @@ from datadouble.classify import Classifier, ClassifyError, Kind
 from datadouble.jsonpath import (
     DuplicateMemberError,
     Json,
+    Number,
     dumps,
     loads,
     number,
@@ -69,6 +71,7 @@ from datadouble.spec import (
     MODEL_KINDS,
     FakerKind,
     FakerRule,
+    FixedRule,
     FormatPreservingRule,
     HashRule,
     Locale,
@@ -111,14 +114,23 @@ class AnonymizeError(Exception):
     """Replacement values that cannot be generated as the rules require."""
 
 
-type ValueRule = FakerRule | HashRule | FormatPreservingRule | ScrubRule | PathsRule
+def _fixed(rule: FixedRule) -> str:
+    """A fixed value's text, as a column stores it."""
+    text = rule.text()
+    if text is None:
+        message = "fixed: null sets a column to null, as the null rule does, and makes no text"
+        raise AnonymizeError(message)
+    return text
+
+
+type ValueRule = FakerRule | HashRule | FormatPreservingRule | FixedRule | ScrubRule | PathsRule
 """Rules whose replacements are computed here, value by value."""
 
 type Models = Callable[[str], Classifier]
 """The span model a scrub rule names, started on first use and kept for the run."""
 
 _ASKED = tuple(Kind)
-"""What scrub asks the span model for: all its kinds, as discover does, so places
+"""What scrub asks the span model for: all its kinds, as a survey does, so places
 it marks as locations are not taken for people."""
 _MODEL_FAKES = {Kind.PERSON: FakerKind.NAME, Kind.ADDRESS: FakerKind.STREET_ADDRESS}
 _BATCH_CHARACTERS = 50_000
@@ -265,6 +277,8 @@ class Anonymizer:
             case FormatPreservingRule():
                 luhn = rule.format_preserving.luhn
                 return self.preserve_format(value, luhn=luhn, attempt=attempt)
+            case FixedRule():
+                return _fixed(rule)
             case ScrubRule():
                 return self.scrub(rule.scrub, value, rule.model)
             case PathsRule():
@@ -470,9 +484,12 @@ class Anonymizer:
 
     def _at(self, path: str, rule: PathRule, found: Json) -> Json:
         """What ``rule`` makes of the value ``path`` found."""
-        if isinstance(rule, NullRule):
+        if isinstance(rule, NullRule) or found is None:
             return None
-        if found is None or isinstance(found, bool):
+        if isinstance(rule, FixedRule):
+            fixed = rule.fixed
+            return Number(json.dumps(fixed)) if isinstance(fixed, float) else fixed
+        if isinstance(found, bool):
             return found
         if isinstance(rule, PathsRule):
             return self._nested(rule, found)

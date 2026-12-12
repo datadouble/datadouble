@@ -1,7 +1,7 @@
 # Copyright (c) 2026- Tight Line LLC
 # SPDX-License-Identifier: MIT
 
-"""Profiling for ``datadouble discover``: bounded, read-only queries.
+"""Profiling for ``datadouble survey``: bounded, read-only queries.
 
 The connection is set read-only, with ``max_execution_time`` limiting every
 ``SELECT``, before the first query. Statistics come from
@@ -12,7 +12,7 @@ first rows the server returns for a table without one. Counts and maximums on
 a time column are asked only for columns that lead a B-tree index. A reference
 is checked between any two databases, since one query can read them all.
 
-A long discover run can leave the connection idle long enough for the server,
+A long survey can leave the connection idle long enough for the server,
 or something between it and Datadouble, to drop it. A query that finds the
 connection lost reconnects, sets the session up again and runs once more,
 with a warning.
@@ -20,7 +20,7 @@ with a warning.
 
 import datetime as dt
 import secrets
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 import pymysql
 from pymysql.connections import Connection
@@ -32,12 +32,13 @@ from datadouble.engine import (
     Sample,
     SampleMethod,
     SampleRow,
+    Selection,
     TableStats,
     utc,
 )
 from datadouble.names import ColumnName, TableName
 from datadouble_mysql.errors import database_error
-from datadouble_mysql.render import compose, qualified, quote
+from datadouble_mysql.render import compose, native, qualified, quote
 
 _READ = 10
 _RUNS = 8
@@ -66,8 +67,22 @@ ORDER BY 1, 2, 3
 """
 
 
+_UNICODE = frozenset({"utf8mb4", "utf16", "utf16le", "utf32", "binary"})
+"""Character sets that hold every character, so an inquiry needn't check them."""
+
+_CHARSETS = """
+SELECT COLUMN_NAME, CHARACTER_SET_NAME
+FROM information_schema.COLUMNS
+WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s AND CHARACTER_SET_NAME IS NOT NULL
+ORDER BY ORDINAL_POSITION
+"""
+
+type Params = Sequence[object] | Mapping[str, object]
+"""Positional parameters, or named ones for statements with spec SQL in them."""
+
+
 class MysqlProfile:
-    """Implements :class:`datadouble.engine.Profile` over one connection."""
+    """Implements :class:`datadouble.engine.Inquiring` over one connection."""
 
     def __init__(
         self, connection: Connection, databases: tuple[str, ...], catalog: Catalog
@@ -80,9 +95,7 @@ class MysqlProfile:
     timeout: int = 0
     """Seconds each ``SELECT`` may run, set again on a new connection."""
 
-    def fetch(
-        self, statement: str, params: Sequence[object], action: str
-    ) -> list[tuple[object, ...]]:
+    def fetch(self, statement: str, params: Params, action: str) -> list[tuple[object, ...]]:
         """Run one query; one that ran past the limit is a :class:`ProfileTimeoutError`.
 
         On a lost connection, reconnect and run it once more.
@@ -101,9 +114,12 @@ class MysqlProfile:
         except pymysql.MySQLError as error:
             raise _failed(error, action) from None
 
-    def _run(self, statement: str, params: Sequence[object]) -> list[tuple[object, ...]]:
+    def _run(self, statement: str, params: Params) -> list[tuple[object, ...]]:
         with self.connection.cursor() as cursor:
-            cursor.execute(statement, tuple(params) or None)
+            if isinstance(params, Mapping):
+                cursor.execute(statement, dict(params))
+            else:
+                cursor.execute(statement, tuple(params) or None)
             return [tuple(row) for row in cursor.fetchall()]
 
     def settings(self) -> tuple[str, ...]:
@@ -301,6 +317,53 @@ class MysqlProfile:
     def since(self, column: ColumnName, days: int) -> str:
         """```created_at` >= :as_of - INTERVAL 30 DAY``."""
         return f"{quote(column)} >= :as_of - INTERVAL {days} DAY"
+
+    def count(self, table: TableName, where: str | None, as_of: dt.datetime) -> int:
+        """Rows that match the driver's condition, with ``:as_of`` bound, or every row."""
+        filtered = "" if where is None else compose(" WHERE ({})", native(where))
+        statement = compose("SELECT COUNT(*) FROM {}{}", _named(qualified(table)), filtered)
+        found = self.fetch(statement, {"as_of": _naive(as_of)}, f"counting {table}")
+        return int(str(found[0][0]))
+
+    def matching(
+        self, table: TableName, column: ColumnName, rows: int, selection: Selection
+    ) -> Sequence[SampleRow]:
+        """The first rows that match, as text: the column, and the expression over each row."""
+        selected = compose("CAST({} AS CHAR)", _named(quote(column)))
+        if selection.expression is not None:
+            selected += compose(", CAST(({}) AS CHAR)", native(selection.expression))
+        filtered = (
+            "" if selection.where is None else compose(" WHERE ({})", native(selection.where))
+        )
+        statement = compose(
+            "SELECT {} FROM {}{} LIMIT %(rows)s", selected, _named(qualified(table)), filtered
+        )
+        params = {"as_of": _naive(selection.as_of), "rows": rows}
+        return _text(self.fetch(statement, params, f"reading {table}.{column}"))
+
+    def charsets(self, table: TableName) -> Mapping[ColumnName, str]:
+        """Each column's character set, from the catalog, leaving out those that hold everything."""
+        found = self.fetch(
+            _CHARSETS, (table.outermost, table.name), f"reading the character sets of {table}"
+        )
+        return {
+            ColumnName(str(name)): str(charset)
+            for name, charset in found
+            if str(charset) not in _UNICODE
+        }
+
+
+def _named(identifier: str) -> str:
+    """A quoted identifier in a statement with named parameters, its ``%`` escaped.
+
+    PyMySQL reads every ``%`` in such a statement as the start of a parameter.
+    """
+    return identifier.replace("%", "%%")
+
+
+def _naive(moment: dt.datetime) -> dt.datetime:
+    """``moment`` in UTC without its zone, as the session, set to UTC, reads times."""
+    return moment.astimezone(dt.UTC).replace(tzinfo=None)
 
 
 def prepare(

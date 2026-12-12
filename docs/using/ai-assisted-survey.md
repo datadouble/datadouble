@@ -1,7 +1,7 @@
 <!-- Copyright (c) 2026- Tight Line LLC -->
 <!-- SPDX-License-Identifier: MIT -->
 
-# AI-assisted discovery {#ai-assisted-discovery}
+# AI-assisted surveys {#ai-assisted-survey}
 
 Datadouble builds a [golden image](../index.md#what-datadouble-does): a
 small, anonymized copy of a production system, built inside the privacy
@@ -11,14 +11,14 @@ Finding those columns is the slowest part of writing a first spec. It is
 also where a mistake costs the most: one column nobody noticed puts real
 people's details into every copy made from the image.
 
-AI-assisted discovery hands that search to a generative model, a large
+An AI-assisted survey hands that search to a generative model, a large
 language model such as Llama or Qwen, inside your
 [privacy boundary](../ci-cd.md#drawing-the-boundary): the machines and
 services your organization lets real personal data reach. The model can be
 one your organization runs, or one on a hosted model platform that your
-data agreements cover. `datadouble discover` shows the model each table,
-and the model says which columns hold personal data and what kind. A person
-still decides every rule, but they start from the model's verdicts instead
+data agreements cover. `datadouble survey` shows the model each table, and
+the model says which columns hold personal data and what kind. A person
+still reviews every rule, but they start from the model's verdicts instead
 of a blank schema.
 
 This page covers, in order:
@@ -27,20 +27,20 @@ This page covers, in order:
 2. what the model does, with an example;
 3. how that saves time, and how it keeps copies safer;
 4. what reaches the model, and what comes back;
-5. how discover chooses the rows the model sees;
-6. what discover does when no generative model is listed;
+5. how the survey chooses the rows the model sees;
+6. what the survey does when no generative model is listed;
 7. turning it on;
 8. the whole process, from an empty spec to a reviewed one, and who does what;
 9. what it can't do.
 
-[Discovering what to copy](discover.md) explains discover as a whole. This
-page is about the model's part in it.
+[Surveying a pipeline's source](survey.md) explains the survey as a whole.
+This page is about the model's part in it.
 
 ## Why finding personal data is hard {#problem}
 
 A production database with 400 tables can easily have 6,000 columns.
 Someone has to decide, for each one, whether it holds anything about a
-person. Without a generative model, discover gives them two kinds of
+person. Without a generative model, a survey gives them two kinds of
 evidence:
 
 - **Detectors** match values with a known shape: email addresses, card
@@ -74,7 +74,7 @@ up to 1,000 sampled rows. From those it can tell that `partner` in a
 `law_firms` table is a firm's name, and that the same column in
 `households` is a person's.
 
-For each copied table, discover sends the model the table's schema and its
+For each copied table, the survey sends the model the table's schema and its
 sampled rows. The model answers for each column, and for each path inside a
 JSON column, with a kind of personal data and a confidence from 0 to 1.
 A wide table, with more than 40 columns and JSON paths between them, is
@@ -90,24 +90,24 @@ Here is a made-up `suppliers` table, with what each method finds:
 | `api_token` | 64 hexadecimal characters | `review`: the name suggests a secret | `credential`, 0.97 |
 
 Without the model, the reviewer gets a false lead on `name` and nothing at
-all on `contact`. With it, `name` is cleared and `contact` is a `high` gap.
+all on `contact`. With it, `name` is cleared and `contact` is a `high`
+finding.
 
-Discover turns each personal kind into a suggested rule, as it does for a
-name hint. `person` suggests `faker: name`, so the same person gets the same
+The survey turns each personal kind into a handling decision, as it does for
+a name hint. `person` suggests `faker: name`, so the same person gets the same
 fake name in every table. `credential` suggests a `hash` rule, and
 `free_text` suggests `scrub` for the patterns found in it, adding `person`
 and `address` when the span model also labelled names or addresses there.
-When nothing in it has a pattern or a label, the gap says to scrub names
-and addresses if that is what the text holds, and otherwise to null it.
+When nothing in it has a pattern or a label, the survey asks whether to
+scrub names and addresses, if that is what the text holds, or to null it.
 Scrubbing names and addresses runs the span model during every build
 ([scrubbing names and addresses](choosing-models.md#scrub)), since a
 generative model judges tables and can't mark where in a value a name sits. `location` and `none` suggest no
 rule: a county or a city on its own rarely identifies anyone, so
-`location` is reported but never makes a gap. A personal column the spec
-has no rule for becomes a gap in `summary.md`.
+`location` is recorded but never makes a finding on its own.
 
-The model never writes a rule itself. A person, or an AI agent working with
-one, reads the gaps, decides and edits the spec.
+The model never decides. The survey's decisions stay unreviewed until a
+person accepts each one in a [refine session](refine.md).
 
 ## How it saves time {#time}
 
@@ -125,18 +125,19 @@ checking those verdicts.
   can make, such as whether to fake a value or null it.
 
 The model takes from a few seconds to a minute or two a call, and makes one
-call a table, or up to three for a table with long rows. Discover judges as
+call a table, or up to three for a table with long rows. The survey judges as
 many tables at once as the model's entry allows with `concurrency`
 ([Choosing models](choosing-models.md#openai)), so the time is roughly the
 number of tables divided by that. A source with a few hundred tables takes
-from tens of minutes to a few hours, with nobody watching. After a schema change, run discover again and the new columns are
-judged the same way.
+from tens of minutes to a few hours, with nobody watching. After a schema
+change, a refine session's [`verdict` inquiry](../inquiries.md#verdict)
+judges the new columns the same way.
 
 ## How it keeps copies safer {#safety}
 
 Three points in the pipeline guard against personal data reaching a copy:
 
-1. **Discover**, before the spec is written, finds the columns that need
+1. **The survey**, before the spec is written, finds the columns that need
    rules. A miss is cheapest to fix here, because nothing has been built.
 2. **Strict mode**, at every build, refuses to copy a table or column the
    reviewed lock has never listed. A column added after the review can't
@@ -148,7 +149,7 @@ Three points in the pipeline guard against personal data reaching a copy:
 Strict mode catches new columns, and the PII scan catches values with a
 shape. What neither catches is data with no shape that a reviewer passed
 over: a name or an address in a column that seemed harmless. Only a reader
-who understands the data finds that, and AI-assisted discovery adds a
+who understands the data finds that, and an AI-assisted survey adds a
 second reader for every copied table.
 
 Think of it as a seatbelt. The reviewer still drives, and on most days
@@ -157,45 +158,45 @@ skims past.
 
 ## What reaches the model, and what comes back {#boundary}
 
-The model reads real values, so where it runs matters as much as where
-discover runs.
+The model reads real values, so where it runs matters as much as where the
+survey runs.
 
-- **The model runs inside the privacy boundary.** Each machine that runs
-  discover has a model list: a YAML file that the `DATADOUBLE_MODELS`
-  environment variable points to. Discover sends values only to a model on
+- **The model runs inside the privacy boundary.** Each machine that runs a
+  survey has a model list: a YAML file that the `DATADOUBLE_MODELS`
+  environment variable points to. The survey sends values only to a model on
   that list, and checks that the server serves that model before it sends
   anything. Datadouble can't check where the server is. Whoever lists it
   vouches that it runs inside the boundary: on servers your organization
   controls, or on a hosted model platform your data agreements put inside
   it ([drawing the boundary](../ci-cd.md#drawing-the-boundary)).
-- **Each call carries one table.** Discover sends the table's name, its
+- **Each call carries one table.** The survey sends the table's name, its
   columns with their types, its primary key and foreign keys, the JSON
   paths found in its JSON columns, its sampled rows with each value cut to
   500 characters, and more values of any column that was mostly empty in
   the sample.
 - **The answer can't carry a value out.** The model must answer in a JSON
   schema where the column names and kinds are fixed lists and the
-  confidence is a number. The only free field is a JSON path, and discover
+  confidence is a number. The only free field is a JSON path, and the survey
   drops any verdict whose path it didn't find in that column, as well as
   any column or kind outside the lists. It counts what it drops.
-- **The output holds no values.** `bundle.json` and `summary.md` record
-  kinds and confidences, never the values the model read, so you can share
-  them like any other profile-level output.
+- **The survey holds no values.** Its `verdict` facts record kinds and
+  confidences, never the values the model read, so the survey can be shared
+  like any other.
 
 This model is not the AI agent you may be working with. An agent, such as
-Claude Code with [Datadouble's skills](agent-skills.md), reads discover's
-bundle, which holds no values. The model discover uses reads real values,
+Claude Code with [Datadouble's skills](agent-skills.md), reads the survey,
+which holds no values. The model a survey uses reads real values,
 so it has to run where the data is allowed to go. Before you list a hosted
 model, also ask whoever runs it what it logs:
 [a general-purpose model your organization hosts](choosing-models.md#openai)
 has the questions to ask.
 
-## How discover chooses the rows the model sees {#sampling}
+## How the survey chooses the rows the model sees {#sampling}
 
 The model can judge only what it is shown. A sample of the newest 1,000 rows
 misses a column that held email addresses until last year. A column that is
-empty in 99 rows out of 100 shows almost nothing in any sample. So discover
-spreads its sample across each table and tops up sparse columns:
+empty in 99 rows out of 100 shows almost nothing in any sample. So the
+survey spreads its sample across each table and tops up sparse columns:
 
 - **On PostgreSQL**, a table estimated at 100,000 rows or fewer is read
   from every page, and a larger one is sampled by page at random with
@@ -209,37 +210,25 @@ spreads its sample across each table and tops up sparse columns:
   than 20 non-empty values in the sample gets up to 50 more of its own
   non-empty values, for up to 20 such columns a table, when the sample
   wasn't the whole table.
-- **A table read from one end is listed.** Without a single-column integer
-  primary key, MySQL reads a table's newest rows by its key, or, without a
-  single-column key at all, the first rows the server returns. `summary.md`
-  lists those tables under "Sampled from one end", since their older rows
-  may hold something the sample missed.
+- **A table read from one end can miss old rows.** Without a single-column
+  integer primary key, MySQL reads a table's newest rows by its key, or,
+  without a single-column key at all, the first rows the server returns.
+  Those tables' older rows may hold something the sample missed.
 
-[Load on the source](discover.md#load) gives the exact queries and limits.
+[Load on the source](survey.md#load) gives the exact queries and limits.
 Each query is small, read-only and limited in time.
 
 ## Without a generative model {#without-a-model}
 
-Discover still runs without a generative model. It uses the detectors, the
+A survey still runs without a generative model. It uses the detectors, the
 name hints and the span model, a small model that runs on the machine by
 default when its model list doesn't say otherwise
 ([choosing models](choosing-models.md)). The span model marks names and
 addresses inside free text, but it reads one value at a time and can't tell
 what a column is for.
 
-So discover calls its suggestions best effort, and `summary.md` opens by
-saying so:
-
-> **Best effort.** No generative model judged these tables, so the
-> suggestions come from patterns and column names, which can't tell what a
-> column is for. Review every one. With AI-assisted discovery, a generative
-> model inside your boundary judges each table whole: see
-> `docs/using/ai-assisted-discovery.md`.
-
-When the span model ran, the note names it alongside the patterns and
-column names.
-
-Expect gaps that are false alarms, and expect to read the columns with
+So its findings are best effort, and a survey without `verdict` facts is
+one no generative model judged. Expect findings that are false alarms, and expect to read the columns with
 neutral names yourself. Strict mode and the PII scan still protect the
 builds that follow.
 
@@ -248,8 +237,8 @@ builds that follow.
 You need a generative model inside your privacy boundary, behind an
 OpenAI-compatible API, such as a Llama or Qwen instruct model served by vLLM
 or behind LiteLLM. A hosted model platform your data agreements cover counts
-too, through a proxy such as LiteLLM when its own API is different. The machine that runs discover
-lists it in its model list:
+too, through a proxy such as LiteLLM when its own API is different. The
+machine that runs the survey lists it in its model list:
 
 ```yaml
 - name: corp-llm
@@ -262,57 +251,54 @@ lists it in its model list:
 
 The key stays in the machine's secret store. The entry says only where to
 read it, from an environment variable or a file. Put the entry first in the
-list, or have the spec choose it with `discover.model: corp-llm`. Then run
-discover as usual. As the model judges each table, discover's progress
+list, or have the spec choose it with `survey.model: corp-llm`. Then run
+the survey as usual. As the model judges each table, the survey's progress
 says what it found, with names and kinds but never values:
 
 ```text
-[datadouble 00:18:40] discover: judged crm.contacts in 12s: email_address looks like email (0.95); address1 looks like address (0.90); 14 columns nothing personal
+[datadouble 00:18:40] survey: judged crm.contacts in 12s: email_address looks like email (0.95); address1 looks like address (0.90); 14 columns nothing personal
 ```
 
-`summary.md` gains a "Judged by the model" section, and `bundle.json`
-records each verdict.
+The survey records each verdict as a `verdict` fact.
 
-[Choosing the models discover and verify use](choosing-models.md) explains
+[Choosing the models survey and verify use](choosing-models.md) explains
 the list, every field of an entry, and the errors you can meet.
 
 ## From an empty spec to a reviewed one {#loop}
 
-Discover is one step in a longer process. Whether you're writing the first
-spec for a database or bringing an old one up to date after the schema
-changed, the work runs in the same order, and it helps to know where
-discover fits before you start.
+The survey is one step in a longer process. It helps to know where it fits
+before you start a pipeline.
 
 ### What you're trying to end up with
 
 A spec answers two questions about the source. Which tables should a copy
 hold? And for each column that holds personal data, what should replace
-it? Datadouble can gather evidence for both answers, but it can't make
-the decisions. Only someone who knows the application and the
-organization's rules can say that a table is dead, or that an attorney's
-name is a public fact and can stay real. So the process alternates:
-Datadouble looks, you decide, Datadouble checks.
+it? Datadouble can gather evidence for both answers and make a first pass
+at them, but it can't settle them. Only someone who knows the application
+and the organization's rules can say that a table is dead, or that an
+attorney's name is a public fact and can stay real. So the process
+alternates: Datadouble looks and proposes, you decide, Datadouble checks.
 
-### What discover gives you
+### What the survey gives you
 
-Discover reads a sample of every table the spec copies and writes three
-files. None of them holds a value from your database.
+The survey reads a sample of every table the spec copies and writes the
+pipeline's survey and its first specs. Neither holds a value from your
+database.
 
-- **A report**, in two forms that say the same thing. `summary.md` is for
-  you to read: for each column, what kind of personal data it seems to
-  hold (an email address, a person's name, free text that mentions people,
-  and so on), how sure discover is, and how many sampled rows showed it.
-  `bundle.json` holds the same findings for tools and coding agents to
-  read.
-- **A list of gaps**, inside the report. A gap is a column that looks like
-  it holds personal data but has no rule in your spec yet. Your job in the
-  review is to close every gap, one way or another.
-- **A draft of rules**, `suggested.yml`. For each gap, it proposes a rule
-  in the spec's own syntax, such as a fake email address for an email
-  column. Treat it like a colleague's first pass: some proposals are right,
-  some columns turn out to hold nothing personal, and some you'll want to
-  keep real on purpose. You copy into your spec the rules you agree with.
-  You never adopt the file as it stands.
+- **Facts**, such as each table's size, and what each column seems to hold
+  (an email address, a person's name, free text that mentions people, and
+  so on), with how sure the survey is and how many sampled rows showed it.
+- **Decisions**, for each column that looks personal and has a rule that
+  fits, such as a fake email address for an email column, and for clutter,
+  references and sizes. The survey accepts them so the specs render, but
+  each stays unreviewed. Treat them like a colleague's first pass: some are
+  right, some columns turn out to hold nothing personal, and some you'll
+  want to keep real on purpose.
+- **Questions**, for what the survey can't decide: a column that looks
+  personal with no rule that fits, an old table, and which sizes the
+  pipeline needs.
+- **Specs**, rendered from the decisions, with each setting's reasoning in a
+  comment beside it.
 
 ### The steps
 
@@ -322,23 +308,19 @@ flowchart TD
     lock["<b>Datadouble</b> lists every table and column in the database"]:::dd
     code["<b>You, or a coding agent,</b> read the application's code and mark the tables it uses"]:::you
     confirm["<b>You</b> decide which unused tables to leave out of the copy"]:::you
-    discover["<b>Datadouble</b> samples each remaining table, and a model says which columns seem to hold personal data"]:::dd
-    report("<b>The report:</b> what each column seems to hold, and the gaps, which are columns that look personal and have no rule yet"):::file
-    draft("<b>The draft rules:</b> for each gap, a suggested rule written in the spec's own syntax, ready to copy if you agree with it"):::file
-    review["<b>You</b> choose how to handle each gap: replace the value with a realistic fake, keep the real value on purpose (a public fact, for example), or decide the column isn't personal after all"]:::you
-    spec("<b>Your spec:</b> which tables to copy, and the rule for each column that holds personal data, as you decided them"):::file
+    survey["<b>Datadouble</b> surveys each remaining table, and a model says which columns seem to hold personal data"]:::dd
+    log("<b>The survey:</b> what each column seems to hold, a first decision for each, and questions about the rest"):::file
+    review["<b>You</b>, in a refine session, review each decision and answer each question: replace the value with a realistic fake, keep the real value on purpose (a public fact, for example), or decide the column isn't personal after all"]:::you
+    spec("<b>The specs,</b> rendered from the decisions you reviewed"):::file
     check["<b>Datadouble</b> checks that the spec decides every column, then makes a test copy for you to look at"]:::dd
-    merge["<b>You</b> merge the spec"]:::you
+    merge["<b>You</b> merge the specs"]:::you
 
-    lock --> code --> confirm --> discover
-    discover --> report
-    discover --> draft
-    report -- "you read it, one gap at a time" --> review
-    draft -- "you take the rules you agree with" --> review
+    lock --> code --> confirm --> survey --> log
+    log -- "one decision or question at a time" --> review
     review --> spec --> check
     check -- "the copy looks right" --> merge
     check -- "a column is undecided, or still looks personal" --> review
-    merge -. "later, the schema changes" .-> lock
+    merge -. "later, the schema changes" .-> review
 
     classDef dd stroke:#5b6b7f,stroke-width:2px
     classDef you stroke:#c2410c,stroke-width:3px
@@ -362,39 +344,44 @@ Datadouble's, and the rounded, dashed boxes are files.
 3. **Decide what to leave out.** Go through the candidates. When the code
    can't settle it, a table's last write time and its row count help, and
    so does asking the people who own it. Exclude the ones you're sure
-   about, with a comment in the spec saying why. Every table you leave out
-   is one discover doesn't have to read and you don't have to review.
-4. **Run discover** on the tables that are left. It reads a sample of
-   each, a model judges what each column holds, and it writes the report
-   and the draft rules described above.
-5. **Decide how to handle each gap.** Read the report one gap at a time. You
-   can take the draft rule, write a different one, keep the value real on
-   purpose (a public fact, for example), decide it's a false alarm, or ask
-   the column's owner. A coding agent can read `bundle.json` with you and
-   write up the rules you choose. Put your decisions in the spec, with a
-   comment where the reason isn't obvious.
+   about in the pipeline's first spec file, such as `crm-all.yml`, with a
+   comment saying why
+   ([a pipeline that already has specs](survey.md#existing-specs)). Every
+   table you leave out is one the survey doesn't have to read and you
+   don't have to review.
+4. **Run the survey** on the tables that are left. It reads a sample of
+   each, a model judges what each column holds, and it writes the survey
+   and the specs described above. Your exclusions become proposals, and
+   the survey accepts the ones its evidence agrees with.
+5. **Review every decision and answer every question**, in a
+   [refine session](refine.md). You can accept a decision as it stands,
+   supersede it with a different rule, keep the value real on purpose, mark
+   it public data with the reason it is public (the names of the firms a
+   product lists, for example), decide it's a false alarm, or ask the
+   column's owner. A coding agent can read the survey with you and write up
+   the decisions you choose, with the reason for each.
 6. **Check and test.** Run `datadouble lock` again and then `datadouble
    plan`, which refuses a spec that leaves a known column undecided. Then
    make a test copy. If plan refuses something, or the copy still holds
-   something that looks personal, that's another gap: go back to step 5.
-   When the copy looks right, merge the spec.
+   something that looks personal, go back to step 5. When the copy looks
+   right, merge the specs.
 
 The process doesn't end with the merge. When the schema changes, run
 `lock` again: it names the new tables and columns, and strict mode won't
 copy them until someone decides about them
-([excludes and strict mode](../excludes-and-strict-mode.md)). Run discover
-again so the model looks at the new columns, and close their gaps the same
-way.
+([excludes and strict mode](../excludes-and-strict-mode.md)). In a refine
+session, ask the [inquiries](../inquiries.md) that look at the new columns,
+such as `shape` and `verdict`, and decide them the same way.
 
 ### With only the span model {#loop-span-model}
 
 Some sites have no generative model, or none they're allowed to send rows
 to. The process still works with the span model alone, and steps 1 to 3
-and step 6 don't change. Step 4 does: discover still finds names and
+and step 6 don't change. Step 4 does: the survey still finds names and
 addresses inside free text with the span model, and its pattern detectors
 still recognize things like email addresses and card numbers, but no model
-looks at a table as a whole. The report says its findings are best effort,
-as [without a generative model](#without-a-model) describes.
+looks at a table as a whole. Its findings are best effort, as
+[without a generative model](#without-a-model) describes.
 
 That puts more of the work in step 5. Without a model to vouch for it, a
 column can look personal only because of its name, such as
@@ -411,16 +398,17 @@ a column's name doesn't tell you what it holds.
   rely on the reviewer knowing what the column is for.
 - **It can be wrong.** Each verdict has a confidence and says how many of
   the model's calls agreed. On its own, a personal verdict makes a `high`
-  gap only at confidence 0.8 or more with every call agreeing, and a
-  `review` gap otherwise. A sure `none` never clears a column whose values
+  finding only at confidence 0.8 or more with every call agreeing, and a
+  `review` finding otherwise. A sure `none` never clears a column whose values
   a detector matched.
-- **It can stop partway.** If the model fails on a table, discover stops
-  judging, lists it under `skipped`, and the remaining tables get patterns
-  and names only. `classifier.judged` in the bundle says how many tables
-  the model judged.
-- **It doesn't decide.** Every rule is still a person's choice, made in the
-  spec and reviewed like any other change.
-- **It covers what discover covers.** Discover profiles MySQL and
-  PostgreSQL sources today.
-- **It takes time and model capacity.** Run it when the schema changes, not
-  on every build.
+- **It can stop partway.** If the model fails on a table, the survey stops
+  judging, lists it among its skipped queries, and the remaining tables get
+  patterns and names only. A table with no `verdict` facts is one the model
+  didn't judge.
+- **It doesn't decide.** Every rule the survey accepts stays unreviewed
+  until a person accepts it.
+- **It covers what a survey covers.** Surveys profile MySQL and PostgreSQL
+  sources today.
+- **It takes time and model capacity.** A survey runs once, when a pipeline
+  starts. After that, `verdict` inquiries judge the columns a schema change
+  adds.

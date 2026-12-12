@@ -47,6 +47,7 @@ from datadouble.run import (
 )
 from datadouble.spec import (
     ExpressionRule,
+    FixedRule,
     ImageFormat,
     NullRule,
     Spec,
@@ -270,6 +271,15 @@ def _compared_format(harness: EngineHarness) -> ImageFormat:
     """
     formats = harness.engine.capabilities().formats
     return ImageFormat.LOGICAL if ImageFormat.LOGICAL in formats else formats[0]
+
+
+def _names(table: str, name: str, column: ColumnRef) -> bool:
+    """Whether a spec's ``anonymize`` entry, written ``table``, ``name``, is ``column``.
+
+    The spec names tables as briefly as it can, so only the last part is compared.
+    """
+    last = table.rsplit(".", 1)[-1]
+    return last.lower() == column.table.name.lower() and name.lower() == column.column.lower()
 
 
 def _plan(result: RunResult) -> Plan:
@@ -591,6 +601,39 @@ class EngineConformance:
             for name, result in results.items()
         }
         assert restored["whole"] == restored["chunked"]
+
+    def test_fixed_values_fill_a_column(self, harness: EngineHarness, tmp_path: Path) -> None:
+        """A ``fixed`` rule on the sample column gives every row that held a value the same one.
+
+        A column in a unique index can't share one value, so there the plan
+        refuses the rule instead.
+        """
+        builds = _Builds(harness, tmp_path)
+        sample = builds.sample()
+        column = harness.sample_column
+        # A whole email in a reserved domain, which the PII scan accepts.
+        value = f"nobody-{uuid.uuid4().hex[:8]}@example.com"
+        anonymize = {
+            table: {
+                name: FixedRule(fixed=value) if _names(table, name, column) else rule
+                for name, rule in columns.items()
+            }
+            for table, columns in sample.anonymize.items()
+        }
+        assert anonymize != sample.anonymize, "the sample spec has no rule for its column"
+        spec = sample.model_copy(update={"anonymize": anonymize})
+        lock = builds.lock(spec.working.connection)
+        options = PlanOptions(formats=(_compared_format(harness),))
+        listed = lock.catalog.table(column.table)
+        found = None if listed is None else listed.column(column.column)
+        if found is not None and found.unique:
+            with pytest.raises(PlanError, match="is in a unique index"):
+                builds.run(spec, lock, "fixed", stages=(Stage.PLAN,), options=options)
+            return
+        result = builds.run(spec, lock, "fixed", stages=_BUILD, options=options)
+        assert not result.failed(), result.verification
+        restored = builds.restored_values(result, result.images[0], [column], "fixed")
+        assert restored[str(column)] == {value}
 
     def test_physical_images_carry_accounts(self, harness: EngineHarness, tmp_path: Path) -> None:
         """An engine offering ``accounts`` builds and verifies an image with two of them."""

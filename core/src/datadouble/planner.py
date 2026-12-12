@@ -31,6 +31,7 @@ from datadouble.catalog import (
     Requirement,
     Table,
 )
+from datadouble.charsets import checker
 from datadouble.classify import JUDGES, VARIABLE, ClassifyError, ModelEntry, load_models
 from datadouble.closure import Closure, GroupInput, Packaging, Pulled, RowsRule, close
 from datadouble.images import version_line
@@ -53,10 +54,12 @@ from datadouble.spec import (
     ExpressionRule,
     FakerKind,
     FakerRule,
+    FixedRule,
     FormatPreservingRule,
     HashRule,
     ImageFormat,
     Locale,
+    NullOptions,
     NullRule,
     ObjectRoot,
     OnMissing,
@@ -172,6 +175,10 @@ class Capabilities(BaseModel):
     """Whether strategy A is available (the engine evaluates nested selections)."""
     hooks: bool = True
     """Whether ``before_load`` and ``after_transform`` hooks can run."""
+    sql_dialect: str | None = None
+    """The SQL dialect the engine speaks, as sqlglot names it, such as ``postgres``: what
+    a refine session reads hooks and code bases' queries in. None for an engine whose
+    hooks and queries aren't SQL, which sqlglot's own dialect then reads."""
     complete: bool = False
     """Whether every table must be seeded or excluded, as a file tree's top-level
     directories must be: nothing in the source goes unconsidered."""
@@ -1005,9 +1012,12 @@ class _Planner:
                 if column is None:
                     continue
                 ref = ColumnRef(table=table.name, column=column.name)
-                modelled = self.with_model(ref, rule)
+                modelled = self.with_model(ref, _nulled(rule))
                 self.check_rule(ref, column, modelled, key_columns)
                 limit = self.capabilities.limit(column)
+                if isinstance(modelled, FixedRule) and (text := modelled.text()) is not None:
+                    found = unfixable(column, modelled, text, limit)
+                    self.problems.extend(f"{ref} {problem}" for problem in found)
                 planned.append(
                     PlannedRule(
                         column=ref, kind=column.kind, type=column.type, rule=modelled, limit=limit
@@ -1088,8 +1098,8 @@ class _Planner:
         except ClassifyError as error:
             self.problems.append(f"{ref}: scrub lists {kinds}, so it needs a model: {error}")
             return None
-        named = rule.model or self.spec.discover.model
-        where = "its model" if rule.model is not None else "the spec's discover.model"
+        named = rule.model or self.spec.survey.model
+        where = "its model" if rule.model is not None else "the spec's survey.model"
         entry: ModelEntry | None
         if named is None:
             if not self.listed:
@@ -1508,6 +1518,44 @@ def _generated(ref: ColumnRef, sources: tuple[ColumnName, ...]) -> str:
     )
 
 
+def _nulled(rule: Rule) -> Rule:
+    """``rule``, with ``fixed: null`` as the ``null`` rule it means."""
+    if isinstance(rule, FixedRule) and rule.fixed is None:
+        return NullRule(null=NullOptions())
+    return rule
+
+
+_INTEGER_RANGE = range(-(2**63), 2**63)
+"""The integers every engine's widest integer column holds."""
+
+
+def unfixable(column: Column, rule: FixedRule, text: str, limit: Limit | None) -> list[str]:
+    """Why ``column`` can't store ``rule``'s value, as ``text``, in every row, beyond its kind.
+
+    The value must fit the column's length and character set, an integer must
+    fit a 64-bit column, and the column must not be in a unique index, since
+    two rows would then share a value.
+    """
+    problems: list[str] = []
+    if limit is not None and not limit.fits(text):
+        problems.append(f"holds at most {limit}, and the fixed value is {limit.length(text)} long")
+    stores = checker(column.charset)
+    if stores is not None and not stores(text):
+        problems.append(
+            f"stores the {column.charset} character set, which can't hold every character"
+            " of the fixed value"
+        )
+    fixed = rule.fixed
+    if column.kind is ColumnKind.INTEGER and isinstance(fixed, int) and fixed not in _INTEGER_RANGE:
+        problems.append("is an integer column, and the fixed value is out of its range")
+    if column.unique:
+        problems.append(
+            "is in a unique index, so no two rows can share the fixed value; use a faker"
+            " with unique, or hash"
+        )
+    return problems
+
+
 def misfit(column: Column, rule: Rule, *, json_text: bool) -> str | None:
     """Why ``rule`` cannot apply to ``column``, if it cannot."""
     allowed: frozenset[ColumnKind] | None
@@ -1526,8 +1574,12 @@ def misfit(column: Column, rule: Rule, *, json_text: bool) -> str | None:
             allowed = _TEXT_OR_INTEGER
         case ScrubRule():
             allowed = _TEXT
-        case NullRule():
+        case NullRule() | FixedRule(fixed=None):
             return None if column.nullable else "cannot be null, so the null rule cannot apply"
+        case FixedRule():
+            # A text column stores any value as its text; an integer column, an integer.
+            integer = isinstance(rule.fixed, int) and not isinstance(rule.fixed, bool)
+            allowed = _TEXT_OR_INTEGER if integer else _TEXT
         case ExpressionRule():
             return None
         case _:

@@ -1,0 +1,656 @@
+# Copyright (c) 2026- Tight Line LLC
+# SPDX-License-Identifier: MIT
+
+"""Changing, confirming and undoing decisions; sizes and table patterns; restart help."""
+
+import datetime as dt
+import json
+import shutil
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+import httpx
+import pytest
+from pydantic import JsonValue, TypeAdapter
+from starlette.requests import Request
+from test_survey_adopt import CUSTOMERS, FIXTURES, NAMES, options
+from test_survey_inquiries import Source
+from test_survey_mcp import Tool, drive, listed_at, tool_object
+from test_survey_serve import served
+from test_survey_session import ANA, BEN, MAPPER, NEW, Rows
+
+from datadouble.names import ColumnName
+from datadouble.spec import parse_spec
+from datadouble.survey import session as sessions
+from datadouble.survey.access import Grant
+from datadouble.survey.keys import ColumnKey, TableKey
+from datadouble.survey.log import replay
+from datadouble.survey.model import (
+    Channel,
+    DecisionAccepted,
+    DecisionConfirmed,
+    DecisionRejected,
+    DecisionReopened,
+    DecisionStatus,
+    DecisionSuperseded,
+    DecisionUnconfirmed,
+    FactObserved,
+    HandlingChoice,
+    KeyContext,
+    Method,
+    Role,
+    ShapeFact,
+    VolumeFact,
+)
+from datadouble.survey.pull import Session
+from datadouble.survey.serve import AsOwner, application, state_document
+from datadouble.survey.session import ACTOR, Choose, Propose, Refine
+from datadouble.survey.source import connection_variables
+from datadouble.survey.state import DecisionRecord, RefusedError, Review
+
+EMAIL = "crm.contacts.email"
+NAME = "crm.contacts.name"
+LEADS = "crm.leads"
+FAKE: dict[str, JsonValue] = {"channel": "handling", "method": "fake", "rule": {"faker": "email"}}
+NULL: dict[str, JsonValue] = {"channel": "handling", "method": "null", "rule": {"null": {}}}
+KEEP: dict[str, JsonValue] = {"channel": "disposition", "disposition": "keep"}
+EXCLUDE: dict[str, JsonValue] = {"channel": "disposition", "disposition": "exclude"}
+
+
+@dataclass(frozen=True, eq=False)
+class R:
+    """A value read from a JSON response, indexed and compared as the value it holds."""
+
+    value: object
+
+    def __getitem__(self, key: str | int) -> "R":
+        if isinstance(key, int):
+            return R(_LIST.validate_python(self.value)[key])
+        return R(_OBJECT.validate_python(self.value)[key])
+
+    def __eq__(self, other: object) -> bool:
+        return self.value == (other.value if isinstance(other, R) else other)
+
+    def __hash__(self) -> int:
+        return hash(repr(self.value))
+
+    def __format__(self, spec: str) -> str:
+        return format(self.value, spec)
+
+    def __iter__(self) -> Iterator["R"]:
+        return iter([R(each) for each in _LIST.validate_python(self.value)])
+
+    def __contains__(self, part: str) -> bool:
+        return part in self.s
+
+    @property
+    def n(self) -> int:
+        assert isinstance(self.value, int)
+        return self.value
+
+    @property
+    def s(self) -> str:
+        assert isinstance(self.value, str)
+        return self.value
+
+
+_OBJECT = TypeAdapter(dict[str, object])
+_LIST = TypeAdapter(list[object])
+
+
+@pytest.fixture
+def refine(tmp_path: Path) -> Iterator[Refine]:
+    started = Refine.start(tmp_path / "state", NEW, Rows(Source()))
+    yield started
+    started.stop()
+
+
+@pytest.fixture
+def client(refine: Refine) -> Iterator[httpx.Client]:
+    with served(application(refine, AsOwner(refine))) as found:
+        yield found
+
+
+def as_ben(request: Request) -> Grant:
+    del request
+    return Grant(BEN, Role.OWNER)
+
+
+@pytest.fixture
+def ben(refine: Refine) -> Iterator[httpx.Client]:
+    with served(application(refine, as_ben)) as found:
+        yield found
+
+
+def version(client: httpx.Client, key: str) -> int:
+    response = client.get(f"/subjects/{key}")
+    return int(response.json()["version"]) if response.status_code == 200 else 0
+
+
+def call(client: httpx.Client, path: str, key: str, status: int = 200, **body: object) -> R:
+    response = client.post(path, json={"if_version": version(client, key), **body})
+    assert response.status_code == status, response.text
+    return R(response.json())
+
+
+def choose(
+    client: httpx.Client, key: str, choice: dict[str, JsonValue], status: int = 200, **body: object
+) -> R:
+    return call(client, "/changes", key, status, subject=key, choice=choice, **body)
+
+
+def changes(client: httpx.Client, query: str = "") -> list[R]:
+    response = client.get(f"/changes{query}")
+    assert response.status_code == 200, response.text
+    return list(R(response.json())["changes"])
+
+
+def undo(client: httpx.Client, change: int, key: str, status: int = 200) -> R:
+    return call(client, f"/changes/{change}/undo", key, status)
+
+
+def propose(
+    client: httpx.Client, key: str, choice: dict[str, JsonValue], rests_on: list[int] | None = None
+) -> int:
+    proposed = call(
+        client,
+        "/decisions",
+        key,
+        subject=key,
+        choice=choice,
+        reasoning="r",
+        rests_on=rests_on or [],
+    )
+    return proposed["event"]["seq"].n
+
+
+def current(client: httpx.Client, key: str) -> R:
+    return read(client, f"/subjects/{key}")["current"]
+
+
+def read(client: httpx.Client, path: str) -> R:
+    response = client.get(path)
+    assert response.status_code == 200, response.text
+    return R(response.json())
+
+
+def v(*found: R) -> tuple[object, ...]:
+    """The values several JSON fields hold, to compare at once."""
+    return tuple(each.value for each in found)
+
+
+def review(record: DecisionRecord) -> Review | None:
+    """A decision's review, read afresh after a write changed it."""
+    return record.review
+
+
+def types(written: R) -> list[str]:
+    return [written["event"]["type"].s, *(event["type"].s for event in written["also"])]
+
+
+def same_on_replay(refine: Refine) -> None:
+    """The log replays to exactly the state the session holds."""
+    again = replay(refine.survey.path)
+    assert state_document(again.state, "x") == state_document(refine.state, "x")
+
+
+# Changing a decision
+
+
+def test_a_change_sets_a_subject_and_replaces_its_decision(
+    client: httpx.Client, refine: Refine
+) -> None:
+    first = choose(client, EMAIL, FAKE)
+    assert types(first) == ["decision.proposed", "decision.accepted"]
+    made = first["event"]["seq"].n
+    assert current(client, EMAIL) == {"handling": made}
+    detail = read(client, f"/subjects/{EMAIL}")
+    assert detail["decisions"][0]["reasoning"].value is None
+    assert detail["decisions"][0]["review"] == "reviewed"
+    # A decision that rests on it is flagged stale when a change replaces it.
+    resting = propose(client, NAME, NULL, rests_on=[made])
+    call(client, f"/decisions/{resting}/accept", NAME)
+    second = choose(client, EMAIL, NULL, reasoning="nothing reads it")
+    assert types(second) == [
+        "decision.proposed",
+        "decision.superseded",
+        "decision.accepted",
+        "decision.flagged_stale",
+        "question.asked",
+    ]
+    assert second["also"][0]["by"] == second["event"]["seq"].n
+    assert current(client, EMAIL) == {"handling": second["event"]["seq"]}
+    assert second["version"] == version(client, EMAIL)
+    refused = choose(client, EMAIL, NULL, 422)
+    assert "already gives" in refused["message"]
+    same_on_replay(refine)
+
+
+def test_only_a_person_changes_a_decision(refine: Refine) -> None:
+    body = json.dumps({"subject": EMAIL, "choice": FAKE, "if_version": 0})
+    request = Choose.model_validate_json(body, context=KeyContext(2))
+    with pytest.raises(RefusedError, match="agents propose, and people decide"):
+        refine.choose(MAPPER, request)
+
+
+def test_a_method_can_require_a_reason(
+    client: httpx.Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sessions, "REASONED", frozenset({Method.NULL}))
+    refused = choose(client, EMAIL, NULL, 422)
+    assert refused["message"] == "a null handling needs a reason: say why it is safe"
+    choose(client, EMAIL, FAKE)
+    proposal = propose(client, NAME, NULL)
+    refused = call(client, f"/decisions/{proposal}/accept", NAME, 422)
+    assert "needs a reason" in refused["message"]
+    call(client, f"/decisions/{proposal}/accept", NAME, reasoning="the app never reads it")
+    choose(client, LEADS, KEEP)
+
+
+def test_public_data_needs_a_reason_to_change_or_accept(client: httpx.Client) -> None:
+    public: dict[str, JsonValue] = {
+        "channel": "handling",
+        "method": "public_data",
+        "reason": "the names of the firms we list",
+    }
+    refused = choose(client, NAME, public, 422)
+    assert refused["message"] == "a public_data handling needs a reason: say why it is safe"
+    choose(client, NAME, public, reasoning="the firms publish these names themselves")
+    proposal = propose(client, EMAIL, public)
+    refused = call(client, f"/decisions/{proposal}/accept", EMAIL, 422)
+    assert "needs a reason" in refused["message"]
+    call(client, f"/decisions/{proposal}/accept", EMAIL, reasoning="their published addresses")
+
+
+# Listing and undoing changes
+
+
+def test_changes_are_undone_newest_first(client: httpx.Client, refine: Refine) -> None:
+    first = choose(client, EMAIL, FAKE)["event"]["seq"].n
+    second = choose(client, EMAIL, NULL)["event"]["seq"].n
+    newest, oldest = changes(client)
+    assert v(newest["id"], newest["kind"], newest["before"]) == (second, "change", "accepted")
+    assert newest["replaced"] == {
+        "decision": first,
+        "choice": {**FAKE, "rule": newest["replaced"]["choice"]["rule"]},
+    }
+    assert newest["events"] == [second, second + 1, second + 2]
+    assert v(newest["can_undo"], newest["undone_by"]) == (True, None)
+    assert v(oldest["before"], oldest["can_undo"]) == ("unresolved", False)
+    assert (
+        oldest["why_not"] == f"change {second} came after it on {EMAIL} handling; undo that first"
+    )
+    refused = undo(client, first, EMAIL, 422)
+    assert refused["message"].s.startswith(f"change {first} can't be undone: change {second}")
+    undone = undo(client, second, EMAIL)
+    assert types(undone) == ["decision.superseded", "decision.accepted"]
+    assert undone["event"]["undoes"] == second
+    assert undone["also"][0]["decision"] == first
+    assert current(client, EMAIL) == {"handling": first}
+    newest, oldest = changes(client)
+    assert v(newest["undone_by"], newest["can_undo"]) == (undone["event"]["seq"], False)
+    assert newest["why_not"] == f"event {undone['event']['seq']} already undid it"
+    assert oldest["can_undo"]
+    undo(client, second, EMAIL, 422)
+    undo(client, first, EMAIL)
+    assert current(client, EMAIL) == {}
+    assert refine.state.decisions[first].status is DecisionStatus.SUPERSEDED
+    assert undo(client, 999, EMAIL, 404)["error"] == "not_found"
+    same_on_replay(refine)
+
+
+def test_accepting_rejecting_and_superseding_are_undone(
+    client: httpx.Client, refine: Refine
+) -> None:
+    email = propose(client, EMAIL, FAKE)
+    name = propose(client, NAME, NULL)
+    leads = propose(client, LEADS, KEEP)
+    call(client, f"/decisions/{email}/accept", EMAIL)
+    call(client, f"/decisions/{name}/reject", NAME, reasoning="it holds no names")
+    call(client, f"/decisions/{leads}/accept", LEADS)
+    call(client, f"/decisions/{leads}/supersede", LEADS, reasoning="not sure")
+    kinds = [v(each["kind"], each["decision"], each["before"]) for each in changes(client)]
+    assert kinds == [
+        ("supersede", leads, "accepted"),
+        ("accept", leads, "proposed"),
+        ("reject", name, "proposed"),
+        ("accept", email, "proposed"),
+    ]
+    by_kind = {(each["kind"].s, each["decision"].n): each["id"].n for each in changes(client)}
+    assert types(undo(client, by_kind["accept", email], EMAIL)) == ["decision.superseded"]
+    assert current(client, EMAIL) == {}
+    assert types(undo(client, by_kind["reject", name], NAME)) == ["decision.reopened"]
+    reopened = refine.state.decisions[name]
+    assert (reopened.status, reopened.decided_by) == (DecisionStatus.PROPOSED, None)
+    assert types(undo(client, by_kind["supersede", leads], LEADS)) == ["decision.accepted"]
+    back = refine.state.decisions[leads]
+    assert (back.status, back.decided_by, back.superseded_by) == (
+        DecisionStatus.ACCEPTED,
+        ANA.actor,
+        None,
+    )
+    assert current(client, LEADS) == {"disposition": leads}
+    # Once the supersession is undone, the acceptance before it can be.
+    (accepting,) = [c for c in changes(client) if c["id"] == by_kind["accept", leads]]
+    assert accepting["can_undo"]
+    same_on_replay(refine)
+
+
+def test_a_session_moving_a_decision_on_blocks_its_undo(
+    client: httpx.Client, refine: Refine
+) -> None:
+    leads = propose(client, LEADS, KEEP)
+    call(client, f"/decisions/{leads}/accept", LEADS)
+    refine.record(
+        DecisionSuperseded(actor=ACTOR, subject=TableKey(("crm", "leads")), decision=leads)
+    )
+    (accepted,) = changes(client)
+    assert accepted["why_not"] == f"since then, decision {leads} is superseded, not current"
+    email = choose(client, EMAIL, FAKE)["event"]["seq"].n
+    call(client, f"/decisions/{email}/supersede", EMAIL, reasoning="not sure")
+    other = propose(client, EMAIL, NULL)
+    refine.record(DecisionAccepted(actor=ACTOR, subject=column(EMAIL), decision=other))
+    removed = changes(client)[0]
+    assert removed["why_not"] == (
+        f"since then, decision {email} was replaced: decision {other} is current"
+    )
+    # A person accepting a session's acceptance reviews it, which can't be undone.
+    call(client, f"/decisions/{other}/accept", EMAIL)
+    reviewed = changes(client)[0]
+    assert v(reviewed["kind"], reviewed["before"]) == ("accept", "accepted")
+    assert "already accepted, which can't be undone" in reviewed["why_not"]
+
+
+def column(key: str) -> ColumnKey:
+    table, name = key.rsplit(".", 1)
+    return ColumnKey(TableKey(tuple(table.split("."))), ColumnName(name))
+
+
+def test_only_the_maker_or_the_owner_undoes(
+    client: httpx.Client, ben: httpx.Client, refine: Refine
+) -> None:
+    bens = choose(ben, EMAIL, FAKE)["event"]["seq"].n
+    assert changes(client) == []
+    (seen,) = changes(client, "?everyone=true")
+    assert v(seen["actor"]["id"], seen["can_undo"]) == ("ben", True)
+    anas = choose(client, NAME, NULL)["event"]["seq"].n
+    theirs = [c for c in changes(ben, "?everyone=1") if c["id"] == anas]
+    assert theirs[0]["why_not"] == (
+        "only ana@example.com, who made it, or the session's owner can undo it"
+    )
+    refused = undo(ben, anas, NAME, 403)
+    assert refused["error"] == "forbidden"
+    undo(client, bens, EMAIL)
+    assert refine.state.decisions[bens].status is DecisionStatus.SUPERSEDED
+
+
+def test_a_plain_proposal_by_a_person_is_no_change(client: httpx.Client) -> None:
+    propose(client, EMAIL, FAKE)
+    assert changes(client) == []
+    choose(client, NAME, FAKE)
+    survey = read(client, "/survey")["version"].n
+    closed = client.post("/close", json={"reasoning": "done", "if_version": survey})
+    assert closed.status_code == 200, closed.text
+    # Changes belong to the open session: with none open, there are none.
+    assert changes(client) == []
+
+
+# Adopted decisions and confirming
+
+
+@pytest.fixture
+def adopted(tmp_path: Path) -> Iterator[Refine]:
+    specs = tmp_path / "specs"
+    specs.mkdir()
+    for name in NAMES:
+        shutil.copyfile(FIXTURES / name, specs / name)
+    started = Refine.start(tmp_path / "state", options(specs), None)
+    yield started
+    started.stop()
+
+
+def test_an_adopted_decision_is_confirmed_and_unconfirmed(adopted: Refine) -> None:
+    email = ColumnKey(CUSTOMERS, ColumnName("email"))
+    record = adopted.state.decision(email, Channel.HANDLING)
+    assert record is not None
+    assert record.review is Review.ADOPTED
+    with served(application(adopted, AsOwner(adopted))) as client:
+        key = str(email)
+        survey = read(client, "/survey")
+        assert survey["unresolved"]["adopted"] == len(adopted.state.current)
+        summary = read(client, f"/subjects/{key}")
+        assert summary["adopted"] == [record.id]
+        assert summary["live"][0]["review"] == "adopted"
+        # The adoption's acceptances are how the session started, not changes.
+        assert changes(client) == []
+        again = call(client, f"/decisions/{record.id}/accept", key, 422)
+        assert "a person confirms an adopted decision instead" in again["message"]
+        confirmed = call(client, f"/decisions/{record.id}/confirm", key)
+        assert types(confirmed) == ["decision.confirmed"]
+        assert review(record) is Review.REVIEWED
+        after = read(client, "/survey")["unresolved"]["adopted"]
+        assert after == survey["unresolved"]["adopted"].n - 1
+        twice = call(client, f"/decisions/{record.id}/confirm", key, 422)
+        assert "already confirmed" in twice["message"]
+        (change,) = changes(client)
+        assert v(change["kind"], change["before"]) == ("confirm", "adopted")
+        assert types(undo(client, change["id"].n, key)) == ["decision.unconfirmed"]
+        assert review(record) is Review.ADOPTED
+        call(client, f"/decisions/{record.id}/confirm", key)
+        # A decision made in the session was never adopted, so it has nothing to confirm.
+        made = choose(client, key, NULL)["event"]["seq"].n
+        refused = call(client, f"/decisions/{made}/confirm", key, 422)
+        assert "not an accepted decision adopted from a starting spec" in refused["message"]
+        undone = [
+            c for c in changes(client) if c["kind"] == "confirm" and c["undone_by"].value is None
+        ]
+        assert undone[0]["why_not"].s.startswith(f"change {made} came after it")
+        undo(client, made, key)
+        adopted.record(DecisionSuperseded(actor=ACTOR, subject=email, decision=record.id))
+        undone = [
+            c for c in changes(client) if c["kind"] == "confirm" and c["undone_by"].value is None
+        ]
+        assert undone[0]["why_not"] == f"since then, decision {record.id} is superseded"
+    same_on_replay(adopted)
+
+
+def test_the_rules_for_undo_events(refine: Refine) -> None:
+    def proposed(subject: ColumnKey) -> int:
+        request = Propose(
+            subject=subject,
+            choice=HandlingChoice(method=Method.KEEP_REAL),
+            reasoning="r",
+            if_version=refine.version(subject),
+        )
+        return refine.propose(MAPPER, request).event.seq
+
+    email = column(EMAIL)
+    decision = proposed(email)
+    append = refine.survey.append
+    actor = ANA.actor
+    with pytest.raises(RefusedError, match="only an undo accepts a superseded decision"):
+        append(DecisionAccepted(actor=actor, subject=email, decision=decision, undoes=1))
+    with pytest.raises(RefusedError, match="isn't before it in the log"):
+        append(DecisionAccepted(actor=actor, subject=email, decision=decision, undoes=99))
+    with pytest.raises(RefusedError, match="only a rejected decision can be reopened"):
+        append(DecisionReopened(actor=actor, subject=email, decision=decision, undoes=1))
+    with pytest.raises(RefusedError, match="only a person can reopen a decision"):
+        append(DecisionReopened(actor=ACTOR, subject=email, decision=decision, undoes=1))
+    with pytest.raises(RefusedError, match="only a person can confirm a decision"):
+        append(DecisionConfirmed(actor=ACTOR, subject=email, decision=decision))
+    append(DecisionAccepted(actor=actor, subject=email, decision=decision))
+    with pytest.raises(RefusedError, match="has no confirmation"):
+        append(DecisionUnconfirmed(actor=actor, subject=email, decision=decision, undoes=1))
+    append(DecisionSuperseded(actor=actor, subject=email, decision=decision))
+    with pytest.raises(RefusedError, match="only an undo accepts a superseded decision"):
+        append(DecisionAccepted(actor=actor, subject=email, decision=decision))
+    other = proposed(email)
+    append(DecisionAccepted(actor=actor, subject=email, decision=other))
+    with pytest.raises(RefusedError, match="supersede it first"):
+        append(DecisionAccepted(actor=actor, subject=email, decision=decision, undoes=other))
+    rejected = proposed(column(NAME))
+    append(DecisionRejected(actor=actor, subject=column(NAME), decision=rejected, reasoning="r"))
+    append(DecisionReopened(actor=actor, subject=column(NAME), decision=rejected, undoes=rejected))
+    same_on_replay(refine)
+
+
+def test_an_unconfirmed_decision_reads_as_adopted_again(adopted: Refine) -> None:
+    email = ColumnKey(CUSTOMERS, ColumnName("email"))
+    record = adopted.state.decision(email, Channel.HANDLING)
+    assert record is not None
+    append = adopted.survey.append
+    actor = ANA.actor
+    append(DecisionConfirmed(actor=actor, subject=email, decision=record.id))
+    with pytest.raises(RefusedError, match="is already confirmed"):
+        append(DecisionConfirmed(actor=actor, subject=email, decision=record.id))
+    append(DecisionUnconfirmed(actor=actor, subject=email, decision=record.id, undoes=1))
+    with pytest.raises(RefusedError, match="is not confirmed"):
+        append(DecisionUnconfirmed(actor=actor, subject=email, decision=record.id, undoes=1))
+    assert record.review is Review.ADOPTED
+    assert adopted.state.unresolved().unreviewed == 0
+
+
+# Sizes and table patterns
+
+
+def test_sizes_are_added_and_removed(client: httpx.Client, refine: Refine) -> None:
+    seeds = {"crm.contacts": "created_at > now() - interval '30 days'"}
+    added = call(client, "/sizes", "size/qa", name="qa", seeds=seeds)
+    assert types(added) == ["decision.proposed", "decision.accepted"]
+    assert added["event"]["choice"] == {"channel": "sizes", "seeds": seeds}
+    again = call(client, "/sizes", "size/qa", 422, name="qa")
+    assert "already has size/qa; change its decision instead" in again["message"]
+    orphan = call(client, "/sizes", "size/dev", 422, name="dev", extends="nope")
+    assert "can't extend size/nope" in orphan["message"]
+    dev = call(client, "/sizes", "size/dev", name="dev", extends="qa")["event"]["seq"].n
+    removing = call(client, "/sizes/remove", "size/qa", 422, name="qa")
+    assert removing["message"] == "size/dev extends size/qa; remove or change it first"
+    adding = [c for c in changes(client) if c["subject"] == "size/qa"]
+    assert adding[0]["why_not"] == "size/dev extends size/qa; remove or change it first"
+    removed = call(client, "/sizes/remove", "size/dev", name="dev")
+    assert types(removed) == ["decision.superseded"]
+    assert call(client, "/sizes/remove", "size/dev", 404, name="dev")["error"] == "not_found"
+    undo(client, removed["event"]["seq"].n, "size/dev")
+    assert current(client, "size/dev") == {"sizes": dev}
+    same_on_replay(refine)
+
+
+def test_table_patterns_are_added_and_removed(client: httpx.Client) -> None:
+    added = call(client, "/patterns", "pattern/tmp_*", glob="tmp_*", disposition="exclude")
+    assert added["event"]["subject"] == "pattern/tmp_*"
+    again = call(client, "/patterns", "pattern/tmp_*", 422, glob="tmp_*", disposition="exclude")
+    assert "change its decision instead" in again["message"]
+    keeping = call(client, "/patterns", "pattern/x_*", 422, glob="x_*", disposition="keep")
+    assert "no pattern at all" in keeping["message"]
+    plain = call(client, "/patterns", "pattern/x_*", 422, glob="plain", disposition="exclude")
+    assert "has *, ? or [ in it" in plain["message"]
+    call(client, "/patterns/remove", "pattern/tmp_*", glob="tmp_*")
+    gone = call(client, "/patterns/remove", "pattern/tmp_*", 404, glob="tmp_*")
+    assert gone["message"] == "pattern/tmp_* has no accepted decision to remove"
+
+
+def test_a_pattern_preview_matches_as_a_build_does(client: httpx.Client, refine: Refine) -> None:
+    written = dt.datetime(2026, 12, 1, tzinfo=dt.UTC)
+    contacts, leads = TableKey(("crm", "contacts")), TableKey(("crm", "leads"))
+    for table in (contacts, TableKey(("crm", "tmp_keep")), TableKey(("crm", "tmp_old"))):
+        refine.record(FactObserved(actor=ACTOR, subject=table, fact=VolumeFact(written=written)))
+    refine.record(
+        FactObserved(
+            actor=ACTOR, subject=column("crm.leads.email"), fact=ShapeFact(sampled=1, nulls=0)
+        )
+    )
+    call(client, "/sizes", "size/qa", name="qa", seeds={"CRM.Contacts": "1 = 1"})
+    choose(client, "crm.leads.email", FAKE)
+    choose(client, "crm.tmp_keep", KEEP)
+    proposal = propose(client, "crm.tmp_old", KEEP)
+    refine.record(
+        DecisionAccepted(actor=ACTOR, subject=TableKey(("crm", "tmp_old")), decision=proposal)
+    )
+    call(client, "/patterns", "pattern/tmp_o*", glob="tmp_o*", disposition="structure_only")
+    everything = client.get("/patterns/preview", params={"glob": "*"}).json()
+    assert everything["glob"] == "*"
+    tables = {each["table"]: each for each in everything["tables"]}
+    assert list(tables) == ["crm.contacts", "crm.leads", "crm.tmp_keep", "crm.tmp_old"]
+    assert tables["crm.contacts"]["named"] == ["size/qa seeds it"]
+    assert tables["crm.contacts"]["written"] == written.isoformat()
+    assert tables["crm.leads"]["named"] == ["a rule anonymizes crm.leads.email"]
+    assert tables["crm.leads"]["written"] is None
+    assert tables["crm.tmp_keep"]["named"][0].startswith("a person accepted keeping it")
+    assert tables["crm.tmp_keep"]["disposition"] == "keep"
+    assert tables["crm.tmp_old"]["named"] == []
+    assert tables["crm.tmp_old"]["covered"]["glob"] == "tmp_o*"
+    assert everything["kept_by_name"] == ["crm.contacts", "crm.leads", "crm.tmp_keep"]
+    assert {str(leads), str(contacts)} <= set(tables)
+    tmp = client.get("/patterns/preview", params={"glob": "crm.TMP_*"}).json()
+    assert [each["table"] for each in tmp["tables"]] == ["crm.tmp_keep", "crm.tmp_old"]
+    missing = client.get("/patterns/preview")
+    assert (missing.status_code, missing.json()["error"]) == (422, "refused")
+    plain = client.get("/patterns/preview", params={"glob": "contacts"})
+    assert plain.status_code == 422
+
+
+# What the web view needs to say about restarting
+
+
+def test_restart_help_and_connection_variables(
+    client: httpx.Client, refine: Refine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    survey = read(client, "/survey")
+    assert v(survey["sources"], survey["restart_help"]) == ([], False)
+    assert client.get("/restart-help").status_code == 404
+    refine.restart_help = "# Restarting\n\nRun `kubectl rollout restart deploy/refine`.\n"
+    refine.variables = {"crm": ("CRM_URL", "CRM_PASSWORD")}
+    monkeypatch.setenv("CRM_URL", "postgres://secret@db/crm")
+    monkeypatch.delenv("CRM_PASSWORD", raising=False)
+    shown = client.get("/restart-help")
+    assert shown.headers["content-type"] == "text/markdown; charset=utf-8"
+    assert shown.text == refine.restart_help
+    survey = read(client, "/survey")
+    assert survey["restart_help"].value is True
+    assert survey["sources"] == [
+        {
+            "name": "crm",
+            "variables": [{"name": "CRM_URL", "set": True}, {"name": "CRM_PASSWORD", "set": False}],
+        }
+    ]
+    assert "secret" not in client.get("/survey").text
+
+
+def test_connection_variables_are_read_from_a_specs_sources() -> None:
+    spec = parse_spec(
+        "name: crm\nsources:\n"
+        "  crm:\n    engine: fake\n    connection:\n      url: {env: CRM_URL}\n"
+        "      options: [{env: CRM_TLS}, plain, {env: CRM_URL}]\n"
+        "      password: {file: /run/secrets/crm}\n"
+        "  billing:\n    engine: fake\n"
+    )
+    assert connection_variables(spec) == {"crm": ("CRM_URL", "CRM_TLS"), "billing": ()}
+
+
+# Agents read changes and preview patterns over MCP
+
+
+def test_an_agent_reads_changes_and_previews_patterns(refine: Refine) -> None:
+    with served(application(refine, AsOwner(refine))) as client:
+        choose(client, EMAIL, FAKE)
+
+        async def steps(call: Tool) -> None:
+            listed = tool_object(await call("list_changes", {}))
+            assert [_object_kind(each) for each in listed_at(listed, "changes")] == ["change"]
+            preview = tool_object(await call("preview_pattern", {"glob": "cont*"}))
+            assert listed_at(preview, "kept_by_name") == ["crm.contacts"]
+
+        drive(Session(str(client.base_url).rstrip("/")), steps)
+
+
+def _object_kind(found: JsonValue) -> JsonValue:
+    assert isinstance(found, dict)
+    return found["kind"]
+
+
+def test_a_change_with_no_reason_renders_saying_so(client: httpx.Client) -> None:
+    call(client, "/sizes", "size/qa", name="qa", seeds={"crm.contacts": "1 = 1"})
+    made = choose(client, EMAIL, FAKE)["event"]["seq"].n
+    rendered = R(client.post("/render", json={}).json())["specs"]
+    assert f"no reason given (decision {made})" in rendered[0]["text"]

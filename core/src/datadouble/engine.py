@@ -372,7 +372,7 @@ class WorkingDatabases(Protocol):
 
 
 class ProfileTimeoutError(EngineError):
-    """A profiling query that ran past ``discover``'s time limit; discover carries on without it."""
+    """A profiling query that ran past the survey's time limit; the survey carries on without it."""
 
 
 class TableStats(_Model):
@@ -417,7 +417,7 @@ class Sample:
 
 
 class Profile(Protocol):
-    """Read-only, bounded queries for ``discover``, under its per-query time limit.
+    """Read-only, bounded queries for ``datadouble survey``, under its per-query time limit.
 
     Every method raises :class:`ProfileTimeoutError` when a query runs past the
     limit, and :class:`EngineError` for any other failure.
@@ -443,7 +443,7 @@ class Profile(Protocol):
     ) -> Sequence[str]:
         """At most ``rows`` non-empty values of one sparse column, as text, spread as ``sample``.
 
-        Discover asks only for text and JSON columns that were mostly empty in
+        A survey asks only for text and JSON columns that were mostly empty in
         the sample. The query may run until the per-query time limit stops it.
         """
         ...
@@ -481,9 +481,53 @@ class Profile(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class Selection:
+    """Which rows an inquiry reads, and what it computes from each."""
+
+    as_of: dt.datetime
+    """The time ``:as_of`` stands for."""
+    where: str | None = None
+    """Only rows that match this condition; every row without it."""
+    expression: str | None = None
+    """An expression over each row, read beside the column."""
+
+
+@runtime_checkable
+class Inquiring(Profile, Protocol):
+    """A profile that also answers inquiries (``datadouble.survey.inquiries``).
+
+    Conditions and expressions are SQL a driver wrote, in the engine's own
+    language, with ``:as_of`` bound to ``as_of``, as in a spec's seeds. They
+    run in the profile's read-only, time-limited session.
+    """
+
+    def count(self, table: TableName, where: str | None, as_of: dt.datetime) -> int:
+        """How many rows of ``table`` match ``where``, or every row without it."""
+        ...
+
+    def matching(
+        self, table: TableName, column: ColumnName, rows: int, selection: "Selection"
+    ) -> Sequence[SampleRow]:
+        """At most ``rows`` rows that match the selection's condition, read as text.
+
+        Each row is ``column``'s value, then the selection's expression over
+        the same row when it has one.
+        """
+        ...
+
+    def charsets(self, table: TableName) -> Mapping[ColumnName, str]:
+        """The character set of each of ``table``'s text columns, as the engine names it.
+
+        Columns the engine stores in a character set that holds every
+        character may be left out.
+        """
+        ...
+
+
 @runtime_checkable
 class Profiling(Protocol):
-    """A source session that ``discover`` can profile."""
+    """A source session that ``datadouble survey`` can profile."""
 
     def profile(self, timeout: int) -> AbstractContextManager[Profile]:
         """Open read-only profiling, each query limited to ``timeout`` seconds."""

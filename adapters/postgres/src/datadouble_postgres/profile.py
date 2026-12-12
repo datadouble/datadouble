@@ -1,7 +1,7 @@
 # Copyright (c) 2026- Tight Line LLC
 # SPDX-License-Identifier: MIT
 
-"""Profiling for ``datadouble discover``: bounded, read-only queries.
+"""Profiling for ``datadouble survey``: bounded, read-only queries.
 
 Every connection is set read-only, in UTC with ISO dates, with a
 ``statement_timeout``, before the first query. Statistics come from
@@ -13,14 +13,14 @@ columns that lead a valid, non-partial B-tree index. A reference is checked
 only between tables of one database, since a query cannot read across
 databases.
 
-A long discover run can leave a connection idle long enough for the server,
+A long survey can leave a connection idle long enough for the server,
 or something between it and Datadouble, to drop it. A query that finds its
 connection lost opens a new one, sets it up again and runs once more, with a
 warning.
 """
 
 import datetime as dt
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 import psycopg
 from psycopg import errors, sql
@@ -30,12 +30,14 @@ from datadouble.engine import (
     ProfileTimeoutError,
     Sample,
     SampleMethod,
+    SampleRow,
+    Selection,
     TableStats,
     utc,
 )
 from datadouble.names import ColumnName, TableName
 from datadouble_postgres.errors import database_error
-from datadouble_postgres.render import Statement, database_of, unqualified
+from datadouble_postgres.render import Statement, database_of, native, unqualified
 
 _STATS = """
 SELECT n.nspname, c.relname,
@@ -88,7 +90,28 @@ _SPARSE_OVERSAMPLE = 40
 _ALL = 100.0
 """Every page, as a ``TABLESAMPLE`` percentage."""
 
+_UNICODE = frozenset({"UTF8", "SQL_ASCII"})
+"""Encodings an inquiry needn't check: UTF-8 holds every character, and SQL_ASCII
+stores bytes without checking them."""
+
+_ENCODING = """
+SELECT pg_catalog.pg_encoding_to_char(encoding) FROM pg_catalog.pg_database
+WHERE datname = pg_catalog.current_database()
+"""
+
+_TEXT_COLUMNS = """
+SELECT a.attname
+FROM pg_catalog.pg_attribute a
+JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
+WHERE n.nspname = %s AND c.relname = %s AND a.attnum > 0 AND NOT a.attisdropped
+  AND (t.typcategory = 'S' OR t.typname IN ('json', 'jsonb'))
+ORDER BY a.attnum
+"""
+
 type Connection = psycopg.Connection[tuple[object, ...]]
+type Params = Sequence[object] | Mapping[str, object]
 
 
 def _quoted(name: str) -> str:
@@ -111,7 +134,7 @@ class PostgresProfile:
         self.opened: list[Connection] = []
 
     def fetch(
-        self, database: str, statement: Statement, params: Sequence[object], action: str
+        self, database: str, statement: Statement, params: Params, action: str
     ) -> list[tuple[object, ...]]:
         """Run one query in a database; a cancelled query is a :class:`ProfileTimeoutError`.
 
@@ -138,9 +161,7 @@ class PostgresProfile:
         except psycopg.Error as error:
             raise database_error(error, action) from None
 
-    def _run(
-        self, database: str, statement: Statement, params: Sequence[object]
-    ) -> list[tuple[object, ...]]:
+    def _run(self, database: str, statement: Statement, params: Params) -> list[tuple[object, ...]]:
         with self.connections[database].cursor() as cursor:
             # Without parameters, a literal % in the query is not a placeholder.
             cursor.execute(statement, params or None)
@@ -279,6 +300,43 @@ class PostgresProfile:
         """``"created_at" >= :as_of - interval '30 days'``."""
         return f"{_quoted(column)} >= :as_of - interval '{days} days'"
 
+    def count(self, table: TableName, where: str | None, as_of: dt.datetime) -> int:
+        """Rows that match the driver's condition, with ``:as_of`` bound, or every row."""
+        filtered = sql.SQL("") if where is None else sql.SQL(" WHERE ({})").format(native(where))
+        statement = sql.SQL("SELECT count(*) FROM {}{}").format(_named(*table.parts[1:]), filtered)
+        found = self.fetch(database_of(table), statement, {"as_of": as_of}, f"counting {table}")
+        return int(str(found[0][0]))
+
+    def matching(
+        self, table: TableName, column: ColumnName, rows: int, selection: Selection
+    ) -> Sequence[SampleRow]:
+        """The first rows that match, as text: the column, and the expression over each row."""
+        selected: list[Statement] = [sql.SQL("{}::text").format(_named(column))]
+        if selection.expression is not None:
+            selected.append(sql.SQL("({})::text").format(native(selection.expression)))
+        filtered = (
+            sql.SQL("")
+            if selection.where is None
+            else sql.SQL(" WHERE ({})").format(native(selection.where))
+        )
+        statement = sql.SQL("SELECT {} FROM {}{} LIMIT %(rows)s").format(
+            sql.SQL(", ").join(selected), _named(*table.parts[1:]), filtered
+        )
+        params = {"as_of": selection.as_of, "rows": rows}
+        found = self.fetch(database_of(table), statement, params, f"reading {table}.{column}")
+        return [tuple(None if v is None else str(v) for v in row) for row in found]
+
+    def charsets(self, table: TableName) -> Mapping[ColumnName, str]:
+        """The database's encoding for each text and JSON column, unless it holds everything."""
+        database = database_of(table)
+        action = f"reading the character sets of {table}"
+        ((encoding,),) = self.fetch(database, sql.SQL(_ENCODING), (), action)
+        if str(encoding) in _UNICODE:
+            return {}
+        schema = table.namespace[1]
+        found = self.fetch(database, sql.SQL(_TEXT_COLUMNS), (schema, table.name), action)
+        return {ColumnName(str(name)): str(encoding) for (name,) in found}
+
 
 def prepare(
     connections: dict[str, Connection],
@@ -291,3 +349,11 @@ def prepare(
         for statement in profile.settings():
             profile.fetch(database, statement, (), f"preparing {database} for profiling")
     return profile
+
+
+def _named(*parts: str) -> sql.Identifier:
+    """An identifier in a statement with named parameters, its ``%`` escaped.
+
+    psycopg reads every ``%`` in such a statement as the start of a parameter.
+    """
+    return sql.Identifier(*(part.replace("%", "%%") for part in parts))

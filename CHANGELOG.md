@@ -10,6 +10,379 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+### Added
+
+- **A `fixed` anonymization rule**
+  ([#313](https://github.com/datadouble/datadouble/issues/313), decision 210).
+  `fixed: "0.0.0.0"` sets every value of a column, or of a JSON path, to one
+  value: a string, number, boolean or `null`. It works on every engine with
+  column rules. The plan refuses a value the column can't store: too long,
+  of the wrong type, with characters its character set lacks, or in a
+  column in a unique index. The PostgreSQL and MySQL catalogs now record
+  each column's unique indexes and narrow character set for that check. A
+  survey proposes, renders and reads back `fixed` as a handling method.
+- **Public data in a survey**
+  ([#314](https://github.com/datadouble/datadouble/issues/314), decision 210).
+  The handling method `public_data` keeps real values that are public, such
+  as the names of the businesses a product lists, and needs a reason. It
+  renders the reason as a comment and, for each scan finding in its
+  evidence, a `verify.pii_scan.allow` entry whose comment starts `public
+  data:`, which drift reads back. Scan evidence can now name any kind the
+  PII scan reports, such as `personal-name`.
+- **The survey format**
+  ([#290](https://github.com/datadouble/datadouble/issues/290), decision 196).
+  A survey keeps what is known and decided about a pipeline's source in one
+  append-only, hash-chained log of events, `events.jsonl`, with no real
+  values in it. The core library's `datadouble.survey` package reads, writes
+  and replays it, one process at a time, and `datadouble refine serve`
+  holds one while people and agents refine it. The
+  [survey format](https://datadouble.tightlinesoftware.com/survey-format/)
+  page describes it.
+- **Inquiries**
+  ([#291](https://github.com/datadouble/datadouble/issues/291)).
+  An inquiry asks about a source's data from inside the privacy boundary and
+  answers only in fixed shapes, whose types have no field a sampled value
+  could reach: `count`, `shape`, `distinct`, `verdict`, `example` (a value
+  the judge invents), `try_rule` and `references`. `try_rule` applies a
+  proposed anonymization rule to sampled rows without a build, and counts
+  the problems a build would hit: failures such as a JSON path that holds an
+  array in some rows, PII the scan still finds, outputs too long or of the
+  wrong type, and characters the column's character set can't store. Its
+  results are a new survey fact, `rule_trial`. The core library's
+  `datadouble.survey.inquiries` module implements them, and a refine
+  session runs them. The MySQL and PostgreSQL adapters answer the counts
+  and reads they need. The
+  [inquiries](https://datadouble.tightlinesoftware.com/inquiries/) page
+  describes them.
+
+- **Rendering specs from a survey, and reading drift back**
+  ([#296](https://github.com/datadouble/datadouble/issues/296)). The core
+  library's `datadouble.survey.render` renders every spec of a pipeline from
+  its survey's accepted decisions: sizes become `subset.seeds`, and a size
+  that narrows another a spec that `extends` it; dispositions become
+  `exclude` and `structure_only`; handling becomes `anonymize` rules; and
+  false alarms that a PII scan finding backs become
+  `verify.pii_scan.allow` entries. A changed or new entry, and one whose
+  decision a person or agent reasoned, has a comment with its decision's
+  reasoning and id. Rendering writes again only the entries whose values
+  changed and keeps every other line, with its comments, quotes, order and
+  JSON path spelling, so a survey started from hand-written specs renders
+  them back byte for byte. A JSON path written twice as `.*` and `[*]`,
+  which mean the same, stays as written, and drift asks which rule it
+  should have. `--table-parts` follows how the pipeline's specs name
+  tables, 1 for bare names, and inquiries find a key's table from the
+  right, as specs do.
+  `datadouble.survey.drift` compares spec files with what the survey
+  renders and proposes each difference as a decision by a new `unknown`
+  actor, so a survey can start from specs written by hand. Until someone
+  decides a proposal or answers a question, rendering keeps what the spec
+  file says about its subject, so it never takes protection away. A refine
+  session uses both; the
+  [rendering](https://datadouble.tightlinesoftware.com/survey-rendering/)
+  page describes them.
+- **`datadouble refine serve`**
+  ([#293](https://github.com/datadouble/datadouble/issues/293), decision 197).
+  A refine session holds one survey in a state directory and serves an HTTP
+  API that people's tools and agents call: reads of the survey and its
+  subjects, the events since a sequence number and a live event stream, and
+  writes that propose, amend, accept, reject and supersede decisions, ask,
+  answer and withdraw questions, record code, run inquiries and close the
+  session. Every write carries its reasoning and the version of the subject
+  its writer read, and a write to a subject that moved on gets `409` with
+  the events it missed. Inquiries run in the background, and their answers
+  become facts; a newer answer that disagrees contradicts the older fact.
+  When a fact is contradicted or a decision superseded, the session flags
+  each decision resting on it stale and asks its decider about it.
+  `POST /render` previews the specs without writing them. A lock lets only
+  one session run on a directory, and a session stopped or crashed carries
+  on when served again; an inquiry the stop interrupted ends as
+  `interrupted`. Inquiries wait in a bounded queue (`--workers` and
+  `--queue`), and asking past it gets `429`. Given the pipeline's spec files, a session runs drift each
+  time it opens: it starts a survey from them, and a hand edit made between
+  sessions becomes a proposal. A session listens on a loopback address
+  only, and treats every caller as its owner until sessions have tokens.
+  The core library now depends on Starlette and uvicorn. The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/)
+  and [API](https://datadouble.tightlinesoftware.com/using/refine-api/)
+  pages describe it.
+- **`datadouble refine open` and `datadouble refine pull`**
+  ([#295](https://github.com/datadouble/datadouble/issues/295), decision 198).
+  A committed survey lives beside its specs as `<pipeline>.survey/`, holding
+  the log `events.jsonl` and `state.json`, a sorted view of what the log
+  says now for readers and diffs. `refine open --survey DIR` starts a
+  session from one: it checks the log's hash chain and seeds the state
+  directory, keeps a state directory that has gone further, and refuses one
+  that disagrees. `refine pull` fetches a running session's log through the
+  new `GET /survey/events.jsonl`, checks its chain, and writes the survey and
+  the specs it renders into a checkout, keeping each spec's hand-written
+  lines; every file is replaced whole, and a pull never replaces a log that
+  the session's doesn't continue. `refine pull --close` closes the session
+  and takes the log as it closed. A pull reads the session's URL and token
+  from `--url` and `--token`, or from `DATADOUBLE_REFINE_URL` and
+  `DATADOUBLE_REFINE_TOKEN`, and trusts a session's self-signed certificate
+  by the fingerprint the session printed, `--fingerprint` or
+  `DATADOUBLE_REFINE_FINGERPRINT`. `--pipeline` refuses a session holding
+  another pipeline's survey, and without it a pull refuses a directory that
+  holds only other pipelines' surveys. A pull follows no redirect.
+  `GET /survey` reports the last pull. The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/#open-pull)
+  page explains why to pull often.
+- **Tokens, roles and TLS for refine sessions**
+  ([#294](https://github.com/datadouble/datadouble/issues/294), decision 199).
+  `datadouble refine serve --listen` takes any address, and every request
+  needs a token, on loopback too. The first serve of a state directory prints
+  an owner URL with the owner's token; `--new-owner-token` replaces it. The
+  owner issues, lists and revokes tokens for people and agents through
+  `/tokens`. An owner may do everything; a contributor may propose, ask,
+  answer, run inquiries and add code, but not decide, close the session or
+  issue tokens. An agent's token is a contributor's and works only while its
+  sponsor holds a live token. Events name the actor the token names. Tokens
+  are kept as SHA-256 digests in `tokens.json`, so they survive a restart. A
+  browser opens a URL with `?token=` and gets a cookie, named for the
+  session's port, holding a sign-in that lasts at most 12 hours and ends when
+  its token is revoked or the browser signs out; the event stream uses it too,
+  and every stream ends when its token stops working. Beyond loopback a
+  session serves HTTPS, with `--tls-cert` and `--tls-key` or a self-signed
+  certificate whose fingerprint it prints; `--no-tls` serves plain HTTP with a
+  warning. Every request must also name the session in its `Host`, which
+  `--allow-host` extends (a name given there may also be served by a TLS
+  proxy, whose `https://` page origin the session takes), carry no other
+  site's `Origin`, and send `POST` bodies as `application/json`, so a web page
+  can't drive a session on loopback through cross-site requests or DNS
+  rebinding.
+- **The refine session's web view**
+  ([#297](https://github.com/datadouble/datadouble/issues/297)).
+  A refine session serves a web page at `/`, where the owner URL now lands.
+  It shows the survey as one tree of databases, schemas, tables, columns and
+  JSON paths. Each node shows its decisions, who made them and when, and
+  opens to their reasoning and evidence, its facts as counts and shapes, its
+  questions and its audit trail. Toggles show or hide each level and show
+  only what is unresolved, a filter finds what no person has reviewed or what
+  changed since the session opened or the last pull, and both are kept in
+  the address so a view can be shared. A person with the owner's role
+  accepts and rejects proposals from it, each with a reason. A Sign out
+  button ends the browser's sign-in, and when a sign-in ends for any reason
+  the page says so and stops rather than reconnect. The page is
+  plain HTML, CSS and JavaScript modules in the core package, loads nothing
+  from elsewhere and runs under a strict Content-Security-Policy, and it
+  reads only the API and its event stream. `GET /subjects` summaries now
+  carry each subject's `live` decisions with who last acted on them and
+  when, `GET /subjects/{key}` returns its `events` in full rather than their
+  numbers, the event stream prefers `Last-Event-ID` to `?since=` so a
+  browser resumes where it left off, and `GET /` serves the page rather
+  than answering as `GET /me`. `make check` now also runs the web view's
+  JavaScript tests with Node's own test runner (`make test-js`). The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/#web-view)
+  page describes it.
+- **`datadouble refine mcp` and the `datadouble-refine` skill**
+  ([#298](https://github.com/datadouble/datadouble/issues/298), decision 202).
+  An MCP server over standard input and output wraps a refine session's
+  API, so any MCP client can drive a session as an agent with no code of
+  its own. It has a tool for each thing a contributor may do: read the
+  survey, its unresolved subjects and one subject in full, read the events
+  since a sequence number in place of the event stream, run and read
+  inquiries, propose and amend decisions, ask, answer and withdraw
+  questions, and add code. It has none to accept, reject, supersede or
+  close. It reaches the session as `refine pull` does, with the same
+  options and environment variables, holds one token and never quotes it,
+  and turns `409 stale_version` and `429 too_many_inquiries` into errors
+  that say what to do next. It needs the new `mcp` extra,
+  `pip install 'datadouble[mcp]'`. The `datadouble-refine` agent skill
+  teaches the loop and how to add the server to Claude Code or another
+  client. The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/#mcp)
+  page describes it.
+- **A refine session starts a survey from hand-written specs, and judges
+  what they leave out** (decision 203).
+  A new survey served with `--spec` and the pipeline's spec files reads
+  the live catalog of the spec's sources and records every table and
+  column. Its owner then accepts what the files say, with every other table
+  kept and every other column of a kept table keeping real values, so the
+  survey renders the files back byte for byte and only drift's questions
+  wait for a person. A new `spec.adopted` event records each file's name
+  and hash, and the acceptances cite them. Right after it starts serving,
+  the session runs a judge pass in the background: for each kept table with
+  such columns it does what `datadouble survey` does, as a new `survey`
+  inquiry, writes the facts and proposes rules on top of `keep_real`. It
+  judges one table fewer at once than the judge model allows, waits out a
+  model that goes away, carries on after a restart from the tables it
+  hasn't finished without writing a fact twice, and runs the detectors
+  alone when there is no judge model. A new survey's first open is written
+  whole or not at all, so a session killed partway starts it over. A table
+  pattern in `exclude` or `structure_only`, such as `"tmp_*"`, is a subject
+  of its own, `pattern/tmp_*`, adopted, rendered and drifted like a table's
+  disposition. Each table it matches takes its disposition with no decision
+  of its own: `GET /subjects` and `GET /subjects/{key}` report it as
+  `covered`, and the web view shows such a table as decided, naming the
+  pattern. `GET /survey` reports its progress as
+  `judge_pass`, which the MCP server's `get_survey` passes on, and the web
+  view shows it as a line that updates as the pass goes. `GET
+  /subjects/{key}` now answers for a table or column with no history of its
+  own when something under it has some, as an empty subject, rather than
+  `404`. The web view no longer marks a JSON path whose column has a
+  handling as unresolved, nor a column of an excluded or structure-only
+  table. The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/#start-from-specs)
+  page describes it.
+- **A judge's example is checked against the sampled values**
+  ([#306](https://github.com/datadouble/datadouble/issues/306), decision 204).
+  Before an `example` fact is written, the session compares the example
+  with each value sampled from the subject, by a rule for its kind: no
+  exact copy, no name within a small edit distance, no email at a sampled
+  domain other than a reserved one, and no long shared run of digits for
+  phone numbers and IDs. An example too close is dropped and the judge
+  asked again, up to three calls, and the fact records how many values it
+  was checked against and how many examples were rejected, never which.
+  The [inquiries](https://datadouble.tightlinesoftware.com/inquiries/#example)
+  page describes the rules.
+- **Change, confirm and undo decisions in a refine session**
+  ([#315](https://github.com/datadouble/datadouble/issues/315), decision 230).
+  `POST /changes` gives a subject a new decision in one request, proposed,
+  accepted and superseding the current one together, and an undecided
+  subject takes its first decision the same way. `POST /sizes` and
+  `POST /patterns` add a size or a table pattern, and their `remove`
+  endpoints remove one; a size another extends can't be removed. A reason
+  is optional when a person changes, accepts or confirms a decision.
+  Decisions adopted from a starting spec read as `adopted` until a person
+  confirms one with `POST /decisions/{id}/confirm`, which writes a new
+  `decision.confirmed` event; `GET /survey` counts them apart from the
+  unreviewed ones, and accepting one again is refused. `GET /changes` lists
+  the changes people made in the session, newest first, with what each
+  replaced and whether it can still be undone, and
+  `POST /changes/{id}/undo` undoes one by writing new events, marked with
+  `undoes`, that put back what was there: new `decision.reopened` and
+  `decision.unconfirmed` events take back a rejection and a confirmation,
+  and a superseded decision is accepted again as it was. Only the person
+  who made a change, or the session's owner, can undo it, and a later
+  change on the same subject blocks it. `GET /patterns/preview` says which
+  tables a glob would match, as a build matches them, and which of them a
+  spec keeps by name. `refine serve --restart-help FILE` serves a
+  deployment's own restart steps as Markdown at `GET /restart-help`, and
+  `GET /survey` says whether each source's connection variables are set on
+  the server, never their values. The MCP server gains `list_changes` and
+  `preview_pattern`, and no tool to decide. The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/#change)
+  page describes it.
+- **Deciders, scoped roles and sign-in through a provider**
+  ([#304](https://github.com/datadouble/datadouble/issues/304), decision 250).
+  A refine session has a third role, `decider`, who accepts, rejects and
+  supersedes decisions, answers questions addressed to `role/decider`, and
+  places locks. An owner gives a person a role within part of a survey,
+  such as decider within `crm.leads`, with `POST /grants/roles`. Role grants
+  are events in the survey, so they hold in every later session.
+  `refine serve --oidc FILE` lets people sign in through the organization's
+  OpenID Connect provider, as the actor and role the file gives them.
+- **Decision locks**
+  ([#299](https://github.com/datadouble/datadouble/issues/299), decision 250).
+  Deciders and owners lock an accepted decision, a subject and everything
+  inside it, or a policy, with a reason, through `POST /locks`. Only the
+  locker and owners change what a lock holds; anyone else's proposal there
+  becomes a question to the locker. An owner can let an agent lock within
+  some subjects, and any person who decides there may lift an agent's lock.
+- **Agents accept what an owner grants them**
+  ([#305](https://github.com/datadouble/datadouble/issues/305), decision 250).
+  `POST /grants/agents` lets an agent accept named kinds of decision, such
+  as `handling/false_alarm`, within some subjects. Its acceptances are
+  marked as the agent's and stay unreviewed by a human. The MCP server
+  gains `accept_decision`, `place_lock`, `lift_lock` and `get_access`.
+- **A refine session checks hooks, and proposes rules for constant updates**
+  ([#319](https://github.com/datadouble/datadouble/issues/319), decision
+  220). A hook takes an optional `name`. A refine session parses every hook
+  of its spec files with sqlglot, a new dependency, in the source engine's
+  dialect, and says whether each `after_transform` hook's SQL `matches` its
+  `rewrites`, writes a column it doesn't declare, or can't be read. A judge
+  model that reads hooks guesses at what the parser can't. Each statement
+  that sets one column to one constant is proposed as the rule that does the
+  same (`null`, `fixed`, or an `expression` for some rows), citing the statement as `{"hook": ...}` evidence, and accepting the
+  rule takes the statement out of its hook when the specs render.
+  `GET /hooks` and the MCP tool `list_hooks` list them. The judge pass
+  leaves alone the columns a hook declares it rewrites, and each such
+  column's subject names the hook under `rewritten_by`. The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/#hooks)
+  page describes it.
+- **Code bases by git URL or server path**
+  ([#318](https://github.com/datadouble/datadouble/issues/318), decision
+  221). An owner adds a code base with `POST /code`, giving a git URL or a
+  directory on the session's server, an optional ref, paths such as
+  `["app/", "!spec/"]`, and the name of an environment variable that holds
+  a token. The session clones or reads it, finds the SQL in its files, and
+  records each table and column use it finds. `POST /code/{name}/rescan`
+  reads it again and retires the uses gone, `POST /code/{name}/remove`
+  takes it out with the new `code.removed` event, and `GET /code` lists the
+  code bases with their uses and which kept tables no code uses.
+  `code.added` records the location, ref, paths, credentials variable and
+  whether the revision is a commit or a hash of files. Agents record the
+  uses a scan missed with `POST /code/uses` and the MCP tool
+  `record_code_uses`, and rescan with `rescan_code`; the MCP tool
+  `add_code` is gone, since adding a code base is an owner's call. The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/#code)
+  page describes it.
+
+- **A refine session previews a table's rows**
+  ([#317](https://github.com/datadouble/datadouble/issues/317), decision 240).
+  `GET /preview/{table}` samples up to 50 of a table's rows inside the
+  boundary and sends five at a time, under no rules, the spec's rules, or
+  the spec's rules with open proposals on top, applied as the `try_rule`
+  inquiry applies them. By default every value that would be real is a
+  stand-in of the same shape, made from its class: a fake email for an
+  email, a valid date for a date, and so on. With `refine serve
+  --allow-real-preview`, the session's owner may ask for real values. Each
+  real response is recorded in a new `preview.viewed` event, with the
+  table, the rule mode and the row count and never a value, and tells
+  browsers and proxies not to keep it. A value is never cut short; one
+  response holds at most 4 MiB of rows. The web view's grid for it comes
+  in a later change. The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/#web-preview)
+  page describes it.
+- **Work claims in a refine session**
+  ([#300](https://github.com/datadouble/datadouble/issues/300), decision 205).
+  A driver claims a subject with `POST /claims` so others leave it, and
+  everything inside or around it, alone; another actor's overlapping claim
+  gets `409 claimed`, naming the claimant and when the claim expires.
+  Claims are advisory, last 30 minutes, renew with every write their
+  claimant makes about the subject, and live in memory only. `GET /claims`,
+  `GET /survey`, `GET /subjects/{key}` and the event stream show them, and
+  the MCP server has `claim_subject`, `release_claim` and `list_claims`.
+  The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/#claims)
+  page describes them.
+- **Inquiry budgets**
+  ([#301](https://github.com/datadouble/datadouble/issues/301), decision 206).
+  The owner limits what each actor's inquiries use in any hour, inquiries,
+  rows read and judge calls, with `POST /budgets`, which writes a new
+  `budget.set` event so budgets outlast a restart. A budget with no holder
+  is the default for every person and agent. An inquiry over budget gets
+  `429 over_budget`, naming the limit and when it frees up, and is never
+  queued. The judge pass spends a budget of its own, `session/survey`'s,
+  and waits when it runs out. `GET /budgets` shows every budget and what
+  it used, and the MCP server's `get_budgets` passes it on. The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/#budgets)
+  page describes them.
+### Changed
+
+- **`datadouble survey` replaces `datadouble discover`**
+  ([#292](https://github.com/datadouble/datadouble/issues/292), decision 200).
+  A survey profiles the source as discover did, then starts the pipeline's
+  survey with what it found: facts for sizes, counts, shapes, labels,
+  verdicts and references; decisions for clutter, inferred references,
+  rules that fit the personal-looking columns, and a size per time window,
+  each accepted by `session/survey` and unreviewed until a person accepts
+  it; and questions for what it can't decide. Where a decision or proposal
+  already there says otherwise, such as a hand-written spec's choice, it
+  proposes its own without accepting it and asks the owner which it should
+  be. It renders the pipeline's specs, now with accepted references as
+  `subset.virtual_fks` entries, which drift reads back, and closes. Run it with `datadouble survey --spec SPEC --state DIR
+  --pipeline NAME`; `--sample-rows`, `--timeout` and `--windows` keep their
+  names. `discover` is removed, with its `bundle.json`, `summary.md`,
+  `suggested.yml`, `sizes/` and the `sample` level, so `--output`,
+  `--level`, `--acknowledge-destination` and `--sample-values` are gone.
+  The `discover_failed` error is now `survey_failed`. To move, rename the
+  spec's `discover:` section to `survey:` (it holds `model`), and run a
+  survey where you ran discover, then review it in a refine session. The
+  `datadouble-discover` agent skill is now `datadouble-survey`. The
+  [survey](https://datadouble.tightlinesoftware.com/using/survey/) page
+  describes it.
+
 ## [0.1.4] - 2026-12-09
 
 ### Fixed

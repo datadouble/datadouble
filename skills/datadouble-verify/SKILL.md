@@ -99,6 +99,12 @@ Decide per finding, with the person:
       `ip-address: ["%"]`, so other kinds in the same column still fail;
     - a `LIKE` pattern rather than `%` when the safe values share a shape;
     - a comment above it saying what the values are.
+- **Personal data that is public on purpose** (the names or office numbers
+  of the businesses or professionals a product lists): only the person can
+  say the values are public. When they do, allow the detector that fired,
+  with a comment above the entry that starts `# public data: ` and says why
+  they are public. A survey reads that comment back as a `public_data`
+  decision with that reason; without it, the entry reads as a false alarm.
 - **The anonymizer's own fakes** (a warning on a column the spec already
   fakes with `postcode`): allow that path, with a comment saying the values
   are fakes.

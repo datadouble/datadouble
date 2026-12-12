@@ -1,7 +1,7 @@
 # Copyright (c) 2026- Tight Line LLC
 # SPDX-License-Identifier: MIT
 
-"""Profiling a PostgreSQL source for ``datadouble discover``."""
+"""Profiling a PostgreSQL source for ``datadouble survey``."""
 
 import datetime as dt
 import os
@@ -15,11 +15,20 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from test_postgres import registry
 
-from datadouble.discover import Level, Options, discover
-from datadouble.engine import EngineError, Profile, ProfileTimeoutError, Profiling, SampleMethod
+from datadouble.engine import (
+    EngineError,
+    Inquiring,
+    Profile,
+    ProfileTimeoutError,
+    Profiling,
+    SampleMethod,
+    Selection,
+)
 from datadouble.names import ColumnName, TableName
 from datadouble.spec import parse_spec
+from datadouble.survey import profiling
 from datadouble_postgres import PostgresEngine
+from datadouble_postgres.introspect import introspect
 from datadouble_postgres.profile import PostgresProfile, prepare
 from datadouble_postgres.render import trusted
 from test_conformance import DSN_VARIABLE
@@ -85,10 +94,10 @@ def prefix() -> Generator[str]:
                 )
 
 
-def test_discover_profiles_a_postgres_source(prefix: str, tmp_path: Path) -> None:
+def test_survey_profiles_a_postgres_source(prefix: str, tmp_path: Path) -> None:
     spec = parse_spec(SPEC.replace("PREFIX", prefix).replace("DSN_VARIABLE", DSN_VARIABLE))
-    options = Options(output=tmp_path / "out", level=Level.PROFILE, sample_rows=50, timeout=10)
-    bundle = discover(spec, registry(), options).bundle
+    options = profiling.Options(work=tmp_path / "state", sample_rows=50, timeout=10)
+    bundle = profiling.profile(spec, registry(), options).bundle
     tables = {t.table: t for t in bundle.tables}
 
     contacts = tables[f"{prefix}_crm.public.contacts"]
@@ -214,3 +223,78 @@ def test_without_a_way_to_reconnect_a_lost_connection_fails(prefix: str) -> None
         _terminate(conninfo, connection.info.backend_pid)
         with pytest.raises(EngineError, match="checking failed"):
             profile.fetch(crm, sql.SQL("SELECT 1"), (), "checking")
+
+
+def test_inquiries_count_read_rows_and_name_narrow_encodings(prefix: str) -> None:
+    admin = os.environ[DSN_VARIABLE]
+    crm, latin = f"{prefix}_crm", f"{prefix}_latin"
+    with psycopg.connect(admin, autocommit=True) as connection:
+        connection.execute(
+            sql.SQL(
+                "CREATE DATABASE {} ENCODING 'LATIN1' LC_COLLATE 'C' LC_CTYPE 'C'"
+                " TEMPLATE template0"
+            ).format(sql.Identifier(latin))
+        )
+    try:
+        with psycopg.connect(make_conninfo(admin, dbname=latin), autocommit=True) as connection:
+            connection.execute(
+                trusted(
+                    "CREATE TABLE public.notes (id integer PRIMARY KEY, body text,"
+                    " code varchar(8) UNIQUE, doc jsonb, n integer);"
+                    " INSERT INTO public.notes VALUES (1, 'café', 'a', '{}', 1);"
+                    ' CREATE TABLE public."odd%name" ("pct%col" text);'
+                    " INSERT INTO public.\"odd%name\" VALUES ('a'), ('b')"
+                )
+            )
+        with (
+            psycopg.connect(make_conninfo(admin, dbname=crm), autocommit=True) as first,
+            psycopg.connect(make_conninfo(admin, dbname=latin), autocommit=True) as second,
+        ):
+            catalog, _ = introspect(second, latin)
+            listed = catalog.table(TableName.of(latin, "public", "notes"))
+            assert listed is not None
+            # The catalog names a narrow encoding on text columns, and the unique columns.
+            assert {c.name: (c.charset, c.unique) for c in listed.columns} == {
+                "id": (None, False),
+                "body": ("LATIN1", False),
+                "code": ("LATIN1", True),
+                "doc": (None, False),
+                "n": (None, False),
+            }
+            assert all(
+                c.charset is None for t in introspect(first, crm)[0].tables for c in t.columns
+            )
+            profile = prepare({crm: first, latin: second}, timeout=5)
+            assert isinstance(profile, Inquiring)
+            contacts = TableName.of(crm, "public", "contacts")
+            as_of = dt.datetime.now(dt.UTC)
+            assert profile.count(contacts, None, as_of) == 400
+            recent = "created_at >= :as_of - interval '30 days'"
+            assert profile.count(contacts, recent, as_of) == 29
+            assert profile.count(contacts, "email LIKE 'person1%'", as_of) == 111
+            email = ColumnName("email")
+            both = Selection(as_of=as_of, where="id <= 2", expression="upper(email)")
+            assert sorted(profile.matching(contacts, email, 5, both)) == [
+                ("person1@corp.net", "PERSON1@CORP.NET"),
+                ("person2@corp.net", "PERSON2@CORP.NET"),
+            ]
+            one = Selection(as_of=as_of, where="id = 7")
+            assert profile.matching(contacts, email, 5, one) == [("person7@corp.net",)]
+            with pytest.raises(EngineError):
+                profile.matching(contacts, email, 5, Selection(as_of, expression="nope(email)"))
+            assert profile.charsets(contacts) == {}
+            notes = TableName.of(latin, "public", "notes")
+            assert profile.charsets(notes) == {"body": "LATIN1", "code": "LATIN1", "doc": "LATIN1"}
+            # A % in a name is no parameter.
+            odd = TableName.of(latin, "public", "odd%name")
+            assert profile.count(odd, "\"pct%col\" LIKE 'a%'", as_of) == 1
+            column = ColumnName("pct%col")
+            assert sorted(profile.matching(odd, column, 5, Selection(as_of, where="true"))) == [
+                ("a",),
+                ("b",),
+            ]
+    finally:
+        with psycopg.connect(admin, autocommit=True) as connection:
+            connection.execute(
+                sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(latin))
+            )
