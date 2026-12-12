@@ -85,7 +85,9 @@ and a table in one that names them in three. That is why the header records
 `table_parts`: with it, a key's number of parts says whether it names a table
 or a column. An inquiry finds a key's table in the source the way a spec
 does, matching its parts from the right, so `contacts` finds
-`crm.contacts` in a source that has one table of that name.
+`crm.contacts`. A table whose whole name is the key wins, and a key that
+fits several tables fails, naming them. A reference whose parent the
+survey's number of parts can't name alone is left unchecked.
 
 A JSON path uses the same small subset of JSONPath as anonymization's
 `paths` rules: `.name` or `["name"]` for a member, `[0]` for an element, and

@@ -475,6 +475,55 @@ def _told(record: DecisionRecord) -> bool:
     return record.proposed_by.kind is not ActorKind.UNKNOWN
 
 
+def _paths(rule: JsonValue) -> dict[str, JsonValue] | None:
+    """A written column rule's JSON paths, when it is a ``paths`` rule and nothing else."""
+    paths = rule.get("paths") if isinstance(rule, dict) and len(rule) == 1 else None
+    return paths if isinstance(paths, dict) else None
+
+
+def _path_key(
+    column: ColumnKey, spelling: str, resolve: Callable[[SubjectKey], SubjectKey]
+) -> SubjectKey | None:
+    """A written JSON path's subject, by the survey's current names; None for one it can't read."""
+    try:
+        return resolve(PathKey(column, normal_path(spelling)))
+    except SubjectKeyError:
+        return None
+
+
+def _rendered_paths(entry: Item) -> Section | None:
+    """The paths a rendered column item holds, if it renders a ``paths`` rule."""
+    value = entry.value
+    inner = value.items[0].value if isinstance(value, Section) and value.items else None
+    return inner if isinstance(inner, Section) else None
+
+
+def _empty(item: Item) -> bool:
+    """Whether an item is a mapping or list with nothing in it but drift's own notes."""
+    return isinstance(item.value, Section) and all(
+        entry.note and not entry.told for entry in item.value.items
+    )
+
+
+def _shown(item: Item) -> Item:
+    """``item`` without the notes drift's own reasoning gave, which only say what the file says."""
+    value = item.value
+    if not isinstance(value, Section):
+        return item
+    entries = tuple(_shown(entry) for entry in value.items if entry.told or not entry.note)
+    return replace(item, value=Section(entries, value.sequence))
+
+
+def _held_column(as_written: Item, held: tuple[Item, ...]) -> Item:
+    """A column the survey renders nothing for, with just the JSON paths that wait."""
+    return Item(as_written.key, Section((Item("paths", Section(held)),)), (), as_written.subject)
+
+
+type _Partial = tuple[str, Item, tuple[Item, ...]]
+"""A column written as a ``paths`` rule with paths that wait: its table as written, the
+column as written, and the paths that stay."""
+
+
 # What the survey renders
 
 
@@ -501,6 +550,8 @@ class RenderedSpec:
     """Each column's reference, as a ``subset.virtual_fks`` entry."""
     held: frozenset[SubjectKey] = frozenset()
     """Subjects with an open proposal or question, whose written entries stay as written."""
+    settled: frozenset[SubjectKey] = frozenset()
+    """Subjects a person decided after the last question about them, which the decision answers."""
     aliases: Mapping[SubjectKey, SubjectKey] = field(default_factory=dict[SubjectKey, SubjectKey])
     """The survey's old names, so written entries that use them find their subjects."""
     known: Known = field(default_factory=dict[str, TableKey])
@@ -513,7 +564,7 @@ class RenderedSpec:
         """Whether an open proposal or question is about ``key`` itself."""
         return self._resolve(key) in self.held
 
-    def _holds_rule(self, key: ColumnKey | PathKey) -> bool:
+    def _holds_rule(self, key: SubjectKey) -> bool:
         """Whether one is open about a column or JSON path, or anything inside it or holding it.
 
         The table that holds a column doesn't count.
@@ -574,11 +625,25 @@ class RenderedSpec:
         items = (*kept, *(item for item in rendered if item.subject not in held))
         return Item(key, Section(items, sequence=True)) if items else None
 
-    def _anonymize(self, document: Mapping[str, JsonValue]) -> Item | None:
-        written = lookup(document, ("anonymize",))
-        names = {item.key for item in self.anonymize}
+    def _twice(self, column: ColumnKey, rule: JsonValue) -> set[SubjectKey]:
+        """The paths a column's rule writes twice that nobody has decided since."""
+        found = {
+            self._resolve(PathKey(column, normal_path(spellings[0])))
+            for spellings in spelled_twice(rule)
+        }
+        return found - self.settled
+
+    def _written_rules(
+        self, written: JsonValue, names: set[str | None]
+    ) -> tuple[list[Item], dict[str, list[Item]], dict[SubjectKey, _Partial]]:
+        """What stays of the written ``anonymize``.
+
+        Tables the survey can't hold, columns that stay whole, and the JSON
+        paths that wait in each column written as a ``paths`` rule.
+        """
         kept: list[Item] = []
-        held: dict[str, list[Item]] = {}
+        whole: dict[str, list[Item]] = {}
+        partial: dict[SubjectKey, _Partial] = {}
         for name, columns in written.items() if isinstance(written, dict) else ():
             table = owned_table(name, columns, self.table_parts, self.known)
             if table is None:
@@ -586,11 +651,35 @@ class RenderedSpec:
                     kept.append(Item(name, columns))
                 continue
             for column, rule in columns.items() if isinstance(columns, dict) else ():
-                subject = ColumnKey(table, ColumnName(column))
-                if self._holds_rule(subject) or spelled_twice(rule):
-                    item = Item(column, rule, (), self._resolve(subject))
-                    held.setdefault(name, []).append(item)
-        waiting = {item.subject for items in held.values() for item in items}
+                subject = self._resolve(ColumnKey(table, ColumnName(column)))
+                as_written = Item(column, rule, (), subject)
+                paths = _paths(rule)
+                if paths is None or self._holds(subject):
+                    if self._holds_rule(subject):
+                        whole.setdefault(name, []).append(as_written)
+                    continue
+                named = ColumnKey(table, ColumnName(column))
+                twice = self._twice(named, rule)
+                held = tuple(
+                    Item(spelling, value, (), path)
+                    for spelling, value in paths.items()
+                    if (path := _path_key(named, spelling, self._resolve)) is not None
+                    and (self._holds_rule(path) or path in twice)
+                )
+                if held:
+                    partial[subject] = (name, as_written, held)
+        return kept, whole, partial
+
+    def _anonymize(self, document: Mapping[str, JsonValue]) -> Item | None:
+        """The ``anonymize`` setting: the survey's rules, and what stays as written.
+
+        A column with a proposal or question open about it stays whole. In a
+        column written as a ``paths`` rule, only the paths with one open, or
+        written twice and not decided since, stay, and the others render.
+        """
+        names = {item.key for item in self.anonymize}
+        kept, whole, partial = self._written_rules(lookup(document, ("anonymize",)), names)
+        waiting = {item.subject for items in whole.values() for item in items}
         rendered: list[Item] = []
         for item in self.anonymize:
             if item.subject in waiting:
@@ -599,14 +688,48 @@ class RenderedSpec:
             if not isinstance(value, Section):
                 rendered.append(item)
                 continue
-            inner = [entry for entry in value.items if entry.subject not in waiting]
-            inner.extend(held.pop(str(item.key), []))
+            inner = [
+                column
+                for entry in value.items
+                if entry.subject not in waiting
+                and (column := self._column(entry, partial)) is not None
+            ]
+            inner.extend(
+                _held_column(*partial.pop(subject)[1:])
+                for subject in [subject for subject in partial if parent(subject) == item.subject]
+            )
+            inner.extend(whole.pop(str(item.key), []))
             if inner:
-                inner.sort(key=lambda entry: str(entry.subject))
                 rendered.append(Item(item.key, Section(tuple(inner)), item.comments, item.subject))
-        extra = [Item(name, Section(tuple(items))) for name, items in held.items()]
+        for name, as_written, held in partial.values():
+            whole.setdefault(name, []).append(_held_column(as_written, held))
+        extra = [Item(name, Section(tuple(items))) for name, items in whole.items()]
         items = (*kept, *rendered, *extra)
         return Item("anonymize", Section(items)) if items else None
+
+    def _column(self, entry: Item, partial: dict[SubjectKey, _Partial]) -> Item | None:
+        """A rendered column, with the JSON paths that wait as written, taken out of ``partial``.
+
+        None for a column whose every path waits on something the file doesn't write.
+        """
+        if entry.note or entry.subject is None:
+            return entry
+        found = partial.pop(entry.subject, None)
+        paths = _rendered_paths(entry)
+        if paths is None:
+            # A whole-column rule can't sit beside paths that wait: the column stays as written.
+            return entry if found is None else found[1]
+        held = () if found is None else found[2]
+        waiting = {item.subject for item in held}
+        rendered = tuple(
+            path
+            for path in paths.items
+            if path.subject not in waiting
+            and not (isinstance(path.subject, PathKey) and self._holds_rule(path.subject))
+        )
+        if not any(not path.note for path in (*rendered, *held)):
+            return None
+        return replace(entry, value=Section((Item("paths", Section((*rendered, *held))),)))
 
     def _allow(self, document: Mapping[str, JsonValue]) -> Item | None:
         written = lookup(document, ("verify", "pii_scan", "allow"))
@@ -614,12 +737,19 @@ class RenderedSpec:
         kept: list[Item] = []
         waiting: set[SubjectKey] = set()
         entries = written.items() if isinstance(written, dict) else ()
-        subjects = [allow_subject(name, self.table_parts, self.known) for name, _ in entries]
+        subjects = [
+            None
+            if (found := allow_subject(name, self.table_parts, self.known)) is None
+            else self._resolve(found)
+            for name, _ in entries
+        ]
         for (name, value), subject in zip(entries, subjects, strict=True):
             if subject is not None and allowed_kinds(value) is not None:
-                if not self._holds_rule(subject) and subjects.count(subject) == 1:
+                # One path allowed twice, spelled two ways, waits until someone decides it.
+                twice = subjects.count(subject) > 1 and subject not in self.settled
+                if not self._holds_rule(subject) and not twice:
                     continue
-                waiting.add(self._resolve(subject))
+                waiting.add(subject)
             elif name in names:
                 continue
             kept.append(Item(name, value))
@@ -722,11 +852,7 @@ class RenderedSpec:
             taken: set[int] = set()
             for entry in section.items:
                 key = entry.key
-                at = (
-                    None
-                    if key is None
-                    else _match(key, keys, names, taken, self.identity(path, key))
-                )
+                at = None if key is None else _match(names, taken, self.identity(path, key))
                 if at is None or key is None:
                     ranked.append((len(keys), entry))
                     continue
@@ -761,6 +887,16 @@ class RenderedSpec:
             (path, None if item is None else self._arrange(item, lookup(document, path), path[:-1]))
             for path, item in self.edits(document)
         )
+        # A setting the file lacks, and the survey has nothing for, isn't written empty.
+        edits = tuple(
+            (
+                path,
+                None
+                if item is not None and _empty(item) and lookup(document, path) is None
+                else item,
+            )
+            for path, item in edits
+        )
         expected = document
         for path, item in edits:
             expected = _set(expected, path, None if item is None else _data(item.value), ())
@@ -781,7 +917,7 @@ class RenderedSpec:
                 if _reads_as(text, expected):
                     return text
         items = [_whole(key, value, edits, ()) for key, value in expected.items()]
-        text = "".join(f"{line}\n" for item in items for line in emit(item, 0))
+        text = "".join(f"{line}\n" for item in items for line in emit(_shown(item), 0))
         if not _reads_as(text, expected):
             message = (
                 f"{origin}: the rendered spec doesn't read back as the settings it should hold,"
@@ -803,6 +939,23 @@ def _reads_as(text: str, expected: JsonValue) -> bool:
         return False
 
 
+def settled(state: State) -> frozenset[SubjectKey]:
+    """The subjects someone decided after the last question about them was asked.
+
+    Such a decision answers the question: it no longer holds what the file
+    says, and a JSON path the file writes twice renders once, as decided.
+    """
+    asked: dict[SubjectKey, int] = {}
+    for question in state.questions.values():
+        if question.subject is not None:
+            asked[question.subject] = max(asked.get(question.subject, 0), question.id)
+    return frozenset(
+        subject
+        for (subject, _), seq in state.current.items()
+        if state.decisions[seq].version > asked.get(subject, state.decisions[seq].version)
+    )
+
+
 def render(state: State) -> dict[SpecName, RenderedSpec]:
     """Every spec of the survey's pipeline, by name, from its accepted decisions."""
     pipeline = state.header.pipeline
@@ -816,9 +969,14 @@ def render(state: State) -> dict[SpecName, RenderedSpec]:
     dispositions = _dispositions(state)
     anonymize, allow = _handling(state)
     relations = _relations(state)
+    done = settled(state)
     held = frozenset(
         [record.subject for record in state.proposed()]
-        + [record.subject for record in state.open_questions() if record.subject is not None]
+        + [
+            record.subject
+            for record in state.open_questions()
+            if record.subject is not None and record.subject not in done
+        ]
     )
     aliases, known = state.aliases, known_tables(state)
     rendered: dict[SpecName, RenderedSpec] = {}
@@ -839,6 +997,7 @@ def render(state: State) -> dict[SpecName, RenderedSpec]:
             allow=allow if shared else (),
             relations=relations if shared else (),
             held=held,
+            settled=done,
             aliases=aliases,
             known=known,
         )
@@ -1165,7 +1324,7 @@ class _Splice:
                 if item is not None:
                     wrapped = _wrap(key, rest, item) if rest else item
                     at = _position([entry.key for entry in entries], key, where)
-                    entries.insert(at, _Entry(key, [], emit(wrapped, indent)))
+                    entries.insert(at, _Entry(key, [], emit(_shown(wrapped), indent)))
             elif rest:
                 if not self.descend(found, indent, (path, item), (*where, key)):
                     entries.remove(found)
@@ -1209,12 +1368,12 @@ class _Splice:
             or not isinstance(old, list if section.sequence else dict)
         ):
             if changed:
-                entry.lines = emit(bare, indent)
+                entry.lines = emit(_shown(bare), indent)
         else:
             body = entry.lines[1:]
             inner = next((_depth(line) for line in body if _content([line])), indent + 2)
             merged = self.section(body, inner, section, (*where, str(item.key)))
-            entry.lines = [first, *merged] if _content(merged) else emit(bare, indent)
+            entry.lines = [first, *merged] if _content(merged) else emit(_shown(bare), indent)
         comments = _comment_lines(item, indent)
         if comments and (changed or item.told):
             present = {line.strip() for line in entry.lead}
@@ -1250,10 +1409,16 @@ class _Splice:
             entry.lead = [*carried, *entry.lead]
             carried = []
             written = self._name(entry, indent, sequence=section.sequence)
-            at = _match(written, names, identities, used, self.identity(where, written))
+            at = _match(identities, used, self.identity(where, written))
             if at is None:
-                # A written entry the survey no longer renders goes, but its own comments stay.
-                carried = [line for line in entry.lead if not _generated(line)]
+                # A written entry the survey no longer renders goes, but the comments a person
+                # wrote above it and inside it stay, for the entry after it.
+                inside = [
+                    f"{' ' * indent}{line.strip()}"
+                    for line in entry.lines[1:]
+                    if line.strip().startswith("#") and not _NOTE.fullmatch(line.strip())
+                ]
+                carried = [line for line in (*entry.lead, *inside) if not _generated(line)]
                 continue
             used.add(at)
             self.merge(entry, indent, rendered[at], where, sequence=section.sequence)
@@ -1267,7 +1432,7 @@ class _Splice:
                     added.extend(comments)
                 continue
             if position not in used:
-                added.extend(emit(other, indent))
+                added.extend(emit(_shown(other), indent))
             position += 1
         body = [line for entry in kept for line in (*entry.lead, *entry.lines)]
         # A note an earlier rendering wrote at this level goes when the survey no longer has it.
@@ -1278,20 +1443,20 @@ class _Splice:
         ]
 
 
-def _match(
-    name: str, names: Sequence[str], identities: Sequence[object], taken: set[int], identity: object
-) -> int | None:
-    """Which of ``names`` not yet taken ``name`` matches: the same name first, else the same thing.
+def _match(identities: Sequence[object], taken: set[int], identity: object) -> int | None:
+    """The first of ``identities`` not yet taken that is ``identity``, if one is.
 
-    ``identities`` are what each of ``names`` is about, and ``identity`` what ``name`` is.
+    Two written spellings of one path both match it, in the file's order, so
+    the first spelling is the one a decided path keeps.
     """
-    for index, other in enumerate(names):
-        if index not in taken and other == name:
-            return index
-    for index, found in enumerate(identities):
-        if index not in taken and found == identity:
-            return index
-    return None
+    return next(
+        (
+            index
+            for index, found in enumerate(identities)
+            if index not in taken and found == identity
+        ),
+        None,
+    )
 
 
 def _named(item: Item) -> str:

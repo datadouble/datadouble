@@ -972,15 +972,32 @@ def test_a_survey_that_names_tables_bare_finds_them_from_the_right() -> None:
     account = key(TableKey(("contacts",)), "account_id")
     found = references(inside(), account)
     assert [(str(r.parent), r.checked) for r in found.references] == [("accounts.id", 3)]
-    assert (
-        count(inside(), TableKey(("contacts",))).fact.rows
-        == count(inside(), CONTACTS_KEY).fact.rows
-    )
+    rows = count(inside(), CONTACTS_KEY).fact.rows
+    assert count(inside(), TableKey(("contacts",))).fact.rows == rows
     assert find_table(CATALOG, TableKey(("public", "contacts"))) is None
-    other = CATALOG.tables[0].model_copy(update={"name": TableName.of("other", "contacts")})
+
+
+def _renamed(table: Table, *parts: str) -> Table:
+    return table.model_copy(update={"name": TableName.of(*parts)})
+
+
+def test_a_bare_name_that_fits_two_tables_is_refused() -> None:
+    accounts = next(table for table in CATALOG.tables if table.name == ACCOUNTS)
+    contacts = next(table for table in CATALOG.tables if table.name == CONTACTS)
+    other = _renamed(contacts, "other", "contacts")
     twice = CATALOG.model_copy(update={"tables": (*CATALOG.tables, other)})
-    assert find_table(twice, TableKey(("contacts",))) is None
-    assert find_table(twice, CONTACTS_KEY) is not None
+    with pytest.raises(InquiryError, match=r"ambiguous: it matches crm\.contacts, other\.contacts"):
+        find_table(twice, TableKey(("contacts",)))
+    # A table whose whole name is the key wins over names that only end with it.
+    bare = _renamed(contacts, "contacts")
+    with_bare = CATALOG.model_copy(update={"tables": (*twice.tables, bare)})
+    assert find_table(with_bare, TableKey(("contacts",))) is bare
+    # Named bare, crm.accounts and other.accounts are one name, so neither is checked.
+    two = CATALOG.model_copy(
+        update={"tables": (*CATALOG.tables, _renamed(accounts, "other", "accounts"))}
+    )
+    found = references(inside(catalog=two), key(TableKey(("contacts",)), "account_id"))
+    assert (found.references, found.unchecked) == ((), 2)
 
 
 # Recording answers

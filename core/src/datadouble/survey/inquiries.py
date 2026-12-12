@@ -330,10 +330,26 @@ def find_table(catalog: Catalog, key: TableKey) -> Table | None:
 
     A survey names tables the way its pipeline's specs do, so a survey of a
     MySQL source whose URL names the database calls ``shop.users`` just
-    ``users``. A key that fits more than one table names none of them.
+    ``users``. A table whose whole name is the key wins; otherwise a key that
+    fits more than one table is refused, naming them.
     """
+    exact = catalog.table(TableName.of(*key.parts))
+    if exact is not None:
+        return exact
     found = [table for table in catalog.tables if table.name.parts[-len(key.parts) :] == key.parts]
-    return found[0] if len(found) == 1 else None
+    if len(found) > 1:
+        names = ", ".join(str(table.name) for table in found)
+        message = f"{key} is ambiguous: it matches {names}"
+        raise InquiryError(message)
+    return found[0] if found else None
+
+
+def _named_table(catalog: Catalog, key: TableKey) -> TableName | None:
+    try:
+        found = find_table(catalog, key)
+    except InquiryError:
+        return None
+    return None if found is None else found.name
 
 
 def _table(inside: Inside, key: TableKey) -> Table:
@@ -870,6 +886,12 @@ def references(
     found: list[ReferenceFact] = []
     unchecked = 0
     for parent, key, declared in _candidates(inside, table, column, parents):
+        # The survey names the parent with as many parts as the column's table, which must
+        # still name that one table; one it can't name stays unchecked.
+        named = TableKey(parent.parts[-len(subject.table.parts) :])
+        if _named_table(inside.catalog, named) != parent:
+            unchecked += 1
+            continue
         with _engine(f"checking {subject} against {parent}.{key}"):
             measured = inside.profile.matched(table.name, column.name, parent, key, inside.rows)
         if measured is None:
@@ -878,8 +900,7 @@ def references(
         checked, matched = measured
         found.append(
             ReferenceFact(
-                # The survey's key names the parent with as many parts as the column's table.
-                parent=ColumnKey(TableKey(parent.parts[-len(subject.table.parts) :]), key),
+                parent=ColumnKey(named, key),
                 checked=checked,
                 matched=matched,
                 declared=declared,

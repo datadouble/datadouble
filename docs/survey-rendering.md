@@ -89,9 +89,11 @@ path. `.*` and `[*]` are the same step, every member of an object or every
 element of an array, so `$.items.*.sku` and `$.items[*].sku` name the same
 values. The survey keys a path by its normal form, `$.items[*].sku`, and a
 new path renders that way, but a path the spec file already writes keeps the
-file's spelling. A column whose file writes one path twice, spelled two ways,
-stays as written: the two rules may differ, and a survey holds one rule a
-path, so drift asks which it should be. A column can have a rule for the
+file's spelling. When a file writes one path twice, spelled two ways, both
+entries stay as written: the two rules may differ, and a survey holds one
+rule a path, so drift asks which it should be. The other paths of the column
+render as usual. Once someone decides the path after drift asked, the first
+spelling takes the decided rule and the second goes. A column can have a rule for the
 whole column or rules for paths inside it, not both, and a survey that has
 both fails to render.
 
@@ -172,14 +174,15 @@ for byte, and inside them it changes only the entries whose values changed:
 - An entry whose value changed is written again where it was, in block
   style. The comments above it stay, except an earlier rendering's comment,
   which the new one replaces.
-- An entry the survey no longer renders goes, and the comments above it stay
-  for the entry after it.
+- An entry the survey no longer renders goes. The comments above it and
+  inside it stay, for the entry after it.
 - A new entry goes last in its list or mapping, so `exclude` keeps the order
   a person gave it.
 
 A file with Windows line endings keeps them, and its new lines get them too.
 An owned setting the file lacks goes where a spec usually writes it, such as
-`subset.seeds` before `subset.follow`. Rendering matches a written entry
+`subset.seeds` before `subset.follow`, unless the survey has nothing for it:
+rendering never adds an empty `seeds: {}` or `anonymize: {}`. Rendering matches a written entry
 with a rendered one by what it names: a table by its current name, a JSON
 path whatever its spelling, an allow entry by its column or path, and a
 virtual reference whatever its spacing around `->`. A table renamed in the
@@ -209,8 +212,9 @@ leaves those as written:
 - `allow` entries with patterns of their own, such as
   `crm.contacts.website: ["%.example.com"]`, since a false alarm allows every
   value its detector flags;
-- two `allow` entries for one JSON path spelled two ways, and a column whose
-  `paths` rule writes one path twice;
+- two `allow` entries for one JSON path spelled two ways, and the two
+  entries of a path a `paths` rule writes twice, until someone decides the
+  path after drift asked about it;
 - `virtual_fks` entries that name a parent table without its column, such as
   `crm.tickets.contact_id -> crm.contacts`, or several columns, or a table
   by a short name, since a reference decision is from one column to one
@@ -234,7 +238,8 @@ what it says about that subject, and the survey's own entry for it waits:
 
 - a table in `exclude` or `structure_only` stays in the list it is in;
 - a column's rule under `anonymize` stays as written, whole, when the
-  column or a JSON path inside it has one open;
+  column has one open. In a column written as a `paths` rule, only the
+  paths with one open stay as written, and the others render;
 - an `allow` entry for the column or path stays;
 - a `virtual_fks` entry from the column stays.
 
@@ -242,6 +247,10 @@ Where the file says nothing about such a subject, the accepted decision, if
 there is one, renders as usual. A size that extends another keeps its own
 `exclude`, `structure_only`, `anonymize`, `allow` and `virtual_fks` while a question or
 proposal about the size is open.
+
+A decision someone makes about a subject after a question about it was
+asked answers that question for rendering, even while the question itself
+stays open.
 
 So drift's proposals are safe to leave for later. A hand edit that added a
 rule stays in the spec until a person decides, and only a rejected proposal
@@ -291,7 +300,9 @@ a column with both a rule and an `allow` entry, a JSON path a column's rule
 or `allow` writes twice, spelled two ways, and the `anonymize` tables and
 `virtual_fks` entries that stay as written. Drift proposes no handling for
 such a path, and while the file writes it twice, it doesn't propose that the
-path keep real values either.
+path keep real values either. A decision about the path made after drift
+asked settles it, and drift doesn't ask again. An answer alone doesn't, so
+drift asks again at the next open.
 
 Drift proposes nothing it has already proposed that nobody has decided yet,
 and asks nothing it has already asked that nobody has answered. It also

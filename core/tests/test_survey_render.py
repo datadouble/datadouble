@@ -607,6 +607,38 @@ def test_entries_written_twice_stay_as_written_and_drift_asks(survey: Survey) ->
     )
 
 
+def test_a_decided_path_allowed_twice_is_allowed_once(survey: Survey) -> None:
+    sized(survey)
+    written = (
+        "name: crm-qa\n"
+        "verify:\n"
+        "  pii_scan:\n"
+        "    allow:\n"
+        "      crm.leads.payload$.b.*: {email: ['%']}\n"
+        "      crm.leads.payload$.b[*]: {phone: ['%']}\n"
+    )
+    for event in drift(survey.state, {"crm-qa.yml": written}):
+        survey.append(event)
+    both = PathKey(PAYLOAD, "$.b[*]")
+    seq = decide(
+        survey,
+        both,
+        HandlingChoice(method=Method.FALSE_ALARM),
+        "Test numbers.",
+        (ScanEvidence(scan=Signal.EMAIL), ScanEvidence(scan=Signal.PHONE)),
+    )
+    text = render(survey.state)[CRM_QA].text(written)
+    assert text.endswith(
+        f"    allow:\n      # Test numbers. (decision {seq})\n"
+        "      crm.leads.payload$.b.*:\n"
+        "        email:\n          - '%'\n"
+        "        phone:\n          - '%'\n"
+    )
+    assert not [
+        event for event in drift(survey.state, {"crm-qa.yml": written}) if event.subject == both
+    ]
+
+
 def test_a_spec_file_must_be_a_mapping(survey: Survey) -> None:
     sized(survey)
     spec = render(survey.state)[CRM_QA]
@@ -756,7 +788,15 @@ def test_written_entries_win_over_decisions_they_would_change(survey: Survey) ->
     assert "structure_only" not in document
     assert document["anonymize"] == {
         "crm.contacts": {"email": {"hash": {}}},
-        "crm.leads": {"payload": {"paths": {"$.consumer.phone": {"hash": {"length": 12}}}}},
+        # The open path stays as written; a decided path beside it renders.
+        "crm.leads": {
+            "payload": {
+                "paths": {
+                    "$.consumer.phone": {"hash": {"length": 12}},
+                    "$.consumer.id": {"hash": {}},
+                }
+            }
+        },
         "crm.users": {"email": {"hash": {}}},
     }
     assert document["verify"]["pii_scan"]["allow"] == {"crm.users.email": {"email": ["%"]}}
