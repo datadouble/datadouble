@@ -30,9 +30,10 @@ function server(answers) {
 }
 
 test("the survey is read before the subjects, never alongside them", async () => {
-  const { get, log } = server({ survey: { seq: 7 }, subjects: { subjects: [{ key: "crm.a" }] } });
+  const covered = { "crm.a": { pattern: "pattern/crm.*", glob: "crm.*", disposition: "exclude", decision: 3 } };
+  const { get, log } = server({ survey: { seq: 7 }, subjects: { subjects: [{ key: "crm.a" }], covered } });
   const found = await readAll(get);
-  assert.deepEqual(found, { survey: { seq: 7 }, subjects: [{ key: "crm.a" }] });
+  assert.deepEqual(found, { survey: { seq: 7 }, subjects: [{ key: "crm.a" }], covered });
   assert.deepEqual(log, [
     { path: "survey", overlapping: false },
     { path: "subjects", overlapping: false },

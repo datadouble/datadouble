@@ -176,7 +176,7 @@ def test_the_survey_and_its_subjects_read_back(client: httpx.Client) -> None:
     assert keys == [EMAIL]
     everything = get(client, "/subjects")
     assert {s["key"] for s in items(everything["subjects"])} == {EMAIL, "crm.leads"}
-    assert get(client, "/subjects?under=crm.orders") == {"subjects": []}
+    assert get(client, "/subjects?under=crm.orders") == {"subjects": [], "covered": {}}
     # A table with no history of its own, under which a column has some, reads as empty.
     table = get(client, "/subjects/crm.contacts")
     assert table["kind"] == "table"

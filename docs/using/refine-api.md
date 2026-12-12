@@ -126,7 +126,7 @@ narrow the list:
   columns and their JSON paths.
 
 Each summary has the subject's `key`, its `kind` (`table`, `column`, `path`,
-`size` or `code`), its `parent`, `version` and `aliases`, its `fact_count`,
+`size`, `code` or `pattern`), its `parent`, `version` and `aliases`, its `fact_count`,
 its `current` decision on each channel, the ids of its `proposed`, `stale`
 and `unreviewed` decisions, its open `questions`, its running `inquiries`,
 whether it is `unresolved`, and its `live` decisions, the proposed and
@@ -140,6 +140,13 @@ accepted ones, in brief:
 | `reviewed` | Whether a person accepted it. |
 | `stale` | Whether something it rests on has changed. |
 
+Beside `subjects`, `covered` maps the key of each table in the list, or
+holding a subject in it, to the table pattern it takes its disposition from:
+the pattern's key, its `glob`, its `disposition` and the pattern's
+`decision`. A table a spec excludes only by a pattern has no decision of its
+own, and this is how a client knows it is decided. The session matches
+patterns with its spec's `case_sensitive` setting.
+
 So one request gives a client every subject's decisions, who made them and
 when, which is what the [web view](refine.md#web-view) shows.
 
@@ -149,7 +156,8 @@ One subject's summary, as above, with everything about it in full: its
 `events`, as they are in the log, oldest first, which make its audit trail,
 and its `facts`, `decisions`, `questions` and `inquiries`. Here `questions`
 and `inquiries` list every one, open or not. An old key finds the subject
-under its new name.
+under its new name. A table's `covered` is the table pattern it takes its
+disposition from, as in `GET /subjects`, or null.
 
 ### `GET /events?since=N&limit=M` {#get-events}
 

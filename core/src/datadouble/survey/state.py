@@ -12,16 +12,19 @@ hand can't put the state somewhere the rules don't allow.
 """
 
 import datetime as dt
+import fnmatch
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
+from datadouble.resolve import ends_with
 from datadouble.spec import ExpressionRule, FakerRule
 from datadouble.survey.keys import (
     CodeKey,
     ColumnKey,
     PathKey,
+    PatternKey,
     SizeKey,
     SubjectKey,
     TableKey,
@@ -45,6 +48,8 @@ from datadouble.survey.model import (
     DecisionRejected,
     DecisionStatus,
     DecisionSuperseded,
+    Disposition,
+    DispositionChoice,
     Event,
     EventEvidence,
     Evidence,
@@ -217,7 +222,7 @@ class Unresolved:
 
 _SUBJECTS: dict[Channel, tuple[type, ...]] = {
     Channel.SIZES: (SizeKey,),
-    Channel.DISPOSITION: (TableKey,),
+    Channel.DISPOSITION: (TableKey, PatternKey),
     Channel.HANDLING: (ColumnKey, PathKey),
     Channel.RELATIONS: (ColumnKey,),
 }
@@ -281,6 +286,33 @@ def resolve_key(key: SubjectKey, aliases: Mapping[SubjectKey, SubjectKey]) -> Su
     return aliases.get(rebuilt, rebuilt)
 
 
+@dataclass(frozen=True, slots=True)
+class Coverage:
+    """A table pattern's accepted disposition, which a table it matches takes."""
+
+    pattern: PatternKey
+    disposition: Disposition
+    """``exclude`` or ``structure_only``."""
+    decision: int
+    """The pattern's accepted decision."""
+
+
+_STRENGTH = (Disposition.EXCLUDE, Disposition.STRUCTURE_ONLY)
+"""What a pattern can give a table, strongest first: a build excludes a table both match."""
+
+
+def matches(pattern: PatternKey, table: TableKey, *, case_sensitive: bool) -> bool:
+    """Whether a table pattern matches a table, part by part from the right, as a build does."""
+
+    def fold(text: str) -> str:
+        return text if case_sensitive else text.casefold()
+
+    def same(piece: str, part: str) -> bool:
+        return fnmatch.fnmatchcase(fold(part), fold(piece))
+
+    return ends_with(table.parts, pattern.glob.split("."), same)
+
+
 class State:
     """What a survey's log says now: facts, decisions, questions and who did what."""
 
@@ -331,6 +363,30 @@ class State:
         """Every accepted decision on ``channel``, in subject order."""
         found = [self.decisions[seq] for (_, on), seq in self.current.items() if on is channel]
         return sorted(found, key=lambda record: str(record.subject))
+
+    def covering(self, table: TableKey, *, case_sensitive: bool) -> Coverage | None:
+        """The table pattern whose accepted disposition ``table`` takes, if any.
+
+        A table a spec's ``exclude`` or ``structure_only`` covers only through
+        a pattern has no decision of its own: it takes the pattern's, as a
+        build does. Where several match, ``exclude`` wins, then the earliest
+        decision. ``case_sensitive`` is the spec's setting of that name.
+        """
+        found: list[Coverage] = []
+        resolved = self.resolve(table)
+        # A table's alias resolves to a table: only another table can rename one.
+        current = resolved if isinstance(resolved, TableKey) else table
+        for record in self.accepted(Channel.DISPOSITION):
+            subject, choice = record.subject, record.choice
+            if (
+                isinstance(subject, PatternKey)
+                and isinstance(choice, DispositionChoice)
+                and choice.disposition in _STRENGTH
+                and matches(subject, current, case_sensitive=case_sensitive)
+            ):
+                found.append(Coverage(subject, choice.disposition, record.id))
+        found.sort(key=lambda each: (_STRENGTH.index(each.disposition), each.decision))
+        return found[0] if found else None
 
     def proposed(self) -> list[DecisionRecord]:
         """Decisions waiting to be accepted or rejected, oldest first."""

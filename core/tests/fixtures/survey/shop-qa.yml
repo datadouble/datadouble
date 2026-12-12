@@ -44,6 +44,7 @@ exclude:
   - "*_backup"
   - "tmp_*"
   - "old_*"
+  - "TABLE *"          # imported by hand, named by the import tool
   # And a few named ones the patterns miss.
   - export_queue
   - carts_archive
@@ -57,6 +58,7 @@ structure_only:
   - support_tickets
   - email_outbox
   - webhooks_log
+  - "log_*"
 
 anonymize:
   # A customer is one person across tables: the same real value gets the same

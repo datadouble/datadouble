@@ -13,7 +13,10 @@ and type:
   ``[*]`` for every element or member (``.*`` means the same) and ``[0]`` for
   one element;
 - a size, ``size/qa``, one of the specs the survey renders;
-- a code base at a revision, ``code/web-app@4f2a1c``.
+- a code base at a revision, ``code/web-app@4f2a1c``;
+- a table pattern, ``pattern/temp_*``, a glob a spec's ``exclude`` or
+  ``structure_only`` names, written after the prefix exactly as the spec
+  writes it.
 
 Every table of a survey has the same number of parts, the number its
 pipeline's specs name tables with, so ``crm.contacts.email`` is a column in a
@@ -42,6 +45,10 @@ _MEMBER = re.compile(r"""^[^.\[\]\s'"*]+$""")
 _CODE = re.compile(r"^code/(?P<name>[a-z0-9][a-z0-9._-]{0,62})@(?P<revision>[A-Za-z0-9._-]{1,64})$")
 _SOURCE = "source/"
 _SIZE = "size/"
+_PATTERN = "pattern/"
+GLOB: frozenset[str] = frozenset("*?[")
+"""The characters that make a spec's table name a pattern."""
+_LINE = re.compile(r"^[^\x00-\x1f\x7f]{1,500}$")
 
 
 def _quote(part: str) -> str:
@@ -137,10 +144,34 @@ class CodeKey:
         return f"code/{self.name}@{self.revision}"
 
 
+@dataclass(frozen=True, order=True, slots=True)
+class PatternKey:
+    """A table pattern, such as ``pattern/temp_*``: a glob a spec's table lists name.
+
+    ``glob`` is as the spec writes it, spaces and all. It matches tables as a
+    build matches them, part by part from the right.
+    """
+
+    glob: str
+
+    def __post_init__(self) -> None:
+        """Refuse a name that isn't a glob, or that a spec's list can't hold."""
+        if not _LINE.match(self.glob) or self.glob != self.glob.strip():
+            message = f"a table pattern is one line with no space at either end: {self.glob!r}"
+            raise SubjectKeyError(message)
+        if not GLOB.intersection(self.glob):
+            message = f"a table pattern has *, ? or [ in it: {self.glob!r}"
+            raise SubjectKeyError(message)
+
+    def __str__(self) -> str:
+        """The key as written."""
+        return f"{_PATTERN}{self.glob}"
+
+
 type DataKey = TableKey | ColumnKey | PathKey
 """A key for something in the source's data."""
 
-type SubjectKey = SourceKey | TableKey | ColumnKey | PathKey | SizeKey | CodeKey
+type SubjectKey = SourceKey | TableKey | ColumnKey | PathKey | SizeKey | CodeKey | PatternKey
 """Any subject a survey can hold events about."""
 
 
@@ -216,16 +247,9 @@ def column_key(text: str) -> ColumnKey:
 
 def parse_key(text: str, table_parts: int) -> SubjectKey:
     """Parse a subject key, for a source whose table names have ``table_parts`` parts."""
-    if text.startswith(_SOURCE):
-        return SourceKey(SourceName(_named("source", text[len(_SOURCE) :])))
-    if text.startswith(_SIZE):
-        return SizeKey(_named("size", text[len(_SIZE) :]))
-    if text.startswith("code/"):
-        found = _CODE.match(text)
-        if found is None:
-            message = f"code key {text!r} must be code/<name>@<revision>"
-            raise SubjectKeyError(message)
-        return CodeKey(found["name"], found["revision"])
+    prefixed = _prefixed(text)
+    if prefixed is not None:
+        return prefixed
     parts, rest = _parts(text)
     if rest.startswith(":"):
         if len(parts) != table_parts + 1:
@@ -245,6 +269,23 @@ def parse_key(text: str, table_parts: int) -> SubjectKey:
         f" and a column {table_parts + 1}"
     )
     raise SubjectKeyError(message)
+
+
+def _prefixed(text: str) -> SubjectKey | None:
+    """A key that starts with its kind, such as ``size/qa``; None for a data key."""
+    if text.startswith(_SOURCE):
+        return SourceKey(SourceName(_named("source", text[len(_SOURCE) :])))
+    if text.startswith(_SIZE):
+        return SizeKey(_named("size", text[len(_SIZE) :]))
+    if text.startswith(_PATTERN):
+        return PatternKey(text[len(_PATTERN) :])
+    if text.startswith("code/"):
+        found = _CODE.match(text)
+        if found is None:
+            message = f"code key {text!r} must be code/<name>@<revision>"
+            raise SubjectKeyError(message)
+        return CodeKey(found["name"], found["revision"])
+    return None
 
 
 def _named(kind: str, name: str) -> str:

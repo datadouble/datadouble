@@ -272,9 +272,11 @@ writes no line for either.
 Some things stay for a person to decide. Drift's questions stay questions,
 and nothing is adopted for a subject drift asked about. Rules for a JSON
 column and for a path inside it, and a size that extends one that wasn't
-adopted, stay proposals. A table that a spec excludes only by a pattern,
-such as `"tmp_*"`, has no decision of its own, so the web view shows it with
-no disposition. A table whose name doesn't fit the survey's table parts, or
+adopted, stay proposals. A pattern in `exclude` or `structure_only`, such
+as `"tmp_*"`, is adopted as a decision on the pattern itself
+(`pattern/tmp_*`), not one per table. A table it matches gets no decision
+of its own and is neither kept nor judged: it takes the pattern's
+disposition, as a build does. A table whose name doesn't fit the survey's table parts, or
 whose name in the survey another table shares, is left out, and the
 session says which.
 
@@ -628,7 +630,11 @@ as a small one.
 A node is **unresolved** when a question about it has no answer yet:
 
 - a table with no accepted disposition, so nobody has decided whether to
-  keep it, keep only its structure (`structure_only`) or exclude it;
+  keep it, keep only its structure (`structure_only`) or exclude it. A
+  table that a table pattern's accepted `exclude` or `structure_only`
+  matches has one: it shows a badge such as `exclude by tmp_*`, and its
+  details say which pattern and decision. Where its own disposition and a
+  pattern's disagree, the one that copies less applies, as in a build;
 - a column or JSON path of a kept table with no accepted handling, so
   nobody has decided which rule it gets, if any. A JSON column whose paths
   are in the tree is answered through its paths instead, and a path with no

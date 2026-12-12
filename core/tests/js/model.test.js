@@ -50,7 +50,7 @@ test("the tree puts tables under databases, columns under tables and paths under
   const everything = [...tree.nodes.keys(), "group:other"].filter((id) => !id.startsWith("code/"));
   const rows = rowsOf(tree, {}, everything);
   assert.deepEqual(labels(rows), [
-    "Sources, sizes and code",
+    "Sources, sizes, table patterns and code",
     "  code/web@abc",
     "crm",
     "  contacts",
@@ -123,6 +123,49 @@ test("the columns of an excluded or structure-only table need no handling", () =
   assert.deepEqual(kept.get("crm.audit.body:$.ip").reasons, ["no handling"]);
 });
 
+test("a table a pattern covers takes the pattern's disposition", () => {
+  const exclude = { pattern: "pattern/temp_*", glob: "temp_*", disposition: "exclude", decision: 4 };
+  const structure = { pattern: "pattern/log_*", glob: "log_*", disposition: "structure_only", decision: 5 };
+  const kept = summary("crm.temp_keep", "table", null, { decided: { disposition: HUMAN } });
+  kept.live[0].choice = { channel: "disposition", disposition: "keep" };
+  const own = summary("crm.log_own", "table", null, { decided: { disposition: HUMAN } });
+  own.live[0].choice = { channel: "disposition", disposition: "exclude" };
+  const { nodes } = model.buildTree(
+    [
+      summary("crm.temp_1.id", "column", "crm.temp_1"),
+      kept,
+      summary("crm.temp_keep.id", "column", "crm.temp_keep"),
+      own,
+      summary("crm.log_own.id", "column", "crm.log_own"),
+      summary("crm.plain.id", "column", "crm.plain"),
+    ],
+    2,
+    { "crm.temp_1": exclude, "crm.temp_keep": exclude, "crm.log_own": structure, "crm.gone": exclude },
+  );
+  // No disposition of its own, yet decided: no reason, and its columns need no handling.
+  assert.deepEqual(nodes.get("crm.temp_1").reasons, []);
+  assert.deepEqual(nodes.get("crm.temp_1.id").reasons, []);
+  assert.equal(model.dispositionOf(nodes.get("crm.temp_1")), "exclude");
+  // An exclude pattern beats a table's own keep, as a build applies them.
+  assert.equal(model.dispositionOf(nodes.get("crm.temp_keep")), "exclude");
+  assert.deepEqual(nodes.get("crm.temp_keep.id").reasons, []);
+  // A table's own exclude beats a structure_only pattern.
+  assert.equal(model.dispositionOf(nodes.get("crm.log_own")), "exclude");
+  assert.deepEqual(nodes.get("crm.plain").reasons, ["no disposition"]);
+  assert.equal(model.dispositionOf(nodes.get("crm.plain")), undefined);
+  assert.equal(
+    model.describeCoverage(exclude),
+    "Excluded by the table pattern temp_* (pattern/temp_*, decision 4)",
+  );
+  assert.equal(
+    model.describeCoverage(structure),
+    "Copied without rows (structure_only) by the table pattern log_* (pattern/log_*, decision 5)",
+  );
+  assert.equal(model.describeCoverage(null), null);
+  assert.equal(model.describeCoverage(undefined), null);
+  assert.equal(model.touched([{ type: "decision.accepted", subject: "pattern/temp_*" }]).everything, true);
+});
+
 test("the judge pass's progress reads as one line", () => {
   const pass = { state: "running", tables: 12, judged: 3, failed: 0, columns: 140, columns_judged: 30, model: "judge-small", skipped: 0, errors: [] };
   assert.equal(model.describePass(null), null);
@@ -161,7 +204,7 @@ test("a node counts the unresolved nodes below it", () => {
 
 test("closed nodes keep their children out of the rows", () => {
   const rows = rowsOf(small());
-  assert.deepEqual(labels(rows), ["Sources, sizes and code", "crm", "sales"]);
+  assert.deepEqual(labels(rows), ["Sources, sizes, table patterns and code", "crm", "sales"]);
   assert.deepEqual(
     rows.map((row) => [row.expandable, row.open]),
     [
@@ -175,10 +218,10 @@ test("closed nodes keep their children out of the rows", () => {
 test("hiding a level lifts what is under it, named in full", () => {
   const tree = small();
   const rows = rowsOf(tree, { databases: false }, ["crm.contacts"]);
-  assert.deepEqual(labels(rows), ["Sources, sizes and code", "crm.contacts", "  email", "  name", "crm.leads", 'sales."order items"']);
+  assert.deepEqual(labels(rows), ["Sources, sizes, table patterns and code", "crm.contacts", "  email", "  name", "crm.leads", 'sales."order items"']);
   const columns = rowsOf(tree, { databases: false, tables: false });
   assert.deepEqual(labels(columns), [
-    "Sources, sizes and code",
+    "Sources, sizes, table patterns and code",
     "crm.contacts.email",
     "crm.contacts.name",
     "crm.leads.payload",
@@ -187,7 +230,7 @@ test("hiding a level lifts what is under it, named in full", () => {
 
 test("hiding columns hides their JSON paths too", () => {
   const rows = rowsOf(small(), { columns: false }, ["database:crm", "crm.leads"]);
-  assert.deepEqual(labels(rows), ["Sources, sizes and code", "crm", "  contacts", "  leads", "sales"]);
+  assert.deepEqual(labels(rows), ["Sources, sizes, table patterns and code", "crm", "  contacts", "  leads", "sales"]);
   assert.equal(rows[3].expandable, false);
 });
 
