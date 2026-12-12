@@ -193,8 +193,12 @@ def apply_fixup(client: Client, fixup: Fixup) -> None:
 
 
 def _typed(original: object, replacement: str) -> object:
-    """Keep integer fields integers when a hash replaced them."""
-    if isinstance(original, int) and not isinstance(original, bool) and replacement.isdigit():
+    """Keep integer fields integers when a hash or a fixed integer replaced them."""
+    if (
+        isinstance(original, int)
+        and not isinstance(original, bool)
+        and replacement.removeprefix("-").isdigit()
+    ):
         return int(replacement)
     return replacement
 

@@ -12,6 +12,23 @@ entry here says how to move to it.
 
 ### Added
 
+- **A `fixed` anonymization rule**
+  ([#313](https://github.com/datadouble/datadouble/issues/313), decision 210).
+  `fixed: "0.0.0.0"` sets every value of a column, or of a JSON path, to one
+  value: a string, number, boolean or `null`. It works on every engine with
+  column rules. The plan refuses a value the column can't store: too long,
+  of the wrong type, with characters its character set lacks, or in a
+  column in a unique index. The PostgreSQL and MySQL catalogs now record
+  each column's unique indexes and narrow character set for that check. A
+  survey proposes, renders and reads back `fixed` as a handling method.
+- **Public data in a survey**
+  ([#314](https://github.com/datadouble/datadouble/issues/314), decision 210).
+  The handling method `public_data` keeps real values that are public, such
+  as the names of the businesses a product lists, and needs a reason. It
+  renders the reason as a comment and, for each scan finding in its
+  evidence, a `verify.pii_scan.allow` entry whose comment starts `public
+  data:`, which drift reads back. Scan evidence can now name any kind the
+  PII scan reports, such as `personal-name`.
 - **The survey format**
   ([#290](https://github.com/datadouble/datadouble/issues/290), decision 196).
   A survey keeps what is known and decided about a pipeline's source in one

@@ -461,7 +461,7 @@ class RemovePattern(Decide):
     glob: Glob
 
 
-REASONED: frozenset[Method] = frozenset()
+REASONED: frozenset[Method] = frozenset({Method.PUBLIC_DATA})
 """Handling methods a person gives a reason for, whatever the request: the reason is part of
 what makes the method safe to choose."""
 

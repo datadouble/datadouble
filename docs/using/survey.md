@@ -393,7 +393,11 @@ The work in that session runs in this order:
    that it is unused.
 3. Review each unreviewed handling decision, and answer each question about
    a column. Accept a decision to mark it reviewed, or supersede it with
-   another rule, `keep_real` or `false_alarm`.
+   another rule, `keep_real`, `public_data` or `false_alarm`. Choose
+   `public_data`, with its reason, for real values that are public on
+   purpose, such as the names and office numbers of the businesses a product
+   lists: unlike `keep_real`, it tells the PII scan to accept what it finds
+   there.
 4. Ask [inquiries](../inquiries.md) where the evidence isn't enough, such as
    `try_rule` on a proposed rule, or `verdict` on a column the survey's
    model didn't judge.

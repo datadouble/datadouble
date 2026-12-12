@@ -204,8 +204,8 @@ A session also serves a web view at `/` (`docs/using/refine.md#web-view`),
 where a person reviews the survey as a tree and accepts or rejects
 proposals. Point people at the session's address, never at a URL holding a
 token. It shows a column with no handling decision as unresolved, so propose
-`keep_real` or `false_alarm`, with your reasoning, for a column that needs
-no rule. A table's details there have a row preview
+`keep_real`, `public_data` or `false_alarm`, with your reasoning, for a
+column that needs no rule. A table's details there have a row preview
 (`docs/using/refine.md#web-preview`): sampled rows under no rules, the
 spec's rules or the open proposals, with made-up values in place of real
 ones. Suggest it when a person wants to see what a rule does to whole rows.
@@ -230,8 +230,13 @@ Go through it with the person in this order, and wait for answers:
    numbers"), the rule, and what it does with a made-up example ("an email
    such as `ann@example.com` becomes a fake one"). The person accepts it,
    replaces it with another rule, keeps the value real on purpose
-   (`keep_real`), or calls it a false alarm (`false_alarm`). Never quote a
-   value from the source.
+   (`keep_real`), keeps it because it is public (`public_data`, with a
+   `reason`, for the names or office numbers of businesses a product lists),
+   or calls it a false alarm (`false_alarm`). `keep_real` leaves the PII
+   scan flagging the column, so a public column the scan flags needs
+   `public_data`. A column that can hold one value in every row, such as an
+   IP address, takes `fixed` (`{"fixed": "0.0.0.0"}`). Never quote a value
+   from the source.
 4. **Where the evidence isn't enough,** propose an inquiry
    (`docs/inquiries.md`): `shape` or `distinct` for what a column holds,
    `verdict` for a column no model judged, `try_rule` to see what a rule

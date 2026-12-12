@@ -32,7 +32,10 @@ from datadouble.planner import (
     plan,
 )
 from datadouble.spec import (
+    FixedRule,
     ImageFormat,
+    NullOptions,
+    NullRule,
     ObjectLevel,
     Spec,
     Strategy,
@@ -664,6 +667,84 @@ def test_scrub_rules_need_text() -> None:
     assert caught.value.problems == ("public.users.note is a integer column; this rule needs text",)
 
 
+def test_fixed_values_must_fit_their_column() -> None:
+    body = """
+anonymize:
+  users:
+    email:
+      fixed: "nobody@example.com"
+    note:
+      fixed: null
+    created:
+      fixed: 0
+    name:
+      fixed: true
+"""
+    rules = {str(rule.column): rule.rule for rule in planned(body).anonymization}
+    assert rules["public.users.email"] == FixedRule(fixed="nobody@example.com")
+    # fixed: null is the null rule, which every engine applies itself.
+    assert rules["public.users.note"] == NullRule(null=NullOptions())
+    assert rules["public.users.created"] == FixedRule(fixed=0)
+    assert rules["public.users.name"] == FixedRule(fixed=True)
+
+
+def test_fixed_values_a_column_cannot_store_fail_the_plan() -> None:
+    caps = CAPABILITIES.model_copy(
+        update={"limits": (TypeLimit(pattern=r"varchar\((\d+)\)", unit=LimitUnit.CHARACTERS),)}
+    )
+    body = """
+anonymize:
+  users:
+    email:
+      fixed: "far too long"
+    name:
+      fixed: null
+    created:
+      fixed: "zero"
+    note:
+      fixed: "€"
+"""
+    live = _with_column("email", type="varchar(4)")
+    live = live.model_copy(
+        update={
+            "tables": (
+                live.tables[0].model_copy(
+                    update={
+                        "columns": tuple(
+                            c.model_copy(update={"charset": "LATIN1", "unique": True})
+                            if c.name == "note"
+                            else c
+                            for c in live.tables[0].columns
+                        )
+                    }
+                ),
+                *live.tables[1:],
+            )
+        }
+    )
+    with pytest.raises(PlanError) as caught:
+        planned(body, live=live, lock=live, capabilities=caps)
+    assert caught.value.problems == (
+        "public.users.email holds at most 4 characters, and the fixed value is 12 long",
+        "public.users.name cannot be null, so the null rule cannot apply",
+        "public.users.created is a integer column; this rule needs text",
+        (
+            "public.users.note stores the LATIN1 character set, which can't hold every"
+            " character of the fixed value"
+        ),
+        (
+            "public.users.note is in a unique index, so no two rows can share the fixed"
+            " value; use a faker with unique, or hash"
+        ),
+    )
+    huge = "anonymize:\n  users:\n    created:\n      fixed: 9223372036854775808\n"
+    with pytest.raises(PlanError) as caught:
+        planned(huge)
+    assert caught.value.problems == (
+        "public.users.created is an integer column, and the fixed value is out of its range",
+    )
+
+
 def test_rules_on_text_columns_carry_their_limit() -> None:
     limits = (
         TypeLimit(pattern=r"varchar\((\d+)\)", unit=LimitUnit.CHARACTERS),
@@ -737,6 +818,16 @@ def test_rules_on_generated_columns_are_refused() -> None:
             "anonymize:\n  users:\n    note:\n      null: {}\n", live=one_source, lock=one_source
         )
     assert "anonymize that column instead" in caught.value.problems[0]
+
+
+def test_a_column_that_becomes_unique_or_narrow_has_changed() -> None:
+    live = _with_column("note", unique=True, charset="latin1")
+    with pytest.raises(PlanError) as caught:
+        planned(live=live, lock=shop())
+    assert caught.value.problems[0] == (
+        "strict mode: column-changed public.users.note: locked as text (null), "
+        "now text (null) unique in latin1"
+    )
 
 
 def test_a_column_that_becomes_generated_has_changed() -> None:

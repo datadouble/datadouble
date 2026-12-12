@@ -2924,6 +2924,19 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 
 **Why:** Budgets are policy about production data, so losing them on a crash would quietly lift every limit, and the owner would have to remember to set them again. The log is the survey's only durable store, so a budget belongs there, with its reasoning. Usage is different: writing a charge per inquiry would bloat the log with bookkeeping, and an hour of usage forgotten in a restart costs at most an hour's extra reads. Queuing an over-budget inquiry would hide the limit from the driver and run it later with nobody watching, so the session refuses it and says when to come back. Charging rows and calls as they happen, rather than estimating them up front, keeps the counts true at the price of one inquiry's overshoot.
 
+### 210. `fixed` is a value rule, and `public_data` keeps its reason in the spec {#decision-210}
+
+**Decided:** The anonymization strategy `fixed` writes one value in every row, and the survey's handling method `public_data` keeps real values that are public, with a reason the spec carries. The [anonymization](anonymization.md#fixed) and [rendering](survey-rendering.md#handling) pages document them.
+
+- **`fixed` runs value by value.** Datadouble maps every distinct value to the fixed one, as it maps fakes, so `fixed` works on every engine with column rules and at JSON paths, with no engine language. Like the other value rules, it leaves nulls null. `fixed: null` is the `null` rule.
+- **The plan checks the value against the column.** A text column takes any value as its text, and an integer column an integer. The value must fit the column's length and character set, and a column in a unique index takes none, since two rows would share it. The catalog records each column's unique indexes and narrow character set (`unique`, `charset`) where the adapter reads them: PostgreSQL and MySQL so far.
+- **`public_data` needs a reason, in the choice.** The reason is part of the handling decision, not its reasoning, and the survey refuses a `public_data` decision without one. Rendering writes the reason, whole, where the rule would be and above the decision's `verify.pii_scan.allow` entry, as `# public data: <reason>`.
+- **A person says why, too.** `public_data` is a method that needs a reason whatever the request ([decision 230](#decision-230)), so a person changing to it or accepting it gives their `reasoning` as well.
+- **The comment is the marker.** Drift reads an allow entry whose comment starts `public data:` back as `public_data`, and any other as `false_alarm`. A person who writes the comment by hand gets the same decision.
+- **Evidence can name any scan detector.** A scan finding in a decision's evidence is one of the survey's signals or any kind the PII scan reports, such as `personal-name`, so a decision can allow names under JSON keys.
+
+**Why:** An expression or hook that sets a constant hides the change from the build or ties it to one engine, while a value rule needs nothing from the engine but the mapping it already applies. Checking the value at plan time turns a failure hours into a build into a message before it starts. Public values that look personal are kept on purpose, unlike a false alarm, and unlike `keep_real` they must pass the scan; a reason in the spec tells the next reader why they are real, and carrying it in a comment keeps the spec format unchanged.
+
 ### 230. People change, confirm and undo decisions, and undo writes new events {#decision-230}
 
 **Decided:** A person with the owner's role can change any decision in one request, confirm a decision adopted from a starting spec, and undo what they did in the session. Decision 250 lets a decider do the same where they decide. The [refine session](using/refine.md#change) page and the [API](using/refine-api.md#changes) document it.

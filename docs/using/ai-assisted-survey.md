@@ -355,8 +355,9 @@ Datadouble's, and the rounded, dashed boxes are files.
    the survey accepts the ones its evidence agrees with.
 5. **Review every decision and answer every question**, in a
    [refine session](refine.md). You can accept a decision as it stands,
-   supersede it with a different rule, keep the value real on purpose (a
-   public fact, for example), decide it's a false alarm, or ask the
+   supersede it with a different rule, keep the value real on purpose, mark
+   it public data with the reason it is public (the names of the firms a
+   product lists, for example), decide it's a false alarm, or ask the
    column's owner. A coding agent can read the survey with you and write up
    the decisions you choose, with the reason for each.
 6. **Check and test.** Run `datadouble lock` again and then `datadouble

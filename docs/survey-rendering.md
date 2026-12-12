@@ -34,7 +34,7 @@ describe it:
 | `subset.seeds` | the size's seeds |
 | `exclude`, `structure_only` | the dispositions of tables and table patterns |
 | `anonymize` | column and JSON path handling |
-| `verify.pii_scan.allow` | false alarms that a PII scan finding backs |
+| `verify.pii_scan.allow` | false alarms and public data that a PII scan finding backs |
 | `subset.virtual_fks` | the references columns make |
 
 Everything else is hand-written: `sources`, `subset.follow`,
@@ -90,7 +90,7 @@ full name and then the column. The decision's rule is the spec's rule, so
 Only an `expression` decision takes a `where` condition, since it is the one
 rule a spec can limit to some rows. The condition becomes the expression's
 `where`. The survey refuses a decision that sets `where` on any other method,
-`keep_real` and `false_alarm` included, so such a decision never reaches
+the methods that keep real values included, so such a decision never reaches
 rendering.
 
 JSON paths inside a column render as the column's `paths` rule, one entry a
@@ -106,9 +106,11 @@ spelling takes the decided rule and the second goes. A column can have a rule fo
 whole column or rules for paths inside it, not both, and a survey that has
 both fails to render.
 
-`keep_real` and `false_alarm` decisions keep the column's real values, so
-they render no rule. Each renders a comment instead, where the rule would
-be, so a reader of the spec sees that the column was looked at:
+`keep_real`, `public_data` and `false_alarm` decisions keep the column's
+real values, so they render no rule. Each renders a comment instead, where
+the rule would be, so a reader of the spec sees that the column was looked
+at. A `public_data` comment gives the decision's reason, whole, rather than
+its reasoning:
 
 ```yaml
 anonymize:
@@ -117,13 +119,33 @@ anonymize:
     email:
       faker: email
     # crm.contacts.notes keeps real values: Staff notes written by our own people. (decision 31)
+  # crm.firms.name is public data: the firms we list, by the names they publish (decision 44)
 ```
 
-A `false_alarm` whose evidence includes a PII scan finding also renders an
-entry in `verify.pii_scan.allow`, so the scan accepts every value its
-detector flags in that column or path: `crm.contacts.email: {email: ["%"]}`.
-A scan finding from the survey's own `ipv4` detector renders no entry, since
-the PII scan doesn't look for it.
+A `false_alarm` or `public_data` decision whose evidence includes a PII scan
+finding also renders an entry in `verify.pii_scan.allow`, so the scan
+accepts every value its detector flags in that column or path:
+`crm.contacts.email: {email: ["%"]}`. The finding can be of any kind the
+scan reports, such as `personal-name` for names under a JSON key like
+`first_name`. A scan finding from the survey's own `ipv4` detector renders no
+entry, since the PII scan doesn't look for it.
+
+A `keep_real` decision renders no allow entry, so the scan still flags every
+value it finds in the column. That is why a column of public names or phone
+numbers needs `public_data` rather than `keep_real`: without the entry, the
+build fails verification. A `public_data` allow entry carries a comment that
+starts `public data:` and gives the reason, which is how drift tells it from
+a false alarm when it reads the spec back:
+
+```yaml
+verify:
+  pii_scan:
+    allow:
+      # public data: the firms we list, by the names they publish (decision 44)
+      crm.firms.payload$.contact.first_name:
+        personal-name:
+          - '%'
+```
 
 ### References {#references}
 
@@ -149,7 +171,9 @@ A decision that a column refers to nothing renders no entry.
 
 A rendered rule, table entry, seed list or allow entry can have a comment
 above it: the decision's reasoning on one line, cut to 100 characters, and
-the decision's id. A decision only a session accepted says so, as in
+the decision's id. A `public_data` decision's comments give its reason
+instead, never cut, since drift reads it back. A decision only a session
+accepted says so, as in
 `(decision 12, unreviewed)`, until a person accepts it too. So a pull
 request that changes a spec shows why each changed line is there, and which
 lines no person has looked at. A person who changes a decision without
@@ -160,8 +184,8 @@ and where a person or an agent gave the decision's reasoning. Drift's own
 reasoning only says what the file said, such as `crm-qa.yml gives
 crm.audit_log exclude`, so an entry whose decision came from drift and whose
 value didn't change gets no comment. Nor does an entry whose file already
-has the same comment above it. A `keep_real` or `false_alarm` comment is
-written only for a decision a person or agent proposed.
+has the same comment above it. A `keep_real`, `public_data` or `false_alarm`
+comment is written only for a decision a person or agent proposed.
 
 A comment is always one line. A name can hold a line break, since quoted
 identifiers in SQL and member names in JSON allow one, so every character a
@@ -298,7 +322,12 @@ Drift reads each difference this way:
   proposal.
 - An `allow` entry that excuses whole kinds, such as `{email: ["%"]}`,
   proposes a `false_alarm` whose evidence is a scan finding of each kind. Its
-  count of matched values is unknown, so the finding has none.
+  count of matched values is unknown, so the finding has none. When a comment
+  line above the entry starts `public data:`, the entry proposes
+  `public_data` instead, with the rest of the line as its reason, less the
+  decision a rendering cites. So a comment written by hand,
+  `# public data: listed firms`, reads back as `public_data` too.
+- A `fixed: null` rule proposes `null`, since the two are the same rule.
 - A column the survey anonymizes, or allows findings in, that no spec does,
   proposes `keep_real`.
 - A `virtual_fks` entry from one column to one column proposes that

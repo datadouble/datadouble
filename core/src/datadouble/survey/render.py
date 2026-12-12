@@ -15,7 +15,8 @@ A survey owns only some of a spec's settings:
 - ``exclude`` and ``structure_only``, from the dispositions of tables and of
   table patterns;
 - ``anonymize``, from column and JSON path handling;
-- ``verify.pii_scan.allow``, from false alarms that a PII scan finding backs;
+- ``verify.pii_scan.allow``, from false alarms and public data that a PII scan
+  finding backs;
 - ``subset.virtual_fks``, from the references columns are decided to make.
 
 A size that extends another gets only the first three: everything else it
@@ -79,7 +80,6 @@ from datadouble.survey.model import (
     ScanEvidence,
     SizesChoice,
 )
-from datadouble.survey.profiling import Signal
 from datadouble.survey.state import (
     DecisionRecord,
     Review,
@@ -98,10 +98,8 @@ class SpecFileError(SurveyError):
     """A spec file that isn't a YAML mapping, or whose owned settings don't fit the spec."""
 
 
-SCAN_KINDS: Final = frozenset(str(kind) for kind in Signal) & frozenset(
-    str(kind) for kind in Detector
-)
-"""The kinds both a survey's profiling and the PII scan report: what a false alarm can allow."""
+SCAN_KINDS: Final = frozenset(str(kind) for kind in Detector)
+"""The kinds the PII scan reports: what a false alarm or public data can allow."""
 
 ALLOW_ALL: Final = "%"
 """The ``LIKE`` pattern that allows every value a detector flags."""
@@ -489,12 +487,33 @@ def emit(item: Item, indent: int) -> list[str]:
 
 
 def _line(record: DecisionRecord) -> str:
-    """A decision's reasoning on one line, with its id, and whether a person accepted it."""
+    """A decision's reasoning on one line, with its id, and whether a person accepted it.
+
+    Public data says its reason instead, whole, so drift can read it back.
+    """
+    reason = _reason(record)
+    if reason is not None:
+        return f"{reason}{_cited(record)}"
     reasoning = " ".join((record.reasoning or "no reason given").split())
     if len(reasoning) > _COMMENT_WIDTH:
         reasoning = reasoning[: _COMMENT_WIDTH - 3].rstrip() + "..."
+    return f"{reasoning}{_cited(record)}"
+
+
+def _cited(record: DecisionRecord) -> str:
+    """`` (decision 4)``, or `` (decision 4, unreviewed)`` until a person accepts it."""
     review = ", unreviewed" if record.review is Review.UNREVIEWED else ""
-    return f"{reasoning} (decision {record.id}{review})"
+    return f" (decision {record.id}{review})"
+
+
+def _reason(record: DecisionRecord) -> str | None:
+    """Why a public data decision's values are public; None for other decisions."""
+    choice = record.choice
+    return choice.reason if isinstance(choice, HandlingChoice) else None
+
+
+PUBLIC_DATA = "public data: "
+"""How the comment on a public data decision's ``allow`` entry starts, which drift reads."""
 
 
 def _told(record: DecisionRecord) -> bool:
@@ -1105,13 +1124,22 @@ def _rule(record: DecisionRecord) -> JsonValue | None:
 
 
 def scan_kinds(evidence: Iterable[Evidence]) -> tuple[str, ...]:
-    """The kinds of scan finding a false alarm's evidence names: what its allow entry excuses."""
+    """The kinds of scan finding a decision's evidence names: what its allow entry excuses."""
     found = {str(item.scan) for item in evidence if isinstance(item, ScanEvidence)}
     return tuple(sorted(found & SCAN_KINDS))
 
 
+ALLOWING = frozenset({Method.FALSE_ALARM, Method.PUBLIC_DATA})
+"""The methods whose scan evidence renders an ``allow`` entry."""
+
+_KEPT: dict[Method | None, str] = {
+    Method.FALSE_ALARM: "is a false alarm",
+    Method.PUBLIC_DATA: "is public data",
+}
+
+
 def _kept(record: DecisionRecord) -> Item:
-    what = "is a false alarm" if _method(record) is Method.FALSE_ALARM else "keeps real values"
+    what = _KEPT.get(_method(record), "keeps real values")
     return _note(f"{record.subject} {what}: {_line(record)}", told=_told(record))
 
 
@@ -1155,10 +1183,12 @@ def _handling(state: State) -> tuple[tuple[Item, ...], tuple[Item, ...]]:
         subject = record.subject
         if isinstance(subject, PathKey):
             paths.setdefault(subject.column, []).append((subject, record))
-        kinds = scan_kinds(record.evidence) if _method(record) is Method.FALSE_ALARM else ()
+        kinds = scan_kinds(record.evidence) if _method(record) in ALLOWING else ()
         if kinds and isinstance(subject, ColumnKey | PathKey):
             entry: dict[str, JsonValue] = {kind: [ALLOW_ALL] for kind in kinds}
-            item = Item(allow_name(subject), entry, (_line(record),), subject, told=_told(record))
+            reason = _reason(record)
+            comment = _line(record) if reason is None else PUBLIC_DATA + _line(record)
+            item = Item(allow_name(subject), entry, (comment,), subject, told=_told(record))
             allow.append(item)
     tables: dict[TableKey, list[Item]] = {}
     for column in sorted({*columns, *paths}, key=str):
@@ -1328,11 +1358,45 @@ def _value(entry: _Entry, indent: int, *, sequence: bool) -> JsonValue:
     raise _UnspliceableError
 
 
+_CITED = re.compile(r" \(decision \d+(?:, unreviewed)?\)$")
+
+
+def public_reasons(text: str) -> dict[str, str]:
+    """The reason each ``verify.pii_scan.allow`` entry's comment gives for public data, by name.
+
+    An entry is public data when a comment line above it starts ``public
+    data:``. Its reason is the rest of the line, without the decision a
+    rendering cites. A file whose layout the splice can't follow has none.
+    """
+    lines = text.splitlines()
+    indent = 0
+    try:
+        for key in ("verify", "pii_scan", "allow"):
+            _, entries, _ = _entries(lines, indent)
+            entry = next((found for found in entries if found.key == key), None)
+            lines = [] if entry is None else entry.lines[1:]
+            content = [line for line in lines if _content((line,))]
+            if not content:
+                return {}
+            indent = _depth(content[0])
+        _, entries, _ = _entries(lines, indent)
+    except _UnspliceableError:
+        return {}
+    reasons: dict[str, str] = {}
+    for entry in entries:
+        for line in entry.lead:
+            comment = line.strip().removeprefix("#").strip()
+            reason = _CITED.sub("", comment.removeprefix(PUBLIC_DATA)).strip()
+            if comment.startswith(PUBLIC_DATA) and reason:
+                reasons[entry.key] = reason
+    return reasons
+
+
 def _is_note(stripped: str) -> bool:
     """Whether a comment line is a note an earlier rendering wrote on a column's real values."""
     return (
         stripped.startswith("# ")
-        and (" keeps real values: " in stripped or " is a false alarm: " in stripped)
+        and any(f" {what}: " in stripped for what in (*_KEPT.values(), "keeps real values"))
         and bool(_RENDERED.fullmatch(stripped))
     )
 

@@ -201,10 +201,19 @@ A `choice` names its channel:
 | `relations` | column | `{"channel": "relations", "parent": "crm.accounts.id"}`, optionally with `when`; no `parent` says it references nothing |
 | `sizes` | size, such as `size/qa` | `{"channel": "sizes", "seeds": {"crm.contacts": "created_at >= :as_of - INTERVAL 90 DAY"}}` |
 
-A handling `method` is `fake`, `hash`, `scrub`, `null`, `format_preserving`
-or `expression`, each with the spec's anonymization rule for it, or
-`keep_real` or `false_alarm`, which take no rule. Only `expression` takes a
-`where`. Before proposing a rule for a column with JSON paths, or one whose
+A handling `method` is `fake`, `hash`, `scrub`, `null`, `format_preserving`,
+`fixed` or `expression`, each with the spec's anonymization rule for it, such
+as `{"fixed": "0.0.0.0"}`, or `keep_real`, `public_data` or `false_alarm`,
+which take no rule. Only `expression` takes a `where`. `public_data` keeps
+real values that are public on purpose, such as the names or office phone
+numbers of the businesses a product lists, and needs a `reason` in the
+choice: `{"channel": "handling", "method": "public_data", "reason": "the
+firms we list, by the names they publish"}`. The session refuses it without
+one. The reason goes into the spec as a comment, so write it for the spec's
+reader. Cite the PII scan's findings as `{"scan": "personal-name"}` evidence
+(any kind the scan reports): each becomes a `verify.pii_scan.allow` entry, so
+the build's scan accepts the column. `keep_real` renders no such entry, so a
+column the scan flags fails the build under it. Before proposing a rule for a column with JSON paths, or one whose
 values vary, try it with a `try_rule` inquiry and cite the trial.
 
 Before proposing a table pattern (`pattern/GLOB`), call `preview_pattern`

@@ -253,7 +253,7 @@ INQUIRED = [
         id INT PRIMARY KEY,
         nickname VARCHAR(40) CHARACTER SET utf8mb3,
         city VARCHAR(40) CHARACTER SET latin1,
-        email VARCHAR(80),
+        email VARCHAR(80) UNIQUE,
         payload JSON
     )""",
     """INSERT INTO people
@@ -267,6 +267,21 @@ INQUIRED = [
     "CREATE TABLE `odd%name` (`pct%col` VARCHAR(10))",
     "INSERT INTO `odd%name` VALUES ('a'), ('b')",
 ]
+
+
+def test_the_catalog_names_narrow_charsets_and_unique_columns(source: MysqlScratch) -> None:
+    for statement in INQUIRED:
+        source.execute(statement)
+    with MysqlEngine().connect(source.connection) as session:
+        listed = session.catalog().table(TableName.of(source.database, "people"))
+    assert listed is not None
+    assert {c.name: (c.charset, c.unique) for c in listed.columns} == {
+        "id": (None, False),
+        "nickname": ("utf8mb3", False),
+        "city": ("latin1", False),
+        "email": (None, True),
+        "payload": (None, False),
+    }
 
 
 def test_inquiries_run_against_a_mysql_source(source: MysqlScratch) -> None:

@@ -479,6 +479,48 @@ verify:
     assert not (tmp_path / "store").exists()
 
 
+PUBLIC_NAMES = """
+verify:
+  pii_scan:
+    allow:
+      # public data: the people our product lists, by the names they publish (decision 7)
+      comments.body$.author.first_name:
+        personal-name:
+          - '%'
+      # public data: the people our product lists, by the names they publish (decision 8)
+      comments.body$.author.last_name:
+        personal-name:
+          - '%'
+"""
+"""The allow entries a survey renders for JSON paths of names kept as public data."""
+
+
+def test_public_names_and_fixed_values_pass_verification(
+    tmp_path: Path, registry: Registry, engine: FakeEngine
+) -> None:
+    users = engine.source.rows[T("public", "users")]
+    names = ["Margaret Okonkwo", "Desmond Albrecht"]
+    users[:] = [{**u, "name": names[index % 2]} for index, u in enumerate(users)]
+    body = json.dumps({"author": {"first_name": "Margaret", "last_name": "Okonkwo"}})
+    comments = engine.source.rows[T("public", "comments")]
+    comments[:] = [{**c, "body": body} for c in comments]
+    spec = SPEC.replace(
+        "    email:\n      faker: email\n      unique: true\n    name:\n      faker: name\n",
+        '    email:\n      fixed: "nobody@example.com"\n',
+    ).replace("  comments:\n    body:\n      expression: \"'redacted'\"\n", "")
+    # The scan reads names in JSON by their keys, so kept names fail it without the entries.
+    real = run(tmp_path / "real", registry, spec=spec)
+    (report,) = real.verification
+    failed = {c.name for c in report.checks() if not c.passed}
+    assert failed == {"public.comments.body$.*.*", "pii scan"}
+    result = run(tmp_path, registry, spec=spec + PUBLIC_NAMES)
+    assert not result.failed(), result.verification
+    stored = stored_rows(tmp_path, result)
+    assert {row["email"] for row in stored["public.users"]} == {"nobody@example.com"}
+    assert {row["name"] for row in stored["public.users"]} == set(names)
+    assert {row["body"] for row in stored["public.comments"]} == {body}
+
+
 def test_pii_scan_reads_json_documents(
     tmp_path: Path, registry: Registry, engine: FakeEngine
 ) -> None:

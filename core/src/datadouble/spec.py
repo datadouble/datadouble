@@ -549,6 +549,35 @@ class FormatPreservingRule(_Model):
     """Options for the strategy. Write ``{}`` to take the defaults."""
 
 
+type FixedValue = Annotated[
+    bool | int | Annotated[float, Field(allow_inf_nan=False)] | str | None,
+    Field(union_mode="left_to_right"),
+]
+"""A value ``fixed`` writes: a string, number, boolean or null."""
+
+
+class FixedRule(_Model):
+    """Replace each value with one value, the same in every row, such as ``fixed: "0.0.0.0"``.
+
+    The plan checks the value against the column: a text column takes any
+    value, as its text, and an integer column takes an integer. The value
+    must fit the column's length and character set, and a column in a unique
+    index cannot take it. ``fixed: null`` is the same as ``null: {}``. Rows
+    whose value is null keep it, as with every strategy but ``null`` and
+    ``expression``.
+    """
+
+    fixed: FixedValue
+    """The value: a string, number, boolean or ``null``. Inside a JSON path,
+    it is written as that JSON value."""
+
+    def text(self) -> str | None:
+        """The value as a column stores it: its text, ``true`` or ``false``, or None."""
+        if self.fixed is None or isinstance(self.fixed, str):
+            return self.fixed
+        return json.dumps(self.fixed)
+
+
 class ExpressionRule(_Model):
     """Replace each value with an engine-native expression over the row.
 
@@ -648,25 +677,32 @@ class PathsRule(_Model):
 
 
 type PathRule = Annotated[
-    FakerRule | HashRule | NullRule | FormatPreservingRule | ScrubRule | PathsRule,
+    FakerRule | HashRule | NullRule | FormatPreservingRule | FixedRule | ScrubRule | PathsRule,
     Field(
         union_mode="left_to_right",
         description=(
             "The rule for the values one JSON path finds. It names exactly one strategy: "
-            "`faker`, `hash`, `null`, `format_preserving`, `scrub` or, for a string or object "
-            "holding JSON, `paths`."
+            "`faker`, `hash`, `null`, `format_preserving`, `fixed`, `scrub` or, for a string "
+            "or object holding JSON, `paths`."
         ),
     ),
 ]
 
 
 type Rule = Annotated[
-    FakerRule | HashRule | NullRule | FormatPreservingRule | ExpressionRule | ScrubRule | PathsRule,
+    FakerRule
+    | HashRule
+    | NullRule
+    | FormatPreservingRule
+    | FixedRule
+    | ExpressionRule
+    | ScrubRule
+    | PathsRule,
     Field(
         union_mode="left_to_right",
         description=(
             "One column's anonymization rule. It names exactly one strategy: `faker`, "
-            "`hash`, `null`, `format_preserving`, `expression`, `scrub` or `paths`."
+            "`hash`, `null`, `format_preserving`, `fixed`, `expression`, `scrub` or `paths`."
         ),
     ),
 ]
@@ -1522,8 +1558,8 @@ class Spec(_Model):
     with the references not followed."""
     anonymize: dict[str, dict[str, Rule]] = Field(default_factory=dict[str, dict[str, Rule]])
     """Anonymization rules, by table and then by column. Each rule uses one
-    strategy: ``faker``, ``hash``, ``null``, ``format_preserving`` or
-    ``expression``."""
+    strategy: ``faker``, ``hash``, ``null``, ``format_preserving``, ``fixed``,
+    ``expression``, ``scrub`` or ``paths``."""
     transform: Transform = Transform()
     """How ``transform`` applies the anonymization rules: the rows each
     statement changes at most, as ``chunk_rows``."""

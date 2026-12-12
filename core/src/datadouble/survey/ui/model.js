@@ -499,6 +499,12 @@ export function describeChoice(choice) {
       if (choice.rule && typeof choice.rule.faker === "string") {
         return `${method}: ${choice.rule.faker}`;
       }
+      if (choice.rule && "fixed" in choice.rule) {
+        return `${method}: ${JSON.stringify(choice.rule.fixed)}`;
+      }
+      if (typeof choice.reason === "string") {
+        return `${method}: ${choice.reason}`;
+      }
       return method;
     }
     case "relations":

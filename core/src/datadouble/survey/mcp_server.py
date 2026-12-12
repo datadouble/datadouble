@@ -137,8 +137,10 @@ _Choice = Annotated[
         ' A table: {"channel": "disposition", "disposition": "keep"}, "structure_only" or'
         ' "exclude". A column or JSON path: {"channel": "handling", "method": "fake",'
         ' "rule": {"faker": "email"}}; methods are fake, hash, scrub, null,'
-        " format_preserving and expression, each with the spec's anonymization rule for it,"
-        " or keep_real and false_alarm with no rule; only expression takes a where. A column"
+        " format_preserving, fixed and expression, each with the spec's anonymization rule"
+        ' for it, such as {"fixed": "0.0.0.0"}, or keep_real, public_data and false_alarm'
+        ' with no rule. public_data needs a "reason", why the values are public, such as'
+        ' "names of the listed businesses"; only expression takes a where. A column'
         ' that references another: {"channel": "relations", "parent": "crm.accounts.id"},'
         ' optionally with "when"; no parent says it references nothing. A size:'
         ' {"channel": "sizes", "seeds": {"crm.contacts": "created_at >= :as_of - INTERVAL'

@@ -47,6 +47,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from datadouble.anonymize import AnonymizeError, Anonymizer, Models, ValueRule, new_key
 from datadouble.catalog import Catalog, Column, ColumnKind, Limit, Table
+from datadouble.charsets import checker
 from datadouble.classify import (
     Brief,
     BriefColumn,
@@ -65,6 +66,7 @@ from datadouble.planner import Capabilities
 from datadouble.spec import (
     ExpressionRule,
     FakerRule,
+    FixedRule,
     FormatPreservingRule,
     HashRule,
     Locale,
@@ -652,8 +654,6 @@ _BOOLEAN = frozenset({"0", "1", "true", "false", "t", "f", "yes", "no", "y", "n"
 _ZERO_DATE = "0000-00-00"
 _FOREVER = frozenset({"infinity", "-infinity"})
 
-_BMP = 0xFFFF
-
 
 def rule_error(error: AnonymizeError) -> RuleError:
     """Why a rule failed on a value, as one of the reasons a trial counts, quoting nothing."""
@@ -701,48 +701,6 @@ def _fits(column: Column, output: str | None) -> bool:
     return check is None or check(output)
 
 
-def _bmp(text: str) -> bool:
-    return all(ord(char) <= _BMP for char in text)
-
-
-def _codec(name: str) -> Callable[[str], bool]:
-    def stores(text: str) -> bool:
-        try:
-            text.encode(name)
-        except UnicodeEncodeError:
-            return False
-        return True
-
-    return stores
-
-
-_cp1252 = _codec("cp1252")
-_LATIN1_EXTRA = frozenset("\x81\x8d\x8f\x90\x9d")
-"""The five characters MySQL's latin1 stores that Windows-1252 leaves undefined."""
-
-
-def _latin1(text: str) -> bool:
-    """Whether MySQL's latin1 stores ``text``: Windows-1252, with its five gaps filled."""
-    return all(char in _LATIN1_EXTRA or _cp1252(char) for char in text)
-
-
-_CHARSETS: dict[str, Callable[[str], bool]] = {
-    # MySQL, in its lower case. Its latin1 is Windows-1252, and its utf8 is utf8mb3.
-    "latin1": _latin1,
-    "ascii": _codec("ascii"),
-    "utf8mb3": _bmp,
-    "utf8": _bmp,
-    "ucs2": _bmp,
-    # PostgreSQL, in its upper case: a database's encoding.
-    "LATIN1": _codec("latin-1"),
-    "LATIN9": _codec("iso8859-15"),
-    "WIN1252": _codec("cp1252"),
-}
-"""Character sets that can't store every character, as engines name them, and what each can
-store. Names are matched exactly, since MySQL's ``utf8`` holds less than PostgreSQL's ``UTF8``.
-Others aren't checked."""
-
-
 def _originals(
     inside: Inside, table: Table, column: Column, where: str | None, expression: str | None
 ) -> list[SampleRow]:
@@ -753,7 +711,9 @@ def _originals(
     return list(inside.profile.matching(table.name, column.name, inside.rows, selection))
 
 
-type TriedValueRule = FakerRule | HashRule | NullRule | FormatPreservingRule | ScrubRule | PathsRule
+type TriedValueRule = (
+    FakerRule | HashRule | NullRule | FormatPreservingRule | FixedRule | ScrubRule | PathsRule
+)
 """A rule the anonymizer applies value by value, or ``null``."""
 
 
@@ -773,7 +733,7 @@ def replaced(
     applied: ValueRule
     if path is not None:
         applied = PathsRule(paths={path: rule})
-    elif isinstance(rule, NullRule):
+    elif isinstance(rule, NullRule) or (isinstance(rule, FixedRule) and rule.fixed is None):
         return None
     else:
         applied = rule
@@ -882,7 +842,7 @@ def try_rule(
     limit: Limit | None = inside.capabilities.limit(column)
     with _engine(f"reading the character sets of {table.name}"):
         charset = inside.profile.charsets(table.name).get(column.name)
-    stores = _CHARSETS.get(charset or "")
+    stores = checker(charset)
     fact = RuleTrialFact(
         rule=rule,
         where=where,
