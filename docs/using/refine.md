@@ -15,12 +15,13 @@ survey's log, serves an HTTP API that people's tools and agents call, runs
 every change in the log as it happens. This page covers:
 
 1. starting a session, and the options it takes;
-2. spec files: starting a survey from them, and hand edits between sessions;
-3. how writes avoid trampling each other;
-4. inquiries, and what happens to decisions when the ground under them moves;
-5. previewing the specs;
-6. stopping, crashing and carrying on;
-7. what a session doesn't do yet.
+2. reaching a session: its one port, tokens and roles, and TLS;
+3. spec files: starting a survey from them, and hand edits between sessions;
+4. how writes avoid trampling each other;
+5. inquiries, and what happens to decisions when the ground under them moves;
+6. previewing the specs;
+7. stopping, crashing and carrying on;
+8. what a session doesn't do yet.
 
 The [refine session API](refine-api.md) page documents every endpoint.
 
@@ -35,7 +36,11 @@ how many parts its tables' names have, 2 for MySQL and 3 for PostgreSQL:
 $ datadouble refine serve --state surveys/crm --pipeline crm --table-parts 2 \
     --spec specs/crm-qa.yml
 refine: serving the crm survey at http://127.0.0.1:8750, from surveys/crm (event 1); a person ends the session with POST /close
+refine: owner URL, which acts as ana; keep it secret: http://127.0.0.1:8750/?token=ddr_5f0c2a9e41b7d368_...
 ```
+
+The owner URL carries the owner's token. The [next section](#reach) says
+what to do with it.
 
 The session runs until a person closes it through the API, or until it gets
 a signal such as Ctrl-C. When it ends, it prints one line saying whether the
@@ -57,21 +62,22 @@ The options are:
   session compares with the survey each time it opens (next section).
   Without it, a session given `--spec` reads the spec files beside that
   spec.
-- `--listen HOST:PORT`, where the API listens. The default is
-  `127.0.0.1:8750`, and port 0 picks a free port.
+- `--listen HOST:PORT`, where the API listens, such as `0.0.0.0:8750` for
+  every address. The default is `127.0.0.1:8750`, and port 0 picks a free
+  port.
+- `--tls-cert PEM` and `--tls-key PEM`, a certificate and its key to serve
+  TLS with, and `--no-tls` to serve plain HTTP beyond loopback ([TLS](#tls)).
+- `--new-owner-token`, to replace the owner's token and print a new owner
+  URL, and `--allow-host NAME`, another name clients reach the session by
+  ([tokens](#tokens)).
 - `--owner`, the person starting the session. It defaults to the
-  operating-system user. The owner is who every API caller acts as, for now.
+  operating-system user.
 - `--workers N`, how many inquiries run at once (default 2), and `--timeout
   SECONDS`, how long each of an inquiry's profiling queries may run (default
   30).
 - `--queue N`, how many more inquiries may wait for a worker (default 100).
   Past that, asking another gets `429 Too Many Requests`, and the caller asks
   again once some have ended.
-
-A session listens on a loopback address only, such as `127.0.0.1`, `[::1]`
-or `localhost`. Sessions don't check who calls them yet, so anyone who could
-reach the port would act as the owner. A later release adds tokens, and with
-them other addresses.
 
 Only one session runs on a state directory at a time. A second one fails at
 once and names the first:
@@ -84,6 +90,112 @@ error: another refine session is running on surveys/crm: ana@example.com's, star
 The lock is an operating-system file lock, which the system releases when the
 process ends, however it ends. A session that crashed never leaves a lock
 behind.
+
+## Reaching a session {#reach}
+
+A session runs inside the privacy boundary, and the people and agents who
+drive it are often outside. Some networks give them no pods and no port
+forwarding, only one open port on a machine. A session therefore needs one
+port and nothing else: the API, its event stream and everything later
+releases add share it. It must be safe to expose that port, so every
+request carries a token and, beyond loopback, the connection is encrypted.
+
+### Tokens and roles {#tokens}
+
+Every request needs a token, on every address, loopback included, and no
+option turns that off. Listening on loopback alone keeps nobody out: any
+program on the machine can reach the port, and so can any web page the
+person visits. A page can send a request across sites, or give a name of its
+own the address `127.0.0.1` (DNS rebinding) and read the answers. Without
+tokens it could propose and close, or run count inquiries to learn facts
+about real values.
+
+So a session doesn't trust a caller for where it connects from. Every
+request carries a token, and before the token is read it must also pass
+three checks, which no page in a browser can:
+
+- Its `Host` names the session. A session answers to `localhost`,
+  `127.0.0.1`, `[::1]` and its listen host. Beyond loopback it also answers
+  to the machine's own names and to any IP address. `--allow-host NAME` adds
+  a name, such as a proxy's or a tunnel's. Any other `Host` gets `421`,
+  which is what a rebinding page sends.
+- Its `Origin`, if it has one, is the session's own. A page on another site
+  gets `403`.
+- A `POST` sends JSON, with `Content-Type: application/json`, which a page
+  can't send to another site without the browser asking the session first.
+
+The first time a state directory is served, the session makes a token for
+its owner and prints it in the **owner URL**. The URL acts as the owner, so
+treat it like a password. Opening it in a browser signs the browser in.
+Other clients send the part after `?token=` in an `Authorization: Bearer`
+header.
+
+The session keeps only each token's SHA-256 digest, in `tokens.json` in the
+state directory, readable by its owner only. Tokens therefore survive a
+restart, and the owner URL keeps working, but the session can't print the
+owner URL again. A restarted session says so instead. Whoever lost the URL
+serves the directory again with `--new-owner-token`, which revokes the old
+owner token and prints a new URL. A session opened by a new owner, after the
+last one was closed, makes the new owner a token the same way.
+
+The owner gives other people and agents their own tokens with
+`POST /tokens` ([API](refine-api.md#tokens)), lists them and revokes them.
+Each token records who holds it, their kind (`human` or `agent`), an
+agent's model and sponsor, its role, who issued it and when it expires.
+Every event its holder writes names that actor. A request can't claim to be
+someone else, since no request body names its actor.
+
+A token carries one of two roles:
+
+| Role | May |
+| --- | --- |
+| `owner` | Everything: read, propose, ask and answer, run inquiries, add code, accept, reject and supersede decisions, close the session, and issue, list and revoke tokens. |
+| `contributor` | Read, propose and amend decisions, ask, answer and withdraw questions, run inquiries, add code and preview the specs. |
+
+An agent's token is always a contributor's: agents propose, and people
+decide. An agent acts for a sponsor, a person who holds a token, and its
+token works only while the sponsor holds a live one. Revoking a person's
+last token cuts off the agents acting for them too. A token for another
+person or an agent lasts 7 days unless the owner asks for another time, up
+to 90 days. The owner's own token doesn't expire.
+
+### TLS {#tls}
+
+A session on loopback serves plain HTTP: the traffic never leaves the
+machine. Beyond loopback it serves HTTPS:
+
+- With `--tls-cert` and `--tls-key`, it uses that certificate, such as one
+  the organization's certificate authority signed. Clients then trust it as
+  they trust any other site.
+- Without them, it makes a self-signed certificate in `tls/` in the state
+  directory and prints its SHA-256 fingerprint. The certificate is kept, so
+  the fingerprint stays the same across restarts until it is a week from
+  expiring, a year after it was made. A browser warns about it: compare the
+  fingerprint the browser shows with the one the session printed before
+  going on. Other clients can trust `tls/cert.pem` itself, copied from the
+  machine, such as with `curl --cacert cert.pem`.
+
+```console
+$ datadouble refine serve --state surveys/crm --listen 0.0.0.0:8750
+refine: serving the crm survey at https://survey-host:8750, from surveys/crm (event 41); a person ends the session with POST /close
+refine: TLS certificate SHA-256 fingerprint (self-signed, in the state directory): 2A:6A:50:EE:...:B5:B9
+refine: the owner URL printed when this state directory was first served still works; serve with --new-owner-token to replace it
+```
+
+`--no-tls` serves plain HTTP beyond loopback, and the session prints a
+warning, since tokens and the survey then cross the network unencrypted.
+Use it only behind a tunnel or proxy that encrypts the connection itself.
+
+### Through a tunnel {#tunnel}
+
+When no port can be opened at all, a tunnel can carry one: an SSH local
+forward such as `ssh -L 8750:127.0.0.1:8750 survey-host`, or a tunnel
+service the organization runs. Leave the session on loopback, and clients
+reach it at their end of the tunnel with the same tokens. An SSH forward
+keeps the name `localhost`, whatever the port. A tunnel service that gives
+the session a name of its own needs that name in `--allow-host`. A browser
+signs in at the tunnel's address, since its cookie belongs to the host it
+was set on.
 
 ## Spec files and hand edits {#from-specs}
 
@@ -218,8 +330,8 @@ refused.
 A session is the first part of a larger design, and some of it isn't there
 yet:
 
-- Every caller acts as the owner. Tokens, and with them callers who are agents
-  or other people, come later.
+- Two roles only. Roles scoped to part of a survey, sign-in through an
+  identity provider, and agents allowed to accept decisions come later.
 - No web interface or MCP server comes with Datadouble yet. Clients use the
   HTTP API directly.
 - An inquiry's whole answer is kept in memory only. After a restart, its facts

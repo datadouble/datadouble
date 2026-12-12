@@ -22,14 +22,14 @@ from datadouble.outcome import ExitCode
 from datadouble.registry import Registry
 from datadouble.runtime import ContainerRuntime
 from datadouble.survey.model import Actor, ActorKind, DecisionProposed
+from datadouble.survey.serve import Listening, Reach
 from datadouble.survey.session import Caller, Note, Options, Refine
 from datadouble.survey.source import SpecSource
+from datadouble.survey.tls import Encryption, TlsOptions
 from fake_engine import FakeEngine
 from fakes import FakeSource
 
 ANA = Caller(Actor(id="ana@example.com", kind=ActorKind.HUMAN))
-
-type Served = Callable[[Refine, str, Callable[[str], None]], None]
 
 
 def run(*argv: str) -> tuple[int, str]:
@@ -43,9 +43,9 @@ def served(monkeypatch: pytest.MonkeyPatch) -> list[Refine]:
     """Sessions that start, listen, and are closed by a person straight away."""
     found: list[Refine] = []
 
-    def serve(refine: Refine, _listen: str, ready: Callable[[str], None]) -> None:
+    def serve(refine: Refine, _listen: str, ready: Callable[[Listening], None], _: Reach) -> None:
         found.append(refine)
-        ready("http://127.0.0.1:8750")
+        ready(Listening("http://127.0.0.1:8750", None, None))
         refine.close(ANA, Note(reasoning="done", if_version=refine.version(None)))
 
     monkeypatch.setattr(api, "serve", serve)
@@ -68,7 +68,14 @@ def test_the_command_line_makes_a_refine_request(tmp_path: Path) -> None:
         "--specs",
         str(tmp_path),
         "--listen",
-        "127.0.0.1:9000",
+        "0.0.0.0:9000",
+        "--tls-cert",
+        "cert.pem",
+        "--tls-key",
+        "key.pem",
+        "--new-owner-token",
+        "--allow-host",
+        "survey.example.com",
         "--owner",
         "ana@example.com",
         "--workers",
@@ -86,7 +93,11 @@ def test_the_command_line_makes_a_refine_request(tmp_path: Path) -> None:
         "table_parts": 2,
         "spec": str(tmp_path / "crm-qa.yml"),
         "specs": str(tmp_path),
-        "listen": "127.0.0.1:9000",
+        "listen": "0.0.0.0:9000",
+        "tls_cert": "cert.pem",
+        "tls_key": "key.pem",
+        "new_owner_token": True,
+        "allow_hosts": ["survey.example.com"],
         "owner": "ana@example.com",
         "workers": 4,
         "queue": 7,
@@ -122,13 +133,43 @@ def test_a_survey_starts_from_a_pipelines_spec_files(
     said = capsys.readouterr().err
     assert f"refine: serving the crm survey at http://127.0.0.1:8750, from {state}" in said
     assert json.loads((state / "session.lock").read_text())["listen"] == "http://127.0.0.1:8750"
+    assert "the owner URL printed when this state directory was first served still works" in said
+
+
+def test_a_session_says_its_owner_url_and_fingerprint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    given: list[dict[str, object]] = []
+    encrypted = Encryption(tmp_path / "c.pem", tmp_path / "k.pem", "AB:CD", generated=True)
+
+    def serve(
+        _refine: Refine, listen: str, ready: Callable[[Listening], None], reach: Reach
+    ) -> None:
+        given.append({"listen": listen, "tls": reach.tls, "new": reach.new_owner_token})
+        ready(Listening("https://box:8750", "https://box:8750/?token=ddr_x", encrypted))
+
+    monkeypatch.setattr(api, "serve", serve)
+    argv = ("refine", "serve", "--state", str(tmp_path), "--pipeline", "crm", "--table-parts", "2")
+    code, _ = run(*argv, "--owner", "ana", "--listen", "0.0.0.0:8750", "--no-tls")
+    assert code == ExitCode.SUCCESS
+    (options,) = given
+    assert options["listen"] == "0.0.0.0:8750"
+    assert options["tls"] == TlsOptions(plain=True)
+    assert options["new"] is False
+    said = capsys.readouterr().err
+    assert "refine: TLS certificate SHA-256 fingerprint (self-signed, in the state" in said
+    assert "the state directory): AB:CD\n" in said
+    assert (
+        "refine: owner URL, which acts as ana; keep it secret: https://box:8750/?token=ddr_x"
+        in said
+    )
 
 
 def test_a_stopped_session_says_how_to_carry_on(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def serve(refine: Refine, _listen: str, _ready: Callable[[str], None]) -> None:
-        del refine
+    def serve(*_: object) -> None:
+        return
 
     monkeypatch.setattr(api, "serve", serve)
     code, out = run(
@@ -192,7 +233,11 @@ def test_a_session_with_a_spec_inquires_its_sources(
             ("--pipeline", "crm", "--table-parts", "2", "--specs", "."),
             "has no spec files named crm-<size>.yml",
         ),
-        (("--pipeline", "crm", "--listen", "0.0.0.0:80"), "loopback address only"),
+        (("--pipeline", "crm", "--listen", "every-address"), "--listen takes HOST:PORT"),
+        (
+            ("--pipeline", "crm", "--table-parts", "2", "--tls-cert", "c.pem"),
+            "--tls-cert and --tls-key go together",
+        ),
         (("--owner", "ana@example.com"), "holds no survey; to start one, name its pipeline"),
     ],
 )
