@@ -359,6 +359,10 @@ class ExampleFact(_Model):
     kind: Judged
     example: Synthetic
     model: ModelName
+    checked: Count = 0
+    """Values sampled from the subject that the example was compared with, and passed."""
+    rejected: Count = 0
+    """Examples the judge wrote before this one that were too close to a sampled value."""
 
 
 class ReferenceFact(_Model):

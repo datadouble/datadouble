@@ -136,7 +136,11 @@ them outside the boundary.
 | `references` | column | optional `parents` | for each candidate column, values checked and matched |
 
 `docs/inquiries.md` explains each. An `example` is invented, not sampled:
-say so if you show one to the person. Never ask for a real value, and never
+say so if you show one to the person. The session checks each example
+against the values it sampled and asks the judge again when one is too
+close, so an `example` inquiry can fail with "each was too close"; that
+says the column's values are distinctive, not that something broke. Don't
+ask again in a loop. Never ask for a real value, and never
 write one into reasoning, a question or an answer.
 
 ## Proposing decisions

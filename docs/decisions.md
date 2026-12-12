@@ -2892,6 +2892,15 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 
 **Why:** A pipeline's hand-written specs are decisions its owner already made. Making the owner accept hundreds of them one by one buys no review, and leaving them as proposals hides the few things that do need a person among many that don't. But the specs say nothing about most columns, and "nobody wrote a rule" is not evidence that a column holds nothing personal. The judge pass gathers that evidence without blocking the session, and its proposals sit beside the adopted default, so the difference between what the specs say and what the data shows is plain to see. Asking for a flag would only make people choose between two ways of doing the same thing.
 
+### 204. A judge's example is checked against the sampled values before it leaves {#decision-204}
+
+**Decided:** Before an `example` fact is written, the session compares the example with each value sampled from the subject, by a rule for the kind of value: no exact match for any kind, edit distance for names, the same domain for emails (reserved example domains aside), and shared runs of digits for phone numbers, national IDs and payment cards. An example too close is dropped and the judge asked again, up to three calls; when all three are too close, the inquiry fails. The [inquiries](inquiries.md#example) page documents the rules.
+
+- **Counts only.** The fact records how many values the example was checked against and how many examples were rejected first. Nothing logs a compared value.
+- **Inside the inquiry.** The comparison uses the rows the inquiry already sampled, in the same process, so it reads nothing more from the source.
+
+**Why:** The judge is told to invent everything, but a model that has just read two hundred names can echo one, and an echoed name in a fact leaves the boundary for good once the survey is pulled. A check by kind catches the likely failures, a copy or a near copy, without a second model. It is deliberately narrow: it can't tell whether a fragment of an example came from a row, so the judge's instructions still carry the rest.
+
 ## Open
 
 No questions are open at present.
