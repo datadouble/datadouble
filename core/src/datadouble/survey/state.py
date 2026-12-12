@@ -46,11 +46,14 @@ from datadouble.survey.model import (
     CodeUseFact,
     DecisionAccepted,
     DecisionAmended,
+    DecisionConfirmed,
     DecisionFlaggedStale,
     DecisionProposed,
     DecisionRejected,
+    DecisionReopened,
     DecisionStatus,
     DecisionSuperseded,
+    DecisionUnconfirmed,
     Disposition,
     DispositionChoice,
     Event,
@@ -111,6 +114,20 @@ class FactRecord:
     """The ``fact.contradicted`` event that says it no longer holds."""
 
 
+class Review(StrEnum):
+    """Whether a person has looked at an accepted decision.
+
+    - ``reviewed``: a person accepted it in a session, or confirmed it.
+    - ``adopted``: its owner accepted it from a starting spec, and nobody has
+      confirmed it in a session.
+    - ``unreviewed``: a session accepted it, and no person has since.
+    """
+
+    REVIEWED = "reviewed"
+    ADOPTED = "adopted"
+    UNREVIEWED = "unreviewed"
+
+
 @dataclass(slots=True)
 class DecisionRecord:
     """A decision and where it stands."""
@@ -119,7 +136,7 @@ class DecisionRecord:
     subject: SubjectKey
     choice: Choice
     proposed_by: Actor
-    reasoning: str
+    reasoning: str | None
     rests_on: tuple[int, ...]
     evidence: tuple[Evidence, ...]
     version: int
@@ -130,6 +147,10 @@ class DecisionRecord:
     superseded_by: int | None = None
     stale: tuple[int, ...] = ()
     """The facts and decisions it rests on that changed since it was last accepted."""
+    adopted: bool = False
+    """Whether its acceptance cites a starting spec's ``spec.adopted`` event."""
+    confirmed: bool = False
+    """Whether a person confirmed it, adopted, in a session."""
 
     @property
     def channel(self) -> Channel:
@@ -137,13 +158,20 @@ class DecisionRecord:
         return Channel(self.choice.channel)
 
     @property
+    def review(self) -> Review | None:
+        """Whether a person has looked at it, for an accepted decision; None for any other."""
+        if self.status is not DecisionStatus.ACCEPTED or self.decided_by is None:
+            return None
+        if self.decided_by.kind is not ActorKind.HUMAN:
+            return Review.UNREVIEWED
+        if self.adopted and not self.confirmed:
+            return Review.ADOPTED
+        return Review.REVIEWED
+
+    @property
     def reviewed(self) -> bool:
-        """Whether a person accepted it; a session's acceptance is unreviewed."""
-        return (
-            self.status is DecisionStatus.ACCEPTED
-            and self.decided_by is not None
-            and self.decided_by.kind is ActorKind.HUMAN
-        )
+        """Whether a person accepted it in a session, or confirmed it adopted."""
+        return self.review is Review.REVIEWED
 
 
 @dataclass(slots=True)
@@ -221,7 +249,9 @@ class Unresolved:
     questions: int
     """Open questions."""
     unreviewed: int
-    """Accepted decisions no person has accepted."""
+    """Accepted decisions a session accepted and no person has since."""
+    adopted: int
+    """Decisions adopted from a starting spec that no person has confirmed."""
 
 
 _SUBJECTS: dict[Channel, tuple[type, ...]] = {
@@ -347,6 +377,8 @@ class State:
         """The spec files a new survey started from, by name, whose settings it accepted."""
         self.budgets: dict[ActorId | None, Budget] = {}
         """Each actor's budget, and under None the default of every person and agent."""
+        self._adoptions: set[int] = set()
+        """The sequence numbers of the ``spec.adopted`` events."""
         self._aliases: dict[SubjectKey, SubjectKey] = {}
 
     # Reading
@@ -439,11 +471,8 @@ class State:
             proposed=sum(1 for record in decisions if record.status is DecisionStatus.PROPOSED),
             stale=len(self.stale()),
             questions=len(self.open_questions()),
-            unreviewed=sum(
-                1
-                for record in decisions
-                if record.status is DecisionStatus.ACCEPTED and not record.reviewed
-            ),
+            unreviewed=sum(1 for record in decisions if record.review is Review.UNREVIEWED),
+            adopted=sum(1 for record in decisions if record.review is Review.ADOPTED),
         )
 
     # Changing
@@ -464,6 +493,17 @@ class State:
         if not isinstance(event, SessionOpened | SessionClosed):
             self._require_session(event)
         self._check_evidence(event)
+        undoes = (
+            event.undoes
+            if isinstance(
+                event,
+                DecisionAccepted | DecisionSuperseded | DecisionUnconfirmed | DecisionReopened,
+            )
+            else None
+        )
+        if undoes is not None and undoes >= event.seq:
+            message = f"event {event.seq} undoes {undoes}, which isn't before it in the log"
+            raise RefusedError(message)
         change = self._dispatch(event)
         subject = None if event.subject is None else self.resolve(event.subject)
 
@@ -546,6 +586,7 @@ class State:
 
         def adopt() -> None:
             self.adopted[adopted.file] = adopted
+            self._adoptions.add(adopted.seq)
 
         return adopt
 
@@ -556,21 +597,29 @@ class State:
         | DecisionAccepted
         | DecisionRejected
         | DecisionSuperseded
-        | DecisionFlaggedStale,
+        | DecisionFlaggedStale
+        | DecisionConfirmed
+        | DecisionUnconfirmed
+        | DecisionReopened,
     ) -> _Change:
         match event:
             case DecisionProposed():
-                return self._proposed(event)
+                change = self._proposed(event)
             case DecisionAmended():
-                return self._amended(event)
+                change = self._amended(event)
             case DecisionAccepted():
-                return self._accepted(event)
+                change = self._accepted(event)
             case DecisionRejected():
-                return self._rejected(event)
+                change = self._rejected(event)
             case DecisionSuperseded():
-                return self._superseded(event)
+                change = self._superseded(event)
+            case DecisionFlaggedStale():
+                change = self._flagged(event)
+            case DecisionConfirmed() | DecisionUnconfirmed():
+                change = self._confirmed(event)
             case _:
-                return self._flagged(event)
+                change = self._reopened(event)
+        return change
 
     def _touch(self, key: SubjectKey, seq: int) -> SubjectRecord:
         record = self.subjects.get(key)
@@ -815,7 +864,14 @@ class State:
         record = self._decision(event, event.decision)
         self._check_decider(event, "accept")
         slot = (record.subject, record.channel)
-        if record.status is DecisionStatus.PROPOSED:
+        reinstated = record.status is DecisionStatus.SUPERSEDED
+        if reinstated != (event.undoes is not None):
+            message = (
+                f"event {event.seq}: only an undo accepts a superseded decision, and an undo"
+                f" accepts nothing else; decision {record.id} is {record.status}"
+            )
+            raise RefusedError(message)
+        if record.status in {DecisionStatus.PROPOSED, DecisionStatus.SUPERSEDED}:
             holder = self.current.get(slot)
             if holder is not None:
                 message = (
@@ -824,23 +880,35 @@ class State:
                 )
                 raise RefusedError(message)
         elif record.status is not DecisionStatus.ACCEPTED or not (
-            record.stale or (event.actor.kind is ActorKind.HUMAN and not record.reviewed)
+            record.stale
+            or (event.actor.kind is ActorKind.HUMAN and record.review is Review.UNREVIEWED)
         ):
             message = (
                 f"event {event.seq}: decision {record.id} is already accepted; accepting it"
-                " again needs it stale, or a person reviewing a session's acceptance"
+                " again needs it stale, or a person reviewing a session's acceptance (a"
+                " person confirms an adopted decision instead)"
                 if record.status is DecisionStatus.ACCEPTED
                 else f"event {event.seq}: decision {record.id} is {record.status};"
                 " it can't be accepted"
             )
             raise RefusedError(message)
+        adopted = any(
+            isinstance(item, EventEvidence) and item.event in self._adoptions
+            for item in event.evidence
+        )
 
         def change() -> None:
             record.status = DecisionStatus.ACCEPTED
-            record.decided_by = event.actor
-            record.stale = ()
             record.version = event.seq
             self.current[slot] = record.id
+            if reinstated:
+                # An undo puts the decision back as it was: who accepted it, and how.
+                record.superseded_by = None
+                return
+            record.decided_by = event.actor
+            record.stale = ()
+            record.adopted = adopted
+            record.confirmed = False
 
         return change
 
@@ -892,6 +960,51 @@ class State:
             record.stale = ()
             record.version = event.seq
             del self.current[record.subject, record.channel]
+
+        return change
+
+    def _check_person(self, event: Event, verb: str) -> None:
+        if event.actor.kind is not ActorKind.HUMAN:
+            message = (
+                f"event {event.seq}: only a person can {verb} a decision, not {event.actor.id}"
+            )
+            raise RefusedError(message)
+
+    def _confirmed(self, event: DecisionConfirmed | DecisionUnconfirmed) -> _Change:
+        record = self._decision(event, event.decision)
+        confirming = isinstance(event, DecisionConfirmed)
+        self._check_person(event, "confirm" if confirming else "unconfirm")
+        if record.status is not DecisionStatus.ACCEPTED or not record.adopted:
+            message = (
+                f"event {event.seq}: decision {record.id} is not an accepted decision adopted"
+                " from a starting spec, so it has no confirmation"
+            )
+            raise RefusedError(message)
+        if record.confirmed == confirming:
+            said = "already confirmed" if confirming else "not confirmed"
+            message = f"event {event.seq}: decision {record.id} is {said}"
+            raise RefusedError(message)
+
+        def change() -> None:
+            record.confirmed = confirming
+            record.version = event.seq
+
+        return change
+
+    def _reopened(self, event: DecisionReopened) -> _Change:
+        record = self._decision(event, event.decision)
+        self._check_person(event, "reopen")
+        if record.status is not DecisionStatus.REJECTED:
+            message = (
+                f"event {event.seq}: decision {record.id} is {record.status}; only a rejected"
+                " decision can be reopened"
+            )
+            raise RefusedError(message)
+
+        def change() -> None:
+            record.status = DecisionStatus.PROPOSED
+            record.decided_by = None
+            record.version = event.seq
 
         return change
 

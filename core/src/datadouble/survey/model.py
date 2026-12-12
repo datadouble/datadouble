@@ -696,8 +696,12 @@ class SubjectRenamed(_About):
     old: Subject
 
 
-class DecisionProposed(_Reasoned):
-    """An actor proposes a decision on a subject's channel."""
+class DecisionProposed(_About):
+    """An actor proposes a decision on a subject's channel.
+
+    A proposal sent on its own gives its reasoning; one a person's change
+    writes may leave it out.
+    """
 
     type: Literal["decision.proposed"] = "decision.proposed"
     choice: Choice
@@ -714,15 +718,18 @@ class DecisionAmended(_Reasoned):
     rests_on: tuple[Seq, ...] = ()
 
 
-class DecisionAccepted(_Reasoned):
+class DecisionAccepted(_About):
     """A person, or a session, accepts a decision.
 
     Accepting an accepted decision again reaffirms it when it is stale, and
-    marks it reviewed when a person accepts one a session accepted.
+    marks it reviewed when a person accepts one a session accepted. Only an
+    undo accepts a superseded decision, which reinstates it as it was.
     """
 
     type: Literal["decision.accepted"] = "decision.accepted"
     decision: Seq
+    undoes: Seq | None = None
+    """The change this acceptance undoes, if an undo wrote it."""
 
 
 class DecisionRejected(_Reasoned):
@@ -732,12 +739,39 @@ class DecisionRejected(_Reasoned):
     decision: Seq
 
 
-class DecisionSuperseded(_Reasoned):
+class DecisionSuperseded(_About):
     """An accepted decision stops being current, perhaps for a newer one."""
 
     type: Literal["decision.superseded"] = "decision.superseded"
     decision: Seq
     by: Seq | None = None
+    undoes: Seq | None = None
+    """The change this undoes, if an undo wrote it."""
+
+
+class DecisionConfirmed(_About):
+    """A person confirms a decision adopted from a starting spec: it looks right."""
+
+    type: Literal["decision.confirmed"] = "decision.confirmed"
+    decision: Seq
+
+
+class DecisionUnconfirmed(_About):
+    """An undo takes back a confirmation: the decision reads as adopted again."""
+
+    type: Literal["decision.unconfirmed"] = "decision.unconfirmed"
+    decision: Seq
+    undoes: Seq
+    """The confirmation this undoes."""
+
+
+class DecisionReopened(_About):
+    """An undo takes back a rejection: the decision is proposed again."""
+
+    type: Literal["decision.reopened"] = "decision.reopened"
+    decision: Seq
+    undoes: Seq
+    """The rejection this undoes."""
 
 
 class DecisionFlaggedStale(_Reasoned):
@@ -952,6 +986,9 @@ type Event = Annotated[
     | DecisionRejected
     | DecisionSuperseded
     | DecisionFlaggedStale
+    | DecisionConfirmed
+    | DecisionUnconfirmed
+    | DecisionReopened
     | QuestionAsked
     | QuestionAnswered
     | QuestionWithdrawn

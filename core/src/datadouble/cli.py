@@ -320,6 +320,12 @@ def _session_arguments(serving: argparse.ArgumentParser) -> None:
         " for more",
     )
     serving.add_argument(
+        "--restart-help",
+        metavar="FILE",
+        help="a Markdown file with this deployment's own steps to restart the session, which"
+        " the web view shows wherever a source's connection variable needs setting",
+    )
+    serving.add_argument(
         "--new-owner-token",
         action="store_true",
         default=None,
@@ -371,6 +377,7 @@ def _refine_serve_fields(arguments: _Arguments) -> dict[str, JsonValue]:
         "new_owner_token",
         "allow_hosts",
         "allow_real_preview",
+        "restart_help",
         "owner",
         "workers",
         "queue",

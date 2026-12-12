@@ -131,6 +131,7 @@ def test_a_summary_says_who_decided_and_when(client: httpx.Client) -> None:
         "by": {"id": "ana@example.com", "kind": "human"},
         "at": live["at"].value,
         "reviewed": True,
+        "review": "reviewed",
         "stale": False,
     }
     when = dt.datetime.fromisoformat(text(live["at"]))
