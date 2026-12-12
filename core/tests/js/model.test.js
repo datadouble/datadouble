@@ -282,6 +282,12 @@ test("choices, facts, evidence and actors read as words", () => {
   assert.equal(model.describeChoice({ channel: "disposition", disposition: "structure_only" }), "structure only");
   assert.equal(model.describeChoice({ channel: "handling", method: "fake", rule: { faker: "email" } }), "fake: email");
   assert.equal(model.describeChoice({ channel: "handling", method: "keep_real" }), "keep real");
+  assert.equal(model.describeChoice({ channel: "handling", method: "fixed", rule: { fixed: "0.0.0.0" } }), 'fixed: "0.0.0.0"');
+  assert.equal(model.describeChoice({ channel: "handling", method: "fixed", rule: { fixed: null } }), "fixed: null");
+  assert.equal(
+    model.describeChoice({ channel: "handling", method: "public_data", reason: "names of listed firms" }),
+    "public data: names of listed firms",
+  );
   assert.equal(model.describeChoice({ channel: "relations", parent: "crm.a.id" }), "references crm.a.id");
   assert.equal(model.describeChoice({ channel: "relations" }), "references nothing");
   assert.equal(model.describeChoice({ channel: "sizes", seeds: { "crm.a": "id < 10" }, extends: "qa" }), "1 seed, extends qa");

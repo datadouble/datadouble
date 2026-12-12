@@ -28,6 +28,7 @@ from datadouble.names import ColumnName, TableName
 from datadouble.spec import parse_spec
 from datadouble.survey import profiling
 from datadouble_postgres import PostgresEngine
+from datadouble_postgres.introspect import introspect
 from datadouble_postgres.profile import PostgresProfile, prepare
 from datadouble_postgres.render import trusted
 from test_conformance import DSN_VARIABLE
@@ -239,7 +240,7 @@ def test_inquiries_count_read_rows_and_name_narrow_encodings(prefix: str) -> Non
             connection.execute(
                 trusted(
                     "CREATE TABLE public.notes (id integer PRIMARY KEY, body text,"
-                    " code varchar(8), doc jsonb, n integer);"
+                    " code varchar(8) UNIQUE, doc jsonb, n integer);"
                     " INSERT INTO public.notes VALUES (1, 'café', 'a', '{}', 1);"
                     ' CREATE TABLE public."odd%name" ("pct%col" text);'
                     " INSERT INTO public.\"odd%name\" VALUES ('a'), ('b')"
@@ -249,6 +250,20 @@ def test_inquiries_count_read_rows_and_name_narrow_encodings(prefix: str) -> Non
             psycopg.connect(make_conninfo(admin, dbname=crm), autocommit=True) as first,
             psycopg.connect(make_conninfo(admin, dbname=latin), autocommit=True) as second,
         ):
+            catalog, _ = introspect(second, latin)
+            listed = catalog.table(TableName.of(latin, "public", "notes"))
+            assert listed is not None
+            # The catalog names a narrow encoding on text columns, and the unique columns.
+            assert {c.name: (c.charset, c.unique) for c in listed.columns} == {
+                "id": (None, False),
+                "body": ("LATIN1", False),
+                "code": ("LATIN1", True),
+                "doc": (None, False),
+                "n": (None, False),
+            }
+            assert all(
+                c.charset is None for t in introspect(first, crm)[0].tables for c in t.columns
+            )
             profile = prepare({crm: first, latin: second}, timeout=5)
             assert isinstance(profile, Inquiring)
             contacts = TableName.of(crm, "public", "contacts")

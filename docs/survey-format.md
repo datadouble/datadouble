@@ -297,15 +297,28 @@ current decision.
 | `relations` | column | The column it references, and an optional `when` condition; or none. |
 
 A handling decision's `method` is one of `fake`, `hash`, `scrub`, `null`,
-`format_preserving` and `expression`, each with the spec's anonymization rule
-for it, or `keep_real` or `false_alarm`, which take no rule. `keep_real` keeps
-real values on purpose. `false_alarm` says a finding was wrong. An
-`expression` rewrites a whole column, so a JSON path can't take one, and
-`unique` fakes apply to columns only. An expression's condition goes in the
-decision's `where`, not inside its rule. Only an `expression` takes a
-`where`: a spec can limit no other rule to some rows, and `keep_real` and
-`false_alarm` render no rule at all, so the survey refuses a `where` on any
-other method.
+`format_preserving`, `fixed` and `expression`, each with the spec's
+anonymization rule for it, or `keep_real`, `public_data` or `false_alarm`,
+which take no rule. `keep_real` keeps real values on purpose. `public_data`
+keeps real values too, because they are public, such as the names of the
+businesses or professionals a product lists, or their office phone numbers.
+`false_alarm` says a finding was wrong. An `expression` rewrites a whole
+column, so a JSON path can't take one, and `unique` fakes apply to columns
+only. A `fixed` rule with the value `null` is the `null` rule, so the survey
+refuses it under `fixed` and holds it as `null`. An expression's condition
+goes in the decision's `where`, not inside its rule. Only an `expression`
+takes a `where`: a spec can limit no other rule to some rows, and the methods
+that keep real values render no rule at all, so the survey refuses a `where`
+on any other method.
+
+A `public_data` decision needs a `reason`, which says why the values are
+public, in the actor's own words. The reason is one line of at most 500
+characters: runs of spaces and line breaks become single spaces. The survey
+refuses a `public_data` decision without one, or with one that is only
+whitespace, whoever proposes it, and it refuses a `reason` on any other
+method. The reason is what rendering writes into the spec, while the
+decision's reasoning stays in the survey, so the reason should make sense
+to a reader of the spec who never sees the survey.
 
 ### A decision's life {#decision-status}
 

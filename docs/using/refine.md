@@ -895,8 +895,8 @@ A node is **unresolved** when a question about it has no answer yet:
 
 A database or schema has no decisions of its own, so it is unresolved only
 through what is below it. A column that needs no rule still needs a
-decision saying so, `keep_real` or `false_alarm`, before it stops being
-unresolved.
+decision saying so, `keep_real`, `public_data` or `false_alarm`, before it
+stops being unresolved.
 
 ### Toggles and filters {#web-toggles}
 

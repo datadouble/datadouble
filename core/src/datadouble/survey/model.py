@@ -42,6 +42,7 @@ from datadouble.names import FileDigest, SpecName, check_name
 from datadouble.spec import (
     ExpressionRule,
     FakerRule,
+    FixedRule,
     FormatPreservingRule,
     HashRule,
     NullRule,
@@ -275,9 +276,13 @@ class CodeEvidence(_Model):
 
 
 class ScanEvidence(_Model):
-    """A PII scan finding: what the scan's detector matched, and how often, never the value."""
+    """A PII scan finding: what the scan's detector matched, and how often, never the value.
 
-    scan: Signal
+    The kind is one of the survey's signals, or any other of the scan's detectors,
+    such as ``personal-name``.
+    """
+
+    scan: Annotated[Signal | Detector, Field(union_mode="left_to_right")]
     found: Annotated[int, Field(ge=1)] | None = None
     """How many values the detector matched; none when it isn't known, as
     when drift reads an allowed finding from a spec."""
@@ -443,7 +448,7 @@ class RuleError(StrEnum):
 
 
 type TriedRule = Annotated[
-    FakerRule | HashRule | NullRule | FormatPreservingRule | ExpressionRule | ScrubRule,
+    FakerRule | HashRule | NullRule | FormatPreservingRule | FixedRule | ExpressionRule | ScrubRule,
     Field(union_mode="left_to_right"),
 ]
 """A rule as a handling decision gives it."""
@@ -521,9 +526,11 @@ class Disposition(StrEnum):
 class Method(StrEnum):
     """How a column or JSON path is handled.
 
-    The first six are anonymization strategies, each with the spec's rule for
-    it. ``keep_real`` keeps real values on purpose; ``false_alarm`` says a
-    finding was wrong and there is nothing to anonymize.
+    The first seven are anonymization strategies, each with the spec's rule
+    for it. ``keep_real`` keeps real values on purpose; ``public_data`` keeps
+    real values that are public, such as the names a product lists, and says
+    why in its ``reason``; ``false_alarm`` says a finding was wrong and there
+    is nothing to anonymize.
     """
 
     FAKE = "fake"
@@ -531,8 +538,10 @@ class Method(StrEnum):
     SCRUB = "scrub"
     NULL = "null"
     FORMAT_PRESERVING = "format_preserving"
+    FIXED = "fixed"
     EXPRESSION = "expression"
     KEEP_REAL = "keep_real"
+    PUBLIC_DATA = "public_data"
     FALSE_ALARM = "false_alarm"
 
 
@@ -542,6 +551,7 @@ _RULES: dict[Method, type[BaseModel]] = {
     Method.SCRUB: ScrubRule,
     Method.NULL: NullRule,
     Method.FORMAT_PRESERVING: FormatPreservingRule,
+    Method.FIXED: FixedRule,
     Method.EXPRESSION: ExpressionRule,
 }
 
@@ -561,21 +571,54 @@ class DispositionChoice(_Model):
     disposition: Disposition
 
 
+def _one_line(text: str) -> str:
+    """``text`` with its runs of whitespace, line breaks included, as single spaces.
+
+    Text that is only whitespace is refused: a reason must say something.
+    """
+    line = " ".join(text.split())
+    if not line:
+        message = "a reason must say why, not be empty"
+        raise ValueError(message)
+    return line
+
+
+PublicReason = Annotated[str, Field(min_length=1, max_length=500), AfterValidator(_one_line)]
+"""Why a column's real values are public, on one line, as a spec's comment holds it."""
+
+
 class HandlingChoice(_Model):
     """How a column or JSON path is anonymized, or why it is not."""
 
     channel: Literal["handling"] = "handling"
     method: Method
     rule: Annotated[
-        FakerRule | HashRule | NullRule | FormatPreservingRule | ExpressionRule | ScrubRule | None,
+        FakerRule
+        | HashRule
+        | NullRule
+        | FormatPreservingRule
+        | FixedRule
+        | ExpressionRule
+        | ScrubRule
+        | None,
         Field(union_mode="left_to_right"),
     ] = None
-    """The spec's rule for the strategy; none for ``keep_real`` and ``false_alarm``."""
+    """The spec's rule for the strategy; none for the methods that keep real values."""
     where: Condition | None = None
     """Only rows that match this condition are handled so; for ``expression`` only."""
+    reason: PublicReason | None = None
+    """Why the values are public, on one line; ``public_data`` needs one, and no other
+    method takes one. Rendering writes it into the spec as a comment."""
 
     @model_validator(mode="after")
     def _rule_fits_method(self) -> Self:
+        if (self.reason is None) is (self.method is Method.PUBLIC_DATA):
+            message = (
+                "public_data needs a reason: why the values are public"
+                if self.reason is None
+                else f"{self.method} takes no reason; only public_data does"
+            )
+            raise ValueError(message)
         if self.where is not None and self.method is not Method.EXPRESSION:
             message = (
                 f"{self.method} takes no where: a spec can limit only an expression to some rows"
@@ -587,6 +630,9 @@ class HandlingChoice(_Model):
             raise ValueError(message)
         if wanted is not None and not isinstance(self.rule, wanted):
             message = f"{self.method} takes a {wanted.__name__}"
+            raise ValueError(message)
+        if isinstance(self.rule, FixedRule) and self.rule.fixed is None:
+            message = "fixed: null is the null method; write that instead"
             raise ValueError(message)
         if isinstance(self.rule, ExpressionRule) and self.rule.where is not None:
             message = "write an expression's condition once, in the handling's where"

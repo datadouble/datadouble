@@ -248,6 +248,21 @@ def test_a_method_can_require_a_reason(
     choose(client, LEADS, KEEP)
 
 
+def test_public_data_needs_a_reason_to_change_or_accept(client: httpx.Client) -> None:
+    public: dict[str, JsonValue] = {
+        "channel": "handling",
+        "method": "public_data",
+        "reason": "the names of the firms we list",
+    }
+    refused = choose(client, NAME, public, 422)
+    assert refused["message"] == "a public_data handling needs a reason: say why it is safe"
+    choose(client, NAME, public, reasoning="the firms publish these names themselves")
+    proposal = propose(client, EMAIL, public)
+    refused = call(client, f"/decisions/{proposal}/accept", EMAIL, 422)
+    assert "needs a reason" in refused["message"]
+    call(client, f"/decisions/{proposal}/accept", EMAIL, reasoning="their published addresses")
+
+
 # Listing and undoing changes
 
 

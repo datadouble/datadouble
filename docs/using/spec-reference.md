@@ -33,7 +33,7 @@ A complete spec, which describes one pipeline.
 | `case_sensitive` | boolean | `false` | Whether table and column names match case-sensitively. |
 | `strict` | [Strict](#strict) | see type | How strict mode treats differences from the catalog lock, as a mapping of levels per kind. `data` takes `off`, `tables` or `columns`. `functions`, `views`, `triggers`, `types`, `sequences` and `events` take `off`, `warn` or `fail`. Kinds left out take their defaults. |
 | `subset` | [Subset](#subset) | see type | Which rows to copy: seeds, the references to follow, and what to do with the references not followed. |
-| `anonymize` | map of map of [Rule](#rule) |  | Anonymization rules, by table and then by column. Each rule uses one strategy: `faker`, `hash`, `null`, `format_preserving` or `expression`. |
+| `anonymize` | map of map of [Rule](#rule) |  | Anonymization rules, by table and then by column. Each rule uses one strategy: `faker`, `hash`, `null`, `format_preserving`, `fixed`, `expression`, `scrub` or `paths`. |
 | `transform` | [Transform](#transform) | see type | How `transform` applies the anonymization rules: the rows each statement changes at most, as `chunk_rows`. |
 | `hooks` | [Hooks](#hooks) | see type | Native scripts run before load and after transform. |
 | `files` | [Files](#files) |  | A file tree copied with the rows, as a second source. |
@@ -213,6 +213,18 @@ The `files` engine adapter reads the tree. Each top-level directory is a table, 
 | `paths_from` | string or [PathsFrom](#pathsfrom) |  | Which files the source's selected rows reference, relative to the tree's root. Either a `table.column` that holds paths, or a template with `table`, `path` and optionally `match`. |
 | `cleanup` | list of string |  | Shell commands run in the root of the tree's working copy during `transform`, before the image is packaged and verified, such as one that removes EXIF data. |
 | `image` | string |  | The container image that the cleanup commands run in. Defaults to a Debian image. |
+
+### FixedRule
+
+Replace each value with one value, the same in every row, such as `fixed: "0.0.0.0"`.
+
+The plan checks the value against the column: a text column takes any value, as its text, and an integer column takes an integer. The value must fit the column's length and character set, and a column in a unique index cannot take it. `fixed: null` is the same as `null: {}`. Rows whose value is null keep it, as with every strategy but `null` and `expression`.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `fixed` (required) | [FixedValue](#fixedvalue) |  | The value: a string, number, boolean or `null`. Inside a JSON path, it is written as that JSON value. |
+
+### FixedValue
 
 ### Follow
 
@@ -422,7 +434,7 @@ Which image formats to produce, and the database accounts built into physical im
 
 ### PathRule
 
-The rule for the values one JSON path finds. It names exactly one strategy: `faker`, `hash`, `null`, `format_preserving`, `scrub` or, for a string or object holding JSON, `paths`.
+The rule for the values one JSON path finds. It names exactly one strategy: `faker`, `hash`, `null`, `format_preserving`, `fixed`, `scrub` or, for a string or object holding JSON, `paths`.
 
 ### PathsFrom
 
@@ -512,7 +524,7 @@ With `keep_older_servers` false, a line also loses every generation that an olde
 
 ### Rule
 
-One column's anonymization rule. It names exactly one strategy: `faker`, `hash`, `null`, `format_preserving`, `expression`, `scrub` or `paths`.
+One column's anonymization rule. It names exactly one strategy: `faker`, `hash`, `null`, `format_preserving`, `fixed`, `expression`, `scrub` or `paths`.
 
 ### ScrubKind
 

@@ -458,6 +458,24 @@ def test_ordinary_columns_leave_generated_from_out_of_the_lock() -> None:
     assert computed.model_dump()["generated_from"] == ("b",)
 
 
+def test_changes_show_a_column_becoming_unique_or_narrow() -> None:
+    old = catalog(table("users", ["id", "name"], kinds={"name": ColumnKind.TEXT}))
+    users = old.tables[0]
+    columns = tuple(
+        column.model_copy(update={"unique": True, "charset": "LATIN1"})
+        if column.name == "name"
+        else column
+        for column in users.columns
+    )
+    new = old.model_copy(update={"tables": (users.model_copy(update={"columns": columns}),)})
+    expected = (
+        "changed column public.users.name: text (text) not null unique in LATIN1,"
+        " was text (text) not null"
+    )
+    assert [str(change) for change in changes(old, new)] == [expected]
+    assert "unique" not in users.columns[1].model_dump()
+
+
 def test_changes_show_what_a_column_is_generated_from() -> None:
     old = catalog(table("users", ["id", "email", "shout"], kinds={"shout": ColumnKind.TEXT}))
     users = old.tables[0]

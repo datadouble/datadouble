@@ -62,11 +62,22 @@ ORDER BY TABLE_SCHEMA, TABLE_NAME
 
 _COLUMNS = """
 SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, DATA_TYPE, IS_NULLABLE, EXTRA,
-       GENERATION_EXPRESSION
+       GENERATION_EXPRESSION, CHARACTER_SET_NAME
 FROM information_schema.COLUMNS
 WHERE TABLE_SCHEMA IN ({})
 ORDER BY TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION
 """
+
+_UNICODE = frozenset({"utf8mb4", "utf16", "utf16le", "utf32", "binary"})
+"""Character sets a column's ``charset`` doesn't name, since they hold every character."""
+
+_UNIQUE = """
+SELECT DISTINCT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME
+FROM information_schema.STATISTICS
+WHERE TABLE_SCHEMA IN ({}) AND NON_UNIQUE = 0 AND INDEX_NAME <> 'PRIMARY'
+  AND COLUMN_NAME IS NOT NULL
+"""
+"""The columns in each table's unique indexes, the primary key's aside."""
 
 # Only plugins the data needs: storage engines and full-text parsers. Others
 # (authentication, password policy, audit, replication) change how a server
@@ -223,6 +234,11 @@ def introspect(connection: Connection, databases: tuple[str, ...]) -> tuple[Cata
         names = [TableName.of(_text(db), _text(name)) for db, name in cursor.fetchall()]
         columns: defaultdict[TableName, list[Column]] = defaultdict(list)
         generated: defaultdict[TableName, set[ColumnName]] = defaultdict(set)
+        cursor.execute(compose(_UNIQUE, listed), databases)
+        unique = {
+            (TableName.of(_text(db), _text(table)), _text(name))
+            for db, table, name in cursor.fetchall()
+        }
         cursor.execute(compose(_COLUMNS, listed), databases)
         expressions: dict[tuple[TableName, ColumnName], str] = {}
         for (
@@ -234,12 +250,17 @@ def introspect(connection: Connection, databases: tuple[str, ...]) -> tuple[Cata
             nullable,
             extra,
             expression,
+            charset,
         ) in cursor.fetchall():
+            kind = kind_of(_text(data_type))
+            stored = None if charset is None else _text(charset)
             column = Column(
                 name=ColumnName(_text(name)),
                 type=_text(column_type),
-                kind=kind_of(_text(data_type)),
+                kind=kind,
                 nullable=_text(nullable) == "YES",
+                unique=(TableName.of(_text(db), _text(table)), _text(name)) in unique,
+                charset=stored if kind is ColumnKind.TEXT and stored not in _UNICODE else None,
             )
             owner = TableName.of(_text(db), _text(table))
             columns[owner].append(column)

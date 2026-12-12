@@ -8,11 +8,13 @@ import pytest
 import yaml
 from pydantic import JsonValue
 
+from datadouble.locales import Detector
 from datadouble.names import ColumnName, SpecName
 from datadouble.spec import (
     ExpressionRule,
     FakerKind,
     FakerRule,
+    FixedRule,
     FormatPreservingOptions,
     FormatPreservingRule,
     HashOptions,
@@ -58,6 +60,7 @@ from datadouble.survey.render import (
     allow_subject,
     allowed_kinds,
     emit,
+    public_reasons,
     render,
     size_of,
     table_key,
@@ -306,6 +309,107 @@ def test_a_false_alarm_from_a_scan_finding_renders_an_allow_entry(survey: Survey
         "crm.contacts.email": {"email": ["%"]},
         "crm.leads.payload$.consumer.phone": {"phone": ["%"]},
     }
+
+
+NAME = ColumnKey(TableKey(("crm", "firms")), ColumnName("name"))
+LISTED = "the names of the firms our product lists, which they publish themselves"
+
+
+def test_public_data_renders_its_reason_and_an_allow_entry(survey: Survey) -> None:
+    sized(survey)
+    public = HandlingChoice(method=Method.PUBLIC_DATA, reason=LISTED)
+    names = (ScanEvidence(scan=Detector.PERSONAL_NAME, found=40),)
+    decide(survey, NAME, public, "a person's name, kept on purpose", names)
+    contact = PathKey(PAYLOAD, "$.firm.phone")
+    decide(
+        survey,
+        contact,
+        HandlingChoice(method=Method.PUBLIC_DATA, reason="office numbers"),
+        evidence=(ScanEvidence(scan=Signal.PHONE),),
+    )
+    text = render(survey.state)[CRM_QA].text()
+    # The reason, not the decision's reasoning, goes where the rule would be, and on the
+    # allow entry, whole, after "public data:".
+    assert f"# crm.firms.name is public data: {LISTED} (decision 4)\n" in text
+    assert f"      # public data: {LISTED} (decision 4)\n      crm.firms.name:\n" in text
+    assert "      # public data: office numbers (decision 6)\n" in text
+    document = yaml.safe_load(text)
+    assert document["verify"]["pii_scan"]["allow"] == {
+        "crm.firms.name": {"personal-name": ["%"]},
+        "crm.leads.payload$.firm.phone": {"phone": ["%"]},
+    }
+    assert render(survey.state)[CRM_QA].text(text) == text
+    assert drift(survey.state, {"crm-qa.yml": text}) == []
+
+
+def test_drift_reads_public_data_from_the_allow_entry_comment(survey: Survey) -> None:
+    sized(survey)
+    decide(survey, NAME, HandlingChoice(method=Method.KEEP_REAL))
+    edited = (
+        "name: crm-qa\n"
+        "subset:\n"
+        "  seeds:\n"
+        "    crm.contacts: id < 100\n"
+        "verify:\n"
+        "  pii_scan:\n"
+        "    allow:\n"
+        "      # Checked with the product team.\n"
+        "      # public data:   listed firms (decision 9, unreviewed)\n"
+        "      crm.firms.name:\n"
+        "        personal-name:\n"
+        "          - '%'\n"
+        "      crm.contacts.email:\n"
+        "        email:\n"
+        "          - '%'\n"
+    )
+    events = drift(survey.state, {"crm-qa.yml": edited})
+    proposed = {
+        str(event.subject): event.choice for event in events if isinstance(event, DecisionProposed)
+    }
+    assert proposed == {
+        "crm.contacts.email": HandlingChoice(method=Method.FALSE_ALARM),
+        "crm.firms.name": HandlingChoice(method=Method.PUBLIC_DATA, reason="listed firms"),
+    }
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "name: crm-qa\nverify: {pii_scan: {allow: {crm.firms.name: {personal-name: ['%']}}}}\n",
+        "name: crm-qa\nverify:\n  pii_scan:\n    allow:\n",
+        "name: crm-qa\n  - odd\n",
+        (
+            "name: crm-qa\nverify:\n  pii_scan:\n    allow:\n      # public data:\n"
+            "      crm.firms.name:\n        personal-name:\n          - '%'\n"
+        ),
+    ],
+)
+def test_files_without_a_public_data_comment_give_no_reasons(text: str) -> None:
+    assert public_reasons(text) == {}
+
+
+def test_fixed_values_render_and_read_back(survey: Survey) -> None:
+    sized(survey)
+    ip = ColumnKey(CONTACTS, ColumnName("ip_address"))
+    decide(survey, ip, HandlingChoice(method=Method.FIXED, rule=FixedRule(fixed="192.0.2.1")))
+    decide(
+        survey,
+        PathKey(PAYLOAD, "$.consumer.ip"),
+        HandlingChoice(method=Method.FIXED, rule=FixedRule(fixed=0)),
+    )
+    text = render(survey.state)[CRM_QA].text()
+    assert yaml.safe_load(text)["anonymize"] == {
+        "crm.contacts": {"ip_address": {"fixed": "192.0.2.1"}},
+        "crm.leads": {"payload": {"paths": {"$.consumer.ip": {"fixed": 0}}}},
+    }
+    assert drift(survey.state, {"crm-qa.yml": text}) == []
+    # fixed: null is the null rule, and a survey holds it so.
+    nulled = text.replace("fixed: 0\n", "fixed: null\n")
+    (proposed,) = drift(survey.state, {"crm-qa.yml": nulled})
+    assert isinstance(proposed, DecisionProposed)
+    assert proposed.choice == HandlingChoice(method=Method.NULL, rule=NullRule(null=NullOptions()))
+    with pytest.raises(ValueError, match="fixed: null is the null method"):
+        HandlingChoice(method=Method.FIXED, rule=FixedRule(fixed=None))
 
 
 def test_json_paths_render_as_a_paths_rule(survey: Survey) -> None:
@@ -910,7 +1014,8 @@ def test_names_and_entries_the_survey_reads() -> None:
     assert allow_subject("crm.fs.files.note", 2, {"crm.fs.files": TableKey(("crm", "fs.files"))})
     assert allowed_kinds({"email": ["%"], "phone": ["%"]}) == ("email", "phone")
     assert allowed_kinds({"email": ["%", "x"]}) is None
-    assert allowed_kinds({"iban": ["%"]}) is None
+    assert allowed_kinds({"iban": ["%"]}) == ("iban",)
+    assert allowed_kinds({"ipv4": ["%"]}) is None
     assert allowed_kinds(["%"]) is None
     assert allowed_kinds({}) is None
 
