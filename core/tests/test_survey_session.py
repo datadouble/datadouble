@@ -22,12 +22,11 @@ from datadouble.names import ColumnName, SpecName, TableName
 from datadouble.spec import FakerKind, FakerRule, NullOptions, NullRule
 from datadouble.survey.drift import UNKNOWN
 from datadouble.survey.inquiries import InquiryError, Inside, ask
-from datadouble.survey.keys import CodeKey, ColumnKey, PathKey, SizeKey, SubjectKey, TableKey
+from datadouble.survey.keys import ColumnKey, PathKey, SizeKey, SubjectKey, TableKey
 from datadouble.survey.log import EVENTS
 from datadouble.survey.model import (
     Actor,
     ActorKind,
-    CodeUse,
     CountFact,
     DecisionAccepted,
     DecisionFlaggedStale,
@@ -40,6 +39,7 @@ from datadouble.survey.model import (
     FactContradicted,
     FactObserved,
     HandlingChoice,
+    HookEvidence,
     InquiryAsked,
     InquiryEnded,
     InquiryKind,
@@ -55,13 +55,11 @@ from datadouble.survey.render import RenderError
 from datadouble.survey.session import (
     ACTOR,
     LOCK,
-    AddCode,
     Amend,
     Ask,
     BusyError,
     Caller,
     ClosedError,
-    CodeUseFound,
     Inquire,
     NoSourceError,
     Note,
@@ -737,42 +735,6 @@ def test_an_inquirys_parameters_fit_its_kind(refine: Refine) -> None:
 # Code
 
 
-def test_code_is_added_then_moved_with_the_uses_found_in_it(refine: Refine) -> None:
-    first = CodeKey("web-app", "4f2a1c")
-    use = CodeUseFound(subject=EMAIL, path="app/models/contact.rb", line=12, use=CodeUse.READ)
-    added = refine.add_code(
-        ANA,
-        AddCode(
-            subject=first,
-            location="https://git.example.com/web-app",
-            uses=(use,),
-            reasoning="r",
-            if_version=0,
-        ),
-    )
-    assert added.event.type == "code.added"
-    (fact,) = added.also
-    assert isinstance(fact, FactObserved)
-    assert fact.subject == EMAIL
-    moved = refine.add_code(
-        ANA, AddCode(subject=CodeKey("web-app", "9b0d3e"), reasoning="r", if_version=0)
-    )
-    assert moved.event.type == "code.updated"
-    assert refine.state.code == {"web-app": "9b0d3e"}
-    seq = refine.state.seq
-    with pytest.raises(RefusedError, match="not size/qa"):
-        refine.add_code(
-            ANA,
-            AddCode(
-                subject=CodeKey("jobs", "1"),
-                uses=(CodeUseFound(subject=QA_SIZE, path="x.py", use=CodeUse.READ),),
-                reasoning="r",
-                if_version=0,
-            ),
-        )
-    assert refine.state.seq == seq
-
-
 # Rendering and drift
 
 
@@ -808,7 +770,12 @@ def test_a_survey_can_start_from_hand_written_specs(state: Path, tmp_path: Path)
     proposals = [e for e in refine.survey.events if isinstance(e, DecisionProposed)]
     questions = [e for e in refine.survey.events if isinstance(e, QuestionAsked)]
     assert proposals
-    assert all(e.actor == UNKNOWN for e in proposals + questions)
+    # Drift proposes what the files hold; the session proposes a rule its hook could be.
+    hooked = [e for e in proposals if any(isinstance(item, HookEvidence) for item in e.evidence)]
+    assert [(str(e.subject), e.actor.kind) for e in hooked] == [
+        ("crm.users.password_hash", ActorKind.SESSION)
+    ]
+    assert all(e.actor == UNKNOWN for e in questions + [e for e in proposals if e not in hooked])
     assert {str(e.subject) for e in proposals} >= {"size/qa", "size/dev", "crm.contacts.email"}
     assert all(refine.state.decisions[e.seq].status is DecisionStatus.PROPOSED for e in proposals)
     seq = refine.state.seq

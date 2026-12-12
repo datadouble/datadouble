@@ -222,6 +222,9 @@ def test_a_contributor_proposes_but_doesnt_decide(session: Session) -> None:
         )
     session.write(f"/decisions/{seq}/supersede", ben, version, 403)
     session.write("/close", ben, 1, 403)
+    # Adding a code base reads the server's files and its credentials, so only an owner may.
+    session.write("/code", ben, 0, 403, name="web-app", location="/srv/web-app")
+    session.write("/code/web-app/remove", ben, 0, 403)
     assert session.call("GET", "/tokens", ben).status_code == 403
     assert (
         session.call("POST", "/tokens", ben, {"holder": "eve", "kind": "human"}).status_code == 403

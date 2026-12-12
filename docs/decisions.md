@@ -2842,7 +2842,7 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 - **Every request passes a guard first, whatever the authorizer.** Its `Host` must name the session: the loopback names, the listen host and any `--allow-host`, and beyond loopback also this machine's names and any IP address. A present `Origin` must be the session's own, or `https://` and a name given with `--allow-host`, which a TLS proxy in front of the session may serve. A `POST` must have `Content-Type: application/json`. The port in `Host` isn't checked, since tunnels and proxies change it and a rebinding page can't choose it differently from a real client.
 - **Tokens are random secrets kept as digests.** The session stores each token's SHA-256 in `tokens.json` in the state directory, mode 0600, so tokens survive a restart and a copy of the directory gives none away. It compares digests in constant time, and no message quotes a token.
 - **The owner's token is printed once.** The first serve of a state directory prints an owner URL with the owner's token. A restart can't print it again and says so; `--new-owner-token` revokes it and prints a new one. A new owner gets their own token.
-- **Roles.** An owner may do everything; a contributor may read, propose, ask, answer, run inquiries and add code, but not accept, reject, supersede, close or touch tokens. Only owners issue tokens. Decision 250 adds deciders, roles within part of a survey, and sign-in through a provider.
+- **Roles.** An owner may do everything; a contributor may read, propose, ask, answer, run inquiries, rescan code bases and record code uses, but not add or remove a code base, accept, reject, supersede, close or touch tokens. Only owners issue tokens. Decision 250 adds deciders, roles within part of a survey, and sign-in through a provider.
 - **An agent's token is a contributor's, and lives on its sponsor's.** An agent acts for a person who holds a live token, and stops working when that person holds none. An agent accepts decisions only through an owner's grant (decision 250).
 - **The actor comes from the token.** No request body names its actor, so every event names who really wrote it.
 - **Browsers use a cookie.** Opening a URL with `?token=` sets an `HttpOnly`, `SameSite=Strict` cookie and redirects to the URL without the token, which also lets `EventSource` follow the stream. A write carrying only the cookie must carry a matching `Origin`.
@@ -2936,6 +2936,32 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 - **Evidence can name any scan detector.** A scan finding in a decision's evidence is one of the survey's signals or any kind the PII scan reports, such as `personal-name`, so a decision can allow names under JSON keys.
 
 **Why:** An expression or hook that sets a constant hides the change from the build or ties it to one engine, while a value rule needs nothing from the engine but the mapping it already applies. Checking the value at plan time turns a failure hours into a build into a message before it starts. Public values that look personal are kept on purpose, unlike a false alarm, and unlike `keep_real` they must pass the scan; a reason in the spec tells the next reader why they are real, and carrying it in a comment keeps the spec format unchanged.
+
+### 220. A refine session reads hooks with sqlglot, and proposes constant updates as rules {#decision-220}
+
+**Decided:** A refine session parses the spec files' hooks with [sqlglot](https://github.com/tobymao/sqlglot) in the source engine's dialect, checks each `after_transform` hook against its `rewrites`, and proposes a column rule for each statement that sets one column of one table to one constant. The [refine session](using/refine.md#hooks) page documents it.
+
+- **sqlglot, a pure Python parser.** It reads the dialects Datadouble's SQL engines speak (PostgreSQL, MySQL, SQL Server and Oracle), has no native code and no dependencies of its own, and gives a syntax tree to walk for the tables and columns a statement writes and uses. Each engine names its dialect as a capability, `sql_dialect`.
+- **Three checks, and unread means unread.** `matches`, `writes_undeclared` or `unanalyzed`. A statement the parser reads only as a command, one with a function it doesn't know, a `MERGE`, an upsert or an `UPDATE` it can't tie to a table is `unanalyzed`, never guessed at. A hook with an unread statement doesn't say which declared columns it leaves alone.
+- **A declared column is the hook's.** The judge pass doesn't judge a column a hook declares it rewrites, and the column's subject says which hook rewrites it. The hook is the handling a person chose for it; the check above is what keeps that honest.
+- **The judge model may read what the parser can't, as a suggestion.** It sees the script and the columns of the tables the script names, and its answer is kept in memory, never written as a fact.
+- **The link to the hook lives in evidence.** A proposed rule cites `{"hook": STATEMENT}`, so its choice is an ordinary choice, and drift compares it as one. Rendering takes the accepted statements out of their hooks by their text, and drops a hook with nothing left. The session proposes a statement once, whatever became of the proposal.
+- **The same parser reads code bases.** It finds the SQL's table and column uses in a code base's files (decision 221).
+- **Results at start.** The session checks hooks when it reads the spec files, at start.
+
+**Why:** A hook is SQL Datadouble runs without seeing into, and its `rewrites` list is taken on trust. A parser that knows the dialects can check that list cheaply and point people at what it can't read, instead of at every hook. A constant update in a hook is a column rule written where `verify` and the survey can't see it; proposing the rule moves it into the open without anyone rewriting the spec by hand. Writing the parser ourselves would mean a grammar per dialect; sqlglot is maintained, pure Python and covers them.
+
+### 221. A code base is added by location, and the session scans it {#decision-221}
+
+**Decided:** An owner adds a code base to a refine session by git URL or by a directory on the session's server, with an optional ref, paths and the name of an environment variable holding a token. The session clones or reads it, finds the SQL in it, and records each table and column use as a `code_use` fact. The [refine session](using/refine.md#code) page documents it.
+
+- **Owners add and remove; contributors rescan and record.** Adding reads the server's files and its credentials, so it is an owner's call. An agent records the uses a scan missed, at the code base's current revision.
+- **The token stays in the environment.** The survey records the variable's name; the session reads the token when git asks for a password, through an askpass helper, so it is never on a command line, in the clone's configuration, in the survey or in an answer. A URL with credentials in it is refused.
+- **Pinned by commit or by hash.** A git URL or checkout is read at a commit, from git, so uncommitted edits aren't read. A directory that isn't a checkout is pinned by a hash of its files.
+- **`code.added` carries the location, and `code.removed` ends it.** A rescan that finds a new revision writes `code.updated`, records the new uses and contradicts the ones gone, which flags what rests on them stale.
+- **Coverage is a hint.** `GET /code` lists kept tables no code uses and excluded tables some code uses, for a person to look at.
+
+**Why:** What the application reads is the best evidence for what a copy needs, and an agent reading a repository by hand misses things and can't be checked. A scan the session runs is repeatable and cites file and line. Keeping the token out of the survey keeps the survey safe to commit.
 
 ### 230. People change, confirm and undo decisions, and undo writes new events {#decision-230}
 

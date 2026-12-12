@@ -12,6 +12,7 @@ import dataclasses
 import os
 import platform
 import sys
+import threading
 from collections.abc import Callable
 from contextlib import ExitStack
 from enum import StrEnum
@@ -60,6 +61,7 @@ from datadouble.ci import (
     pipeline,
     spec_path,
 )
+from datadouble.classify import HookReader
 from datadouble.engine import EngineError, RequirementError
 from datadouble.images import ImageError
 from datadouble.jailer import JailerError
@@ -1377,6 +1379,11 @@ def _sources(
         spec, registry, request.timeout, judge, None if entry is None else entry.model
     )
     refine.inquirer = source
+    if model is not None and isinstance(reader := model[0], HookReader):
+        # The judge reads the hooks the parser couldn't, while the session serves.
+        threading.Thread(
+            target=refine.read_hooks, args=(reader, model[1].model), name="hook-reader", daemon=True
+        ).start()
     if not judging_pass.wanted(refine.state):
         return None
     options = profiling.Options(work=request.state, timeout=request.timeout, windows=(), models=())
@@ -1426,6 +1433,7 @@ def _refine_serve(
         queue=request.queue,
         catalog=None if spec is None else _catalog_of(spec, registry),
         case_sensitive=spec is not None and spec.case_sensitive,
+        dialect=None if spec is None else registry.engine(spec.engine).capabilities().sql_dialect,
     )
     with ExitStack() as stack:
         # The session takes its directory's lock first: a second session on a busy directory

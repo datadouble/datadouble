@@ -181,6 +181,15 @@ strategy. Points people miss:
   rule on those columns instead: for a column computed from a JSON
   document, a `paths` rule on the document. The copy recomputes the
   generated column from the anonymized values.
+- **A rule, not a hook, for one value in one column.** A statement such as
+  `UPDATE orders SET gift_message = NULL` is the `null` rule,
+  `UPDATE orders SET coupon_code = 'TEST'` a `fixed` rule, and
+  `UPDATE contacts SET status = 'active' WHERE status = 'admin'` an
+  `expression` with a `where`. Write those as column rules, which `verify`
+  and a refine session can see into. Keep hooks for what isn't
+  column-shaped, give each an optional `name` people will recognize, and
+  list every column it rewrites in `rewrites`: a refine session parses the
+  SQL and flags a hook that writes a column it doesn't declare.
 - **JSON columns take `paths`, not hooks.** When personal data sits inside
   JSON documents, give each JSON path a rule under `paths:`, one path per
   line, such as `$.Email:` with `faker: email` beneath it. Paths are `$`, `.name`, `["name"]`,

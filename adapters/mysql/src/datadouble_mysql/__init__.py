@@ -134,6 +134,7 @@ class MysqlEngine:
         # Minor releases (8.0, 8.4) change the data directory; 8.0 cannot open 8.4's.
         return Capabilities(
             formats=(ImageFormat.PHYSICAL, ImageFormat.LOGICAL),
+            sql_dialect="mysql",
             expressions=True,
             json_text=True,
             nested=True,

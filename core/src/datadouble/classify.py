@@ -323,6 +323,18 @@ class Explainer(Protocol):
         ...
 
 
+@runtime_checkable
+class HookReader(Protocol):
+    """A judge that can read a hook's SQL that a parser couldn't, such as a procedure call."""
+
+    def hook_writes(self, sql: str, columns: Sequence[str]) -> tuple[str, ...] | None:
+        """Which of ``columns``, each ``table.column``, the script rewrites in rows already there.
+
+        The answer only ever names entries of ``columns``. None when it can't be read.
+        """
+        ...
+
+
 type ClassifierFactory = Callable[
     [ModelEntry, ContainerRuntime | None, Path], AbstractContextManager[Classifier | Judge]
 ]

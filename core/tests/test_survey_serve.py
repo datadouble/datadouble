@@ -23,17 +23,20 @@ import uvicorn
 from pydantic import JsonValue, TypeAdapter
 from starlette.applications import Starlette
 from starlette.requests import Request
+from test_survey_code import commit
 from test_survey_inquiries import Source
 from test_survey_render import DEV, QA, as_document
 from test_survey_session import NEW, Rows
 
-from datadouble.names import SpecName
+from datadouble.catalog import ColumnKind
+from datadouble.names import ColumnName, SpecName
 from datadouble.survey import serve as serving
 from datadouble.survey.access import AuthError, Grant
+from datadouble.survey.keys import ColumnKey, TableKey
 from datadouble.survey.log import EVENTS
-from datadouble.survey.model import Actor, ActorKind, Event
+from datadouble.survey.model import Actor, ActorKind, Event, FactObserved, StructureFact
 from datadouble.survey.serve import AsOwner, ListenError, Listening, application, parse_listen
-from datadouble.survey.session import Caller, Note, Options, Refine
+from datadouble.survey.session import ACTOR, Caller, Note, Options, Refine
 
 type Json = dict[str, object]
 type Frame = dict[str, str]
@@ -269,18 +272,77 @@ def test_questions_and_code_through_the_api(client: httpx.Client) -> None:
     other = event(write(client, "/questions", EMAIL, subject=EMAIL, question="Sent?", to="ben"))
     withdrawn = write(client, f"/questions/{other['seq']}/withdraw", EMAIL)
     assert event(withdrawn)["type"] == "question.withdrawn"
-    code = write(
+
+
+def test_code_bases_through_the_api(refine: Refine, client: httpx.Client, tmp_path: Path) -> None:
+    contacts = TableKey(("crm", "contacts"))
+    for column in ("email", "name"):
+        refine.record(
+            FactObserved(
+                actor=ACTOR,
+                subject=ColumnKey(contacts, ColumnName(column)),
+                fact=StructureFact(kind=ColumnKind.TEXT, type="text", nullable=True),
+            )
+        )
+    assert get(client, "/code") == {"code": [], "coverage": {"unread": [], "excluded_used": []}}
+    repository = tmp_path / "web-app"
+    first = commit(repository, {"db/mail.sql": "SELECT email FROM crm.contacts;\n"})
+    added = write(
         client,
         "/code",
-        "code/web-app@4f2a1c",
-        subject="code/web-app@4f2a1c",
-        location="https://git.example.com/web-app",
-        uses=[{"subject": EMAIL, "path": "app/models/contact.rb", "line": 12, "use": "read"}],
+        f"code/web-app@{first[:12]}",
+        name="web-app",
+        location=f"file://{repository}",
+        paths=["db/"],
+        credentials=None,
     )
-    assert event(code)["type"] == "code.added"
-    (use,) = items(code["also"])
-    assert (use["fact"])["fact"] == "code_use"
-    assert get(client, "/survey")["code"] == {"web-app": "4f2a1c"}
+    assert event(added)["type"] == "code.added"
+    assert {text(use["subject"]) for use in items(added["also"])} == {"crm.contacts", EMAIL}
+    (base,) = items(get(client, "/code")["code"])
+    assert base["name"] == "web-app"
+    assert base["revision"] == first[:12]
+    assert base["pinned"] == "commit"
+    assert base["paths"] == ["db/"]
+    assert len(items(base["uses"])) == 2
+    for table, disposition in (("crm.leads", "keep"), ("crm.contacts", "exclude")):
+        seq = number(
+            event(
+                write(
+                    client,
+                    "/decisions",
+                    table,
+                    subject=table,
+                    choice={"channel": "disposition", "disposition": disposition},
+                )
+            )["seq"]
+        )
+        write(client, f"/decisions/{seq}/accept", table)
+    # A kept table no code reads, and an excluded one some code does, are worth a look.
+    assert get(client, "/code")["coverage"] == {
+        "unread": ["crm.leads"],
+        "excluded_used": [{"table": "crm.contacts", "code": ["web-app"]}],
+    }
+    key = text(base["key"])
+    recorded = write(
+        client,
+        "/code/uses",
+        key,
+        subject=key,
+        uses=[{"subject": f"{EMAIL[:-5]}name", "path": "app/a.rb", "line": 3, "use": "read"}],
+    )
+    assert event(recorded)["type"] == "fact.observed"
+    same = write(client, "/code/web-app/rescan", key)
+    assert same["event"].value is None
+    assert same["key"] == key
+    newer = commit(repository, {"db/mail.sql": "SELECT name FROM crm.contacts;\n"})
+    moved = write(client, "/code/web-app/rescan", key)
+    assert event(moved)["type"] == "code.updated"
+    assert get(client, "/survey")["code"] == {"web-app": newer[:12]}
+    removed = write(client, "/code/web-app/remove", f"code/web-app@{newer[:12]}")
+    assert event(removed)["type"] == "code.removed"
+    write(client, "/code/web-app/rescan", None, 404)
+    refused = write(client, "/code", None, 422, name="jobs", location="jobs")
+    assert "neither a git URL" in text(refused["message"])
 
 
 def test_render_previews_the_specs(client: httpx.Client) -> None:
@@ -683,6 +745,10 @@ def test_a_survey_from_hand_written_specs_renders_them_again(tmp_path: Path) -> 
             for seq in map(number, items(subject["proposed"])):
                 detail = get(client, f"/subjects/{key}")
                 (decision,) = [d for d in items(detail["decisions"]) if d["id"] == seq]
+                if decision["proposed_by"] == {"id": "session/refine", "kind": "session"}:
+                    # A rule a hook statement could be changes the file, so it stays proposed.
+                    assert text(items(decision["evidence"])[0]["hook"]).startswith("UPDATE ")
+                    continue
                 assert decision["proposed_by"] == {"id": "unknown", "kind": "unknown"}
                 channel = (decision["choice"])["channel"]
                 current = [

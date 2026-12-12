@@ -52,17 +52,26 @@ from typing import IO, Annotated, Protocol, Self
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
 
 from datadouble.catalog import Catalog
-from datadouble.classify import Judged
-from datadouble.names import SpecName
-from datadouble.survey import rights
+from datadouble.classify import ClassifyError, HookReader, Judged
+from datadouble.names import ColumnName, SpecName
+from datadouble.survey import code as coding
+from datadouble.survey import rights, sql
 from datadouble.survey.adopt import Start, adopt, catalog_facts, table_keys
 from datadouble.survey.authority import LockRecord
 from datadouble.survey.budgets import Ledger, Spend, charging, metered
 from datadouble.survey.changes import Change, changes, extending, slot, undoing, why_not
 from datadouble.survey.claims import Claim, Claims
 from datadouble.survey.drift import drift
+from datadouble.survey.hooks import AFTER_TRANSFORM, HookCheck, HookEntry, read_hooks, suspects
 from datadouble.survey.inquiries import Answer, InquiryError, Inside, ask, events
-from datadouble.survey.keys import PatternKey, SizeKey, SubjectKey, TableKey
+from datadouble.survey.keys import (
+    CodeKey,
+    ColumnKey,
+    PatternKey,
+    SizeKey,
+    SubjectKey,
+    TableKey,
+)
 from datadouble.survey.log import EVENTS, Survey, seed
 from datadouble.survey.model import (
     Actor,
@@ -75,7 +84,9 @@ from datadouble.survey.model import (
     Choice,
     CodeAdded,
     CodePath,
+    CodePattern,
     CodeRef,
+    CodeRemoved,
     CodeUpdated,
     CodeUse,
     CodeUseFact,
@@ -93,14 +104,17 @@ from datadouble.survey.model import (
     Disposition,
     DispositionChoice,
     DistinctFact,
+    EnvName,
     Event,
     EventEvidence,
     Evidence,
     Fact,
     FactContradicted,
     FactObserved,
+    GitRef,
     GrantRevoked,
     HandlingChoice,
+    HookEvidence,
     InquiryAsked,
     InquiryEnded,
     InquiryKind,
@@ -137,7 +151,13 @@ from datadouble.survey.model import (
     VerdictFact,
 )
 from datadouble.survey.render import render, spec_file
-from datadouble.survey.state import DecisionRecord, RefusedError, State, SurveyError
+from datadouble.survey.state import (
+    DecisionRecord,
+    FactRecord,
+    RefusedError,
+    State,
+    SurveyError,
+)
 
 LOCK = "session.lock"
 """The lock file in a state directory, naming the session that holds it."""
@@ -285,6 +305,37 @@ class Options:
     spec files reads it, records every table and column, and adopts what the specs say."""
     case_sensitive: bool = False
     """Whether the spec matches table and column names case-sensitively."""
+    dialect: str | None = None
+    """The SQL dialect the source's engine speaks, as sqlglot names it, such as ``postgres``;
+    None for sqlglot's own. Hooks and code bases are read in it."""
+
+
+@dataclass(frozen=True, slots=True)
+class ReadingKey:
+    """Which hook a reading is of: its file, its stage and its number there."""
+
+    file: str
+    stage: str
+    number: int
+
+
+@dataclass(frozen=True, slots=True)
+class Reading:
+    """What the judge model made of a hook the parser couldn't read: a suggestion, not a fact."""
+
+    state: str
+    """``reading``, ``read`` or ``failed``."""
+    columns: tuple[ColumnKey, ...] = ()
+    """The columns the model says the hook writes."""
+    model: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Rescanned:
+    """A rescan that found the code base at the revision it was already at, so wrote nothing."""
+
+    key: CodeKey
+    version: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -554,12 +605,91 @@ class ReleaseClaim(_Request):
     subject: Subject
 
 
+CodeName = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,62}$")]
+"""A code base's name, as its key writes it, such as ``web-app``."""
+
+
 class AddCode(Note):
-    """A code base at a revision, where it lives, and the uses a driver found in it."""
+    """A code base to scan: its name, where it lives, and how to read it.
+
+    ``if_version`` is the version of the key the scan gives it, 0 unless the
+    survey had the code base at that revision before.
+    """
+
+    name: CodeName
+    location: Location
+    ref: GitRef | None = None
+    paths: tuple[CodePattern, ...] = ()
+    credentials: EnvName | None = None
+
+
+class RecordUses(Note):
+    """Uses a driver found in a code base, at its current revision, the subject."""
 
     subject: CodeRef
-    location: Location | None = None
-    uses: tuple[CodeUseFound, ...] = ()
+    uses: tuple[CodeUseFound, ...] = Field(min_length=1)
+
+
+def _reading_key(entry: HookEntry) -> ReadingKey:
+    return ReadingKey(entry.file, entry.stage, entry.number)
+
+
+@dataclass(frozen=True, slots=True)
+class _Names:
+    """The survey's tables and columns, to find the ones a hook or a query names."""
+
+    tables: tuple[TableKey, ...]
+    known: Mapping[tuple[TableKey, str], ColumnKey]
+    """Each column the survey has, by its table and its folded name."""
+    case_sensitive: bool
+
+    @classmethod
+    def of(cls, state: State, *, case_sensitive: bool) -> "_Names":
+        tables: dict[TableKey, None] = {}
+        known: dict[tuple[TableKey, str], ColumnKey] = {}
+        for key in state.subjects:
+            if isinstance(key, TableKey):
+                tables[key] = None
+            elif isinstance(key, ColumnKey):
+                tables[key.table] = None
+                name = key.column if case_sensitive else key.column.casefold()
+                known[key.table, name] = key
+        return cls(tuple(tables), known, case_sensitive)
+
+    def _fold(self, text: str) -> str:
+        return text if self.case_sensitive else text.casefold()
+
+    def table(self, name: sql.Name) -> TableKey | None:
+        """The one table whose name ends with ``name``, part by part; None for none or several."""
+        wanted = tuple(self._fold(part) for part in name)
+        found = [
+            table
+            for table in self.tables
+            if len(table.parts) >= len(wanted)
+            and tuple(self._fold(part) for part in table.parts[len(table.parts) - len(wanted) :])
+            == wanted
+        ]
+        return found[0] if len(found) == 1 else None
+
+    def column(self, name: sql.Name, column: str) -> ColumnKey | None:
+        """The column ``column`` of the table ``name``, spelled as the survey has it, if it can."""
+        table = self.table(name)
+        if table is None:
+            return None
+        return self.known.get((table, self._fold(column)), ColumnKey(table, ColumnName(column)))
+
+    def columns_of(self, table: TableKey) -> list[ColumnKey]:
+        """The columns the survey has in ``table``."""
+        return [key for (owner, _), key in self.known.items() if owner == table]
+
+    def subject(self, reference: sql.Reference) -> SubjectKey | None:
+        """The table or column a statement uses, when the survey has it and it is one only."""
+        tables = [table for name in reference.tables if (table := self.table(name)) is not None]
+        if reference.column is None:
+            return tables[0] if len(tables) == 1 else None
+        name = self._fold(reference.column)
+        holders = [self.known[table, name] for table in tables if (table, name) in self.known]
+        return holders[0] if len(holders) == 1 else None
 
 
 class GrantRole(Note):
@@ -679,6 +809,10 @@ class Refine:
         """Each source's connection variables, by the source's name, never their values."""
         self.restart_help: str | None = None
         """The deployment's own steps to restart the session, in Markdown, if it gave them."""
+        self.dialect = options.dialect
+        self.hooks: tuple[HookEntry, ...] = ()
+        """The hooks of the pipeline's spec files, checked when the session started."""
+        self._readings: dict[ReadingKey, Reading] = {}
         for event in self.survey.events:
             self._remember(event)
 
@@ -802,6 +936,7 @@ class Refine:
             else:
                 for found in drift(self.state, specs):
                     self._append(found)
+            self._check_hooks(specs)
             # A new survey reaches the disk only now, whole: a process that stopped before
             # this point left nothing, and the next one starts the survey over.
             self.survey.commit()
@@ -821,6 +956,118 @@ class Refine:
             f" {len(keys)} tables: {owner} accepted {adopted.decisions} decisions as the specs"
             f" make them, and {adopted.proposals} proposals wait for a person"
         )
+
+    # Hooks
+
+    def _check_hooks(self, specs: Mapping[str, str]) -> None:
+        """Read the spec files' hooks, and propose a rule for each that is one written as a hook.
+
+        A statement is proposed once: not again when any decision, whatever
+        became of it, already cites it for the column.
+        """
+        self.hooks = read_hooks(specs, self.dialect, self._names().column)
+        cited = {
+            (record.subject, item.hook)
+            for record in self.state.decisions.values()
+            for item in record.evidence
+            if isinstance(item, HookEvidence)
+        }
+        for entry in self.hooks:
+            for proposal in entry.proposals:
+                if (proposal.column, proposal.statement) in cited:
+                    continue
+                cited.add((proposal.column, proposal.statement))
+                what = f"hook {entry.number}" + (f" ({entry.name})" if entry.name else "")
+                self._append(
+                    DecisionProposed(
+                        actor=self.actor,
+                        subject=proposal.column,
+                        choice=proposal.choice,
+                        evidence=(HookEvidence(hook=proposal.statement),),
+                        reasoning=(
+                            f"{what} of {entry.file} sets {proposal.column.column} to one value"
+                            " and does nothing else, which a rule does in the open; accepting"
+                            " this takes the statement out of the hook"
+                        ),
+                    )
+                )
+
+    def _names(self) -> "_Names":
+        return _Names.of(self.state, case_sensitive=self.case_sensitive)
+
+    def rewritten(self) -> dict[ColumnKey, tuple[HookEntry, ...]]:
+        """Each column a hook declares it rewrites, and the hooks that do, in the order they run.
+
+        Such a column is handled, by the hook: the judge pass doesn't judge it.
+        """
+        found: dict[ColumnKey, list[HookEntry]] = {}
+        for entry in self.hooks:
+            for column in entry.rewritten:
+                found.setdefault(column, []).append(entry)
+        return {column: tuple(entries) for column, entries in found.items()}
+
+    def readings(self) -> dict[ReadingKey, Reading]:
+        """What the judge model made of each hook the parser couldn't read, so far."""
+        with self._mutex:
+            return dict(self._readings)
+
+    def read_hooks(self, reader: HookReader, model: str | None) -> None:
+        """Have the judge model read each ``after_transform`` hook the parser couldn't.
+
+        It runs in the caller's thread, one hook at a time, and asks only
+        about the columns of tables whose names the hook's SQL holds. Its
+        answers are suggestions, kept in memory, never facts.
+        """
+        with self._mutex:
+            names = self._names()
+            wanted = [
+                entry
+                for entry in self.hooks
+                if entry.stage == AFTER_TRANSFORM and entry.check is HookCheck.UNANALYZED
+            ]
+            for entry in wanted:
+                self._readings[_reading_key(entry)] = Reading("reading")
+        for entry in wanted:
+            key = _reading_key(entry)
+            columns = {
+                f"{'.'.join(column.table.parts)}.{column.column}": column
+                for table in suspects(entry.sql, names.tables)
+                for column in names.columns_of(table)
+            }
+            try:
+                answer = reader.hook_writes(entry.sql, sorted(columns)) if columns else ()
+            except ClassifyError:
+                answer = None
+            if self.stopped:
+                return
+            with self._mutex:
+                self._readings[key] = (
+                    Reading("failed", model=model)
+                    if answer is None
+                    else Reading(
+                        "read", tuple(columns[name] for name in answer if name in columns), model
+                    )
+                )
+
+    def _check_hook_evidence(self, subject: SubjectKey, evidence: Sequence[Evidence]) -> None:
+        """Refuse evidence citing a hook statement that isn't a constant update of ``subject``."""
+        cited = [item.hook for item in evidence if isinstance(item, HookEvidence)]
+        if not cited:
+            return
+        found = {
+            (proposal.column, proposal.statement)
+            for entry in self.hooks
+            for proposal in entry.proposals
+        }
+        resolved = self.state.resolve(subject)
+        for statement in cited:
+            if (resolved, statement) not in found:
+                message = (
+                    "hook evidence cites a statement the decision replaces, so it must be a"
+                    f" statement of one of the spec files' hooks that sets {resolved} to one"
+                    " value and does nothing else, as GET /hooks lists them"
+                )
+                raise RefusedError(message)
 
     def _facts_of(self, inquiry: int) -> list[int]:
         """The facts written as the answer to ``inquiry``, which name it as their evidence."""
@@ -924,6 +1171,7 @@ class Refine:
         """
         with self._mutex:
             self._check_ground(request.rests_on)
+            self._check_hook_evidence(request.subject, request.evidence)
             channel = Channel(request.choice.channel)
             lock = rights.holding(self.state, caller, request.subject, channel)
             if lock is not None:
@@ -944,6 +1192,7 @@ class Refine:
             record = self._decision(decision)
             self._unlocked(caller, record, "amend a decision")
             self._check_ground(request.rests_on)
+            self._check_hook_evidence(record.subject, request.evidence)
             event = DecisionAmended(
                 actor=caller.actor,
                 subject=record.subject,
@@ -1304,40 +1553,211 @@ class Refine:
                 PreviewViewed(actor=caller.actor, subject=table, rules=rules, rows=rows)
             )
 
+    # Code bases
+
+    def _cache(self, name: str) -> Path:
+        """Where the bare clone of a code base at a git URL is kept between scans."""
+        return self.directory / "code" / f"{name}.git"
+
+    def _scan(self, name: str, where: coding.Where) -> tuple[coding.Snapshot, list[coding.Found]]:
+        """A code base's files at the revision its ref names now, and the SQL uses in them.
+
+        It reads git and the files outside the session's lock, so other
+        requests go on while it runs.
+        """
+        found = coding.snapshot(where, self._cache(name))
+        return found, coding.references(found.files, self.dialect)
+
     def add_code(self, caller: Caller, request: AddCode) -> Written:
-        """Add a code base at a revision, or move one to a new revision, and record its uses."""
+        """Scan a code base at a git URL or a directory on the server, and add it with its uses."""
+        where = coding.Where(request.location, request.ref, request.paths, request.credentials)
+        with self._mutex:
+            self._writable()
+            rights.require(self.state, caller, None, Role.OWNER, "add a code base")
+            self._absent(request.name)
+            coding.check(where)
+        snapshot, found = self._scan(request.name, where)
+        with self._mutex:
+            self._absent(request.name)
+            key = CodeKey(request.name, snapshot.revision)
+            self._writable()
+            self._check_version(key, request.if_version)
+            added = self._append(
+                CodeAdded(
+                    actor=caller.actor,
+                    subject=key,
+                    location=request.location,
+                    ref=request.ref,
+                    paths=request.paths,
+                    credentials=request.credentials,
+                    pinned=snapshot.pinned,
+                    reasoning=request.reasoning,
+                )
+            )
+            uses = self._record_uses(caller, key, self._found(found), request.reasoning)
+            return Written(added, uses)
+
+    def _absent(self, name: str) -> None:
+        current = self.state.code.get(name)
+        if current is not None:
+            message = f"code base {name} is already in the survey, at {current}; rescan it instead"
+            raise RefusedError(message)
+
+    def _base(self, name: str) -> CodeKey:
+        record = self.state.bases.get(name)
+        if record is None:
+            message = f"{name} is not a code base in the survey"
+            raise NotFoundError(message)
+        return record.key
+
+    def rescan_code(self, caller: Caller, name: str, request: Note) -> Written | Rescanned:
+        """Scan a code base again at the newest commit its ref names, and move it there.
+
+        Uses the new revision still has stay; the code base's other uses no
+        longer hold and are contradicted, which flags decisions resting on
+        them stale. At the same revision, nothing is written.
+        """
+        with self._mutex:
+            self._writable()
+            rights.require(self.state, caller, None, Role.CONTRIBUTOR, "rescan a code base")
+            key = self._base(name)
+            added = self.state.bases[name].added
+            if added.location is None:
+                message = (
+                    f"code base {name} was added at a revision an agent read, with no location"
+                    " to scan; remove it and add it again by its git URL or path"
+                )
+                raise RefusedError(message)
+            where = coding.Where(added.location, added.ref, added.paths, added.credentials)
+        snapshot, found = self._scan(name, where)
+        with self._mutex:
+            current = self._base(name)
+            self._writable()
+            self._check_version(current, request.if_version)
+            if snapshot.revision == current.revision:
+                return Rescanned(current, self.version(current))
+            new = CodeKey(name, snapshot.revision)
+            moved = self._append(
+                CodeUpdated(
+                    actor=caller.actor,
+                    subject=new,
+                    previous=key.revision,
+                    reasoning=request.reasoning,
+                )
+            )
+            before = len(self.survey.events)
+            uses = self._found(found)
+            kept = self._retire(name, uses, f"code base {name} moved to {new.revision}")
+            fresh = [use for use in uses if (use[0], use[1].path, use[1].reference.use) not in kept]
+            self._record_uses(caller, new, fresh, request.reasoning)
+            return Written(moved, tuple(self.survey.events[before:]))
+
+    def remove_code(self, caller: Caller, name: str, request: Note) -> Written:
+        """Take a code base out of the survey: its uses no longer hold, and its clone goes."""
+        with self._mutex:
+            self._writable()
+            rights.require(self.state, caller, None, Role.OWNER, "remove a code base")
+            key = self._base(name)
+            self._check_version(key, request.if_version)
+            removed = self._append(
+                CodeRemoved(actor=caller.actor, subject=key, reasoning=request.reasoning)
+            )
+            before = len(self.survey.events)
+            self._retire(name, [], f"code base {name} left the survey")
+            coding.forget(self._cache(name))
+            return Written(removed, tuple(self.survey.events[before:]))
+
+    def record_code_uses(self, caller: Caller, request: RecordUses) -> Written:
+        """Record uses a driver found in a code base, at its current revision."""
         code = request.subject
         with self._mutex:
+            rights.require(self.state, caller, None, Role.CONTRIBUTOR, "record code uses")
+            current = self._base(code.name)
+            if current != code:
+                message = (
+                    f"code base {code.name} is at {current.revision}, not {code.revision}; record"
+                    " the uses you find at that revision"
+                )
+                raise RefusedError(message)
             for use in request.uses:
                 if not self.state.takes_fact(use.subject, "code_use"):
                     message = f"a code use is about a table, column or JSON path, not {use.subject}"
                     raise RefusedError(message)
-            current = self.state.code.get(code.name)
-            event: Event
-            if current is None:
-                event = CodeAdded(
+            self._writable()
+            self._check_version(code, request.if_version)
+            facts = [
+                FactObserved(
                     actor=caller.actor,
-                    subject=code,
-                    location=request.location,
+                    subject=use.subject,
+                    fact=CodeUseFact(code=code, path=use.path, line=use.line, use=use.use),
                     reasoning=request.reasoning,
                 )
-            else:
-                event = CodeUpdated(
-                    actor=caller.actor, subject=code, previous=current, reasoning=request.reasoning
-                )
-            written = self._write(code, request.if_version, event)
-            found = tuple(
-                self._append(
-                    FactObserved(
-                        actor=caller.actor,
-                        subject=use.subject,
-                        fact=CodeUseFact(code=code, path=use.path, line=use.line, use=use.use),
-                        reasoning=request.reasoning,
-                    )
-                )
                 for use in request.uses
+            ]
+            first, *rest = [self._append(fact) for fact in facts]
+            return Written(first, tuple(rest))
+
+    def _found(self, found: Sequence[coding.Found]) -> list[tuple[SubjectKey, coding.Found]]:
+        """Each use a scan found, on the survey's table or column, once each; others dropped."""
+        names = self._names()
+        seen: set[tuple[SubjectKey, str, int, CodeUse]] = set()
+        uses: list[tuple[SubjectKey, coding.Found]] = []
+        for item in found:
+            subject = names.subject(item.reference)
+            if subject is None:
+                continue
+            mark = (subject, item.path, item.line, item.reference.use)
+            if mark not in seen:
+                seen.add(mark)
+                uses.append((subject, item))
+        return uses
+
+    def _record_uses(
+        self,
+        caller: Caller,
+        code: CodeKey,
+        uses: Sequence[tuple[SubjectKey, coding.Found]],
+        reasoning: str,
+    ) -> tuple[Event, ...]:
+        return tuple(
+            self._append(
+                FactObserved(
+                    actor=caller.actor,
+                    subject=subject,
+                    fact=CodeUseFact(
+                        code=code, path=item.path, line=item.line, use=item.reference.use
+                    ),
+                    reasoning=reasoning,
+                )
             )
-            return Written(written.event, (*written.also, *found))
+            for subject, item in uses
+        )
+
+    def _retire(
+        self, name: str, uses: Sequence[tuple[SubjectKey, coding.Found]], why: str
+    ) -> set[tuple[SubjectKey, str, CodeUse]]:
+        """Contradict the code base's live uses that ``uses`` doesn't hold; return those it does."""
+        again = {(subject, item.path, item.reference.use) for subject, item in uses}
+        kept: set[tuple[SubjectKey, str, CodeUse]] = set()
+        live: list[tuple[FactRecord, CodeUseFact]] = [
+            (record, fact)
+            for record in self.state.facts.values()
+            if isinstance(fact := record.fact, CodeUseFact)
+            and fact.code.name == name
+            and record.contradicted is None
+        ]
+        for record, fact in live:
+            mark = (record.subject, fact.path, fact.use)
+            if mark in again:
+                kept.add(mark)
+                continue
+            self._append(
+                FactContradicted(
+                    actor=self.actor, subject=record.subject, fact=record.id, reasoning=why
+                )
+            )
+            self._flag(record.id)
+        return kept
 
     def set_budget(self, caller: Caller, request: SetBudget) -> Written:
         """Set an actor's budget, or the default; a survey-wide write, so a person's."""

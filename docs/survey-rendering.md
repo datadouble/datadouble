@@ -194,6 +194,13 @@ key, or any value with such a character, is written in double quotes with
 YAML's escapes. Nothing a name
 holds can start a line of its own in the spec.
 
+Text written to be read over several lines, such as a hook's SQL, is the
+exception. Its value is a literal block, `sql: |`, with each of its lines
+indented under the key, so it reads as it was written. Text a literal block
+can't hold as it is stays one double-quoted line: a line with trailing
+spaces, a tab or another character YAML would have to escape, or line
+breaks kept at its end.
+
 ## Writing into an existing spec file {#writing}
 
 A rendered spec has only the owned settings, but its file has the rest too:

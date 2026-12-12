@@ -815,14 +815,24 @@ stage's manifest records them beside the columns the rules cover:
 ```yaml
 hooks:
   after_transform:
-    - sql: |
+    - name: shipping addresses from the map
+      sql: |
         UPDATE orders o SET shipping_address = a.anonymized
         FROM address_map a WHERE a.id = o.address_id
       rewrites: [orders.shipping_address]
 ```
 
 A hook's declared columns are taken on trust. `verify` is what checks the
-result.
+result. The optional `name` is for people: a
+[refine session](using/refine.md#hooks) shows it wherever it shows the hook.
+
+A refine session doesn't take the list on trust. It parses each hook's SQL
+and says which hooks write a column they don't declare, and which it can't
+read. It also proposes a column rule for each statement that only sets one
+column to one value, such as `UPDATE orders SET gift_message = NULL` (the
+`null` rule) or `UPDATE customers SET ip = '0.0.0.0'` (a `fixed` rule): a rule
+does the same in the open, and accepting it takes the statement out of the
+hook.
 
 ### Engines that don't run hooks
 

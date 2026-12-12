@@ -167,6 +167,7 @@ class MssqlEngine:
         """Both image formats, SQL expressions, the nested strategy and hooks."""
         return Capabilities(
             formats=(ImageFormat.PHYSICAL, ImageFormat.LOGICAL),
+            sql_dialect="tsql",
             expressions=True,
             json_text=True,
             nested=True,
