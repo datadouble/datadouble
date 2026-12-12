@@ -4,11 +4,10 @@
 """A refine session's web view: its files, how they are served, and the API it reads."""
 
 import datetime as dt
-import shutil
-import subprocess
-import zipfile
+import fnmatch
+import tomllib
 from collections.abc import Iterator, Mapping
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import httpx
 import pytest
@@ -159,23 +158,66 @@ def test_an_event_source_resumes_from_its_last_event_id(client: httpx.Client) ->
         assert [frame["id"] for frame in read_frames(response.iter_lines(), 10)] == ["3", "4"]
 
 
-def test_the_web_view_ships_in_the_wheel(tmp_path: Path) -> None:
+_UI = ROOT / "core" / "src" / "datadouble" / "survey" / "ui"
+
+
+def _ignored(pattern: str, relative: PurePosixPath) -> bool:
+    """Whether a .gitignore line matches a file or one of its directories.
+
+    Like git, a pattern with a slash before its end is anchored to the
+    .gitignore's directory, and one without matches any part of the path.
+    ``fnmatch`` lets ``*`` cross slashes, so this errs toward matching.
+    """
+    pattern = pattern.strip()
+    if not pattern or pattern.startswith(("#", "!")):
+        return False
+    anchored = "/" in pattern.rstrip("/")
+    pattern = pattern.strip("/")
+    if anchored:
+        whole = str(relative)
+        return fnmatch.fnmatch(whole, pattern) or fnmatch.fnmatch(whole, f"{pattern}/*")
+    return any(fnmatch.fnmatch(part, pattern) for part in relative.parts)
+
+
+def test_the_web_view_ships_in_the_wheel() -> None:
+    # Checked from the packaging rules rather than by building a wheel: a build
+    # needs the build backend from the network and a writable uv cache, and the
+    # integration container's test users have neither.
+    assert sorted(path.name for path in _UI.iterdir()) == list(FILES)
+    # importlib.resources finds every one, and each is a kind the session serves.
     assert sorted(ui_assets()) == list(FILES)
-    uv = shutil.which("uv")
-    assert uv is not None
-    subprocess.run(
-        [uv, "build", "--wheel", "--package", "datadouble", "--out-dir", str(tmp_path)],
-        cwd=ROOT,
-        check=True,
-        capture_output=True,
+    config = tomllib.loads((ROOT / "core" / "pyproject.toml").read_text())
+    assert config["build-system"]["build-backend"] == "hatchling.build"
+    build = config["tool"]["hatch"]["build"]
+    # The wheel packs src/datadouble whole. An exclude, only-include, sources or
+    # force-include rule could leave the web view out: check it here if one comes.
+    assert set(build) == {"targets"}, "hatch's build settings changed: check the web view ships"
+    assert build["targets"] == {"wheel": {"packages": ["src/datadouble"]}}, (
+        "the wheel's packaging rules changed: check the web view ships"
     )
-    (wheel,) = tmp_path.glob("datadouble-*.whl")
-    with zipfile.ZipFile(wheel) as archive:
-        names = set(archive.namelist())
-        for name in FILES:
-            assert f"datadouble/survey/ui/{name}" in names
-        shipped = archive.read("datadouble/survey/ui/index.html")
-    assert shipped == ui_assets()["index.html"].body
+    assert _UI.is_relative_to(ROOT / "core" / "src" / "datadouble")
+    # Hatchling leaves out what git ignores: no .gitignore on the way down may match.
+    for name in FILES:
+        file = _UI / name
+        for directory in (path for path in file.parents if path.is_relative_to(ROOT)):
+            ignore = directory / ".gitignore"
+            if ignore.is_file():
+                relative = PurePosixPath(file.relative_to(directory).as_posix())
+                for line in ignore.read_text().splitlines():
+                    assert not _ignored(line, relative), f"{ignore} ignores {relative}: {line!r}"
+
+
+def test_a_gitignore_line_is_read_as_git_reads_it() -> None:
+    path = PurePosixPath("core/src/datadouble/survey/ui/app.js")
+    assert _ignored("*.js", path)
+    assert _ignored("ui/", path)
+    assert _ignored("/core/src", path)
+    assert _ignored("core/src/datadouble/survey/ui/app.js", path)
+    assert not _ignored("dist/", path)
+    assert not _ignored("# *.js", path)
+    assert not _ignored("!app.js", path)
+    assert not _ignored("", path)
+    assert not _ignored("/src", path)
 
 
 def _no_scan(state: State) -> Mapping[SubjectKey, Mapping[str, int]]:
