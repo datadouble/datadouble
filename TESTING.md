@@ -8,6 +8,7 @@ How Datadouble is checked, locally and in CI. Every pull request must pass
 - [uv](https://docs.astral.sh/uv/) (it installs Python and every tool)
 - Docker Engine with the Compose and Buildx plugins
 - GNU `make`
+- [Node.js](https://nodejs.org/) 20.19 or later, for `make test-js` (no npm)
 - [actionlint](https://github.com/rhysd/actionlint), for `make lint-workflows`
 - [act](https://github.com/nektos/act), for `make test-ci SYSTEM=github-actions`
 
@@ -20,6 +21,7 @@ How Datadouble is checked, locally and in CI. Every pull request must pass
 | `make lint-workflows` | `actionlint` and `zizmor` over `.github/workflows`, `scripts/check_workflows.py` (every job sets `timeout-minutes`), `actionlint` over the workflows the GitHub Actions adapter writes (its golden files), and `scripts/nightly.py check` (the nightly run's generated workflows are current) | Host |
 | `make typecheck` | `mypy --strict` and `pyright` in strict mode | Host |
 | `make test` | Unit tests, with the 100% branch coverage gate on the core, the CI/CD adapters and scripts | Host |
+| `make test-js` | The refine session's web view: its pure JavaScript modules, with Node's built-in test runner and no packages, including a 5,000-column survey that must build and show fast | Host |
 | `make test-integration` | The whole suite, integration and conformance tests included: every integration group in turn, then their combined coverage with the 100% gate on every package | Containers |
 | `make test-group GROUP=<name>` | One integration group, as its CI job runs it (`DOCKER=host` uses the host's Docker daemon) | Containers |
 | `make test-k8s`, `make test-btrfs` | The Kubernetes and btrfs adapters against k3s and a real btrfs filesystem (privileged) | Containers |
@@ -263,7 +265,7 @@ prove costly.
 
 | Workflow | Job | Runs |
 |---|---|---|
-| CI | Lint, types and unit tests | `make lint`, `make lint-workflows`, `make typecheck`, `make test`, on Python 3.13 |
+| CI | Lint, types and unit tests | `make lint`, `make lint-workflows`, `make typecheck`, `make test`, `make test-js`, on Python 3.13 |
 | CI | Unit tests (Python 3.x) | `make test` on each later supported version |
 | CI | k8s / btrfs adapters (privileged) | Loads the test image, then `make test-k8s BUILD=no`, `make test-btrfs BUILD=no`, with k3s pulling Docker Hub images through the mirror (`compose.mirror.yaml`) |
 | CI | Test image | Builds the test image once, with GitHub's build cache, and keeps it as an artifact for the integration and privileged jobs |

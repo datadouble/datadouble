@@ -1,0 +1,235 @@
+/*
+ * Copyright (c) 2026- Tight Line LLC
+ * SPDX-License-Identifier: MIT
+ */
+
+:root {
+  color-scheme: light dark;
+  --muted: #6b7280;
+  --line: #d1d5db;
+  --warn: #b45309;
+  --bad: #b91c1c;
+  --good: #047857;
+  --accent: #1d4ed8;
+  font-family: system-ui, sans-serif;
+  font-size: 14px;
+}
+
+body {
+  margin: 0 1.5rem 3rem;
+  line-height: 1.4;
+}
+
+header h1 {
+  margin: 1rem 0 0.25rem;
+  font-size: 1.4rem;
+}
+
+header p {
+  margin: 0.15rem 0;
+  color: var(--muted);
+}
+
+.connection.live {
+  color: var(--good);
+}
+
+.connection.reconnecting,
+.connection.lost {
+  color: var(--bad);
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+  align-items: center;
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--line);
+  position: sticky;
+  top: 0;
+  background: Canvas;
+  z-index: 1;
+}
+
+.notice {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.notice.warn {
+  border-color: var(--warn);
+}
+
+.notice.error {
+  border-color: var(--bad);
+}
+
+.notice.ok {
+  border-color: var(--good);
+}
+
+.notice .dismiss {
+  margin-left: 0.5rem;
+}
+
+.tree {
+  margin-top: 0.5rem;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.4rem;
+  padding: 0.15rem 0 0.15rem calc(var(--depth, 0) * 1.25rem);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 40%, transparent);
+}
+
+.twisty {
+  width: 1.4rem;
+  border: none;
+  background: none;
+  cursor: pointer;
+  color: inherit;
+  padding: 0;
+}
+
+.twisty.leaf {
+  display: inline-block;
+}
+
+.level {
+  font-size: 0.75rem;
+  color: var(--muted);
+  min-width: 4.2rem;
+}
+
+.label {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.label.group {
+  color: inherit;
+}
+
+.badge {
+  font-size: 0.75rem;
+  border-radius: 3px;
+  padding: 0 0.35rem;
+  border: 1px solid var(--line);
+}
+
+.badge.unresolved {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.badge.below {
+  color: var(--muted);
+}
+
+.chip {
+  font-size: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 0 0.35rem;
+}
+
+.chip.proposed {
+  border-style: dashed;
+}
+
+.chip.stale,
+.flag {
+  color: var(--warn);
+}
+
+.chip .who,
+.who {
+  color: var(--muted);
+}
+
+.details {
+  margin: 0.25rem 0 0.75rem calc(var(--depth, 0) * 1.25rem + 2rem);
+  padding: 0.5rem 0.75rem;
+  border-left: 3px solid var(--line);
+}
+
+.details h3 {
+  font-size: 0.9rem;
+  margin: 0.5rem 0 0.2rem;
+}
+
+.details ul {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
+.details li {
+  margin: 0.2rem 0;
+  overflow-wrap: anywhere;
+}
+
+.details .none {
+  margin: 0;
+  color: var(--muted);
+}
+
+.decision.rejected,
+.decision.superseded,
+.contradicted {
+  color: var(--muted);
+}
+
+.reasoning {
+  white-space: pre-wrap;
+}
+
+.choice-json {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.decide {
+  display: flex;
+  gap: 0.4rem;
+  margin: 0.3rem 0;
+}
+
+.decide .reason {
+  flex: 1;
+  max-width: 32rem;
+}
+
+.act.accept {
+  color: var(--good);
+}
+
+.act.reject {
+  color: var(--bad);
+}
+
+.more button {
+  margin-left: 1.4rem;
+}
+
+.empty {
+  color: var(--muted);
+}
+
+.signin {
+  max-width: 40rem;
+}

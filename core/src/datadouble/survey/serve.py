@@ -14,6 +14,10 @@ wrote because of it, and the subject's new version. A stale ``if_version``
 gets ``409`` and the events the caller missed. ``GET /events/stream`` sends
 every event as a server-sent event whose id is its sequence number, so a
 watcher that reconnects with ``Last-Event-ID`` or ``since`` misses nothing.
+
+The session also serves its web view: ``GET /`` and ``GET /ui/{name}`` send
+the static files in the ``ui`` directory beside this module, a page and the
+modules it loads, which read and write through the same API.
 """
 
 import asyncio
@@ -23,7 +27,10 @@ import json
 import socket
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
+from hashlib import sha256
 from http import HTTPStatus
+from importlib.resources import files
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import uvicorn
@@ -290,11 +297,37 @@ def _unresolved(state: State, record: SubjectRecord) -> bool:
     return any(state.questions[seq].status is QuestionStatus.OPEN for seq in record.questions)
 
 
-def _summary(state: State, record: SubjectRecord) -> JsonValue:
-    decisions = [state.decisions[seq] for seq in record.decisions]
-    current = {
-        str(channel): seq for (key, channel), seq in state.current.items() if key == record.key
+def _brief(record: DecisionRecord, at: str) -> JsonValue:
+    """A live decision in brief: what it chooses, who last acted on it and when."""
+    by = record.decided_by or record.proposed_by
+    return {
+        "id": record.id,
+        "channel": str(record.channel),
+        "status": str(record.status),
+        "choice": _dump(record.choice),
+        "by": _dump(by),
+        "at": at,
+        "reviewed": record.reviewed,
+        "stale": bool(record.stale),
     }
+
+
+type _Currents = Mapping[SubjectKey, Mapping[str, int]]
+
+
+def _currents(state: State) -> _Currents:
+    """Each subject's current decision on each channel, read once for a whole response."""
+    found: dict[SubjectKey, dict[str, int]] = {}
+    for (key, channel), seq in state.current.items():
+        found.setdefault(key, {})[str(channel)] = seq
+    return found
+
+
+def _summary(
+    state: State, record: SubjectRecord, currents: _Currents, when: Callable[[int], str]
+) -> JsonValue:
+    decisions = [state.decisions[seq] for seq in record.decisions]
+    current = currents.get(record.key, {})
     return {
         "key": str(record.key),
         "kind": _noun(record.key),
@@ -313,14 +346,13 @@ def _summary(state: State, record: SubjectRecord) -> JsonValue:
         ],
         "inquiries": [seq for seq in record.inquiries if state.inquiries[seq].outcome is None],
         "unresolved": _unresolved(state, record),
+        "live": [_brief(d, when(d.version)) for d in decisions if d.status in _LIVE],
     }
 
 
-def _held(state: State, record: SubjectRecord) -> JsonValue:
+def _held(state: State, record: SubjectRecord, currents: _Currents) -> JsonValue:
     """What holds for a subject now: its facts, live decisions and open questions."""
-    current: dict[str, JsonValue] = {
-        str(channel): seq for (key, channel), seq in state.current.items() if key == record.key
-    }
+    current: JsonValue = dict(currents.get(record.key, {}))
     return {
         "kind": _noun(record.key),
         "parent": _key(parent(record.key)),
@@ -355,6 +387,7 @@ def state_document(state: State, last: str) -> bytes:
     header = state.header
     unresolved = state.unresolved()
     session = state.session
+    currents = _currents(state)
     document: JsonValue = {
         "format_version": header.format_version,
         "pipeline": header.pipeline,
@@ -384,7 +417,7 @@ def state_document(state: State, last: str) -> bytes:
         "questions": [
             _question(record) for record in state.open_questions() if record.subject is None
         ],
-        "subjects": {str(record.key): _held(state, record) for record in state.walk()},
+        "subjects": {str(record.key): _held(state, record, currents) for record in state.walk()},
     }
     text = json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False)
     return f"{text}\n".encode()
@@ -480,6 +513,55 @@ class _Render(BaseModel):
 type _Handler = Callable[[Request, Caller], Awaitable[Response]]
 
 
+# The web view
+
+UI_CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self';"
+    " connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none';"
+    " frame-ancestors 'none'"
+)
+"""The Content-Security-Policy of the web view's files: its own files only, no inline script."""
+
+_MEDIA = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class Asset:
+    """One of the web view's files, as it is served."""
+
+    body: bytes
+    media_type: str
+    etag: str
+
+
+def ui_assets() -> dict[str, Asset]:
+    """The web view's files by name, from the ``ui`` directory in the package."""
+    found: dict[str, Asset] = {}
+    for entry in files("datadouble.survey").joinpath("ui").iterdir():
+        media = _MEDIA.get(Path(entry.name).suffix)
+        if media is not None and entry.is_file():
+            body = entry.read_bytes()
+            found[entry.name] = Asset(body, media, f'"{sha256(body).hexdigest()[:32]}"')
+    return found
+
+
+def _served(request: Request, asset: Asset) -> Response:
+    headers = {
+        "Content-Security-Policy": UI_CSP,
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+        "Cache-Control": "no-cache",
+        "ETag": asset.etag,
+    }
+    if request.headers.get("if-none-match") == asset.etag:
+        return Response(status_code=304, headers=headers)
+    return Response(asset.body, media_type=asset.media_type, headers=headers)
+
+
 _NO_TOKENS = "this session has no tokens: every caller acts as its owner"
 
 
@@ -498,6 +580,7 @@ class _Api:
         self.tokens = tokens
         self.stopping = stopping
         self.closed: Callable[[], None] = lambda: None
+        self.assets = ui_assets()
 
     @property
     def context(self) -> KeyContext:
@@ -520,6 +603,31 @@ class _Api:
                     raise AuthError(403, message)
                 request.state.grant = grant
                 return await handler(request, grant.caller)
+            except _EXPLAINED as error:
+                return _failed(error)
+
+        return answered
+
+    def page(self, name: str | None = None) -> Callable[[Request], Awaitable[Response]]:
+        """An endpoint for the web view's file ``name``, or the one its path names.
+
+        The files hold nothing about the survey, so they need no token: the
+        page asks the API who the caller is, and explains how to sign in when
+        the answer is no one. The guard still checks every request, and a
+        ``?token=`` signs the browser in, as on any other path.
+        """
+
+        async def answered(request: Request) -> Response:
+            try:
+                self.guard(request)
+                if "token" in request.query_params:
+                    return self._welcome(request)
+                wanted = name or request.path_params["name"]
+                asset = self.assets.get(wanted)
+                if asset is None:
+                    message = f"the web view has no file {wanted!r}"
+                    raise NotFoundError(message)
+                return _served(request, asset)
             except _EXPLAINED as error:
                 return _failed(error)
 
@@ -548,6 +656,10 @@ class _Api:
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
         return response
+
+    def _when(self, seq: int) -> str:
+        """The time of event ``seq``."""
+        return self.refine.event(seq).at.isoformat()
 
     def _subject(self, request: Request) -> SubjectKey:
         return parse_key(request.path_params["key"], self.refine.state.header.table_parts)
@@ -670,8 +782,9 @@ class _Api:
             under = None
             if under_text is not None:
                 under = state.resolve(parse_key(under_text, state.header.table_parts))
+            currents = _currents(state)
             found = [
-                _summary(state, record)
+                _summary(state, record, currents, self._when)
                 for record in state.walk()
                 if (under is None or _within(record.key, under))
                 and (not unresolved or _unresolved(state, record))
@@ -687,8 +800,8 @@ class _Api:
                 message = f"{key} has no history in the survey"
                 raise NotFoundError(message)
             body: JsonValue = {
-                **_as_dict(_summary(state, record)),
-                "events": list(record.events),
+                **_as_dict(_summary(state, record, _currents(state), self._when)),
+                "events": [json_of(self.refine.event(seq)) for seq in record.events],
                 "facts": [_fact(state.facts[seq]) for seq in record.facts],
                 "decisions": [_decision(state.decisions[seq]) for seq in record.decisions],
                 "questions": [_question(state.questions[seq]) for seq in record.questions],
@@ -710,8 +823,10 @@ class _Api:
 
     async def stream(self, request: Request, caller: Caller) -> Response:
         del caller
-        header = request.headers.get("last-event-id")
-        since = self._number(request, "since", int(header) if header and header.isdigit() else 0)
+        # A browser's EventSource reconnects to the URL it first opened, ?since= and all, and
+        # says where it got to in Last-Event-ID; so the header, when it has a number, wins.
+        header = request.headers.get("last-event-id", "")
+        since = int(header) if header.isdigit() else self._number(request, "since", 0)
         grant: Grant = request.state.grant
         return StreamingResponse(
             self._streamed(since, lambda: self._holds(grant)),
@@ -894,7 +1009,8 @@ def application(
         return Route(path, api.endpoint(handler, needs), methods=methods)
 
     routes = [
-        route("/", api.me, get),
+        Route("/", api.page("index.html"), methods=get),
+        Route("/ui/{name}", api.page(), methods=get),
         route("/me", api.me, get),
         route("/sign-out", api.sign_out, post),
         route("/tokens", api.list_tokens, get, owner),

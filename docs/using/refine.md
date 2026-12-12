@@ -24,8 +24,9 @@ every change in the log as it happens. This page covers:
 5. inquiries, and what happens to decisions when the ground under them moves;
 6. previewing the specs;
 7. moving a survey in and out: `refine open` and `refine pull`;
-8. stopping, crashing and carrying on;
-9. what a session doesn't do yet.
+8. the web view, where a person reads the survey and decides;
+9. stopping, crashing and carrying on;
+10. what a session doesn't do yet.
 
 The [refine session API](refine-api.md) page documents every endpoint.
 
@@ -467,6 +468,109 @@ review what changes it, as for the specs themselves. The [survey
 format](../survey-format.md#what-the-chain-proves) says what the chain
 proves.
 
+## The web view {#web-view}
+
+A session serves a web page at its own address, `/`, for the people who
+decide. The page and the few files it loads are part of the session itself,
+so it works on a machine with no internet access: it loads nothing from
+anywhere else, and the session sends it with a Content-Security-Policy that
+allows only the session's own files and no inline script.
+
+Opening the owner URL signs the browser in and lands on the page. Anyone
+else opens a URL with their own token in `?token=`, which the owner gives
+them. The page has no token of its own: a browser that isn't signed in gets
+the page, which says how to sign in, and nothing from the survey.
+
+The page keeps no state of its own. It reads the survey from the
+[API](refine-api.md) and follows the event stream, so what it shows is what
+the session holds, and a change anyone makes shows up within a moment.
+
+The page's **Sign out** button ends the browser's sign-in, as
+[`POST /sign-out`](refine-api.md#post-sign-out) does. A sign-in also ends
+when it expires, when its token is revoked, and when the session restarts,
+since a session keeps sign-ins in memory only. The page then says so and
+stops: it doesn't keep reconnecting. Open the owner URL, or a new URL with
+a token, to sign in again. While the session is only unreachable, the page
+tries again, waiting longer each time, up to 30 seconds.
+
+### The tree {#web-tree}
+
+The survey shows as one tree: each database, its schemas for an engine
+with three-part names, their tables, each table's columns, and a JSON
+column's paths under it. Sources, sizes and code bases sit in a group of
+their own at the top. A table or column with no history of its own still
+appears when something under it has history.
+
+Each node shows its live decisions: what each one chooses, whether it is
+proposed or accepted, who last acted on it and when. Clicking a node's name
+opens its details: every decision with its reasoning, what it rests on and
+its evidence; the facts about it, as counts and shapes; its questions and
+inquiries; and its audit trail, every event about it in order. A closed
+node shows how many unresolved nodes are below it.
+
+A node's children appear only when it opens, a hundred at a time, with a
+button for the next hundred. A survey of thousands of columns opens as fast
+as a small one.
+
+### What unresolved means {#web-unresolved}
+
+A node is **unresolved** when a question about it has no answer yet:
+
+- a table with no accepted disposition, so nobody has decided whether to
+  keep it, keep only its structure (`structure_only`) or exclude it;
+- a column or JSON path with no accepted handling, so nobody has decided
+  which rule it gets, if any. A JSON column whose paths are in the tree is
+  answered through its paths instead;
+- any subject with a proposed decision, a stale decision or an open
+  question. A stale decision counts even though it is accepted, since what
+  it rests on has changed.
+
+A database or schema has no decisions of its own, so it is unresolved only
+through what is below it. A column that needs no rule still needs a
+decision saying so, `keep_real` or `false_alarm`, before it stops being
+unresolved.
+
+### Toggles and filters {#web-toggles}
+
+The toolbar's toggles choose what the tree shows:
+
+- **Show databases**, **Show schemas** and **Show tables**. Hiding a level
+  lifts what is under it into the level above, named in full. With all
+  three hidden, every column is in one list.
+- **Show columns**. Hiding columns hides their JSON paths too, and leaves
+  tables as the tree's leaves.
+- **Unresolved only**, which shows the unresolved nodes and the nodes that
+  lead to them.
+
+The filter narrows the tree further, keeping the nodes that pass and what
+leads to them:
+
+- **Not reviewed by a person**: subjects with a live decision whose last
+  actor is the session or the `unknown` actor, such as the decisions a
+  `survey` run accepted and the proposals drift made from hand edits.
+- **Changed since this session opened**: subjects with an event after the
+  `session.opened` event.
+- **Changed since the last pull**: subjects with an event after the last
+  pull, or every subject before the first pull.
+
+The toggles and the filter are kept in the address's fragment, such as
+`#hide=schemas,columns&unresolved=1&filter=pull`, so sending someone the
+address sends them the same view. The fragment never reaches the session,
+and it never holds a token.
+
+### Accepting and rejecting {#web-decide}
+
+A person signed in with the owner's role sees buttons on the decisions in a
+node's details: **Accept** and **Reject** on a proposal, and **Accept
+again** on an accepted decision that is stale or that no person accepted.
+Each needs a reason, which the survey keeps with the decision. A
+contributor sees no buttons, since only the owner's role may decide.
+
+The page sends the version of the subject it showed. If someone changed the
+subject in the meantime, the session refuses with `409`, and the page reads
+the subject again, shows what changed and keeps the reason typed. Read the
+change, then decide again.
+
 ## Stopping and carrying on {#restart}
 
 A session that stops leaves its survey open: Ctrl-C, a signal or a crash all
@@ -506,8 +610,10 @@ yet:
 
 - Two roles only. Roles scoped to part of a survey, sign-in through an
   identity provider, and agents allowed to accept decisions come later.
-- No web interface or MCP server comes with Datadouble yet. Clients use the
-  HTTP API directly.
+- No MCP server comes with Datadouble yet. Agents use the HTTP API
+  directly.
+- The web view reads, accepts and rejects. Proposing, amending, asking and
+  running inquiries from it come later.
 - An inquiry's whole answer is kept in memory only. After a restart, its facts
   are in the survey but the answer itself is gone. So is the time of the last
   pull.

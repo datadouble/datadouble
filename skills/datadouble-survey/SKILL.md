@@ -169,6 +169,13 @@ Each time a session opens with the pipeline's spec files (`--specs DIR`, or
 the files beside `--spec`), drift compares them with the survey and
 proposes each hand edit made since as a decision by `unknown`.
 
+A session also serves a web view at `/` (`docs/using/refine.md#web-view`),
+where a person reviews the survey as a tree and accepts or rejects
+proposals. Point people at the session's address, never at a URL holding a
+token. It shows a column with no handling decision as unresolved, so propose
+`keep_real` or `false_alarm`, with your reasoning, for a column that needs
+no rule.
+
 Go through it with the person in this order, and wait for answers:
 
 1. **Sizes.** Show the `count` facts per window, and the rows and bytes

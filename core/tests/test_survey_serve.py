@@ -429,7 +429,7 @@ def test_a_session_refuses_other_addresses(text: str, error: str) -> None:
 # The event stream
 
 
-def _frames(lines: Iterator[str], count: int) -> list[Frame]:
+def read_frames(lines: Iterator[str], count: int) -> list[Frame]:
     found: list[Frame] = []
     frame: Frame = {}
     for line in lines:
@@ -454,14 +454,14 @@ def test_a_closed_sessions_stream_ends_after_its_last_event(
     write(client, "/close", None)
     with client.stream("GET", "/events/stream", headers={"Last-Event-ID": "1"}) as response:
         assert response.headers["content-type"].startswith("text/event-stream")
-        frames = _frames(response.iter_lines(), 10)
+        frames = read_frames(response.iter_lines(), 10)
     assert [(f["id"], f["event"]) for f in frames] == [
         ("2", "decision.proposed"),
         ("3", "session.closed"),
     ]
     assert json.loads(frames[0]["data"])["subject"] == EMAIL
     with client.stream("GET", "/events/stream?since=2") as response:
-        assert [f["id"] for f in _frames(response.iter_lines(), 10)] == ["3"]
+        assert [f["id"] for f in read_frames(response.iter_lines(), 10)] == ["3"]
     assert refine.closed
 
 
@@ -485,7 +485,7 @@ def test_a_stream_sends_what_a_close_wrote_while_it_read(
         served(application(refine, AsOwner(refine))) as client,
         client.stream("GET", "/events/stream", params={"since": 1}) as response,
     ):
-        frames = _frames(response.iter_lines(), 10)
+        frames = read_frames(response.iter_lines(), 10)
     assert [f["event"] for f in frames] == ["session.closed"]
 
 
@@ -528,14 +528,14 @@ def test_a_live_session_streams_events_as_they_are_written(
         http.stream("GET", "/events/stream", params={"since": 1}) as stream,
     ):
         lines = stream.iter_lines()
-        assert _frames(lines, 1) == [{"comment": ": the session is still here"}]
+        assert read_frames(lines, 1) == [{"comment": ": the session is still here"}]
         body = {"subject": EMAIL, "choice": HANDLING, "reasoning": "r", "if_version": 0}
         assert http.post("/decisions", json=body).status_code == 200
-        (frame,) = _frames(lines, 1)
+        (frame,) = read_frames(lines, 1)
         assert (frame["id"], frame["event"]) == ("2", "decision.proposed")
         closed = http.post("/close", json={"reasoning": "done", "if_version": 1})
         assert closed.status_code == 200
-        (last,) = _frames(lines, 1)
+        (last,) = read_frames(lines, 1)
         assert last["event"] == "session.closed"
     server.join(10)
     assert not server.is_alive()
@@ -624,7 +624,7 @@ def test_a_killed_session_restarts_where_its_log_ends(tmp_path: Path) -> None:
                 "if_version": 0,
             }
             assert http.post("/decisions", json=city).status_code == 200
-            (frame,) = _frames(lines, 1)
+            (frame,) = read_frames(lines, 1)
             assert frame["id"] == str(seen + 1)
             assert (
                 http.post("/close", json={"reasoning": "done", "if_version": 1}).status_code == 200

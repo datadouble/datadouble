@@ -76,6 +76,10 @@ jobs:
       - name: Unit tests (100% coverage gate)
         run: make test
 
+      # The web view's modules, with the runner image's own Node: no npm.
+      - name: JavaScript tests
+        run: make test-js
+
   compatibility:
     # Unit tests on every supported Python. The checks job above covers the
     # minimum version with lint and type checks. When a new CPython release
