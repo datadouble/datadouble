@@ -23,12 +23,13 @@ every change in the log as it happens. This page covers:
    leave out, and hand edits between sessions;
 4. how writes avoid trampling each other;
 5. inquiries, and what happens to decisions when the ground under them moves;
-6. previewing the specs;
-7. moving a survey in and out: `refine open` and `refine pull`;
-8. the web view, where a person reads the survey and decides;
-9. agents, and the MCP server that lets them drive a session;
-10. stopping, crashing and carrying on;
-11. what a session doesn't do yet.
+6. working side by side: claims on subjects, and budgets on inquiries;
+7. previewing the specs;
+8. moving a survey in and out: `refine open` and `refine pull`;
+9. the web view, where a person reads the survey and decides;
+10. agents, and the MCP server that lets them drive a session;
+11. stopping, crashing and carrying on;
+12. what a session doesn't do yet.
 
 The [refine session API](refine-api.md) page documents every endpoint.
 
@@ -327,6 +328,8 @@ judge model, and the latest errors. The state is one of:
 - `starting`, while it reads the catalog;
 - `running`;
 - `waiting for the judge`, while the judge model seems down (below);
+- `waiting for its budget`, while the `session/survey` budget is used up
+  ([budgets](#budgets));
 - `done`, once every table has been tried;
 - `stopped`, when the session stopped first;
 - `failed`, when the pass couldn't go on, such as when it couldn't read the
@@ -423,6 +426,92 @@ The question goes to whoever accepted the decision, or for a proposal, to
 whoever proposed it. When that was the session or the `unknown` actor, it
 goes to the session's owner. A new decision can't rest on a fact that is
 contradicted or a decision that is superseded.
+
+## Working side by side {#side-by-side}
+
+Versions keep two writers from trampling each other's writes. They don't
+keep two drivers from doing the same work: two agents can each spend half
+an hour on the same table and propose the same rules. And every inquiry
+reads production data, so a driver stuck in a loop can read far more of it
+than anyone meant. A session has two tools for this, claims and budgets.
+
+### Work claims {#claims}
+
+A driver about to work through a subject **claims** it with
+`POST /claims`, optionally with a `note` saying what it is doing. The claim
+covers the subject and everything inside it, so a claim on a table covers its
+columns and their JSON paths. Another actor who then claims the same
+subject, one inside it, or one that holds it, gets `409 claimed`, with the
+claim: who holds it, since when, and when it expires. It can pick another
+subject, or ask the claimant a question.
+
+Claims are advisory. A claim refuses only other claims, never a write, so a
+person can still decide a claimed subject, and an agent that never claims
+anything works as before. What a claim adds is visibility: `GET /survey`
+and `GET /claims` list every live claim, `GET /subjects/{key}` shows the
+claim that holds a subject, and the event stream sends the list whenever
+it changes. A person reading the survey sees that proposals may be on their
+way.
+
+A claim lasts 30 minutes. Claiming the subject again renews it, and so does
+every event its claimant writes about the subject or anything inside it: a
+proposal, a question, an inquiry. So a driver that keeps working keeps its
+claim, and one that crashed or wandered off loses it half an hour after its
+last write. `POST /claims/release` ends a claim early. The claimant releases
+its own, and the owner can release anyone's.
+
+Claims live in the session's memory only. They aren't events, they are not
+in the survey a pull takes, and a restart forgets them. A claim says what
+someone is doing now, which is no use to the next session.
+
+### Inquiry budgets {#budgets}
+
+The owner can give each actor a **budget**: how much its inquiries may use
+in any hour. A budget has three limits, any of which may be left out:
+
+- `inquiries`, the inquiries it asks;
+- `rows`, the rows its inquiries read from the source;
+- `judge_calls`, its inquiries' calls to the judge model.
+
+The owner sets one with `POST /budgets`. A budget with a `holder` is that
+actor's own. A budget with no holder is the default, which applies to every
+person and agent without one of their own. Sending no `budget` removes one:
+the holder falls back to the default, and the default to no limit. A new
+session has no budgets, so nothing is limited until the owner says so.
+
+```json
+{"holder": "survey-agent", "budget": {"inquiries": 60, "rows": 20000, "judge_calls": 30}, "reasoning": "An agent's first day on the production replica.", "if_version": 12}
+```
+
+The session checks the budget when an inquiry is asked. If any limit is
+used up, it refuses the inquiry with `429 over_budget`, naming the limit,
+how much was used and when it frees up, and writes nothing. It never queues
+an inquiry to run later. Rows and judge calls are charged as the inquiry
+reads and calls, so their total is known only once it has run. The inquiry
+that crosses a limit finishes, and the next one is refused.
+
+The hour slides. Each charge counts for an hour from when it was made, so a
+limit frees up as the oldest charges age out, not all at once on the hour.
+The `resets_at` in the error, and the `Retry-After` header, say when enough
+has aged out to ask again. A limit of 0 never frees up until the owner
+raises it.
+
+The judge pass spends a budget too, as `session/survey`. Its budget is its
+own: the default never applies to it, since the pass is the session's work,
+not a driver's. Each table's `survey` inquiry counts as one inquiry, with the
+rows profiling reads and the judge calls it makes. When its budget is used
+up, the pass doesn't fail: it waits, as `waiting for its budget`, and carries
+on once the budget frees up or the owner raises it.
+
+`GET /budgets` shows every budget: the default, and for each actor that has
+a budget of its own or used anything in the last hour, and always for
+`session/survey`, its budget, where it comes from, what it used in the last
+hour, and which limit it has used up, if any. Any caller may read it, so an
+agent can see how much it has left.
+
+Budgets are `budget.set` events in the survey, so they outlast a restart and
+travel with the survey when it is pulled and opened again. What each actor
+used is kept in memory only, so a restart starts every actor's hour afresh.
 
 ## Previewing the specs {#render}
 
@@ -767,6 +856,8 @@ The server has one tool per thing a contributor may do:
 | `propose_decision`, `amend_decision` | `POST /decisions`, `POST /decisions/{id}/amend` |
 | `ask_question`, `answer_question`, `withdraw_question` | `POST /questions`, `POST /questions/{id}/answer`, `POST /questions/{id}/withdraw` |
 | `add_code` | `POST /code` |
+| `claim_subject`, `release_claim`, `list_claims` | `POST /claims`, `POST /claims/release`, `GET /claims` |
+| `get_budgets` | `GET /budgets` |
 
 Each tool returns the API's JSON as it is, and each write takes
 `reasoning` and `if_version` as the API does. A few things about it aren't
@@ -793,7 +884,12 @@ obvious:
 - **A refused write says what to do next.** A `409 stale_version` error
   lists the events the agent missed and the subject's new version, to read
   before deciding whether to write again. A `429 too_many_inquiries` error
-  says to wait for running inquiries to end, not to retry at once.
+  says to wait for running inquiries to end, not to retry at once. A
+  `409 claimed` error names who holds the subject and says to work on
+  another, and a `429 over_budget` error says when the agent may ask again
+  and to work from the facts it has meanwhile.
+- **It has no tool to set a budget.** Budgets are the owner's, set through
+  the API.
 - **What the command says goes to standard error.** Standard output carries
   the protocol, so `refine mcp` writes its last line, and any error that
   stops it from starting, to standard error.
@@ -846,7 +942,7 @@ yet:
   identity provider, and agents allowed to accept decisions come later.
 - The web view reads, accepts and rejects. Proposing, amending, asking and
   running inquiries from it come later; agents do those through the API
-  or the [MCP server](#mcp-server).
+  or the [MCP server](#mcp-server). It doesn't show claims or budgets yet.
 - An inquiry's whole answer is kept in memory only. After a restart, its facts
   are in the survey but the answer itself is gone. So is the time of the last
   pull.

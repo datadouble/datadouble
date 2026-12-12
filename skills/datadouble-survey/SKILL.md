@@ -188,7 +188,10 @@ tables with such columns, and proposes rules on top of `keep_real` where it
 finds something. `GET /survey`'s `judge_pass` says how far it has got; wait
 for `done` before telling the person the survey is complete. `waiting for
 the judge` means the judge model seems down and the pass will carry on when
-it answers; `failed` means the pass couldn't go on, and restarting the
+it answers; `waiting for its budget` means the owner gave `session/survey`
+an inquiry budget (`docs/using/refine.md#budgets`) and the pass has used
+it up, so it waits until the budget frees up or the owner raises it with
+`POST /budgets`; `failed` means the pass couldn't go on, and restarting the
 session tries again. A new survey's start is written whole or not at all,
 so if the session dies while starting, serving the same state directory
 again simply starts over. Such a survey

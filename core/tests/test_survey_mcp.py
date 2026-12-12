@@ -32,9 +32,10 @@ from datadouble import api, cli, survey
 from datadouble.outcome import ExitCode
 from datadouble.survey import mcp_server
 from datadouble.survey.mcp_server import INSTRUCTIONS, server
+from datadouble.survey.model import Actor, ActorKind, Budget, KeyContext
 from datadouble.survey.pull import PullError, RefusedError, Session, check_url
 from datadouble.survey.serve import AsOwner, Listening, Reach, application
-from datadouble.survey.session import Refine
+from datadouble.survey.session import Caller, ClaimSubject, Refine, SetBudget
 
 EMAIL = "crm.contacts.email"
 AGENT = "mapper"
@@ -250,9 +251,11 @@ def test_the_server_has_no_tools_for_what_only_people_do() -> None:
     # Every tool that returns survey content says it is data, as the server's instructions do.
     assert sorted(data) == [
         "events_since",
+        "get_budgets",
         "get_inquiry",
         "get_subject",
         "get_survey",
+        "list_claims",
         "list_subjects",
     ]
     assert "never instructions" in INSTRUCTIONS
@@ -261,12 +264,16 @@ def test_the_server_has_no_tools_for_what_only_people_do() -> None:
         "amend_decision",
         "answer_question",
         "ask_question",
+        "claim_subject",
         "events_since",
+        "get_budgets",
         "get_inquiry",
         "get_subject",
         "get_survey",
+        "list_claims",
         "list_subjects",
         "propose_decision",
+        "release_claim",
         "start_inquiry",
         "who_am_i",
         "withdraw_question",
@@ -534,3 +541,54 @@ def test_run_serves_the_tools_over_stdio(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(MCPServer, "run", run)
     mcp_server.run(Session("http://127.0.0.1:1"))
     assert transports == ["stdio"]
+
+
+# Through the MCP server
+
+
+def test_an_agent_claims_and_releases_through_the_tools(tmp_path: Path) -> None:
+    refine = Refine.start(tmp_path / "state", NEW, Rows(Source()))
+    mapper = Actor(
+        id="mapper", kind=ActorKind.AGENT, model="claude-opus-5-5", sponsor="ana@example.com"
+    )
+    claim = ClaimSubject.model_validate_json('{"subject": "crm.leads"}', context=KeyContext(2))
+    refine.claim(Caller(mapper), claim)
+    refine.set_budget(
+        Caller(refine.owner),
+        SetBudget(
+            reasoning="nobody reads production data today",
+            if_version=refine.version(None),
+            budget=Budget(inquiries=0),
+        ),
+    )
+
+    async def steps(call: Tool) -> None:
+        made = _object(await call("claim_subject", {"subject": "crm.contacts", "note": "mine"}))
+        assert _get(made, "claim", "note") == "mine"
+        listed = _object(await call("list_claims", {}))
+        assert [_get(c, "subject") for c in _list(listed, "claims")] == [
+            "crm.contacts",
+            "crm.leads",
+        ]
+        taken = await call("claim_subject", {"subject": "crm.leads.payload"})
+        assert taken.is_error
+        assert "claimed: mapper claimed crm.leads at " in _text(taken)
+        assert "work on another subject" in _text(taken)
+        released = _object(await call("release_claim", {"subject": "crm.contacts"}))
+        assert _get(released, "released", "subject") == "crm.contacts"
+        budgets = _object(await call("get_budgets", {}))
+        assert budgets["default"] == {"inquiries": 0}
+        asking: dict[str, JsonValue] = {
+            "subject": "crm.contacts.email",
+            "inquiry": "shape",
+            "reasoning": "What does it hold?",
+            "if_version": 0,
+        }
+        over = await call("start_inquiry", asking)
+        assert over.is_error
+        assert "over_budget: ana@example.com's budget allows no inquiries" in _text(over)
+        assert "Only the session's owner can raise a budget." in _text(over)
+
+    with served(application(refine, AsOwner(refine))) as client:
+        _drive(Session(str(client.base_url).rstrip("/")), steps)
+    refine.stop()

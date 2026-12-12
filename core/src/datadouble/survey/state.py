@@ -34,7 +34,10 @@ from datadouble.survey.keys import (
 )
 from datadouble.survey.model import (
     Actor,
+    ActorId,
     ActorKind,
+    Budget,
+    BudgetSet,
     Channel,
     Choice,
     CodeAdded,
@@ -337,6 +340,8 @@ class State:
         """The last rendering of each spec."""
         self.adopted: dict[str, SpecAdopted] = {}
         """The spec files a new survey started from, by name, whose settings it accepted."""
+        self.budgets: dict[ActorId | None, Budget] = {}
+        """Each actor's budget, and under None the default of every person and agent."""
         self._aliases: dict[SubjectKey, SubjectKey] = {}
 
     # Reading
@@ -483,13 +488,29 @@ class State:
                 change = self._inquiry(event)
             case SessionOpened() | SessionClosed():
                 change = self._session(event)
-            case SpecRendered() | SpecAdopted():
-                change = self._spec(event)
+            case SpecRendered() | SpecAdopted() | BudgetSet():
+                change = self._setting(event)
             case _:
                 change = self._decide(event)
         return change
 
-    def _spec(self, event: SpecRendered | SpecAdopted) -> _Change:
+    def _budget(self, event: BudgetSet) -> _Change:
+        if event.actor.kind is not ActorKind.HUMAN:
+            message = f"event {event.seq}: only a person sets a budget, not {event.actor.id}"
+            raise RefusedError(message)
+        holder, budget = event.holder, event.budget
+
+        def change() -> None:
+            if budget is None:
+                self.budgets.pop(holder, None)
+            else:
+                self.budgets[holder] = budget
+
+        return change
+
+    def _setting(self, event: SpecRendered | SpecAdopted | BudgetSet) -> _Change:
+        if isinstance(event, BudgetSet):
+            return self._budget(event)
         if isinstance(event, SpecRendered):
             rendered = event
 

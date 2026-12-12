@@ -25,6 +25,10 @@ the caller last saw, and returns the event it wrote.
 - **Restart.** Starting on a state directory whose survey has an open session
   carries that session on: the log is replayed, a torn last line is dropped,
   and nothing is asked again by itself.
+- **Claims and budgets.** A driver can claim a subject while it works on it
+  (:mod:`datadouble.survey.claims`), and each actor's inquiries spend a
+  budget the owner sets (:mod:`datadouble.survey.budgets`). Claims and what
+  each actor spent live in memory only; budgets are events.
 - **Moving a survey in and out.** A session can start from a committed
   survey (:attr:`Options.survey`), whose log seeds the state directory, and
   :meth:`Refine.pull` hands out the log as written, for ``refine pull``.
@@ -51,6 +55,8 @@ from datadouble.catalog import Catalog
 from datadouble.classify import Judged
 from datadouble.names import SpecName
 from datadouble.survey.adopt import Start, adopt, catalog_facts, table_keys
+from datadouble.survey.budgets import Ledger, Spend, charging, metered
+from datadouble.survey.claims import Claim, Claims
 from datadouble.survey.drift import drift
 from datadouble.survey.inquiries import Answer, InquiryError, Inside, ask, events
 from datadouble.survey.keys import SubjectKey
@@ -59,6 +65,8 @@ from datadouble.survey.model import (
     Actor,
     ActorId,
     ActorKind,
+    Budget,
+    BudgetSet,
     Choice,
     CodeAdded,
     CodePath,
@@ -434,6 +442,29 @@ class CodeUseFound(_Request):
     use: CodeUse
 
 
+class SetBudget(Note):
+    """An actor's budget, or the default of every person and agent with none of their own."""
+
+    holder: ActorId | None = None
+    """Whose budget it is; none for the default."""
+    budget: Budget | None = None
+    """The limits; none removes the holder's budget."""
+
+
+class ClaimSubject(_Request):
+    """A subject to claim, or to claim again to renew the claim."""
+
+    subject: Subject
+    note: Text | None = None
+    """What the claimant is doing, in their own words."""
+
+
+class ReleaseClaim(_Request):
+    """A claimed subject to release."""
+
+    subject: Subject
+
+
 class AddCode(Note):
     """A code base at a revision, where it lives, and the uses a driver found in it."""
 
@@ -517,6 +548,10 @@ class Refine:
         """Whether the spec matches names case-sensitively, as its table patterns do."""
         self.background: Background | None = None
         """The session's own work in the background, such as its judge pass, if it has any."""
+        self.ledger = Ledger()
+        """What each actor's inquiries used in the last hour, in memory only."""
+        self.claims = Claims()
+        """Who is working on which subject, in memory only."""
         for event in self.survey.events:
             self._remember(event)
 
@@ -729,6 +764,18 @@ class Refine:
                 self.last_pull = Pull(at=at, seq=self.state.seq, by=caller.actor.id)
         return data
 
+    def budget_of(self, actor: str) -> Budget | None:
+        """The budget an actor's inquiries spend: its own, else for a person or agent the default.
+
+        A session's own actors, named ``session/<name>``, have only a budget of their own.
+        """
+        with self._mutex:
+            budgets = self.state.budgets
+            own = budgets.get(actor)
+            if own is not None or actor.startswith("session/"):
+                return own
+            return budgets.get(None)
+
     def subscribe(self, wake: Callable[[], None]) -> Callable[[], None]:
         """Call ``wake`` after every event written, and when the session stops; returns undo."""
         with self._mutex:
@@ -870,6 +917,10 @@ class Refine:
             parents=request.parents,
         )
         with self._mutex:
+            # Checked and charged under the session's lock, so two asks can't both slip under.
+            refused = self.ledger.over(caller.actor.id, self.budget_of(caller.actor.id))
+            if refused is not None:
+                raise refused
             if self._pending >= self._workers + self._queue:
                 message = (
                     f"{self._pending} inquiries are running or waiting, as many as this session"
@@ -878,6 +929,7 @@ class Refine:
                 )
                 raise QueueFullError(message)
             written = self._write(request.subject, request.if_version, event)
+            self.ledger.charge(caller.actor.id, Spend.INQUIRIES)
             asked = self.state.inquiries[written.event.seq].asked
             self._pending += 1
             self._fill()
@@ -918,6 +970,37 @@ class Refine:
                 for use in request.uses
             )
             return Written(written.event, (*written.also, *found))
+
+    def set_budget(self, caller: Caller, request: SetBudget) -> Written:
+        """Set an actor's budget, or the default; a survey-wide write, so a person's."""
+        event = BudgetSet(
+            actor=caller.actor,
+            holder=request.holder,
+            budget=request.budget,
+            reasoning=request.reasoning,
+        )
+        return self._write(None, request.if_version, event)
+
+    def claim(self, caller: Caller, request: ClaimSubject) -> Claim:
+        """Claim a subject for the caller, or renew their claim; see :mod:`.claims`."""
+        with self._mutex:
+            self._writable()
+            key = self.state.resolve(request.subject)
+            claim = self.claims.claim(caller.actor, key, request.note)
+            self._notify()
+            return claim
+
+    def release(self, caller: Caller, request: ReleaseClaim, *, anyone: bool = False) -> Claim:
+        """Release the caller's claim on a subject, or with ``anyone``, whoever's it is."""
+        with self._mutex:
+            try:
+                released = self.claims.release(
+                    caller.actor, self.state.resolve(request.subject), anyone=anyone
+                )
+            except LookupError as error:
+                raise NotFoundError(str(error)) from None
+            self._notify()
+            return released
 
     def close(self, caller: Caller, request: Note) -> Written:
         """Close the session: end running inquiries as interrupted, then write who closed it."""
@@ -1047,6 +1130,9 @@ class Refine:
     def _append(self, event: Event) -> Event:
         written = self.survey.append(event)
         self._remember(written)
+        if written.subject is not None:
+            # A claimant's own writes about a subject keep their claim on it alive.
+            self.claims.touch(written.actor, self.state.resolve(written.subject))
         self._notify()
         return written
 
@@ -1172,7 +1258,8 @@ class Refine:
         try:
             try:
                 with inquirer.inside(asked.subject) as inside:
-                    answer = ask(inside, asked)
+                    charge = charging(self.ledger, asked.actor.id)
+                    answer = ask(metered(inside, charge), asked)
             except InquiryError as error:
                 self._end(asked, InquiryOutcome.FAILED, str(error))
             else:
