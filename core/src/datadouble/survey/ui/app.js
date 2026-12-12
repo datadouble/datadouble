@@ -209,7 +209,7 @@ function follow() {
     source.close();
     if (state.source === source) {
       state.source = null;
-      streamFailed();
+      streamFailed().catch((error) => notify(`The live view stopped: ${error.message}`, "error"));
     }
   });
 }
@@ -432,7 +432,7 @@ function toggleDetails(node) {
   }
   state.details.add(node.key);
   render();
-  loadDetail(node.key);
+  loadDetail(node.key).catch((error) => notify(`Couldn't show ${node.key}: ${error.message}`, "error"));
 }
 
 function chip(decision) {

@@ -100,7 +100,6 @@ _GLOB = frozenset("*?[")
 _JSON: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
 _RULE: TypeAdapter[Rule] = TypeAdapter(Rule)
 _ALLOW_PATH = re.compile(r"\$[.\[]")
-_ARROW = re.compile(r"\s*->\s*")
 _COMMENT_WIDTH = 100
 
 
@@ -198,6 +197,11 @@ def allow_subject(
     return None
 
 
+def _arrow_split(text: str) -> list[str]:
+    """A reference's sides, split at ``->`` with the spaces around it dropped."""
+    return [side.strip() for side in text.split("->")]
+
+
 def virtual_name(child: ColumnKey, parent: ColumnKey) -> str:
     """A reference as ``subset.virtual_fks`` names it: ``child.column -> parent.column``."""
     return f"{table_name(child.table)}.{child.column} -> {table_name(parent.table)}.{parent.column}"
@@ -224,7 +228,7 @@ def virtual_reference(
     parent named without its column, several columns, or a short name stays
     as written.
     """
-    match _ARROW.split(text.strip()):
+    match _arrow_split(text):
         case [left, right]:
             child = _named_column(left, table_parts, known)
             parent = _named_column(right, table_parts, known)
@@ -795,7 +799,7 @@ class RenderedSpec:
             case ("verify", "pii_scan", "allow"):
                 found = allow_subject(name, self.table_parts, self.known)
             case ("subset", "virtual_fks"):
-                return " -> ".join(_ARROW.split(name.strip()))
+                return " -> ".join(_arrow_split(name))
             case _:
                 return name
         return name if found is None else self._resolve(found)
@@ -1155,7 +1159,11 @@ _ORDERS: dict[tuple[str, ...], tuple[str, ...]] = {
     ("verify", "pii_scan"): tuple(PiiScan.model_fields),
 }
 _RENDERED = re.compile(r"#.* \(decision \d+(?:, unreviewed)?\)")
-_KEY = re.compile(r"""("[^"]*"|'[^']*'|[^\s#"'\[\]{},&*!|>%@`?-][^:#]*?)[ \t]*:(?:[ \t]+(.*))?$""")
+# A plain key runs to its colon without backtracking; the spaces before the colon stay in
+# the group, and reading the key as YAML drops them.
+_KEY = re.compile(
+    r"""("[^"]*+"|'[^']*+'|[^\s#"'\[\]{},&*!|>%@`?-][^:#]*+)[ \t]*+:(?:[ \t]++(.*+))?$"""
+)
 
 
 def _position(keys: Sequence[object], key: str, where: tuple[str, ...]) -> int:
@@ -1290,15 +1298,19 @@ def _value(entry: _Entry, indent: int, *, sequence: bool) -> JsonValue:
     raise _UnspliceableError
 
 
-_NOTE = re.compile(
-    r"# .* (?:keeps real values|is a false alarm): .* \(decision \d+(?:, unreviewed)?\)"
-)
+def _is_note(stripped: str) -> bool:
+    """Whether a comment line is a note an earlier rendering wrote on a column's real values."""
+    return (
+        stripped.startswith("# ")
+        and (" keeps real values: " in stripped or " is a false alarm: " in stripped)
+        and bool(_RENDERED.fullmatch(stripped))
+    )
 
 
 def _generated(line: str) -> bool:
     """Whether a line is an earlier rendering's comment on an entry, which a new one replaces."""
     stripped = line.strip()
-    return bool(_RENDERED.fullmatch(stripped)) and not _NOTE.fullmatch(stripped)
+    return bool(_RENDERED.fullmatch(stripped)) and not _is_note(stripped)
 
 
 def _comment_lines(item: Item, indent: int) -> list[str]:
@@ -1416,7 +1428,7 @@ class _Splice:
                 inside = [
                     f"{' ' * indent}{line.strip()}"
                     for line in entry.lines[1:]
-                    if line.strip().startswith("#") and not _NOTE.fullmatch(line.strip())
+                    if line.strip().startswith("#") and not _is_note(line.strip())
                 ]
                 carried = [line for line in (*entry.lead, *inside) if not _generated(line)]
                 continue
@@ -1439,7 +1451,7 @@ class _Splice:
         return [
             line
             for line in (*head, *body, *added, *carried, *tail)
-            if _depth(line) != indent or not _NOTE.fullmatch(line.strip()) or line.strip() in notes
+            if _depth(line) != indent or not _is_note(line.strip()) or line.strip() in notes
         ]
 
 

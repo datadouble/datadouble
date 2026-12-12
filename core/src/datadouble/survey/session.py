@@ -324,17 +324,21 @@ def _busy(directory: Path, text: str) -> str:
     )
 
 
-def _question_of(fact: Fact) -> tuple[object, ...] | None:
+type _Question = tuple[str, object, object]
+"""A fact's kind and the two things that say which question of that kind it answers."""
+
+
+def _question_of(fact: Fact) -> _Question | None:
     """What question a fact answers, so a newer answer can contradict it; None if none can."""
     match fact:
         case CountFact():
-            return ("count", fact.condition)
+            return ("count", fact.condition, None)
         case ShapeFact() | DistinctFact():
-            return (fact.fact,)
+            return (fact.fact, None, None)
         case VerdictFact() | LabelFact():
-            return (fact.fact, fact.model)
+            return (fact.fact, fact.model, None)
         case ReferenceFact():
-            return ("reference", str(fact.parent))
+            return ("reference", str(fact.parent), None)
         case RuleTrialFact():
             return ("rule_trial", fact.rule.model_dump_json(), fact.where)
         case _:

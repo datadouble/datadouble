@@ -639,6 +639,13 @@ def test_a_decided_path_allowed_twice_is_allowed_once(survey: Survey) -> None:
     ]
 
 
+def test_keys_spaced_before_their_colons_keep_their_lines(survey: Survey) -> None:
+    sized(survey)
+    written = 'name: crm-qa\nsubset:\n  seeds :\n    "crm.contacts" : id < 100\n'
+    text = render(survey.state)[CRM_QA].text(written)
+    assert text.endswith('  seeds :\n    "crm.contacts" : id < 100\n')
+
+
 def test_a_spec_file_must_be_a_mapping(survey: Survey) -> None:
     sized(survey)
     spec = render(survey.state)[CRM_QA]
