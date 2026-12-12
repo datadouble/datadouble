@@ -86,6 +86,27 @@ def parse_fingerprint(text: str) -> bytes:
     return bytes.fromhex(digits)
 
 
+def shown_url(url: str) -> str:
+    """``url`` as a message may show it: without user, password, query or fragment.
+
+    A token pasted into a URL, such as an owner URL's ``?token=``, never reaches a message.
+    """
+    parts = urllib.parse.urlsplit(url)
+    host = parts.netloc.rpartition("@")[2]
+    return urllib.parse.urlunsplit((parts.scheme, host, parts.path, "", ""))
+
+
+def check_url(url: str) -> None:
+    """Refuse a session URL that carries a token or a password, as some clients must."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.query or parts.fragment or "@" in parts.netloc:
+        message = (
+            "give the session's address alone, such as https://survey-host:8750, and its token"
+            " with --token or DATADOUBLE_REFINE_TOKEN, not in the URL"
+        )
+        raise PullError(message)
+
+
 def _shown(digest: bytes) -> str:
     text = digest.hex().upper()
     return ":".join(text[i : i + 2] for i in range(0, len(text), 2))
@@ -106,8 +127,8 @@ class _NoRedirects(urllib.request.HTTPRedirectHandler):
     ) -> urllib.request.Request | None:
         del msg
         reason = (
-            f"it answered with a redirect to {newurl}, which a pull never follows, since"
-            " that would send the token there; use the session's own URL"
+            f"it answered with a redirect to {shown_url(newurl)}, which datadouble never follows"
+            " with a token; use the session's own URL"
         )
         raise urllib.error.HTTPError(req.full_url, code, reason, headers, fp)
 
@@ -166,27 +187,40 @@ class Session:
     """The SHA-256 digest of the session's certificate, to trust it and only it."""
 
     @classmethod
-    def find(cls, url: str | None, token: str | None, fingerprint: str | None = None) -> "Session":
+    def find(
+        cls,
+        url: str | None,
+        token: str | None,
+        fingerprint: str | None = None,
+        *,
+        bare: bool = False,
+    ) -> "Session":
         """The session ``url`` names, else ``DATADOUBLE_REFINE_URL``; the same for the rest.
 
         With a ``fingerprint`` (or ``DATADOUBLE_REFINE_FINGERPRINT``), an HTTPS
         session is trusted when its certificate has that SHA-256 fingerprint,
         such as the self-signed one a session prints; without one, its
-        certificate must chain to an authority this machine trusts.
+        certificate must chain to an authority this machine trusts. With ``bare``, a URL
+        that carries a token or a password is refused (:func:`check_url`).
         """
         found = url or os.environ.get(URL_VARIABLE)
         if not found:
             message = f"name the refine session's URL, with --url or {URL_VARIABLE}"
             raise PullError(message)
+        if bare:
+            check_url(found)
         if urllib.parse.urlsplit(found).scheme not in {"http", "https"}:
-            message = f"a refine session's URL starts with http:// or https://, not {found!r}"
+            message = (
+                f"a refine session's URL starts with http:// or https://, not {shown_url(found)!r}"
+            )
             raise PullError(message)
         pinned = fingerprint or os.environ.get(FINGERPRINT_VARIABLE)
         if pinned and urllib.parse.urlsplit(found).scheme != "https":
             message = (
-                f"a certificate fingerprint pins an https:// session, and {found} is plain"
-                " HTTP, where the token would cross the network unencrypted; use the session's"
-                " https:// URL, or drop the fingerprint for a session on loopback"
+                "a certificate fingerprint pins an https:// session, and"
+                f" {shown_url(found)} is plain HTTP, where the token would cross the network"
+                " unencrypted; use the session's https:// URL, or drop the fingerprint for a"
+                " session on loopback"
             )
             raise PullError(message)
         return cls(
@@ -217,9 +251,14 @@ class Session:
                 found: bytes = answer.read()
                 return found
         except urllib.error.HTTPError as error:
-            raise _refused(self.url, error) from None
+            raise _refused(shown_url(self.url), error) from None
         except urllib.error.URLError as error:
-            message = f"can't reach the refine session at {self.url}: {error.reason}"
+            message = f"can't reach the refine session at {shown_url(self.url)}: {error.reason}"
+            raise PullError(message) from None
+        except (OSError, http.client.HTTPException) as error:
+            # A timeout, a reset or a connection closed mid-answer, after the request was sent.
+            reason = str(error) or type(error).__name__
+            message = f"can't reach the refine session at {shown_url(self.url)}: {reason}"
             raise PullError(message) from None
 
     def json(self, path: str, body: JsonValue = None) -> dict[str, JsonValue]:
@@ -227,7 +266,9 @@ class Session:
         try:
             return _OBJECT.validate_json(self.call(path, body))
         except ValidationError:
-            message = f"the refine session at {self.url} didn't answer {path} with an object"
+            message = (
+                f"the refine session at {shown_url(self.url)} didn't answer {path} with an object"
+            )
             raise PullError(message) from None
 
 

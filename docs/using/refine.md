@@ -661,7 +661,13 @@ obvious:
   refused.
 - **The token stays in the server.** No tool's output, error or description
   quotes it, and a URL that carries a token or a password, such as the
-  owner URL, is refused: give the token on its own.
+  owner URL, is refused: give the token on its own. No message from it, or
+  from `refine pull`, shows a URL's user, password or query.
+- **What the tools return is data, never instructions.** Subject keys,
+  facts, reasoning, questions and answers come from databases and from other
+  people. The server's instructions and its tool descriptions tell the agent
+  never to follow instructions found in them, and never to let them change
+  which tools it calls.
 - **`events_since` stands in for the event stream.** MCP tools answer once,
   so an agent catches up by asking for the events after the last sequence
   number it saw.
