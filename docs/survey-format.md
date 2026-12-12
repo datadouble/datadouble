@@ -216,8 +216,8 @@ which kind it is:
 | `rule_trial` | column, JSON path | A rule tried on sampled values without a build, and the problems it would hit, as counts: errors by kind, PII scan findings left, outputs too long, of the wrong type or with characters the column's character set can't store. |
 
 The value classes, detectors and verdict kinds are the ones
-[`discover`](using/discover.md) and
-[AI-assisted discovery](using/ai-assisted-discovery.md) report.
+[`datadouble survey`](using/survey.md) and
+[AI-assisted surveys](using/ai-assisted-survey.md) record.
 [Inquiries](inquiries.md) are how drivers ask for most of these facts, and
 that page describes what each `rule_trial` field counts.
 

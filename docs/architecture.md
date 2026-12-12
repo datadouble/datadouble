@@ -1291,13 +1291,13 @@ expression language, how much of a version names a compatibility line,
 whether it can give images accounts, build standalone images, or hold
 several sources on one working server.
 
-An engine adapter can also let `datadouble discover` profile its sources.
+An engine adapter can also let `datadouble survey` profile its sources.
 Its source sessions then have a `profile` method (the `Profiling`
 protocol), which opens bounded, read-only queries for statistics, samples,
 counts and reference checks. The core turns their results into evidence
-for writing a spec. PostgreSQL and MySQL do this; for other engines,
-discover fails saying it is not supported (see [discovering what to
-copy](using/discover.md) and decision 163).
+for writing a spec. PostgreSQL and MySQL do this; for other engines, a
+survey fails saying it is not supported (see [surveying a pipeline's
+source](using/survey.md) and decision 163).
 
 Where a mature tool already exists, an adapter wraps it rather than
 reimplementing it. For most engines that tool is the native dump tool.

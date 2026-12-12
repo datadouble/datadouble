@@ -194,7 +194,7 @@ def test_a_model_that_isnt_a_judge_leaves_the_session_without_one(tmp_path: Path
 @pytest.mark.usefixtures("models")
 def test_a_judge_that_wont_start_is_noted(tmp_path: Path) -> None:
     notes: list[str] = []
-    named = spec(SPEC + "discover:\n  model: other\n")
+    named = spec(SPEC + "survey:\n  model: other\n")
     with ExitStack() as stack:
         found = start_judge(
             named, Registry(engines={}, stores={}), stack, work=tmp_path, log=notes.append

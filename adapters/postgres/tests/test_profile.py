@@ -1,7 +1,7 @@
 # Copyright (c) 2026- Tight Line LLC
 # SPDX-License-Identifier: MIT
 
-"""Profiling a PostgreSQL source for ``datadouble discover``."""
+"""Profiling a PostgreSQL source for ``datadouble survey``."""
 
 import datetime as dt
 import os
@@ -15,7 +15,6 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from test_postgres import registry
 
-from datadouble.discover import Level, Options, discover
 from datadouble.engine import (
     EngineError,
     Inquiring,
@@ -27,6 +26,7 @@ from datadouble.engine import (
 )
 from datadouble.names import ColumnName, TableName
 from datadouble.spec import parse_spec
+from datadouble.survey import profiling
 from datadouble_postgres import PostgresEngine
 from datadouble_postgres.profile import PostgresProfile, prepare
 from datadouble_postgres.render import trusted
@@ -93,10 +93,10 @@ def prefix() -> Generator[str]:
                 )
 
 
-def test_discover_profiles_a_postgres_source(prefix: str, tmp_path: Path) -> None:
+def test_survey_profiles_a_postgres_source(prefix: str, tmp_path: Path) -> None:
     spec = parse_spec(SPEC.replace("PREFIX", prefix).replace("DSN_VARIABLE", DSN_VARIABLE))
-    options = Options(output=tmp_path / "out", level=Level.PROFILE, sample_rows=50, timeout=10)
-    bundle = discover(spec, registry(), options).bundle
+    options = profiling.Options(work=tmp_path / "state", sample_rows=50, timeout=10)
+    bundle = profiling.profile(spec, registry(), options).bundle
     tables = {t.table: t for t in bundle.tables}
 
     contacts = tables[f"{prefix}_crm.public.contacts"]

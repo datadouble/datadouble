@@ -1,7 +1,7 @@
 # Copyright (c) 2026- Tight Line LLC
 # SPDX-License-Identifier: MIT
 
-"""Profiling for ``datadouble discover``: bounded, read-only queries.
+"""Profiling for ``datadouble survey``: bounded, read-only queries.
 
 The connection is set read-only, with ``max_execution_time`` limiting every
 ``SELECT``, before the first query. Statistics come from
@@ -12,7 +12,7 @@ first rows the server returns for a table without one. Counts and maximums on
 a time column are asked only for columns that lead a B-tree index. A reference
 is checked between any two databases, since one query can read them all.
 
-A long discover run can leave the connection idle long enough for the server,
+A long survey can leave the connection idle long enough for the server,
 or something between it and Datadouble, to drop it. A query that finds the
 connection lost reconnects, sets the session up again and runs once more,
 with a warning.

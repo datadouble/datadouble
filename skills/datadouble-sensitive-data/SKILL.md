@@ -1,6 +1,6 @@
 ---
 name: datadouble-sensitive-data
-description: Decide whether this conversation may see real values from a production source or a golden image - personal data, health data (PHI), or data under GDPR, CCPA or similar laws - and how to work when it may not. Use before any step that would print, sample or read real values: discover's sample level, looking at what a PII scan flagged, checking a free-text or JSON column's contents, or reading rows of an image. Other skills send you here.
+description: Decide whether this conversation may see real values from a production source or a golden image - personal data, health data (PHI), or data under GDPR, CCPA or similar laws - and how to work when it may not. Use before any step that would print, sample or read real values: looking at what a PII scan flagged, checking a free-text or JSON column's contents, or reading rows of an image. Other skills send you here.
 ---
 
 # Real values and the model that sees them
@@ -25,7 +25,7 @@ allows only some endpoints to see it, under contracts that rule those out.
 ## 1. Find out what the values are
 
 Before reading anything, name what the values could hold, from the spec,
-the lock, discover's bundle or the person:
+the lock, the pipeline's survey or the person:
 
 - **Personal data**: names, emails, phone numbers, addresses, IP addresses,
   identifiers, free text people typed.
@@ -110,7 +110,7 @@ values, the minimum the question needs:
 **It isn't approved, or the person is unsure.** Don't read values. Instead:
 
 - Work from what Datadouble writes without values: plan output, the lock,
-  discover's profile-level bundle, verify's report, which names columns,
+  the pipeline's survey, verify's report, which names columns,
   JSON paths and counts.
 - Write the script, and have the person run it where the data is and read
   the output themselves. Output they paste back, or run through the
@@ -129,7 +129,7 @@ afterwards.
 
 ## Models that Datadouble itself runs
 
-`datadouble discover` sends sampled values to a model too: whole sampled
+`datadouble survey` sends sampled values to a model too: whole sampled
 rows to a generative model the organization hosts, or free text to the span
 model. A build whose `scrub` rules list `person` or `address` sends every
 value of those columns to the span model. That is a different model from the one this conversation runs on, and

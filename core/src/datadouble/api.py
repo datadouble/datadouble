@@ -19,6 +19,7 @@ from typing import Annotated, Literal, assert_never
 
 import yaml
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -29,7 +30,6 @@ from pydantic import (
 )
 
 from datadouble import __version__, jailer, progress
-from datadouble import discover as discovering
 from datadouble.announce import AnnounceError, announce, withdraw
 from datadouble.anonymize import AnonymizeError
 from datadouble.boundary import BoundaryError, require_inside
@@ -59,11 +59,10 @@ from datadouble.ci import (
     pipeline,
     spec_path,
 )
-from datadouble.discover import DEFAULT_WINDOWS, Bundle, DiscoverError, Level, operator
 from datadouble.engine import EngineError, RequirementError
 from datadouble.images import ImageError
 from datadouble.jailer import JailerError
-from datadouble.names import Generation, GroupName, SpecName
+from datadouble.names import Generation, GroupName, SpecName, check_name
 from datadouble.notify import Notification, Post, post, recall, recovered, remember, send
 from datadouble.outcome import ExitCode, Outcome
 from datadouble.planner import (
@@ -114,10 +113,15 @@ from datadouble.spec import (
 from datadouble.staging import Fetched, StagingError, activate, fetch
 from datadouble.storage import StoreError
 from datadouble.strict import StrictReport
+from datadouble.survey import first as surveying
+from datadouble.survey import profiling
 from datadouble.survey import pull as pulling
 from datadouble.survey import session as refining
 from datadouble.survey import source as sourcing
+from datadouble.survey.first import SurveyRunError
+from datadouble.survey.profiling import DEFAULT_WINDOWS, ProfilingError
 from datadouble.survey.serve import DEFAULT_LISTEN, Listening, Reach, parse_listen, serve
+from datadouble.survey.session import operator
 from datadouble.survey.state import SurveyError
 from datadouble.survey.tls import TlsOptions
 
@@ -131,7 +135,7 @@ class Command(StrEnum):
     LOCK = "lock"
     IMPORT_JAILER = "import-jailer"
     PLAN = "plan"
-    DISCOVER = "discover"
+    SURVEY = "survey"
     RUN = "run"
     PROMOTE = "promote"
     FETCH = "fetch"
@@ -174,7 +178,7 @@ class ErrorCode(StrEnum):
     OUTSIDE_BOUNDARY = "outside_boundary"
     CI_FAILED = "ci_failed"
     REQUIREMENT_UNMET = "requirement_unmet"
-    DISCOVER_FAILED = "discover_failed"
+    SURVEY_FAILED = "survey_failed"
     SESSION_FAILED = "session_failed"
 
 
@@ -283,43 +287,31 @@ class PlanRequest(_Overrides):
     command: Literal[Command.PLAN]
 
 
-class DiscoverRequest(_Request):
-    """Profile the spec's sources and write evidence for deciding what the spec should say."""
+class SurveyRequest(_Request):
+    """Profile a pipeline's source, start its survey with what was found, and render its specs."""
 
-    command: Literal[Command.DISCOVER]
+    command: Literal[Command.SURVEY]
     spec: Path
-    output: Path
-    """The directory to write ``bundle.json``, ``summary.md``, ``suggested.yml``, ``sizes/``
-    and, at the sample level, ``samples.json`` into."""
-    level: Level = Level.PROFILE
-    """``profile`` writes counts, classes and shapes only; ``sample`` also writes a few rows
-    per table to ``samples.json``."""
-    acknowledge_destination: str | None = Field(default=None, min_length=1)
-    """Where the sampled values will go, such as the AI endpoint a reviewer uses. The
-    sample level requires it and records it, with who ran discover and when."""
+    """One of the pipeline's specs, whose sources are profiled and whose judge model runs. A
+    new size that extends no other starts from its text."""
+    state: Path
+    """The new survey's state directory, which must hold no survey yet."""
+    pipeline: Annotated[str, AfterValidator(lambda name: check_name("pipeline", name))]
+    """The pipeline the survey describes; its specs are named ``<pipeline>-<size>``."""
+    specs: Path | None = None
+    """The directory of the pipeline's spec files (default: the spec's own directory). Drift
+    proposes what they hold, and the rendered specs are written there."""
+    owner: str | None = None
+    """The person running the survey (default: the operating-system user)."""
     sample_rows: int = Field(default=1000, ge=1, le=100_000)
     """Rows sampled per table, and values checked per inferred reference."""
-    sample_values: int = Field(default=5, ge=1, le=50)
-    """Rows per table written to ``samples.json`` at the sample level."""
     timeout: int = Field(default=30, ge=1, le=3600)
-    """Seconds each profiling query may run before discover moves on without it."""
+    """Seconds each profiling query may run before the survey moves on without it."""
     windows: tuple[Annotated[int, Field(ge=1)], ...] = Field(default=DEFAULT_WINDOWS, min_length=1)
-    """The time windows, in days, to count rows and estimate sizes for."""
+    """The time windows, in days, to count rows and render sizes for."""
     progress: bool = False
     """Write progress lines to standard error: each table sampled, each table the model
-    labelled with how long it took, and a reconnection to a source that dropped one."""
-
-    def options(self) -> discovering.Options:
-        """The request as discover's options."""
-        return discovering.Options(
-            output=self.output,
-            level=self.level,
-            destination=self.acknowledge_destination,
-            sample_rows=self.sample_rows,
-            sample_values=self.sample_values,
-            timeout=self.timeout,
-            windows=tuple(sorted(set(self.windows))),
-        )
+    labelled or judged with how long it took, and a reconnection to a source that dropped one."""
 
 
 class RunRequest(_Overrides):
@@ -598,7 +590,7 @@ type Request = (
     | LockRequest
     | ImportJailerRequest
     | PlanRequest
-    | DiscoverRequest
+    | SurveyRequest
     | RunRequest
     | PromoteRequest
     | FetchRequest
@@ -623,7 +615,7 @@ _REQUEST: TypeAdapter[Request] = TypeAdapter(
         | LockRequest
         | ImportJailerRequest
         | PlanRequest
-        | DiscoverRequest
+        | SurveyRequest
         | RunRequest
         | PromoteRequest
         | FetchRequest
@@ -710,13 +702,23 @@ class PlanResponse(_Message):
     plan: Plan
 
 
-class DiscoverResponse(_Message):
-    """What discover found, and the files it wrote; ``warning`` when a query was skipped."""
+class SurveyResponse(_Message):
+    """What a survey wrote; ``warning`` when a profiling query was skipped."""
 
-    command: Literal[Command.DISCOVER] = Command.DISCOVER
+    command: Literal[Command.SURVEY] = Command.SURVEY
     outcome: Literal[Outcome.SUCCESS, Outcome.WARNING]
-    bundle: Bundle
+    state: str
+    pipeline: str
+    seq: int
+    """The survey's last event."""
+    facts: int
+    decisions: int
+    """Decisions the survey accepted, each unreviewed until a person accepts it."""
+    questions: int
     files: tuple[str, ...]
+    """The spec files rendered."""
+    skipped: tuple[str, ...]
+    """Profiling queries that failed or ran past the time limit, each with its reason."""
 
 
 class RunResponse(_Message):
@@ -843,7 +845,7 @@ type Response = (
     | LockResponse
     | ImportJailerResponse
     | PlanResponse
-    | DiscoverResponse
+    | SurveyResponse
     | RunResponse
     | PromoteResponse
     | FetchResponse
@@ -878,7 +880,8 @@ _ERRORS: tuple[tuple[type[Exception], ErrorCode], ...] = (
     (PruneError, ErrorCode.PRUNE_FAILED),
     (BoundaryError, ErrorCode.OUTSIDE_BOUNDARY),
     (CiError, ErrorCode.CI_FAILED),
-    (DiscoverError, ErrorCode.DISCOVER_FAILED),
+    (ProfilingError, ErrorCode.SURVEY_FAILED),
+    (SurveyRunError, ErrorCode.SURVEY_FAILED),
     (SurveyError, ErrorCode.SESSION_FAILED),
 )
 _HANDLED: tuple[type[Exception], ...] = (
@@ -1031,14 +1034,33 @@ def _plan(request: PlanRequest, registry: Registry) -> PlanResponse:
     return PlanResponse(outcome=Outcome.SUCCESS, plan=planned)
 
 
-def _discover(request: DiscoverRequest, registry: Registry) -> DiscoverResponse:
+def _survey(request: SurveyRequest, registry: Registry) -> SurveyResponse:
     reporter = progress.Reporter(sys.stderr) if request.progress else None
+    options = surveying.Options(
+        state=request.state,
+        pipeline=SpecName(request.pipeline),
+        specs=request.specs if request.specs is not None else request.spec.parent,
+        owner=request.owner or operator(),
+        profiling=profiling.Options(
+            work=request.state,
+            sample_rows=request.sample_rows,
+            timeout=request.timeout,
+            windows=tuple(sorted(set(request.windows))),
+        ),
+    )
     with progress.reporting(reporter):
-        found = discovering.discover(load_spec(request.spec), registry, request.options())
-    files = tuple(str(path) for path in found.files)
-    if found.bundle.skipped:
-        return DiscoverResponse(outcome=Outcome.WARNING, bundle=found.bundle, files=files)
-    return DiscoverResponse(outcome=Outcome.SUCCESS, bundle=found.bundle, files=files)
+        found = surveying.survey(request.spec, registry, options)
+    return SurveyResponse(
+        outcome=Outcome.WARNING if found.skipped else Outcome.SUCCESS,
+        state=str(request.state),
+        pipeline=found.pipeline,
+        seq=found.seq,
+        facts=found.facts,
+        decisions=found.decisions,
+        questions=found.questions,
+        files=tuple(str(path) for path in found.files),
+        skipped=found.skipped,
+    )
 
 
 def _run(request: RunRequest, registry: Registry) -> RunResponse:
@@ -1266,7 +1288,7 @@ def _operate(request: Request, registry: Registry) -> Response:
 
 
 def _build(
-    request: LockRequest | ImportJailerRequest | PlanRequest | DiscoverRequest | RunRequest,
+    request: LockRequest | ImportJailerRequest | PlanRequest | SurveyRequest | RunRequest,
     registry: Registry,
 ) -> Response:
     match request:
@@ -1276,8 +1298,8 @@ def _build(
             return _import_jailer(request, registry)
         case PlanRequest():
             return _plan(request, registry)
-        case DiscoverRequest():
-            return _discover(request, registry)
+        case SurveyRequest():
+            return _survey(request, registry)
         case RunRequest():
             return _run(request, registry)
         case _:
@@ -1407,7 +1429,7 @@ def handle(request: Request, registry: Registry | None = None) -> Response:
                 LockRequest()
                 | ImportJailerRequest()
                 | PlanRequest()
-                | DiscoverRequest()
+                | SurveyRequest()
                 | RunRequest()
             ):
                 return _build(request, registry or installed())

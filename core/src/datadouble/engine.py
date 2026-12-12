@@ -372,7 +372,7 @@ class WorkingDatabases(Protocol):
 
 
 class ProfileTimeoutError(EngineError):
-    """A profiling query that ran past ``discover``'s time limit; discover carries on without it."""
+    """A profiling query that ran past the survey's time limit; the survey carries on without it."""
 
 
 class TableStats(_Model):
@@ -417,7 +417,7 @@ class Sample:
 
 
 class Profile(Protocol):
-    """Read-only, bounded queries for ``discover``, under its per-query time limit.
+    """Read-only, bounded queries for ``datadouble survey``, under its per-query time limit.
 
     Every method raises :class:`ProfileTimeoutError` when a query runs past the
     limit, and :class:`EngineError` for any other failure.
@@ -443,7 +443,7 @@ class Profile(Protocol):
     ) -> Sequence[str]:
         """At most ``rows`` non-empty values of one sparse column, as text, spread as ``sample``.
 
-        Discover asks only for text and JSON columns that were mostly empty in
+        A survey asks only for text and JSON columns that were mostly empty in
         the sample. The query may run until the per-query time limit stops it.
         """
         ...
@@ -527,7 +527,7 @@ class Inquiring(Profile, Protocol):
 
 @runtime_checkable
 class Profiling(Protocol):
-    """A source session that ``discover`` can profile."""
+    """A source session that ``datadouble survey`` can profile."""
 
     def profile(self, timeout: int) -> AbstractContextManager[Profile]:
         """Open read-only profiling, each query limited to ``timeout`` seconds."""

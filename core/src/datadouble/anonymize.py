@@ -118,7 +118,7 @@ type Models = Callable[[str], Classifier]
 """The span model a scrub rule names, started on first use and kept for the run."""
 
 _ASKED = tuple(Kind)
-"""What scrub asks the span model for: all its kinds, as discover does, so places
+"""What scrub asks the span model for: all its kinds, as a survey does, so places
 it marks as locations are not taken for people."""
 _MODEL_FAKES = {Kind.PERSON: FakerKind.NAME, Kind.ADDRESS: FakerKind.STREET_ADDRESS}
 _BATCH_CHARACTERS = 50_000

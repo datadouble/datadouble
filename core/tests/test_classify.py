@@ -1,7 +1,7 @@
 # Copyright (c) 2026- Tight Line LLC
 # SPDX-License-Identifier: MIT
 
-"""Labelling personal data with a model: the model list, answers, and discover's labels."""
+"""Labelling personal data with a model: the model list, answers, and a survey's labels."""
 
 import io
 import json
@@ -15,9 +15,9 @@ from typing import Self
 
 import pytest
 import yaml
-from test_discover import SPEC, ProfilingEngine, crm, script
+from test_survey_profiling import SPEC, ProfilingEngine, crm, script
 
-from datadouble import discover, progress
+from datadouble import progress
 from datadouble.catalog import Catalog, Column, ColumnKind, Table
 from datadouble.classify import (
     DEFAULT_ENTRY,
@@ -37,7 +37,6 @@ from datadouble.classify import (
     load_models,
     select,
 )
-from datadouble.discover import DiscoverError, Options, Severity
 from datadouble.names import ColumnName, EngineName, SourceName, TableName
 from datadouble.planner import Capabilities
 from datadouble.registry import Registry
@@ -50,6 +49,8 @@ from datadouble.runtime import (
     RuntimeFactory,
 )
 from datadouble.spec import ImageFormat, load_spec
+from datadouble.survey import profiling
+from datadouble.survey.profiling import Options, ProfilingError, Severity
 from fakes import FakeSource
 
 # The sampled names the fake model "finds", by where they sit in the text.
@@ -401,7 +402,7 @@ def labelled(
     runtimes: Mapping[str, RuntimeFactory] | None = None,
     label_table_values: int = 200,
     label_characters: int = 2000,
-) -> discover.Discovered:
+) -> profiling.Profiled:
     capabilities = Capabilities(
         formats=(ImageFormat.PHYSICAL,), expressions=True, nested=True, json_text=True
     )
@@ -422,16 +423,16 @@ def labelled(
     path.write_text(spec, encoding="utf-8")
     models = load_models({VARIABLE: str(write_models(tmp_path, listed))})
     chosen = Options(
-        output=tmp_path / "out",
+        work=tmp_path / "state",
         models=models,
         label_values=3,
         label_table_values=label_table_values,
         label_characters=label_characters,
     )
-    return discover.discover(load_spec(path), registry, chosen)
+    return profiling.profile(load_spec(path), registry, chosen)
 
 
-def test_discover_records_labels_never_values(tmp_path: Path) -> None:
+def test_profiling_records_labels_never_values(tmp_path: Path) -> None:
     model = FakeModel()
     factory = Factory(model=model)
     found = labelled(tmp_path, factory)
@@ -459,13 +460,8 @@ def test_discover_records_labels_never_values(tmp_path: Path) -> None:
     assert gaps["notes"].severity is Severity.HIGH
     assert gaps["notes"].recommendation.startswith("add a scrub `person` rule; the build then")
 
-    out = tmp_path / "out"
-    summary = (out / "summary.md").read_text()
-    assert "## Labelled by the model" in summary
-    assert "`crm.contacts.first_name` |  | person | 3 of 3" in summary
     for name in ("Pat", "Sam", "Kim", "call me"):
-        assert not re.search(rf"\b{name}\b", (out / "bundle.json").read_text())
-        assert not re.search(rf"\b{name}\b", summary)
+        assert not re.search(rf"\b{name}\b", bundle.model_dump_json())
 
 
 def test_json_paths_are_labelled_apart(tmp_path: Path) -> None:
@@ -485,12 +481,10 @@ def test_a_model_that_wont_start_leaves_the_detectors(tmp_path: Path) -> None:
     found = labelled(tmp_path, Factory(fail=True))
     assert found.bundle.classifier is None
     assert any("skipped, so free text wasn't labelled" in s for s in found.bundle.skipped)
-    summary = (tmp_path / "out" / "summary.md").read_text()
-    assert "No model labelled values; only the detectors ran." in summary
 
 
 def test_a_server_running_another_model_fails_the_run(tmp_path: Path) -> None:
-    with pytest.raises(DiscoverError, match="its server runs another model"):
+    with pytest.raises(ProfilingError, match="its server runs another model"):
         labelled(tmp_path, Factory(mismatch=True))
 
 
@@ -507,7 +501,7 @@ def test_the_spec_chooses_a_listed_model(tmp_path: Path) -> None:
         {"name": "first", "kind": "missing"},
         {"name": "fake-model", "kind": "fake"},
     ]
-    spec = SPEC + "discover:\n  model: fake-model\nruntime:\n  docker: {}\n"
+    spec = SPEC + "survey:\n  model: fake-model\nruntime:\n  docker: {}\n"
     runtime = ServingRuntime()
     factory = Factory()
     found = labelled(
@@ -520,26 +514,26 @@ def test_the_spec_chooses_a_listed_model(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("spec", "entries", "error"),
     [
-        (SPEC + "discover:\n  model: other\n", None, "names 'other'"),
+        (SPEC + "survey:\n  model: other\n", None, "names 'other'"),
         (SPEC, [{"name": "fake-model", "kind": "missing"}], "no classifier named 'missing'"),
     ],
 )
 def test_models_that_cant_be_used_fail(
     tmp_path: Path, spec: str, entries: object, error: str
 ) -> None:
-    with pytest.raises(DiscoverError, match=error):
+    with pytest.raises(ProfilingError, match=error):
         labelled(tmp_path, Factory(), spec=spec, entries=entries)
 
 
-def test_the_summary_says_when_nothing_was_found(tmp_path: Path) -> None:
+def test_a_model_that_finds_nothing_labels_nothing(tmp_path: Path) -> None:
     @dataclass
     class Blind:
         def classify(self, texts: Sequence[str], kinds: Sequence[Kind]) -> Answer:
             return Answer(spans=[[] for _ in texts])
 
-    labelled(tmp_path, Factory(model=Blind()))
-    summary = (tmp_path / "out" / "summary.md").read_text()
-    assert "It found no names or addresses." in summary
+    found = labelled(tmp_path, Factory(model=Blind()))
+    assert found.bundle.classifier is not None
+    assert not any(c.labels for t in found.bundle.tables for c in t.columns)
 
 
 def test_scrub_advice_notes_what_the_model_found() -> None:
@@ -562,15 +556,15 @@ def test_scrub_advice_notes_what_the_model_found() -> None:
         "signals": {"email": 3},
         "labels": [label],
     }
-    column = discover.ColumnProfile.model_validate_json(json.dumps(document))
-    advice = discover.advise(table, column, json_text=False)
+    column = profiling.ColumnProfile.model_validate_json(json.dumps(document))
+    advice = profiling.advise(table, column, json_text=False)
     assert advice.recommendation == (
         "add a scrub `email, person` rule; the build then runs the span model over every"
         " value, at about 6,000 characters a second on a CPU"
     )
 
 
-def contact_labels(found: discover.Discovered) -> dict[str, discover.ColumnProfile]:
+def contact_labels(found: profiling.Profiled) -> dict[str, profiling.ColumnProfile]:
     return {
         str(c.column): c
         for t in found.bundle.tables
@@ -588,8 +582,8 @@ def test_labelling_is_capped_per_table_and_reports_progress(tmp_path: Path) -> N
     assert (first.checked, first.cut) == (2, 0)
     assert "notes" not in contact_labels(found)
     lines = stream.getvalue().splitlines()
-    assert any(re.search(r"discover: labelled crm\.contacts, 2 values, in \S+s$", x) for x in lines)
-    assert any("discover: labelled " in x and "tables with model 'fake-model'" in x for x in lines)
+    assert any(re.search(r"survey: labelled crm\.contacts, 2 values, in \S+s$", x) for x in lines)
+    assert any("survey: labelled " in x and "tables with model 'fake-model'" in x for x in lines)
 
 
 def test_long_values_are_cut_before_the_model_reads_them(tmp_path: Path) -> None:
@@ -602,11 +596,11 @@ def test_long_values_are_cut_before_the_model_reads_them(tmp_path: Path) -> None
 
 def label_gap(
     values: Sequence[str], *labels: tuple[str, int, float], checked: int = 50
-) -> discover.Gap | None:
+) -> profiling.Gap | None:
     """The gap, if any, for a text column whose only finding is the model's ``labels``."""
     column = Column(name=ColumnName("place"), type="text", kind=ColumnKind.TEXT, nullable=True)
     table = Table(name=TableName.of("crm", "visits"), columns=(column,))
-    profiled = discover.ColumnProfile(
+    profiled = profiling.ColumnProfile(
         column=ColumnName("place"),
         kind=ColumnKind.TEXT,
         sampled=len(values),
@@ -614,7 +608,7 @@ def label_gap(
         short=sum(1 for v in values if len(v) <= 32),
         distinct=len(set(values)),
         labels=tuple(
-            discover.ModelLabel(
+            profiling.ModelLabel(
                 path=None,
                 kind=Kind(kind),
                 checked=checked,
@@ -625,10 +619,10 @@ def label_gap(
             for kind, hits, score in labels
         ),
     )
-    visits = discover.TableProfile(
+    visits = profiling.TableProfile(
         table="crm.visits",
         source=SourceName("app"),
-        treatment=discover.Treatment.COPIED,
+        treatment=profiling.Treatment.COPIED,
         rows=None,
         bytes=None,
         written=None,
@@ -638,7 +632,7 @@ def label_gap(
         clutter=False,
         stale=False,
     )
-    found = discover.gaps(
+    found = profiling.gaps(
         [visits], Catalog(engine=EngineName("fake"), tables=(table,)), json_text=False
     )
     return found[0] if found else None

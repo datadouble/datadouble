@@ -14,9 +14,9 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
-from test_discover import SPEC, ProfilingEngine, crm, name, script
+from test_survey_profiling import SPEC, ProfilingEngine, crm, name, script
 
-from datadouble import discover, progress
+from datadouble import progress
 from datadouble.classify import (
     Brief,
     BriefColumn,
@@ -31,7 +31,14 @@ from datadouble.classify import (
     Verdict,
     judged,
 )
-from datadouble.discover import (
+from datadouble.engine import SampleMethod
+from datadouble.names import ColumnName, TableName
+from datadouble.planner import Capabilities
+from datadouble.registry import Registry
+from datadouble.runtime import ContainerRuntime
+from datadouble.spec import ImageFormat, load_spec
+from datadouble.survey import profiling
+from datadouble.survey.profiling import (
     ColumnProfile,
     ColumnVerdict,
     Options,
@@ -41,12 +48,6 @@ from datadouble.discover import (
     merged,
     slices,
 )
-from datadouble.engine import SampleMethod
-from datadouble.names import ColumnName, TableName
-from datadouble.planner import Capabilities
-from datadouble.registry import Registry
-from datadouble.runtime import ContainerRuntime
-from datadouble.spec import ImageFormat, load_spec
 from fakes import FakeSource
 
 BRIEF = Brief(
@@ -214,7 +215,7 @@ def run(
     characters: int = 500,
     concurrency: int = 1,
     entries: int = 40,
-) -> tuple[discover.Discovered, list[str]]:
+) -> tuple[profiling.Profiled, list[str]]:
     scripted = script()
     scripted.methods.update(methods or {})
     scripted.present.update(present or {})
@@ -236,12 +237,12 @@ def run(
     path = tmp_path / "crm.yml"
     path.write_text(SPEC, encoding="utf-8")
     options = Options(
-        output=tmp_path / "out",
+        work=tmp_path / "state",
         models=models,
         judge_characters=characters,
         judge_call_entries=entries,
     )
-    return discover.discover(load_spec(path), registry, options), scripted.asked
+    return profiling.profile(load_spec(path), registry, options), scripted.asked
 
 
 ANSWERS: Mapping[str, list[object]] = {
@@ -263,11 +264,11 @@ ANSWERS: Mapping[str, list[object]] = {
 }
 
 
-def _columns(bundle: discover.Bundle, table: str) -> dict[str, ColumnProfile]:
+def _columns(bundle: profiling.Bundle, table: str) -> dict[str, ColumnProfile]:
     return {str(c.column): c for t in bundle.tables if t.table == table for c in t.columns}
 
 
-def test_discover_judges_each_table_and_keeps_only_kinds(tmp_path: Path) -> None:
+def test_profiling_judges_each_table_and_keeps_only_kinds(tmp_path: Path) -> None:
     judge = FakeJudge(answers=ANSWERS, unreadable=frozenset({"crm.plans"}))
     found, _ = run(tmp_path, judge, characters=12)
     bundle = found.bundle
@@ -302,16 +303,11 @@ def test_discover_judges_each_table_and_keeps_only_kinds(tmp_path: Path) -> None
     }
     assert "name" not in anonymize["crm.accounts"]
     assert "model 'llm''s answer for crm.plans couldn't be read" in bundle.skipped
-    summary = (tmp_path / "out" / "summary.md").read_text(encoding="utf-8")
-    assert "## Judged by the model" in summary
-    assert "| `crm.activities.kind` |  | person | 0.85 | 1 of 1 | no |" in summary
-    assert "Best effort" not in summary
 
 
-def test_a_judge_that_finds_nothing_says_so(tmp_path: Path) -> None:
+def test_a_judge_that_finds_nothing_judges_nothing_personal(tmp_path: Path) -> None:
     found, _ = run(tmp_path, FakeJudge())
-    summary = (tmp_path / "out" / "summary.md").read_text(encoding="utf-8")
-    assert "It judged no column personal." in summary
+    assert not any(c.verdicts for t in found.bundle.tables for c in t.columns)
     assert found.bundle.classifier is not None
 
 
@@ -364,13 +360,11 @@ def test_sparse_columns_are_topped_up_and_sent_to_the_judge(tmp_path: Path) -> N
     assert not any(a.startswith("present crm.activities") for a in asked)
 
 
-def test_without_a_judge_the_summary_says_it_is_best_effort(tmp_path: Path) -> None:
-    run(tmp_path, None, methods={name("accounts"): SampleMethod.NEWEST})
-    summary = (tmp_path / "out" / "summary.md").read_text(encoding="utf-8")
-    assert "**Best effort.** No generative model judged these tables" in summary
-    assert "come from patterns and column names," in summary
-    assert "## Sampled from one end" in summary
-    assert "- `crm.accounts`: newest" in summary
+def test_without_a_judge_nothing_is_judged(tmp_path: Path) -> None:
+    found, _ = run(tmp_path, None, methods={name("accounts"): SampleMethod.NEWEST})
+    assert found.bundle.classifier is None
+    tables = {t.table: t for t in found.bundle.tables}
+    assert tables["crm.accounts"].sampling is SampleMethod.NEWEST
 
 
 @pytest.mark.parametrize(
@@ -433,7 +427,7 @@ def test_findings_name_kinds_and_count_the_rest() -> None:
 
 
 @pytest.mark.parametrize("concurrency", [1, 4])
-def test_discover_says_what_it_found_in_each_table(tmp_path: Path, concurrency: int) -> None:
+def test_profiling_says_what_it_found_in_each_table(tmp_path: Path, concurrency: int) -> None:
     stream = io.StringIO()
     with progress.reporting(progress.Reporter(stream)):
         run(tmp_path, FakeJudge(answers=ANSWERS), concurrency=concurrency)
@@ -443,7 +437,7 @@ def test_discover_says_what_it_found_in_each_table(tmp_path: Path, concurrency: 
     assert "nothing personal" in lines[0]
 
 
-def _judged_part(bundle: discover.Bundle) -> tuple[object, ...]:
+def _judged_part(bundle: profiling.Bundle) -> tuple[object, ...]:
     """What judging decides, without the run's timings."""
     info = bundle.classifier
     assert info is not None
@@ -504,16 +498,16 @@ def _brief(*columns: tuple[str, int]) -> Brief:
 
 def test_a_narrow_table_is_one_part() -> None:
     brief = _brief(("a", 0), ("b", 3))
-    assert discover.parts(brief, 40) == [brief]
+    assert profiling.parts(brief, 40) == [brief]
 
 
 def test_a_wide_table_is_split_by_columns_and_paths() -> None:
-    found = discover.parts(_brief(("a", 0), ("b", 0), ("c", 0)), 2)
+    found = profiling.parts(_brief(("a", 0), ("b", 0), ("c", 0)), 2)
     assert [[c.name for c in p.columns] for p in found] == [["a", "b"], ["c"]]
 
 
 def test_a_column_with_many_paths_goes_on_into_the_next_part() -> None:
-    found = discover.parts(_brief(("a", 0), ("doc", 6)), 4)
+    found = profiling.parts(_brief(("a", 0), ("doc", 6)), 4)
     assert [[(c.name, len(c.paths)) for c in p.columns] for p in found] == [
         [("a", 0), ("doc", 2)],
         [("doc", 3)],
@@ -536,13 +530,13 @@ def test_a_wide_table_is_judged_in_parts_with_its_own_values(tmp_path: Path) -> 
     for (table, rows, _), brief in zip(judge.calls, judge.briefs, strict=True):
         if table == "crm.contacts":
             assert {k for row in rows for k in row} <= {c.name for c in brief.columns}
-    assert "discover: judging crm.contacts in" in stream.getvalue()
+    assert "survey: judging crm.contacts in" in stream.getvalue()
     first = _columns(found.bundle, "crm.contacts")["first_name"].verdicts[0]
     assert (first.kind, first.agreed, first.calls) == (Judged.PERSON, 1, 1)
 
 
 def test_a_column_with_paths_starts_a_part_when_its_first_path_wont_fit() -> None:
-    found = discover.parts(_brief(("a", 0), ("doc", 2)), 2)
+    found = profiling.parts(_brief(("a", 0), ("doc", 2)), 2)
     assert [[(c.name, len(c.paths)) for c in p.columns] for p in found] == [
         [("a", 0)],
         [("doc", 1)],

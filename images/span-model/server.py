@@ -1,7 +1,7 @@
 # Copyright (c) 2026- Tight Line LLC
 # SPDX-License-Identifier: MIT
 
-"""A GLiNER span model behind POST /classify, for discover's builtin classifier.
+"""A GLiNER span model behind POST /classify, for a survey's builtin classifier.
 
 Request: ``{"texts": [...], "kinds": ["person", "address"]}``.
 Answer: ``{"spans": [[{"start", "end", "kind", "score"}, ...], ...]}``, one list

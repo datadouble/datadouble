@@ -1,20 +1,17 @@
 # Copyright (c) 2026- Tight Line LLC
 # SPDX-License-Identifier: MIT
 
-"""Profiling a spec's sources to help write the spec (``datadouble discover``).
+"""Profiling a spec's sources: what ``datadouble survey`` records as a survey's first facts.
 
 Writing the first spec for a production database means deciding which tables
 to leave out, how much of each to copy for each size, and which columns hold
-personal data. ``discover`` gathers the evidence for those decisions with
-bounded, read-only queries, and writes it for a person or an AI agent to
-decide with. It never edits the spec.
+personal data. :func:`profile` gathers the evidence for those decisions with
+bounded, read-only queries, and :mod:`datadouble.survey.first` records it in
+a new survey as facts, decisions and questions.
 
-At the ``profile`` level, the default, sampled values are read into memory
-and reduced to counts, classes and shapes there: nothing written holds a data
-value (decision 55). At the ``sample`` level, a few rows per table are also
-written to a separate file, only once the operator has named where those
-values will go. Both levels read the source, so both run only inside the
-privacy boundary (decision 98).
+Sampled values are read into memory and reduced to counts, classes and
+shapes there: nothing this module returns holds a data value (decision 55).
+It reads the source, so it runs only inside the privacy boundary (decision 98).
 
 The engine work is behind :class:`~datadouble.engine.Profiling`; everything
 here is engine-neutral heuristics over what the adapter returns.
@@ -23,10 +20,8 @@ here is engine-neutral heuristics over what the adapter returns.
 import concurrent.futures
 import contextvars
 import datetime as dt
-import getpass
 import json
 import math
-import os
 import re
 import threading
 import time
@@ -36,9 +31,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
-from typing import Literal
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from datadouble import progress
@@ -95,9 +88,7 @@ from datadouble.spec import (
     ScrubRule,
     Spec,
 )
-
-BUNDLE_VERSION: Literal[1] = 1
-"""The version of the bundle's schema; it changes whenever a field changes meaning or goes."""
+from datadouble.survey.keys import SubjectKeyError, normal_path
 
 DEFAULT_WINDOWS = (7, 30, 90, 365)
 """The time windows, in days, that volumes and sizes are estimated for."""
@@ -105,7 +96,6 @@ DEFAULT_WINDOWS = (7, 30, 90, 365)
 _STALE_DAYS = 365
 _JSON_PATHS = 200
 _JSON_DEPTH = 8
-_TEXT_CELL = 500
 _SHORT_TEXT = 32
 _HIGH_SHARE = 0.01
 LABEL_SCORE = 0.8
@@ -125,19 +115,8 @@ are the model's usual mistake for names."""
 _MATCHED_SHARE = 0.95
 
 
-class DiscoverError(Exception):
-    """A discover request that cannot be carried out."""
-
-
-class Level(StrEnum):
-    """How much of the source's data ``discover`` may write out.
-
-    ``profile`` writes counts, classes and shapes only. ``sample`` also writes a
-    few rows per table to a separate file, for a reviewer who must read values.
-    """
-
-    PROFILE = "profile"
-    SAMPLE = "sample"
+class ProfilingError(Exception):
+    """A survey's profiling that cannot be carried out."""
 
 
 class Treatment(StrEnum):
@@ -152,7 +131,7 @@ class Signal(StrEnum):
     """Kinds of personal data found in sampled values.
 
     The first four are the PII scan's detectors (decision 55). ``ipv4`` is
-    discover's own, for any IPv4 address outside the reserved ranges, and
+    the survey's own, for any IPv4 address outside the reserved ranges, and
     ``ip-address`` is the scan's, for a public IPv6 address.
     """
 
@@ -201,7 +180,7 @@ class ValueClass(StrEnum):
 
 
 class Severity(StrEnum):
-    """How sure discover is that an uncovered column holds personal data.
+    """How sure profiling is that an uncovered column holds personal data.
 
     ``high``: sampled values matched a detector. ``review``: only the column's
     name, or a value class inside its JSON, suggests it.
@@ -290,8 +269,6 @@ _KEY_LENGTH = 40
 _KEY_DOCUMENTS = 10
 _KEY_SHARE = 0.01
 _OCTET = 255
-_PRIVATE = 0o600
-_KILO = 1024
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _TIME_NAMES: tuple[tuple[str, ...], ...] = (
     ("created", "inserted", "added"),
@@ -302,16 +279,6 @@ _TIME_NAMES: tuple[tuple[str, ...], ...] = (
 
 class _Model(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
-
-
-class Acknowledgment(_Model):
-    """Who agreed, and when, that sampled values may go to a named destination."""
-
-    destination: str
-    """Where the sampled values will go, as the operator wrote it."""
-    by: str
-    """The operating-system user who ran discover."""
-    at: dt.datetime
 
 
 class WindowCount(_Model):
@@ -394,6 +361,31 @@ class ClassifierInfo(_Model):
     """Calls made to judge them."""
 
 
+class Shape(_Model):
+    """What some values hold, as counts of classes, detector matches and prose.
+
+    No lengths: the shortest or longest value's length is an exact figure from one row.
+    """
+
+    sampled: int
+    """Values read, nulls included."""
+    nulls: int
+    classes: dict[ValueClass, int] = Field(default_factory=dict[ValueClass, int])
+    signals: dict[Signal, int] = Field(default_factory=dict[Signal, int])
+    """Values the detectors matched."""
+    prose: int = 0
+    """Values that read as free text: longer than 32 characters, with spaces."""
+
+
+class ColumnShape(_Model):
+    """The shape of one sampled column, and of each JSON path inside it."""
+
+    column: ColumnName
+    shape: Shape
+    paths: dict[str, Shape] = Field(default_factory=dict[str, Shape])
+    """Each JSON path's leaves, by the path's normal form, the most often seen first."""
+
+
 class ColumnProfile(_Model):
     """What the sample showed about one column, as counts only."""
 
@@ -440,6 +432,8 @@ class TableProfile(_Model):
     time: TimeProfile | None
     columns: tuple[ColumnProfile, ...]
     """Columns with a signal, a hint or JSON paths; others are left out."""
+    shapes: tuple[ColumnShape, ...] = ()
+    """The shape of every sampled column, in the table's column order."""
     clutter: bool
     """Whether the name looks like a backup, copy, test or temporary table."""
     stale: bool
@@ -466,6 +460,9 @@ class Gap(_Model):
     """What was found, in words, as counts and classes only."""
     severity: Severity
     recommendation: str
+    advised: ColumnName | None = None
+    """The column the suggested rule goes on: the column itself, or a generated column's
+    source. None when no rule fits, so a person has to decide."""
 
 
 class SizeEstimate(_Model):
@@ -480,7 +477,7 @@ class SizeEstimate(_Model):
 
 
 class Suggestions(_Model):
-    """Heuristic spec changes, for a person to review; never applied by discover."""
+    """Heuristic spec changes, which a survey records as its own decisions."""
 
     exclude: tuple[str, ...] = ()
     virtual_fks: tuple[str, ...] = ()
@@ -490,15 +487,12 @@ class Suggestions(_Model):
 
 
 class Bundle(_Model):
-    """Everything discover found, as counts, classes and shapes: the agent's input."""
+    """Everything profiling found, as counts, classes and shapes."""
 
-    version: Literal[1] = BUNDLE_VERSION
     spec: str
     engine: str
-    level: Level
     as_of: dt.datetime
     sample_rows: int
-    acknowledgment: Acknowledgment | None
     tables: tuple[TableProfile, ...]
     references: tuple[InferredReference, ...]
     gaps: tuple[Gap, ...]
@@ -513,16 +507,12 @@ class Bundle(_Model):
 
 @dataclass(frozen=True, slots=True)
 class Options:
-    """How to run discover."""
+    """How to profile a spec's sources."""
 
-    output: Path
-    level: Level = Level.PROFILE
-    destination: str | None = None
-    """Where sampled values will go; needed at the ``sample`` level only."""
+    work: Path
+    """Where a model started for the run keeps its files: the survey's state directory."""
     sample_rows: int = 1000
     """Rows sampled per table to look for personal data, and values checked per reference."""
-    sample_values: int = 5
-    """Rows per table written to ``samples.json`` at the ``sample`` level."""
     timeout: int = 30
     """Seconds each query may run."""
     windows: tuple[int, ...] = DEFAULT_WINDOWS
@@ -549,19 +539,11 @@ class Options:
 
 
 @dataclass(frozen=True, slots=True)
-class Discovered:
-    """The bundle, and the files written."""
+class Profiled:
+    """What profiling found, and the catalog of every source, merged."""
 
     bundle: Bundle
-    files: tuple[Path, ...]
-
-
-def operator() -> str:
-    """The operating-system user running discover, for the acknowledgment."""
-    try:
-        return getpass.getuser()
-    except (KeyError, OSError):
-        return f"uid {os.getuid()}"
+    catalog: Catalog
 
 
 def hints(name: str, kind: ColumnKind = ColumnKind.TEXT) -> tuple[Hint, ...]:
@@ -635,6 +617,24 @@ def _text_class(value: str) -> ValueClass:
     if _NUMBER.match(text):
         return ValueClass.NUMBER
     return ValueClass.SHORT_TEXT if len(text) <= _SHORT_TEXT else ValueClass.LONG_TEXT
+
+
+def shape(leaves: Sequence[Scalar]) -> Shape:
+    """The shape of some values, nulls included: classes, detector matches and prose."""
+    present = [leaf for leaf in leaves if leaf is not None]
+    texts = [leaf if isinstance(leaf, str) else json.dumps(leaf) for leaf in present]
+    found: Counter[Signal] = Counter()
+    for leaf in present:
+        if isinstance(leaf, str):
+            found.update(signals(leaf))
+    classes = Counter(value_class(leaf) for leaf in present)
+    return Shape(
+        sampled=len(leaves),
+        nulls=len(leaves) - len(present),
+        classes=dict(sorted(classes.items())),
+        signals=dict(sorted(found.items())),
+        prose=sum(1 for t in texts if len(t) > _SHORT_TEXT and " " in t.strip()),
+    )
 
 
 def json_key(key: str) -> str:
@@ -733,6 +733,24 @@ def path_values(values: Sequence[str]) -> dict[str, list[Scalar]]:
     for leaves in documents:
         for parts, leaf in leaves:
             found.setdefault(shown(parts), []).append(leaf)
+    return found
+
+
+def normal_paths(values: Sequence[str]) -> dict[str, list[Scalar]]:
+    """Each JSON path's leaves, keyed by the path's normal form, the most often seen first.
+
+    Paths whose names have no normal form are left out. A member whose key
+    looks like data (``$.*``) and an array's element (``$[*]``) share a
+    normal form, so their leaves are merged under it.
+    """
+    leaves = path_values(values)
+    found: dict[str, list[Scalar]] = {}
+    for seen in json_paths(values):
+        try:
+            path = normal_path(seen.path)
+        except SubjectKeyError:
+            continue
+        found.setdefault(path, []).extend(leaves[seen.path])
     return found
 
 
@@ -896,7 +914,7 @@ def slices(rows: Sequence[Row], budget: int, calls: int) -> list[list[Row]]:
 
 
 _FAILED_IN_A_ROW = 3
-"""Tables whose calls fail in a row, after retries, before discover stops using the model."""
+"""Tables whose calls fail in a row, after retries, before profiling stops using the model."""
 
 
 def parts(brief: Brief, cap: int) -> list[Brief]:
@@ -960,8 +978,8 @@ def merged(judgements: Sequence[Judgement]) -> dict[tuple[str, str | None], Colu
     return found
 
 
-class _Discovery:
-    """One discover run over every source of a spec."""
+class _Run:
+    """One profiling run over every source of a spec."""
 
     def __init__(
         self,
@@ -981,7 +999,6 @@ class _Discovery:
         self.treatments = self._treatments()
         self.covered = self._covered()
         self.skipped: list[str] = []
-        self.samples: dict[str, list[dict[str, str | None]]] = {}
         self.classifier: Classifier | None = None
         self.entry: ModelEntry | None = None
         self.checked = 0
@@ -1026,7 +1043,7 @@ class _Discovery:
         return str(table.name)
 
     def _skip(self, what: str, error: EngineError) -> None:
-        """Record a query that failed or ran past the time limit; discover carries on."""
+        """Record a query that failed or ran past the time limit; profiling carries on."""
         self.skipped.append(f"{what} skipped: {error}")
 
     def table(self, profile: Profile, table: Table, stats: TableStats | None) -> TableProfile:
@@ -1045,14 +1062,6 @@ class _Discovery:
                 sampled, method = taken.rows, taken.method
             except EngineError as error:
                 self._skip(f"sampling {table.name}", error)
-        if self.options.level is Level.SAMPLE and sampled:
-            self.samples[str(table.name)] = [
-                {
-                    c.name: None if v is None else v[:_TEXT_CELL]
-                    for c, v in zip(columns, row, strict=True)
-                }
-                for row in sampled[: self.options.sample_values]
-            ]
         values: dict[ColumnName, list[str]] = {
             c.name: [v for row in sampled if (v := row[i]) is not None]
             for i, c in enumerate(columns)
@@ -1079,6 +1088,7 @@ class _Discovery:
             sampling=method,
             time=time,
             columns=self._columns(table, columns, values, more, sampled),
+            shapes=_shapes(columns, sampled),
             clutter=clutter(table.name),
             stale=stale,
         )
@@ -1238,12 +1248,12 @@ class _Discovery:
             count = sum(len(texts) for inputs in queued.values() for texts, _ in inputs.values())
             values += count
             progress.note(
-                f"discover: labelled {table.table}, {count} values,"
+                f"survey: labelled {table.table}, {count} values,"
                 f" in {progress.duration(time.monotonic() - started)}"
             )
             found.append(table.model_copy(update={"columns": tuple(columns)}))
         progress.note(
-            f"discover: labelled {values} values in {len(self.pending)} tables with model"
+            f"survey: labelled {values} values in {len(self.pending)} tables with model"
             f" {self._name()}, in {progress.duration(time.monotonic() - began)}"
         )
         return found
@@ -1306,7 +1316,7 @@ class _Discovery:
                 return table
             took = progress.duration(time.monotonic() - started)
             order = [c.name for c in kept[0].columns]
-            progress.note(f"discover: judged {table.table} in {took}: {findings(verdicts, order)}")
+            progress.note(f"survey: judged {table.table} in {took}: {findings(verdicts, order)}")
             return self._with_verdicts(table, verdicts)
 
         if workers == 1:
@@ -1321,7 +1331,7 @@ class _Discovery:
             with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
                 found = list(pool.map(in_context, profiled))
         progress.note(
-            f"discover: judged {self.judged} tables in {self.calls} calls with model"
+            f"survey: judged {self.judged} tables in {self.calls} calls with model"
             f" {self._name()}, {workers} at a time, in"
             f" {progress.duration(time.monotonic() - began)}"
         )
@@ -1335,7 +1345,7 @@ class _Discovery:
         A table with more columns and JSON paths than ``judge_call_entries`` is split into
         parts (#279), each sent with its own columns' values, in up to ``judge_calls``
         calls. A call that still fails after its retries loses the table; after
-        ``_FAILED_IN_A_ROW`` tables in a row, discover stops using the model. Safe to call
+        ``_FAILED_IN_A_ROW`` tables in a row, profiling stops using the model. Safe to call
         from several threads: the counters change under ``_judging``.
         """
         brief, rows, more = kept
@@ -1345,7 +1355,7 @@ class _Discovery:
         if len(split) > 1:
             entries = sum(1 + len(c.paths) for c in brief.columns)
             progress.note(
-                f"discover: judging {table} in {len(split)} parts: {entries} columns and paths"
+                f"survey: judging {table} in {len(split)} parts: {entries} columns and paths"
             )
         answered = False
         for part in split:
@@ -1495,6 +1505,22 @@ class _Discovery:
                         )
                     )
         return found
+
+
+def _shapes(columns: Sequence[Column], sampled: Sequence[SampleRow]) -> tuple[ColumnShape, ...]:
+    """Each sampled column's shape, and its JSON paths' when it holds JSON, top-ups left out."""
+    if not sampled:
+        return ()
+    found: list[ColumnShape] = []
+    for index, column in enumerate(columns):
+        leaves = [row[index] for row in sampled]
+        paths: dict[str, Shape] = {}
+        if column.kind in {ColumnKind.TEXT, ColumnKind.JSON}:
+            present = [leaf for leaf in leaves if leaf is not None]
+            ranked = list(normal_paths(present).items())[:_JSON_PATHS]
+            paths = {path: shape(values) for path, values in ranked}
+        found.append(ColumnShape(column=column.name, shape=shape(leaves), paths=paths))
+    return tuple(found)
 
 
 class Parents:
@@ -1884,6 +1910,7 @@ def _gap(profiled: TableProfile, column: ColumnProfile, advice: Advice) -> Gap:
         found="; ".join(parts),
         severity=Severity.HIGH if high else Severity.REVIEW,
         recommendation=advice.recommendation,
+        advised=None if advice.rule is None else advice.column,
     )
 
 
@@ -1943,7 +1970,7 @@ def _excludes(tables: Sequence[TableProfile], resolver: Resolver) -> tuple[str, 
 def _suggestions(
     tables: Sequence[TableProfile],
     references: Sequence[InferredReference],
-    run: "_Discovery",
+    run: "_Run",
 ) -> Suggestions:
     anonymize: dict[str, dict[ColumnName, Rule]] = {}
     for profiled in tables:
@@ -1957,14 +1984,15 @@ def _suggestions(
             if advice.rule is None or (table.name, advice.column) in run.covered:
                 continue
             anonymize.setdefault(profiled.table, {}).setdefault(advice.column, advice.rule)
-    virtual = tuple(
-        f"{r.child}.{r.column} -> {r.parent}"
-        for r in references
-        if r.matched >= _MATCHED_SHARE * r.checked
-    )
+    virtual = tuple(f"{r.child}.{r.column} -> {r.parent}" for r in references if holds(r))
     return Suggestions(
         exclude=_excludes(tables, run.resolver), virtual_fks=virtual, anonymize=anonymize
     )
+
+
+def holds(reference: InferredReference) -> bool:
+    """Whether an inferred reference matched in enough sampled values to follow it."""
+    return reference.matched >= _MATCHED_SHARE * reference.checked
 
 
 def _sessions(
@@ -1977,69 +2005,53 @@ def _sessions(
         session = stack.enter_context(engine.connect(source.connection))
         if not isinstance(session, Profiling):
             message = (
-                f"discover is not supported for {spec.engine} sources yet; it profiles"
+                f"survey is not supported for {spec.engine} sources yet; it profiles"
                 " MySQL and PostgreSQL"
             )
-            raise DiscoverError(message)
+            raise ProfilingError(message)
         sessions[name] = session
         profiling[name] = session
     return sessions, profiling
 
 
-def discover(spec: Spec, registry: Registry, options: Options) -> Discovered:
-    """Profile every source of ``spec`` and write the bundle and suggestions."""
-    if options.level is Level.SAMPLE and not (options.destination or "").strip():
-        message = (
-            "the sample level writes real values; name where they will go with"
-            " --acknowledge-destination (acknowledge_destination in JSON)"
-        )
-        raise DiscoverError(message)
-    if options.level is Level.PROFILE and options.destination is not None:
-        message = "acknowledge_destination applies only to the sample level"
-        raise DiscoverError(message)
-    require_inside("discover", registry)
+def profile(spec: Spec, registry: Registry, options: Options) -> Profiled:
+    """Profile every source of ``spec``: what it holds, as counts, classes and shapes."""
+    require_inside("survey", registry)
     with ExitStack() as models:
         with ExitStack() as stack:
             sessions, profiling = _sessions(spec, registry, stack)
             sources = catalogs(sessions)
             problems = collisions(sources)
             if problems:
-                raise DiscoverError("; ".join(problems))
+                raise ProfilingError("; ".join(problems))
             json_text = registry.engine(spec.engine).capabilities().json_text
-            run = _Discovery(spec, sources, options, json_text=json_text)
+            run = _Run(spec, sources, options, json_text=json_text)
             _start_model(spec, registry, options, run, models)
             profiled: list[TableProfile] = []
             references: list[InferredReference] = []
             since: dict[str, dict[int, str]] = {}
             for source in sources:
-                profile = stack.enter_context(profiling[source.name].profile(options.timeout))
-                stats = {s.table: s for s in profile.stats()}
+                reading = stack.enter_context(profiling[source.name].profile(options.timeout))
+                stats = {s.table: s for s in reading.stats()}
                 tables = source.catalog.tables
-                for table in progress.each("discover: reading table", tables, run.progress_name):
-                    found = run.table(profile, table, stats.get(table.name))
+                for table in progress.each("survey: reading table", tables, run.progress_name):
+                    found = run.table(reading, table, stats.get(table.name))
                     profiled.append(found)
                     if found.time is not None:
                         since[found.table] = {
-                            days: profile.since(found.time.column, days) for days in options.windows
+                            days: reading.since(found.time.column, days) for days in options.windows
                         }
-                references.extend(run.references(profile, source.catalog.tables))
+                references.extend(run.references(reading, source.catalog.tables))
         # The model reads after every source connection is closed: on a CPU it can take
         # long enough that a connection held open would be dropped as idle.
         profiled = run.label(profiled)
         profiled = run.judge_tables(profiled)
     found_gaps = gaps(profiled, run.catalog, json_text=run.json_text)
-    acknowledgment = None
-    if options.level is Level.SAMPLE:
-        acknowledgment = Acknowledgment(
-            destination=(options.destination or "").strip(), by=operator(), at=run.as_of
-        )
     bundle = Bundle(
         spec=spec.name,
         engine=spec.engine,
-        level=options.level,
         as_of=run.as_of,
         sample_rows=options.sample_rows,
-        acknowledgment=acknowledgment,
         tables=tuple(profiled),
         references=tuple(references),
         gaps=tuple(found_gaps),
@@ -2048,18 +2060,18 @@ def discover(spec: Spec, registry: Registry, options: Options) -> Discovered:
         classifier=_classifier_info(run),
         skipped=tuple(run.skipped),
     )
-    return Discovered(bundle=bundle, files=write(bundle, run.samples, options.output))
+    return Profiled(bundle=bundle, catalog=run.catalog)
 
 
 def _start_model(
-    spec: Spec, registry: Registry, options: Options, run: _Discovery, stack: ExitStack
+    spec: Spec, registry: Registry, options: Options, run: _Run, stack: ExitStack
 ) -> None:
     """Start the model the machine's list and the spec choose; warn and go on if it won't."""
     try:
         entries = options.models if options.models is not None else load_models()
-        entry = select(entries, spec.discover.model)
+        entry = select(entries, spec.survey.model)
     except ClassifyError as error:
-        raise DiscoverError(str(error)) from error
+        raise ProfilingError(str(error)) from error
     if entry is None:
         return
     run.entry = entry
@@ -2067,12 +2079,12 @@ def _start_model(
         factory = registry.classifier(entry.kind)
     except RegistryError as error:
         message = f"model {entry.name!r}: {error}"
-        raise DiscoverError(message) from error
+        raise ProfilingError(message) from error
     runtime = None
     if spec.runtime is not None:
         ((kind, settings),) = spec.runtime.items()
         runtime = registry.runtime(kind, settings)
-    owner = (options.output / ".model").resolve()
+    owner = (options.work / ".model").resolve()
     try:
         started = stack.enter_context(factory(entry, runtime, owner))
         if isinstance(started, Judge):
@@ -2080,7 +2092,7 @@ def _start_model(
         else:
             run.classifier = started
     except ModelSettingsError as error:
-        raise DiscoverError(str(error)) from error
+        raise ProfilingError(str(error)) from error
     except ClassifyError as error:
         run.skipped.append(
             f"labelling with model {entry.name!r} skipped, so free text wasn't labelled"
@@ -2088,7 +2100,7 @@ def _start_model(
         )
 
 
-def _classifier_info(run: _Discovery) -> ClassifierInfo | None:
+def _classifier_info(run: _Run) -> ClassifierInfo | None:
     if run.entry is None or (run.checked == 0 and run.classifier is None and run.judge is None):
         return None
     return ClassifierInfo(
@@ -2101,251 +2113,3 @@ def _classifier_info(run: _Discovery) -> ClassifierInfo | None:
         judged=run.judged,
         calls=run.calls,
     )
-
-
-def _yaml(document: Mapping[str, JsonValue]) -> str:
-    return yaml.safe_dump(
-        dict(document), sort_keys=False, default_flow_style=False, allow_unicode=True
-    )
-
-
-_OVERLAY_HEADER = (
-    "# Suggested by datadouble discover on {as_of}. These are heuristics, not decisions:\n"
-    "# review each entry, then copy what you keep into your spec. This file is not a\n"
-    "# spec on its own.\n"
-)
-
-
-def write(
-    bundle: Bundle, samples: Mapping[str, Sequence[Mapping[str, str | None]]], output: Path
-) -> tuple[Path, ...]:
-    """Write the bundle, the summary and the suggested overlays, and samples at that level.
-
-    Files an earlier run left are removed first, so the directory never holds
-    an older ``samples.json`` or size beside a profile-level run's files.
-    Every file is readable by its owner only.
-    """
-    output.mkdir(parents=True, exist_ok=True)
-    for stale in (output / "samples.json", *sorted((output / "sizes").glob("*.yml"))):
-        stale.unlink(missing_ok=True)
-    header = _OVERLAY_HEADER.format(as_of=bundle.as_of.isoformat())
-    files: dict[Path, str] = {
-        output / "bundle.json": bundle.model_dump_json(indent=2) + "\n",
-        output / "summary.md": summary(bundle),
-    }
-    suggested = bundle.suggestions.model_dump(mode="json", exclude_defaults=True)
-    files[output / "suggested.yml"] = header + (_yaml(suggested) if suggested else "{}\n")
-    for size in bundle.sizes:
-        overlay: dict[str, JsonValue] = {"subset": {"seeds": dict(size.seeds)}}
-        files[output / "sizes" / f"{_window(size.days)}.yml"] = header + _yaml(overlay)
-    if bundle.level is Level.SAMPLE:
-        document = {
-            "acknowledgment": None
-            if bundle.acknowledgment is None
-            else bundle.acknowledgment.model_dump(mode="json"),
-            "tables": samples,
-        }
-        files[output / "samples.json"] = json.dumps(document, indent=2, ensure_ascii=False) + "\n"
-    for path, text in files.items():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, _PRIVATE)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            handle.write(text)
-    return tuple(files)
-
-
-def _window(days: int | None) -> str:
-    return "all" if days is None else f"{days}d"
-
-
-def human_bytes(count: int | None) -> str:
-    """A size for people, such as ``3.0 MB``; ``?`` when it is not known."""
-    if count is None:
-        return "?"
-    size = float(count)
-    for unit in ("B", "KB", "MB", "GB"):
-        if size < _KILO:
-            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
-        size /= _KILO
-    return f"{size:.1f} TB"
-
-
-def _count(rows: int | None) -> str:
-    return "?" if rows is None else f"{rows:,}"
-
-
-def summary(bundle: Bundle) -> str:
-    """The bundle for people, as Markdown. It holds no data values, like the bundle."""
-    level = bundle.level.value
-    lines = [
-        f"# Discover: {bundle.spec}",
-        "",
-        (
-            f"Profiled at the `{level}` level on {bundle.as_of.isoformat()}, sampling up to"
-            f" {bundle.sample_rows} rows per table. Everything below is counts, classes and"
-            " names; suggestions are heuristics for a person to review."
-        ),
-    ]
-    if bundle.acknowledgment is not None:
-        ack = bundle.acknowledgment
-        lines += [
-            "",
-            (
-                f"Sampled values were written to `samples.json`, for {ack.destination},"
-                f" as acknowledged by {ack.by} at {ack.at.isoformat()}."
-            ),
-        ]
-    info = bundle.classifier
-    if info is None or info.judged == 0:
-        found_by = (
-            "patterns, column names and a span model's labels"
-            if info is not None and info.judged == 0 and info.calls == 0 and info.checked
-            else "patterns and column names"
-        )
-        lines += [
-            "",
-            (
-                f"**Best effort.** No generative model judged these tables, so the suggestions"
-                f" come from {found_by}, which can't tell what a column is for. Review every"
-                " one. With AI-assisted discovery, a generative model inside your boundary"
-                " judges each table whole: see `docs/using/ai-assisted-discovery.md`."
-            ),
-        ]
-    lines += _model_section(bundle)
-    lines += ["", "## Personal data without a rule", ""]
-    if bundle.gaps:
-        lines += ["| Column | Found | Severity | Recommendation |", "|---|---|---|---|"]
-        lines += [
-            f"| `{g.table}.{g.column}` | {g.found} | {g.severity} | {g.recommendation} |"
-            for g in bundle.gaps
-        ]
-    else:
-        lines.append("None found in the sample.")
-    lines += ["", "## Sizes by time window", ""]
-    lines += ["| Window | Rows | Size |", "|---|---|---|"]
-    lines += [
-        f"| {_window(s.days)} | {_count(s.rows)} | {human_bytes(s.bytes)} |" for s in bundle.sizes
-    ]
-    lines += [
-        "",
-        (
-            "Each size cuts every copied table that has a time column to the window and copies"
-            " the rest whole, before references pull in parent rows. `sizes/` holds the seeds."
-        ),
-        "",
-        "## Largest tables",
-        "",
-        "| Table | Spec | Rows | Size | Time column | Newest |",
-        "|---|---|---|---|---|---|",
-    ]
-    largest = sorted(bundle.tables, key=lambda t: -(t.bytes or 0))[:25]
-    for t in largest:
-        column = f"`{t.time.column}`" if t.time else ""
-        newest = t.time.newest.date().isoformat() if t.time and t.time.newest else ""
-        lines.append(
-            f"| `{t.table}` | {t.treatment} | {_count(t.rows)} | {human_bytes(t.bytes)} |"
-            f" {column} | {newest} |"
-        )
-    lines += _list_section(
-        "Sampled from one end",
-        [
-            f"`{t.table}`: {t.sampling}"
-            for t in bundle.tables
-            if t.sampling in {SampleMethod.NEWEST, SampleMethod.FIRST}
-        ],
-        "These tables have no single-column integer key to spread the sample across, so it"
-        " holds their newest rows, or the first the engine returned. Older rows may hold what"
-        " the sample missed.",
-    )
-    lines += _list_section(
-        "Clutter",
-        [f"`{t.table}`" for t in bundle.tables if t.clutter],
-        "Names that look like backups, copies, tests or temporary tables.",
-    )
-    lines += _list_section(
-        "Not written for a year",
-        [f"`{t.table}`" for t in bundle.tables if t.stale],
-        "Lookup tables are often never written; others may be safe to leave out.",
-    )
-    lines += _list_section(
-        "Inferred references",
-        [
-            f"`{r.child}.{r.column} -> {r.parent}`: {r.matched} of {r.checked} values match"
-            for r in bundle.references
-        ],
-        "References the schema does not declare, measured on a sample.",
-    )
-    lines += _list_section(
-        "Skipped",
-        list(bundle.skipped),
-        "Queries that failed or ran past the time limit; their numbers are estimated or missing.",
-    )
-    return "\n".join(lines) + "\n"
-
-
-def _model_section(bundle: Bundle) -> list[str]:
-    """Which model labelled or judged values, and every column it named, covered or not."""
-    info = bundle.classifier
-    if info is None:
-        return ["", "No model labelled values; only the detectors ran."]
-    if info.judged:
-        return _judged_section(bundle, info)
-    lines = [
-        "",
-        "## Labelled by the model",
-        "",
-        (
-            f"Model `{info.name}` ({info.kind}, `{info.model}`, reads"
-            f" {', '.join(info.languages)}) read {info.checked} sampled values inside the"
-            f" boundary and returned only labels. It dropped {info.dropped} malformed"
-            " pieces of its answers."
-        ),
-        "",
-    ]
-    rows = [(t, c, label) for t in bundle.tables for c in t.columns for label in c.labels]
-    if not rows:
-        lines.append("It found no names or addresses.")
-        return lines
-    lines += ["| Column | Path | Kind | Values | Mean score | Rule |", "|---|---|---|---|---|---|"]
-    lines += [
-        f"| `{t.table}.{c.column}` | {f'`{label.path}`' if label.path else ''} | {label.kind} |"
-        f" {label.hits} of {label.checked} | {label.mean_score:.2f} |"
-        f" {'yes' if c.covered else 'no'} |"
-        for t, c, label in rows
-    ]
-    return lines
-
-
-def _judged_section(bundle: Bundle, info: ClassifierInfo) -> list[str]:
-    lines = [
-        "",
-        "## Judged by the model",
-        "",
-        (
-            f"Model `{info.name}` ({info.kind}, `{info.model}`, reads"
-            f" {', '.join(info.languages)}) judged {info.judged} tables in {info.calls} calls,"
-            f" from {info.checked} sampled rows read inside the boundary, and returned only"
-            f" kinds and confidences. It dropped {info.dropped} malformed verdicts."
-        ),
-        "",
-    ]
-    rows = [(t, c, v) for t in bundle.tables for c in t.columns for v in c.verdicts]
-    if not rows:
-        lines.append("It judged no column personal.")
-        return lines
-    lines += [
-        "| Column | Path | Kind | Confidence | Calls agreeing | Rule |",
-        "|---|---|---|---|---|---|",
-    ]
-    lines += [
-        f"| `{t.table}.{c.column}` | {f'`{v.path}`' if v.path else ''} | {v.kind} |"
-        f" {v.confidence:.2f} | {v.agreed} of {v.calls} | {'yes' if c.covered else 'no'} |"
-        for t, c, v in rows
-    ]
-    return lines
-
-
-def _list_section(title: str, items: Sequence[str], intro: str) -> list[str]:
-    if not items:
-        return []
-    return ["", f"## {title}", "", intro, "", *(f"- {item}" for item in items)]

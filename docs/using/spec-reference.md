@@ -41,7 +41,7 @@ A complete spec, which describes one pipeline.
 | `objects` | list of [ObjectRoot](#objectroot) |  | Objects that code outside Datadouble expects in every image, such as `{view: reporting.daily}`. They join each image's closure. |
 | `package` | [Package](#package) | see type | The image formats to produce, and the database accounts built into physical images. |
 | `verify` | [Verify](#verify) | see type | Checks every image must pass. Each format of each image must restore, and its row counts and references must match. The PII scan, which runs on the first format that restores, must find nothing it doesn't allow, and every assertion must return no rows. This section sets the PII scan's allowed values and the assertions. Allowed values under `files.` and assertions with `files: true` apply to the spec's `files`, and the rest to its sources. |
-| `discover` | [Discover](#discover) | see type | How `discover` labels personal data with a model. Only `discover` reads it. |
+| `survey` | [SurveySettings](#surveysettings) | see type | Which model a survey, and a refine session's inquiries, judge or label values with. |
 | `runtime` | [AdapterSettings](#adaptersettings) |  | Where engine software runs, from extract on: `{docker: {...}}` or `{kubernetes: {...}}`. Extract and the stages after it need it. The `kubernetes` runtime reaches another cluster through `kubeconfig`, a secret reference. It starts pods in the namespace given by `namespace`. Without it, pods start where `kubectl` would put them: inside a cluster, the namespace of Datadouble's own pod, and otherwise the kubeconfig context's namespace. |
 | `store` | list of map of map of JSON |  | Where the build stores images, one adapter each: `{filesystem: ...}` or `{s3: ...}`. The filesystem store takes `path`, a directory, and `mode`, an octal string that defaults to `"0640"`. Every file it writes gets `mode`, whatever the umask. Directories it creates get `mode` plus the search bit wherever it has the read bit (`0750` for `0640`). Modes that let anyone but the owner write, or that don't let the owner read and write, are refused. |
 | `layout` | [Layout](#layout) | see type | How each generation's directory and files are named in the stores, as `directory` and `file` templates. By default a generation's directory is named for its start time and server version, such as `20261205T190134Z-8.4.11`, and its files have their fixed names, such as `summary.json`. |
@@ -112,14 +112,6 @@ Give either `public_key`, for key-pair signatures, or both `identity` and `issue
 | `identity` | string |  | For keyless signatures: the signer's certificate identity, matched exactly. Give `issuer` with it. |
 | `issuer` | string |  | For keyless signatures: the OpenID Connect (OIDC) issuer, matched exactly. Give `identity` with it. |
 | `transparency_log` | boolean | `true` | Whether to require a transparency log entry. Turn it off only for signatures made without one. |
-
-### Discover
-
-How `discover` labels personal data with a model (decision 181).
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `model` | string |  | The name of the model, in the machine's model list, that labels sampled values. `scrub` rules that list `person` or `address` use it too, unless they name their own `model`. The list is the file `DATADOUBLE_MODELS` names, never the spec, so the spec only names an entry and the machine decides what it is. By default `discover` uses the list's first entry, and without a list the built-in model. A name the machine doesn't list fails the run; Datadouble never falls back to another model. |
 
 ### EdgePolicy
 
@@ -537,7 +529,7 @@ Patterns find emails, phone numbers, card numbers and national IDs. A span model
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `scrub` (required) | list of [ScrubKind](#scrubkind) |  | What to find and replace: any of `email`, `phone_number`, `credit_card`, `national_id`, `person` and `address`. Phone numbers are found in the formats of every pack in `verify.pii_scan.locales`. Card numbers and national IDs are found with the PII scan's own detectors for those packs. Each of those gets a fake from the pack whose format it has. `person` and `address` are found by a span model and get fictional names and street addresses from the first pack. The model reads about 6,000 characters a second on a CPU, so list them only for columns that hold names or addresses. |
-| `model` | string |  | The name of the model, in the machine's model list, that finds `person` and `address`. By default the one `discover.model` names, or else the list's first entry. It must be a span model, such as one of kind `builtin`. A name the machine doesn't list fails the plan; Datadouble never falls back to another model. Only a rule that lists `person` or `address` can name one. |
+| `model` | string |  | The name of the model, in the machine's model list, that finds `person` and `address`. By default the one `survey.model` names, or else the list's first entry. It must be a span model, such as one of kind `builtin`. A name the machine doesn't list fails the plan; Datadouble never falls back to another model. Only a rule that lists `person` or `address` can name one. |
 
 ### SecretRef
 
@@ -629,6 +621,14 @@ You give starting conditions, called seeds, and say which references to follow. 
 | `virtual_fks` | map of [VirtualForeignKey](#virtualforeignkey) |  | References the schema does not declare, keyed `child.column -> parent`. Subsetting follows them like declared foreign keys. |
 | `unselected` | [Unselected](#unselected) |  | What happens to a kept table that no seed or followed reference selects: `fail`, `none` or `all`. Defaults to `fail`. With `jailer`, a table that Jailer doesn't reach keeps no rows, as with `none`. |
 | `jailer` | [JailerSubset](#jailersubset) |  | A subset designed in Jailer. It replaces `seeds`, `follow`, `edges`, `virtual_fks` and `unselected`, so a spec cannot give both. |
+
+### SurveySettings
+
+Which model a survey and refine sessions judge or label values with (decision 181).
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `model` | string |  | The name of the model, in the machine's model list, that judges or labels sampled values when a survey profiles the source, and answers a refine session's `verdict` and `example` inquiries. `scrub` rules that list `person` or `address` use it too, unless they name their own `model`. The list is the file `DATADOUBLE_MODELS` names, never the spec, so the spec only names an entry and the machine decides what it is. By default the list's first entry is used, and without a list the built-in model. A name the machine doesn't list fails the run; Datadouble never falls back to another model. |
 
 ### Transform
 

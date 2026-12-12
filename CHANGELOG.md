@@ -127,6 +127,28 @@ entry here says how to move to it.
   can't drive a session on loopback through cross-site requests or DNS
   rebinding.
 
+### Changed
+
+- **`datadouble survey` replaces `datadouble discover`**
+  ([#292](https://github.com/datadouble/datadouble/issues/292), decision 200).
+  A survey profiles the source as discover did, then starts the pipeline's
+  survey with what it found: facts for sizes, counts, shapes, labels,
+  verdicts and references; decisions for clutter, inferred references,
+  rules that fit the personal-looking columns, and a size per time window,
+  each accepted by `session/survey` and unreviewed until a person accepts
+  it; and questions for what it can't decide. It renders the pipeline's
+  specs and closes. Run it with `datadouble survey --spec SPEC --state DIR
+  --pipeline NAME`; `--sample-rows`, `--timeout` and `--windows` keep their
+  names. `discover` is removed, with its `bundle.json`, `summary.md`,
+  `suggested.yml`, `sizes/` and the `sample` level, so `--output`,
+  `--level`, `--acknowledge-destination` and `--sample-values` are gone.
+  The `discover_failed` error is now `survey_failed`. To move, rename the
+  spec's `discover:` section to `survey:` (it holds `model`), and run a
+  survey where you ran discover, then review it in a refine session. The
+  `datadouble-discover` agent skill is now `datadouble-survey`. The
+  [survey](https://datadouble.tightlinesoftware.com/using/survey/) page
+  describes it.
+
 ## [0.1.4] - 2026-12-09
 
 ### Fixed

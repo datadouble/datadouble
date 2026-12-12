@@ -569,19 +569,19 @@ anonymize:
 The model is slow, so these kinds are opt-in, per column. It reads about
 6,000 characters a second on a CPU, and some 100,000 notes of 2 KB can take
 it 20 hours. List them only on columns that hold names or addresses, such
-as the ones [discover](using/discover.md) labels.
+as the ones a [survey](using/survey.md) labels.
 
 Real values go only to a model the machine's owner listed, inside the
 privacy boundary. The list lives on the machine, in the file
 `DATADOUBLE_MODELS` names, never in the spec, and on a machine with no list
 it is the built-in model, which Datadouble runs in a container through the
 spec's `runtime`. A rule can name an entry of that list with `model`; by
-default it uses the one `discover.model` names, or else the list's first.
-[Choosing the models discover and verify use](using/choosing-models.md#scrub)
+default it uses the one `survey.model` names, or else the list's first.
+[Choosing the models survey and verify use](using/choosing-models.md#scrub)
 explains the list, the order and the errors. The plan fails when:
 
 - the machine's list has no entries;
-- the rule, or `discover.model`, names an entry the list doesn't hold.
+- the rule, or `survey.model`, names an entry the list doesn't hold.
   Datadouble never falls back to another model;
 - the entry is a generative model (kind `openai`), which can't mark where a
   name sits in the text.

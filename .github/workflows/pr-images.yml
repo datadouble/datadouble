@@ -166,7 +166,7 @@ jobs:
 
   span-model:
     name: Build and sign the span-model PR image
-    # The server discover's builtin classifier starts (decision 181). It holds
+    # The server a survey's builtin classifier starts (decision 181). It holds
     # a model fetched from Hugging Face at build time.
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest

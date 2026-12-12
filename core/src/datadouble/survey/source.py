@@ -7,7 +7,7 @@
 inquiry's table for each inquiry, with the source's read-only, time-limited
 profiling session, and closes it when the inquiry ends, so an idle session
 holds no connection a server could drop. The judge model a spec's
-``discover.model`` names, from the machine's model list, starts once with
+``survey.model`` names, from the machine's model list, starts once with
 the session and answers ``verdict`` and ``example`` inquiries.
 """
 
@@ -93,7 +93,7 @@ def start_judge(
     without one: ``verdict`` and ``example`` inquiries then fail, saying so.
     """
     try:
-        entry = select(load_models(), spec.discover.model)
+        entry = select(load_models(), spec.survey.model)
         if entry is None:
             return None, None
         factory = registry.classifier(entry.kind)

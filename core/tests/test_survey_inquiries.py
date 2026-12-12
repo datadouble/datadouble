@@ -624,7 +624,7 @@ TAGS = [{"id": str(n), "payload": json.dumps({"tags": ["a", "b"]})} for n in ran
     for n in range(6, 12)
 ]
 """Documents where ``$.tags`` holds an array in some rows and data-like keys in others, two
-paths to ``discover`` (``$.tags[*]`` and ``$.tags.*``) that share one normal form."""
+paths to profiling (``$.tags[*]`` and ``$.tags.*``) that share one normal form."""
 
 
 @dataclass

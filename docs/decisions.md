@@ -2852,6 +2852,18 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 
 **Why:** Some networks give the people and agents driving a session one open port on a machine and nothing else, so that port must be safe to expose. A loopback port isn't private either: any local program can reach it, and so can any web page the person visits. A page can send a `no-cors` fetch with a `text/plain` body, which needs no preflight, so a session that read any body would take its writes. A page can also have its own name resolve to `127.0.0.1` (DNS rebinding) and read the answers, and an inquiry's counts would then leak facts about real values. Tokens stop both, and the guard stops them again without relying on the token, because a rebinding page names its own host and a cross-site page sends its own origin. An IP address in `Host` is safe to accept beyond loopback, since no page can rebind a name it doesn't control. Digests keep the state directory free of secrets, and printing the owner URL once keeps it out of every later log. A self-signed certificate whose fingerprint people can check is safer than plain HTTP and needs no certificate authority, and `cryptography`, already in the lock file through the Oracle adapter, makes one in a few lines.
 
+### 200. `survey` replaces `discover`, and records its findings in the survey {#decision-200}
+
+**Decided:** `datadouble survey --spec SPEC --state DIR --pipeline NAME` starts a pipeline's survey from what profiling its source finds, and `discover` is removed, with its bundle, summary, suggested spec and sample level. The [survey](using/survey.md) page maps each finding to the events it becomes.
+
+- **A survey is a refine session with no drivers.** It runs the session code once, in `survey` mode, as the actor `session/survey`, and closes itself when it has rendered the specs. It is the only session that closes itself. A survey session that stopped before it finished can't be carried on by a refine session, so it runs again on a new state directory.
+- **Its decisions are accepted and unreviewed.** The survey accepts each decision it makes, so the specs render, and each stays unreviewed until a person accepts it. What it can't decide, such as a column no rule fits or which sizes a pipeline needs, becomes a question.
+- **Hand-written specs come first.** Drift reads the pipeline's spec files before the survey records anything. Where a drift proposal makes the survey's own choice, the survey accepts it; where they differ, the survey decides nothing there.
+- **No values, at any level.** The sample level is gone. Inquiries answer questions about values in fixed shapes, and a person who must read values follows the `datadouble-sensitive-data` skill. The spec's `discover.model` becomes `survey.model`.
+- **A survey runs once.** It refuses a state directory that holds a survey. Later rounds are refine sessions, whose inquiries look at what a schema change added.
+
+**Why:** Discover's output was a report for a person to copy from, and nothing carried its findings into the next round. Writing them into the survey makes them facts that decisions rest on, so a later inquiry that finds otherwise flags the decisions it undermines, and every first-pass rule is visibly unreviewed until someone owns it.
+
 ## Open
 
 No questions are open at present.

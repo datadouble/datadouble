@@ -1,6 +1,6 @@
 ---
 name: datadouble-pipeline
-description: Set up a whole Datadouble pipeline in a team's repositories, from discovery and the spec to the jobs on both sides of the privacy boundary (build, promote and lock inside it; fetch, provision, release, prune and activate outside), try a changed spec under a temporary name, and clean up what a trial leaves. Use when someone wants Datadouble set up end to end, asks where to start, or wants to test a spec change before it merges.
+description: Set up a whole Datadouble pipeline in a team's repositories, from the survey and the spec to the jobs on both sides of the privacy boundary (build, promote and lock inside it; fetch, provision, release, prune and activate outside), try a changed spec under a temporary name, and clean up what a trial leaves. Use when someone wants Datadouble set up end to end, asks where to start, or wants to test a spec change before it merges.
 ---
 
 # A whole Datadouble pipeline
@@ -75,12 +75,12 @@ Inspect first (rule 3), then ask in one round for what is missing:
 Each step's skill says how; don't start a step until the one before it is
 done.
 
-1. **Discover** with `datadouble-discover`, for a large or unfamiliar
-   database: the sizes, the tables to exclude or keep structure-only, and
-   the personal data the spec misses. If the organization runs a
-   generative model inside the boundary, AI-assisted discovery has it
-   judge every table (`docs/using/ai-assisted-discovery.md`); ask the
-   person early whether one exists, since listing it is the machine
+1. **Survey and refine** with `datadouble-survey`, for a large or
+   unfamiliar database: the sizes, the tables to exclude or keep
+   structure-only, and the personal data the spec misses. If the
+   organization runs a generative model inside the boundary, an AI-assisted
+   survey has it judge every table (`docs/using/ai-assisted-survey.md`);
+   ask the person early whether one exists, since listing it is the machine
    owner's job.
 2. **The spec** with `datadouble-spec` (and `datadouble-files` if file
    trees come along). It must plan cleanly before anything else.

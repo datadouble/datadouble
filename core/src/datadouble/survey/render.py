@@ -48,7 +48,6 @@ from typing import Final, override
 import yaml
 from pydantic import JsonValue, TypeAdapter
 
-from datadouble.discover import Signal
 from datadouble.locales.base import Detector
 from datadouble.names import ColumnName, SpecName, check_name
 from datadouble.spec import EXTENDS, ExpressionRule, PiiScan, Spec, Subset, Verify
@@ -72,6 +71,7 @@ from datadouble.survey.model import (
     ScanEvidence,
     SizesChoice,
 )
+from datadouble.survey.profiling import Signal
 from datadouble.survey.state import DecisionRecord, State, SurveyError, resolve_key, within
 
 
@@ -86,7 +86,7 @@ class SpecFileError(SurveyError):
 SCAN_KINDS: Final = frozenset(str(kind) for kind in Signal) & frozenset(
     str(kind) for kind in Detector
 )
-"""The kinds both discover and the PII scan report: what a false alarm can allow."""
+"""The kinds both a survey's profiling and the PII scan report: what a false alarm can allow."""
 
 ALLOW_ALL: Final = "%"
 """The ``LIKE`` pattern that allows every value a detector flags."""
