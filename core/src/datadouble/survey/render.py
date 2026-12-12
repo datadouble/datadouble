@@ -80,7 +80,14 @@ from datadouble.survey.model import (
     SizesChoice,
 )
 from datadouble.survey.profiling import Signal
-from datadouble.survey.state import DecisionRecord, State, SurveyError, resolve_key, within
+from datadouble.survey.state import (
+    DecisionRecord,
+    Review,
+    State,
+    SurveyError,
+    resolve_key,
+    within,
+)
 
 
 class RenderError(SurveyError):
@@ -483,10 +490,10 @@ def emit(item: Item, indent: int) -> list[str]:
 
 def _line(record: DecisionRecord) -> str:
     """A decision's reasoning on one line, with its id, and whether a person accepted it."""
-    reasoning = " ".join(record.reasoning.split())
+    reasoning = " ".join((record.reasoning or "no reason given").split())
     if len(reasoning) > _COMMENT_WIDTH:
         reasoning = reasoning[: _COMMENT_WIDTH - 3].rstrip() + "..."
-    review = "" if record.reviewed else ", unreviewed"
+    review = ", unreviewed" if record.review is Review.UNREVIEWED else ""
     return f"{reasoning} (decision {record.id}{review})"
 
 

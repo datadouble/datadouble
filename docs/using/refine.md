@@ -24,12 +24,13 @@ every change in the log as it happens. This page covers:
 4. how writes avoid trampling each other;
 5. inquiries, and what happens to decisions when the ground under them moves;
 6. working side by side: claims on subjects, and budgets on inquiries;
-7. previewing the specs;
-8. moving a survey in and out: `refine open` and `refine pull`;
-9. the web view, where a person reads the survey and decides;
-10. agents, and the MCP server that lets them drive a session;
-11. stopping, crashing and carrying on;
-12. what a session doesn't do yet.
+7. changing, confirming and undoing decisions, sizes and table patterns;
+8. previewing the specs;
+9. moving a survey in and out: `refine open` and `refine pull`;
+10. the web view, where a person reads the survey and decides;
+11. agents, and the MCP server that lets them drive a session;
+12. stopping, crashing and carrying on;
+13. what a session doesn't do yet.
 
 The [refine session API](refine-api.md) page documents every endpoint.
 
@@ -87,6 +88,13 @@ The options are:
 - `--allow-real-preview`, to let the owner see a table's real rows in the
   web view's [row preview](#web-preview). Without it, a preview shows only
   made-up values.
+- `--restart-help FILE`, a Markdown file with this deployment's own steps
+  to restart the session. A source's connection variables are read from the
+  environment the session started in, so a variable that isn't set takes a
+  restart. `GET /survey` says which of each source's variables are set,
+  never their values, and the web view shows this file wherever a restart
+  is needed. Without it, the web view says only to set the variable and
+  restart the server.
 - `--workers N`, how many inquiries run at once (default 2), and `--timeout
   SECONDS`, how long each of an inquiry's profiling queries may run (default
   30).
@@ -164,7 +172,7 @@ A token carries one of two roles:
 
 | Role | May |
 | --- | --- |
-| `owner` | Everything: read, propose, ask and answer, run inquiries, add code, accept, reject and supersede decisions, close the session, and issue, list and revoke tokens. |
+| `owner` | Everything: read, propose, ask and answer, run inquiries, add code, accept, reject, supersede, change and confirm decisions, add and remove sizes and table patterns, undo changes, close the session, and issue, list and revoke tokens. |
 | `contributor` | Read, propose and amend decisions, ask, answer and withdraw questions, run inquiries, add code and preview the specs. |
 
 An agent's token is always a contributor's: agents propose, and people
@@ -269,7 +277,10 @@ Before it serves anything, the session:
    real values (`keep_real`).
 
 The decisions are the specs' own, so rendering the survey gives back the
-spec files byte for byte, comments and all. A kept table and a column that
+spec files byte for byte, comments and all. Still, nobody looked at them in
+a session, so each reads as **adopted**, not reviewed, until a person
+confirms it (see [changing and undoing](#change)). They count apart from
+the unreviewed decisions a `survey` run accepted. A kept table and a column that
 keeps real values are what a spec says by leaving them out, so rendering
 writes no line for either.
 
@@ -515,6 +526,46 @@ agent can see how much it has left.
 Budgets are `budget.set` events in the survey, so they outlast a restart and
 travel with the survey when it is pulled and opened again. What each actor
 used is kept in memory only, so a restart starts every actor's hour afresh.
+
+## Changing, confirming and undoing {#change}
+
+A person with the owner's role can change any decision, not only accept or
+reject a proposal. `POST /changes` gives a subject a new choice in one
+request: the session proposes it, supersedes the current decision and
+accepts the new one together, so the subject is never left without a
+decision. A column nobody has decided takes its first decision the same
+way. A reason is optional for a change, an acceptance and a confirmation,
+since a choice often speaks for itself; it is kept with the decision when
+given.
+
+Sizes and table patterns are subjects like any other, so adding one is a
+change on it (`POST /sizes`, `POST /patterns`), and removing one supersedes
+its decision. A size another size extends can't be removed until that one
+changes. While a person types a new glob, `GET /patterns/preview` says
+which of the survey's tables it would match, exactly as a build would, and
+which of them a spec keeps by name: one a size seeds, one with a column a
+rule anonymizes, or one a person decided to keep. A pattern that excludes
+such a table takes it out of the copy all the same.
+
+Confirming says an adopted decision looks right. It writes a
+`decision.confirmed` event, and the decision reads as reviewed from then
+on. Accepting an adopted decision again is refused, since confirming is
+how a person says they looked; a stale one is still accepted again, as any
+stale decision is.
+
+Every change a person made in the session can be undone, newest first.
+`GET /changes` lists them, each with what it replaced and whether it can
+still be undone, and `POST /changes/{id}/undo` undoes one. Undo removes
+nothing from the log. It writes new events that put back what was there:
+the decision a change replaced is current again, exactly as it was, an
+acceptance becomes a supersession that leaves the subject unresolved, a
+rejection becomes a proposal again, and a confirmation is taken back. Only
+the person who made a change, or the session's owner, can undo it. A later
+change on the same subject blocks the undo until it is undone itself, and
+so does the session moving the decision on in the meantime, such as its
+judge pass superseding it. Accepting a decision that was already accepted,
+to reaffirm it or review a session's acceptance, can't be undone, since
+there is nothing to put back: change the decision instead.
 
 ## Previewing the specs {#render}
 
@@ -773,9 +824,10 @@ and it never holds a token.
 ### Accepting and rejecting {#web-decide}
 
 A person signed in with the owner's role sees buttons on the decisions in a
-node's details: **Accept** and **Reject** on a proposal, and **Accept
-again** on an accepted decision that is stale or that no person accepted.
-Each needs a reason, which the survey keeps with the decision. A
+node's details: **Accept** and **Reject** on a proposal, **Accept again**
+on an accepted decision that is stale or that only a session accepted, and
+**Confirm** on one adopted from a starting spec. The page asks for a
+reason, which the survey keeps with the decision. A
 contributor sees no buttons, since only the owner's role may decide.
 
 The page sends the version of the subject it showed. If someone changed the
@@ -908,14 +960,18 @@ The server has one tool per thing a contributor may do:
 | `add_code` | `POST /code` |
 | `claim_subject`, `release_claim`, `list_claims` | `POST /claims`, `POST /claims/release`, `GET /claims` |
 | `get_budgets` | `GET /budgets` |
+| `list_changes` | `GET /changes?everyone=true` |
+| `preview_pattern` | `GET /patterns/preview?glob=GLOB` |
 
 Each tool returns the API's JSON as it is, and each write takes
 `reasoning` and `if_version` as the API does. A few things about it aren't
 obvious:
 
-- **It has no tool to accept, reject or supersede a decision, or to close the
-  session.** Agents propose and people decide, whatever token the server
-  holds. A person accepts in their own tools or through the API.
+- **It has no tool to accept, reject, supersede, change or confirm a
+  decision, to undo a change, or to close the session.** Agents propose and
+  people decide, whatever token the server holds. A person accepts in their
+  own tools or through the API. An agent can still read people's changes,
+  to see what was changed or taken back before it proposes again.
 - **It acts with its token's role only.** The session decides what the
   token may do, as for any other client, and each tool's error says when it
   refused.
@@ -995,9 +1051,13 @@ yet:
 - The web view doesn't show the row preview yet. The session serves it at
   [`GET /preview/{table}`](refine-api.md#get-preview), and the page's grid
   for it comes next.
-- The web view reads, accepts and rejects. Proposing, amending, asking and
-  running inquiries from it come later; agents do those through the API
-  or the [MCP server](#mcp-server). It doesn't show claims or budgets yet.
+- The web view reads, accepts, rejects and confirms. Changing and undoing
+  decisions, editing sizes and table patterns, proposing, amending, asking
+  and running inquiries from it come later; people and agents do those
+  through the API or the [MCP server](#mcp-server). It doesn't show claims
+  or budgets yet.
+- Code bases and sources are not decisions, so adding a code base or moving
+  it to a new revision isn't a change that can be undone.
 - An inquiry's whole answer is kept in memory only. After a restart, its facts
   are in the survey but the answer itself is gone. So is the time of the last
   pull.

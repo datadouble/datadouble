@@ -593,7 +593,8 @@ function decisionItem(decision, subject) {
       { class: "decision-head" },
       `#${decision.id} ${decision.channel}: ${model.describeChoice(decision.choice)} · ${decision.status}`,
       decision.stale.length > 0 ? el("span", { class: "flag" }, ` · stale: rests on ${decision.stale.join(", ")}, which changed`) : null,
-      decision.status === "accepted" && !decision.reviewed ? el("span", { class: "flag" }, " · not reviewed by a person") : null,
+      decision.review === "unreviewed" ? el("span", { class: "flag" }, " · not reviewed by a person") : null,
+      decision.review === "adopted" ? el("span", { class: "flag" }, " · adopted from a starting spec, not yet confirmed") : null,
     ),
     el(
       "div",
@@ -609,6 +610,9 @@ function decisionItem(decision, subject) {
   );
 }
 
+const ACTION_LABELS = { reject: "Reject", confirm: "Confirm" };
+const ACTION_DONE = { accept: "Accepted", reject: "Rejected", confirm: "Confirmed" };
+
 function decideForm(decision, subject, actions) {
   const input = el("input", {
     type: "text",
@@ -623,7 +627,7 @@ function decideForm(decision, subject, actions) {
     el(
       "button",
       { type: "button", class: `act ${action}`, focus: `${action}:${decision.id}`, onclick: () => act(decision, action, input, subject) },
-      action === "accept" ? (decision.status === "proposed" ? "Accept" : "Accept again") : "Reject",
+      ACTION_LABELS[action] ?? (decision.status === "proposed" ? "Accept" : "Accept again"),
     ),
   );
   const enable = () => {
@@ -649,7 +653,7 @@ async function act(decision, action, input, subject) {
   try {
     await post(request.path, request.body);
     state.drafts.delete(decision.id);
-    notify(`${action === "accept" ? "Accepted" : "Rejected"} decision #${decision.id} on ${key}.`, "ok");
+    notify(`${ACTION_DONE[action]} decision #${decision.id} on ${key}.`, "ok");
     await refreshSubjects([key]);
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {

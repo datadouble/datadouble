@@ -218,6 +218,34 @@ entry here says how to move to it.
   was checked against and how many examples were rejected, never which.
   The [inquiries](https://datadouble.tightlinesoftware.com/inquiries/#example)
   page describes the rules.
+- **Change, confirm and undo decisions in a refine session**
+  ([#315](https://github.com/datadouble/datadouble/issues/315), decision 230).
+  `POST /changes` gives a subject a new decision in one request, proposed,
+  accepted and superseding the current one together, and an undecided
+  subject takes its first decision the same way. `POST /sizes` and
+  `POST /patterns` add a size or a table pattern, and their `remove`
+  endpoints remove one; a size another extends can't be removed. A reason
+  is optional when a person changes, accepts or confirms a decision.
+  Decisions adopted from a starting spec read as `adopted` until a person
+  confirms one with `POST /decisions/{id}/confirm`, which writes a new
+  `decision.confirmed` event; `GET /survey` counts them apart from the
+  unreviewed ones, and accepting one again is refused. `GET /changes` lists
+  the changes people made in the session, newest first, with what each
+  replaced and whether it can still be undone, and
+  `POST /changes/{id}/undo` undoes one by writing new events, marked with
+  `undoes`, that put back what was there: new `decision.reopened` and
+  `decision.unconfirmed` events take back a rejection and a confirmation,
+  and a superseded decision is accepted again as it was. Only the person
+  who made a change, or the session's owner, can undo it, and a later
+  change on the same subject blocks it. `GET /patterns/preview` says which
+  tables a glob would match, as a build matches them, and which of them a
+  spec keeps by name. `refine serve --restart-help FILE` serves a
+  deployment's own restart steps as Markdown at `GET /restart-help`, and
+  `GET /survey` says whether each source's connection variables are set on
+  the server, never their values. The MCP server gains `list_changes` and
+  `preview_pattern`, and no tool to decide. The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/#change)
+  page describes it.
 
 - **A refine session previews a table's rows**
   ([#317](https://github.com/datadouble/datadouble/issues/317), decision 240).

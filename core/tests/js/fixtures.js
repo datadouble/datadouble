@@ -17,7 +17,7 @@ export function summary(key, kind, parent, options = {}) {
     id += 1;
     current[channel] = id;
     const choice = channel === "disposition" ? { channel, disposition: "keep" } : { channel, method: "keep_real" };
-    live.push({ id, channel, status: "accepted", choice, by, at: "2026-12-11T10:00:00+00:00", reviewed: by.kind === "human", stale: false });
+    live.push({ id, channel, status: "accepted", choice, by, at: "2026-12-11T10:00:00+00:00", reviewed: by.kind === "human", review: by.kind === "human" ? "reviewed" : "unreviewed", stale: false });
   }
   return {
     key,
@@ -30,6 +30,7 @@ export function summary(key, kind, parent, options = {}) {
     proposed: options.proposed ?? [],
     stale: options.stale ?? [],
     unreviewed: [],
+    adopted: [],
     questions: options.questions ?? [],
     inquiries: [],
     unresolved: Boolean(options.proposed?.length || options.stale?.length || options.questions?.length),

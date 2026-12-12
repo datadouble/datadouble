@@ -56,10 +56,11 @@ from datadouble.classify import Judged
 from datadouble.names import SpecName
 from datadouble.survey.adopt import Start, adopt, catalog_facts, table_keys
 from datadouble.survey.budgets import Ledger, Spend, charging, metered
+from datadouble.survey.changes import Change, changes, extending, slot, undoing, why_not
 from datadouble.survey.claims import Claim, Claims
 from datadouble.survey.drift import drift
 from datadouble.survey.inquiries import Answer, InquiryError, Inside, ask, events
-from datadouble.survey.keys import SubjectKey, TableKey
+from datadouble.survey.keys import PatternKey, SizeKey, SubjectKey, TableKey
 from datadouble.survey.log import EVENTS, Survey, seed
 from datadouble.survey.model import (
     Actor,
@@ -67,6 +68,7 @@ from datadouble.survey.model import (
     ActorKind,
     Budget,
     BudgetSet,
+    Channel,
     Choice,
     CodeAdded,
     CodePath,
@@ -79,11 +81,14 @@ from datadouble.survey.model import (
     CountFact,
     DecisionAccepted,
     DecisionAmended,
+    DecisionConfirmed,
     DecisionFlaggedStale,
     DecisionProposed,
     DecisionRejected,
     DecisionStatus,
     DecisionSuperseded,
+    Disposition,
+    DispositionChoice,
     DistinctFact,
     Event,
     EventEvidence,
@@ -91,12 +96,14 @@ from datadouble.survey.model import (
     Fact,
     FactContradicted,
     FactObserved,
+    HandlingChoice,
     InquiryAsked,
     InquiryEnded,
     InquiryKind,
     InquiryOutcome,
     LabelFact,
     Location,
+    Method,
     PreviewRules,
     PreviewViewed,
     QuestionAnswered,
@@ -110,7 +117,10 @@ from datadouble.survey.model import (
     SessionMode,
     SessionOpened,
     ShapeFact,
+    SizeName,
+    SizesChoice,
     Subject,
+    TablePattern,
     Text,
     TriedRule,
     VerdictFact,
@@ -186,6 +196,10 @@ class StaleVersionError(SessionError):
 
 class NotFoundError(SessionError):
     """A decision, question, inquiry or subject the survey doesn't have."""
+
+
+class ForbiddenError(SessionError):
+    """A write the caller's role allows, that this caller may still not make, such as an undo."""
 
 
 class ClosedError(SessionError):
@@ -385,6 +399,67 @@ class Note(_Request):
     """The subject's version as the caller last saw it; 0 for a subject with no history."""
 
 
+class Decide(_Request):
+    """What a person's decision takes: perhaps why, and the version of its subject they saw.
+
+    A reason is optional, except for the handling methods in :data:`REASONED`.
+    """
+
+    reasoning: Reasoning | None = None
+    if_version: Annotated[int, Field(ge=0)]
+
+
+class Choose(Decide):
+    """A subject's new decision, proposed and accepted at once in place of its current one."""
+
+    subject: Subject
+    choice: Choice
+    rests_on: tuple[Seq, ...] = ()
+    evidence: tuple[Evidence, ...] = ()
+
+
+class AddSize(Decide):
+    """A new size: its seeds, and the size it extends, if any. ``if_version`` is the size's."""
+
+    name: SizeName
+    extends: SizeName | None = None
+    seeds: dict[TablePattern, Condition] = Field(default_factory=dict[TablePattern, Condition])
+
+
+class RemoveSize(Decide):
+    """A size to remove. ``if_version`` is the size's."""
+
+    name: SizeName
+
+
+Glob = Annotated[str, Field(min_length=1, max_length=500)]
+"""A table pattern's glob, as a spec's ``exclude`` or ``structure_only`` writes it."""
+
+
+class AddPattern(Decide):
+    """A new table pattern, and what it does to the tables it matches."""
+
+    glob: Glob
+    disposition: Disposition
+
+
+class RemovePattern(Decide):
+    """A table pattern to remove. ``if_version`` is the pattern's."""
+
+    glob: Glob
+
+
+REASONED: frozenset[Method] = frozenset()
+"""Handling methods a person gives a reason for, whatever the request: the reason is part of
+what makes the method safe to choose."""
+
+
+def _check_reason(choice: Choice, reasoning: str | None) -> None:
+    if reasoning is None and isinstance(choice, HandlingChoice) and choice.method in REASONED:
+        message = f"a {choice.method} handling needs a reason: say why it is safe"
+        raise RefusedError(message)
+
+
 class Propose(Note):
     """A decision to propose."""
 
@@ -556,6 +631,10 @@ class Refine:
         """Who is working on which subject, in memory only."""
         self.real_preview = False
         """Whether the owner may preview a table's real rows (``--allow-real-preview``)."""
+        self.variables: Mapping[str, tuple[str, ...]] = {}
+        """Each source's connection variables, by the source's name, never their values."""
+        self.restart_help: str | None = None
+        """The deployment's own steps to restart the session, in Markdown, if it gave them."""
         for event in self.survey.events:
             self._remember(event)
 
@@ -823,10 +902,11 @@ class Refine:
             )
             return self._write(record.subject, request.if_version, event)
 
-    def accept(self, caller: Caller, decision: int, request: Note) -> Written:
+    def accept(self, caller: Caller, decision: int, request: Decide | Note) -> Written:
         """Accept a proposed decision, reaffirm a stale one, or review a session's acceptance."""
         with self._mutex:
             record = self._decision(decision)
+            _check_reason(record.choice, request.reasoning)
             event = DecisionAccepted(
                 actor=caller.actor,
                 subject=record.subject,
@@ -834,6 +914,199 @@ class Refine:
                 reasoning=request.reasoning,
             )
             return self._write(record.subject, request.if_version, event)
+
+    def confirm(self, caller: Caller, decision: int, request: Decide) -> Written:
+        """Confirm a decision adopted from a starting spec: a person says it looks right."""
+        with self._mutex:
+            record = self._decision(decision)
+            event = DecisionConfirmed(
+                actor=caller.actor,
+                subject=record.subject,
+                decision=decision,
+                reasoning=request.reasoning,
+            )
+            return self._write(record.subject, request.if_version, event)
+
+    def choose(self, caller: Caller, request: Choose) -> Written:
+        """Give a subject a new decision, accepted at once in place of its current one, if any.
+
+        One request writes the proposal, the current decision's supersession
+        and the acceptance, so the subject is never without a decision between
+        them. Decisions that rest on the one replaced are flagged stale.
+        """
+        with self._mutex:
+            self._writable()
+            self._check_version(request.subject, request.if_version)
+            self._check_ground(request.rests_on)
+            return self._choose(caller, request.subject, request.choice, request)
+
+    def _choose(
+        self, caller: Caller, subject: SubjectKey, choice: Choice, request: Decide
+    ) -> Written:
+        if caller.actor.kind is not ActorKind.HUMAN:
+            message = (
+                f"{caller.actor.id} can't change a decision; agents propose, and people decide"
+            )
+            raise RefusedError(message)
+        _check_reason(choice, request.reasoning)
+        channel = Channel(choice.channel)
+        current = self.state.decision(subject, channel)
+        if current is not None and current.choice == choice:
+            message = (
+                f"decision {current.id} already gives {self.state.resolve(subject)} that"
+                f" {channel}; accept it again instead if it is stale"
+            )
+            raise RefusedError(message)
+        given = request if isinstance(request, Choose) else None
+        reasoning = request.reasoning
+        before = len(self.survey.events)
+        with self.batched():
+            proposed = self._append(
+                DecisionProposed(
+                    actor=caller.actor,
+                    subject=subject,
+                    choice=choice,
+                    rests_on=() if given is None else given.rests_on,
+                    evidence=() if given is None else given.evidence,
+                    reasoning=reasoning,
+                )
+            )
+            if current is not None:
+                self._append(
+                    DecisionSuperseded(
+                        actor=caller.actor,
+                        subject=subject,
+                        decision=current.id,
+                        by=proposed.seq,
+                        reasoning=reasoning,
+                    )
+                )
+            self._append(
+                DecisionAccepted(
+                    actor=caller.actor, subject=subject, decision=proposed.seq, reasoning=reasoning
+                )
+            )
+            if current is not None:
+                self._flag(current.id)
+        return Written(proposed, tuple(self.survey.events[before + 1 :]))
+
+    def add_size(self, caller: Caller, request: AddSize) -> Written:
+        """Add a size, perhaps extending another; a size the survey has is changed instead."""
+        key = SizeKey(request.name)
+        with self._mutex:
+            self._writable()
+            self._check_version(key, request.if_version)
+            if self.state.decision(key, Channel.SIZES) is not None:
+                message = f"the survey already has {key}; change its decision instead"
+                raise RefusedError(message)
+            extends = request.extends
+            if extends is not None and self.state.decision(SizeKey(extends), Channel.SIZES) is None:
+                message = f"{key} can't extend size/{extends}, which the survey doesn't have"
+                raise RefusedError(message)
+            choice = SizesChoice(extends=extends, seeds=request.seeds)
+            return self._choose(caller, key, choice, request)
+
+    def remove_size(self, caller: Caller, request: RemoveSize) -> Written:
+        """Remove a size: supersede its decision. A size another extends can't be removed."""
+        key = SizeKey(request.name)
+        with self._mutex:
+            record = self._current(key, Channel.SIZES)
+            sizes = extending(self.state, request.name)
+            if sizes:
+                message = f"{', '.join(sizes)} extends {key}; remove or change it first"
+                raise RefusedError(message)
+            return self._remove(caller, record, request)
+
+    def add_pattern(self, caller: Caller, request: AddPattern) -> Written:
+        """Add a table pattern that excludes the tables it matches, or copies them without rows."""
+        key = PatternKey(request.glob)
+        with self._mutex:
+            self._writable()
+            self._check_version(key, request.if_version)
+            if request.disposition is Disposition.KEEP:
+                message = (
+                    "a table pattern excludes tables or copies them without rows; one that keeps"
+                    " them is no pattern at all"
+                )
+                raise RefusedError(message)
+            if self.state.decision(key, Channel.DISPOSITION) is not None:
+                message = f"the survey already has {key}; change its decision instead"
+                raise RefusedError(message)
+            choice = DispositionChoice(disposition=request.disposition)
+            return self._choose(caller, key, choice, request)
+
+    def remove_pattern(self, caller: Caller, request: RemovePattern) -> Written:
+        """Remove a table pattern: supersede its decision, so no spec lists it."""
+        key = PatternKey(request.glob)
+        with self._mutex:
+            return self._remove(caller, self._current(key, Channel.DISPOSITION), request)
+
+    def _current(self, key: SubjectKey, channel: Channel) -> DecisionRecord:
+        record = self.state.decision(key, channel)
+        if record is None:
+            message = f"{key} has no accepted decision to remove"
+            raise NotFoundError(message)
+        return record
+
+    def _remove(self, caller: Caller, record: DecisionRecord, request: Decide) -> Written:
+        event = DecisionSuperseded(
+            actor=caller.actor,
+            subject=record.subject,
+            decision=record.id,
+            reasoning=request.reasoning,
+        )
+        return self._write(record.subject, request.if_version, event)
+
+    def changes(self, caller: Caller, *, everyone: bool = False) -> list[tuple[Change, str | None]]:
+        """The caller's changes in the open session, or everyone's, newest first.
+
+        Each comes with why the caller can't undo it now, or None when they can.
+        """
+        with self._mutex:
+            found = changes(self.state, self.survey.events)
+            return [
+                (change, self._why_not(caller, change, found))
+                for change in reversed(found)
+                if everyone or change.actor.id == caller.actor.id
+            ]
+
+    def _why_not(self, caller: Caller, change: Change, found: list[Change]) -> str | None:
+        if caller.actor.id not in {change.actor.id, self.owner.id}:
+            return f"only {change.actor.id}, who made it, or the session's owner can undo it"
+        return why_not(self.state, change, found)
+
+    def undo(self, caller: Caller, seq: int, request: Decide) -> Written:
+        """Undo change ``seq``: write the events that put back what it replaced.
+
+        Only the person who made the change, or the session's owner, can undo
+        it, and only while no later change on its subject and channel stands.
+        """
+        with self._mutex:
+            self._writable()
+            found = changes(self.state, self.survey.events)
+            change = next((each for each in found if each.id == seq), None)
+            if change is None:
+                message = f"{seq} is not a change a person made in this session"
+                raise NotFoundError(message)
+            if caller.actor.id not in {change.actor.id, self.owner.id}:
+                message = (
+                    f"only {change.actor.id}, who made change {seq}, or the session's owner"
+                    " can undo it"
+                )
+                raise ForbiddenError(message)
+            subject, _ = slot(self.state, change)
+            self._check_version(subject, request.if_version)
+            reason = why_not(self.state, change, found)
+            if reason is not None:
+                message = f"change {seq} can't be undone: {reason}"
+                raise RefusedError(message)
+            before = len(self.survey.events)
+            with self.batched():
+                for event in undoing(self.state, change, caller.actor, request.reasoning):
+                    written = self._append(event)
+                    if isinstance(written, DecisionSuperseded):
+                        self._flag(written.decision)
+            return Written(self.survey.events[before], tuple(self.survey.events[before + 1 :]))
 
     def reject(self, caller: Caller, decision: int, request: Note) -> Written:
         """Reject a proposed decision."""

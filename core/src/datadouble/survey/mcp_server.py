@@ -11,8 +11,10 @@ certificate pinning and the same checks.
 
 There is one tool per resource or action a contributor may use. A tool that
 reads the events since a sequence number stands in for the event stream.
-There is no tool to accept, reject or supersede a decision, or to close the
-session: agents propose, and people decide. The server holds one token and
+There is no tool to accept, reject, supersede, change or confirm a decision,
+to undo a change, or to close the session: agents propose, and people
+decide. An agent can still read people's changes and preview a table
+pattern, to propose one. The server holds one token and
 acts with that token's role only. No tool's output, error or description
 quotes the token.
 
@@ -163,8 +165,8 @@ _ADVICE = {
     " Only the session's owner can raise a budget.",
     "too_many_inquiries": "Nothing was written. Wait for running inquiries to end (get_inquiry,"
     " or events_since for inquiry.ended events) before asking again; don't retry at once.",
-    "forbidden": "This server acts with its token's role; accepting, rejecting, superseding and"
-    " closing are for people.",
+    "forbidden": "This server acts with its token's role; accepting, rejecting, superseding,"
+    " changing, confirming, undoing and closing are for people.",
     "unauthorized": "The server's token is wrong, expired or revoked, or its sponsor holds"
     " none; ask the person who set the server up for a new one.",
 }
@@ -326,6 +328,37 @@ class Tools:
         """
         query = urllib.parse.urlencode({"since": since, "limit": limit})
         return self._call(f"/events?{query}")
+
+    def list_changes(self) -> dict[str, JsonValue]:
+        """The changes people made in this session, newest first, and which were undone.
+
+        Each says what it did (change, accept, reject, supersede or confirm), to which
+        subject and decision, what it replaced, and the event that undid it, if one did.
+        Read it before proposing again something a person just changed or took back.
+        """
+        return self._call("/changes?everyone=true")
+
+    def preview_pattern(
+        self,
+        glob: Annotated[
+            str,
+            Field(
+                min_length=1,
+                description="A table pattern as a spec's exclude or structure_only writes it,"
+                " such as tmp_* or audit.*",
+            ),
+        ],
+    ) -> dict[str, JsonValue]:
+        """The survey's tables a table pattern would match, exactly as a build matches them.
+
+        Each matched table has its own disposition, the pattern that covers it now, its
+        newest write, and "named": why a spec keeps it by name (a size seeds it, a rule
+        anonymizes its columns, or a person accepted keeping it). "kept_by_name" lists
+        those tables: excluding one by a pattern takes it out of the copy all the same, so
+        say so in your proposal.
+        """
+        query = urllib.parse.urlencode({"glob": glob})
+        return self._call(f"/patterns/preview?{query}")
 
     # Writing
 
@@ -583,6 +616,8 @@ def server(session: Session) -> MCPServer:
         tools.get_subject,
         tools.get_inquiry,
         tools.events_since,
+        tools.list_changes,
+        tools.preview_pattern,
     ):
         described = inspect.getdoc(read)
         found.add_tool(read, description=f"{described}{_DATA}", annotations=_READS)

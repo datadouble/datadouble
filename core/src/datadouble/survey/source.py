@@ -15,6 +15,7 @@ from collections.abc import Callable, Generator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from datadouble.catalog import Catalog
 from datadouble.classify import ClassifyError, Judge, ModelEntry, load_models, select
@@ -26,6 +27,9 @@ from datadouble.spec import Spec
 from datadouble.survey.inquiries import InquiryError, Inside, find_table
 from datadouble.survey.keys import SubjectKey, TableKey, parent
 from datadouble.survey.state import SurveyError
+
+if TYPE_CHECKING:
+    from pydantic import JsonValue
 
 
 def table_of(subject: SubjectKey) -> TableKey:
@@ -130,3 +134,26 @@ def start_judge(
     if not isinstance(started, Judge):
         return None
     return started, entry
+
+
+def connection_variables(spec: Spec) -> dict[str, tuple[str, ...]]:
+    """The environment variables each source's ``connection`` reads, by the source's name.
+
+    Only the names: a session says whether each is set on its server, never its value.
+    """
+    found: dict[str, tuple[str, ...]] = {}
+    for name, source in spec.sources.items():
+        names: list[str] = []
+        pending: list[JsonValue] = [source.connection]
+        while pending:
+            value = pending.pop(0)
+            if isinstance(value, dict):
+                env = value.get("env")
+                if len(value) == 1 and isinstance(env, str):
+                    names.append(env)
+                else:
+                    pending.extend(value.values())
+            elif isinstance(value, list):
+                pending.extend(value)
+        found[str(name)] = tuple(dict.fromkeys(names))
+    return found

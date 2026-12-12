@@ -265,6 +265,7 @@ Serve a refine session's HTTP API on a survey, until a person closes the session
 | `--tls-key` `PEM` | The private key of --tls-cert. |
 | `--no-tls` | Serve plain HTTP beyond loopback, with a warning: only behind a tunnel or proxy that encrypts the connection. |
 | `--allow-host` `NAME` | Another host name clients reach the session by, such as a proxy's or a tunnel's; a request whose Host the session doesn't answer to is refused. Repeat for more. |
+| `--restart-help` `FILE` | A Markdown file with this deployment's own steps to restart the session, which the web view shows wherever a source's connection variable needs setting. |
 | `--new-owner-token` | Replace the owner's token, revoking the old one, and print the new owner URL. |
 | `--allow-real-preview` | Let the session's owner preview a table's real rows in the web view, each view recorded in the survey; the browser must count as inside the privacy boundary. |
 | `--owner` `OWNER` | The person starting the session, as a login or address (default: the operating-system user). |
@@ -289,6 +290,7 @@ Start a refine session from a committed survey, then serve it as serve does.
 | `--tls-key` `PEM` | The private key of --tls-cert. |
 | `--no-tls` | Serve plain HTTP beyond loopback, with a warning: only behind a tunnel or proxy that encrypts the connection. |
 | `--allow-host` `NAME` | Another host name clients reach the session by, such as a proxy's or a tunnel's; a request whose Host the session doesn't answer to is refused. Repeat for more. |
+| `--restart-help` `FILE` | A Markdown file with this deployment's own steps to restart the session, which the web view shows wherever a source's connection variable needs setting. |
 | `--new-owner-token` | Replace the owner's token, revoking the old one, and print the new owner URL. |
 | `--allow-real-preview` | Let the session's owner preview a table's real rows in the web view, each view recorded in the survey; the browser must count as inside the privacy boundary. |
 | `--owner` `OWNER` | The person starting the session, as a login or address (default: the operating-system user). |

@@ -796,9 +796,9 @@ def _by(record: DecisionRecord) -> str:
     return f"{record.status.value} {who}"
 
 
-def _reason(reasoning: str, rests_on: tuple[int, ...]) -> str:
+def _reason(reasoning: str | None, rests_on: tuple[int, ...]) -> str:
     """Reasoning on one line, with the facts it rests on."""
-    said = " ".join(reasoning.split())
+    said = " ".join((reasoning or "no reason given").split())
     if rests_on:
         said += f", resting on facts {', '.join(str(seq) for seq in rests_on)}"
     return said

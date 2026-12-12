@@ -28,6 +28,7 @@ import datetime as dt
 import ipaddress
 import json
 import math
+import os
 import socket
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -56,19 +57,26 @@ from datadouble.survey.access import (
     cookie_name,
 )
 from datadouble.survey.budgets import WINDOW, OverBudgetError, Spend
+from datadouble.survey.changes import Change
 from datadouble.survey.claims import Claim, ClaimedError
 from datadouble.survey.keys import SubjectKey, SubjectKeyError, TableKey, parent, parse_key
 from datadouble.survey.model import DecisionStatus, Event, KeyContext
+from datadouble.survey.patterns import Matched, preview
 from datadouble.survey.preview import Previews, Values, asked
 from datadouble.survey.render import RenderError, SpecFileError
 from datadouble.survey.session import (
     SURVEY_ACTOR,
     AddCode,
+    AddPattern,
+    AddSize,
     Amend,
     Ask,
     Caller,
+    Choose,
     ClaimSubject,
     ClosedError,
+    Decide,
+    ForbiddenError,
     Inquire,
     NoSourceError,
     Note,
@@ -78,6 +86,8 @@ from datadouble.survey.session import (
     QueueFullError,
     Refine,
     ReleaseClaim,
+    RemovePattern,
+    RemoveSize,
     Reply,
     SessionError,
     SetBudget,
@@ -94,6 +104,7 @@ from datadouble.survey.state import (
     QuestionRecord,
     QuestionStatus,
     RefusedError,
+    Review,
     State,
     SubjectRecord,
 )
@@ -258,6 +269,7 @@ def _decision(record: DecisionRecord) -> JsonValue:
         "proposed_by": _dump(record.proposed_by),
         "decided_by": None if record.decided_by is None else _dump(record.decided_by),
         "reviewed": record.reviewed,
+        "review": None if record.review is None else str(record.review),
         "reasoning": record.reasoning,
         "rests_on": list(record.rests_on),
         "evidence": [_dump(item) for item in record.evidence],
@@ -373,6 +385,7 @@ def _brief(record: DecisionRecord, at: str) -> JsonValue:
         "by": _dump(by),
         "at": at,
         "reviewed": record.reviewed,
+        "review": None if record.review is None else str(record.review),
         "stale": bool(record.stale),
     }
 
@@ -413,9 +426,8 @@ def _summary(
         "current": dict(sorted(current.items())),
         "proposed": [d.id for d in decisions if d.status is DecisionStatus.PROPOSED],
         "stale": [d.id for d in decisions if d.stale and d.status in _LIVE],
-        "unreviewed": [
-            d.id for d in decisions if d.status is DecisionStatus.ACCEPTED and not d.reviewed
-        ],
+        "unreviewed": [d.id for d in decisions if d.review is Review.UNREVIEWED],
+        "adopted": [d.id for d in decisions if d.review is Review.ADOPTED],
         "questions": [
             seq for seq in record.questions if state.questions[seq].status is QuestionStatus.OPEN
         ],
@@ -468,6 +480,7 @@ def _unrecorded(key: SubjectKey) -> JsonValue:
         "proposed": [],
         "stale": [],
         "unreviewed": [],
+        "adopted": [],
         "questions": [],
         "inquiries": [],
         "unresolved": False,
@@ -536,6 +549,7 @@ def state_document(state: State, last: str) -> bytes:
             "stale": unresolved.stale,
             "questions": unresolved.questions,
             "unreviewed": unresolved.unreviewed,
+            "adopted": unresolved.adopted,
         },
         "code": dict(sorted(state.code.items())),
         "rendered": {
@@ -579,6 +593,7 @@ def _sse(event: Event) -> str:
 
 _FAILURES: tuple[tuple[type[Exception], int, str], ...] = (
     (NotFoundError, 404, "not_found"),
+    (ForbiddenError, 403, "forbidden"),
     (ClosedError, 410, "closed"),
     (NoSourceError, 503, "no_source"),
     (QueueFullError, 429, "too_many_inquiries"),
@@ -904,6 +919,7 @@ class _Api:
                     "stale": unresolved.stale,
                     "questions": unresolved.questions,
                     "unreviewed": unresolved.unreviewed,
+                    "adopted": unresolved.adopted,
                 },
                 "subjects": len(state.subjects),
                 "code": dict(sorted(state.code.items())),
@@ -916,6 +932,8 @@ class _Api:
                 "pulled": _pulled(self.refine.last_pull),
                 "claims": _claims(self.refine),
                 "judge_pass": None if background is None else background.report(),
+                "sources": _sources(self.refine.variables),
+                "restart_help": self.refine.restart_help is not None,
             }
         return JSONResponse(body)
 
@@ -1149,8 +1167,13 @@ class _Api:
 
     async def accept(self, request: Request, caller: Caller) -> Response:
         seq = self._number(request, "id")
-        body = await self._body(request, Note)
+        body = await self._body(request, Decide)
         return await self._wrote(lambda: self.refine.accept(caller, seq, body))
+
+    async def confirm(self, request: Request, caller: Caller) -> Response:
+        seq = self._number(request, "id")
+        body = await self._body(request, Decide)
+        return await self._wrote(lambda: self.refine.confirm(caller, seq, body))
 
     async def reject(self, request: Request, caller: Caller) -> Response:
         seq = self._number(request, "id")
@@ -1184,6 +1207,63 @@ class _Api:
         body = await self._body(request, AddCode)
         return await self._wrote(lambda: self.refine.add_code(caller, body))
 
+    # Changes, sizes and table patterns
+
+    async def choose(self, request: Request, caller: Caller) -> Response:
+        body = await self._body(request, Choose)
+        return await self._wrote(lambda: self.refine.choose(caller, body))
+
+    async def changes(self, request: Request, caller: Caller) -> Response:
+        everyone = request.query_params.get("everyone") in _TRUE
+        found = self.refine.changes(caller, everyone=everyone)
+        with self.refine.reading() as state:
+            body = [_change(state, change, why) for change, why in found]
+        return JSONResponse({"changes": body})
+
+    async def undo(self, request: Request, caller: Caller) -> Response:
+        seq = self._number(request, "id")
+        body = await self._body(request, Decide)
+        return await self._wrote(lambda: self.refine.undo(caller, seq, body))
+
+    async def add_size(self, request: Request, caller: Caller) -> Response:
+        body = await self._body(request, AddSize)
+        return await self._wrote(lambda: self.refine.add_size(caller, body))
+
+    async def remove_size(self, request: Request, caller: Caller) -> Response:
+        body = await self._body(request, RemoveSize)
+        return await self._wrote(lambda: self.refine.remove_size(caller, body))
+
+    async def add_pattern(self, request: Request, caller: Caller) -> Response:
+        body = await self._body(request, AddPattern)
+        return await self._wrote(lambda: self.refine.add_pattern(caller, body))
+
+    async def remove_pattern(self, request: Request, caller: Caller) -> Response:
+        body = await self._body(request, RemovePattern)
+        return await self._wrote(lambda: self.refine.remove_pattern(caller, body))
+
+    async def pattern_preview(self, request: Request, caller: Caller) -> Response:
+        del caller
+        glob = request.query_params.get("glob")
+        if glob is None:
+            message = "say which glob to preview, with ?glob="
+            raise RefusedError(message)
+        with self.refine.reading() as state:
+            found = preview(state, glob, case_sensitive=self.refine.case_sensitive)
+            body: JsonValue = {
+                "glob": glob,
+                "tables": [_matched(each) for each in found],
+                "kept_by_name": [str(each.table) for each in found if each.named],
+            }
+        return JSONResponse(body)
+
+    async def restart_help(self, request: Request, caller: Caller) -> Response:
+        del request, caller
+        text = self.refine.restart_help
+        if text is None:
+            message = "this session was started without --restart-help"
+            raise NotFoundError(message)
+        return Response(text, media_type="text/markdown; charset=utf-8")
+
     async def close(self, request: Request, caller: Caller) -> Response:
         body = await self._body(request, Note)
         pull = request.query_params.get("pull") in _TRUE
@@ -1200,6 +1280,52 @@ class _Api:
             answer = {**answer, "log": log.decode()}
         self.closed()
         return JSONResponse(answer)
+
+
+def _change(state: State, change: Change, why: str | None) -> JsonValue:
+    """A change in ``GET /changes``: what it did, what it replaced, and whether it can be undone."""
+    record = state.decisions[change.decision]
+    replaced = None if change.replaced is None else state.decisions[change.replaced]
+    return {
+        "id": change.id,
+        "kind": str(change.kind),
+        "actor": _dump(change.actor),
+        "at": change.at.isoformat(),
+        "subject": str(record.subject),
+        "channel": str(record.channel),
+        "decision": record.id,
+        "choice": _dump(record.choice),
+        "before": change.before,
+        "replaced": None
+        if replaced is None
+        else {"decision": replaced.id, "choice": _dump(replaced.choice)},
+        "events": list(change.events),
+        "undone_by": change.undone,
+        "can_undo": why is None,
+        "why_not": why,
+    }
+
+
+def _matched(found: Matched) -> JsonValue:
+    """A table a pattern preview matches."""
+    return {
+        "table": str(found.table),
+        "disposition": None if found.disposition is None else str(found.disposition),
+        "covered": _coverage(found.covered),
+        "written": None if found.written is None else found.written.isoformat(),
+        "named": list(found.named),
+    }
+
+
+def _sources(variables: Mapping[str, tuple[str, ...]]) -> JsonValue:
+    """Each source's connection variables and whether each is set on the server, never its value."""
+    return [
+        {
+            "name": name,
+            "variables": [{"name": each, "set": bool(os.environ.get(each))} for each in names],
+        }
+        for name, names in sorted(variables.items())
+    ]
 
 
 def _pulled(pull: Pull | None) -> JsonValue:
@@ -1258,6 +1384,7 @@ def application(
         route("/decisions", api.propose, post),
         route("/decisions/{id}/amend", api.amend, post),
         route("/decisions/{id}/accept", api.accept, post, owner),
+        route("/decisions/{id}/confirm", api.confirm, post, owner),
         route("/decisions/{id}/reject", api.reject, post, owner),
         route("/decisions/{id}/supersede", api.supersede, post, owner),
         route("/questions", api.ask, post),
@@ -1274,6 +1401,15 @@ def application(
         route("/render", api.render, post),
         route("/preview/{key:path}", api.preview, get),
         route("/close", api.close, post, owner),
+        route("/changes", api.choose, post, owner),
+        route("/changes", api.changes, get),
+        route("/changes/{id}/undo", api.undo, post, owner),
+        route("/sizes", api.add_size, post, owner),
+        route("/sizes/remove", api.remove_size, post, owner),
+        route("/patterns", api.add_pattern, post, owner),
+        route("/patterns/remove", api.remove_pattern, post, owner),
+        route("/patterns/preview", api.pattern_preview, get),
+        route("/restart-help", api.restart_help, get),
     ]
     return Starlette(routes=routes)
 

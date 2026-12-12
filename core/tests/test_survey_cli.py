@@ -77,6 +77,8 @@ def test_the_command_line_makes_a_refine_request(tmp_path: Path) -> None:
         "--allow-host",
         "survey.example.com",
         "--allow-real-preview",
+        "--restart-help",
+        "restart.md",
         "--owner",
         "ana@example.com",
         "--workers",
@@ -100,6 +102,7 @@ def test_the_command_line_makes_a_refine_request(tmp_path: Path) -> None:
         "new_owner_token": True,
         "allow_hosts": ["survey.example.com"],
         "allow_real_preview": True,
+        "restart_help": "restart.md",
         "owner": "ana@example.com",
         "workers": 4,
         "queue": 7,
@@ -214,10 +217,14 @@ def test_a_session_with_a_spec_inquires_its_sources(
     spec = tmp_path / "crm-qa.yml"
     spec.write_text(SPEC, encoding="utf-8")
     state = tmp_path / "state"
+    help_file = tmp_path / "restart.md"
+    help_file.write_text("Restart the refine pod.\n", encoding="utf-8")
     argv = ("refine", "serve", "--state", str(state), "--pipeline", "crm", "--spec", str(spec))
-    code, out = run(*argv, "--table-parts", "2", "--timeout", "9")
+    code, out = run(*argv, "--table-parts", "2", "--timeout", "9", "--restart-help", str(help_file))
     assert code == ExitCode.SUCCESS, out
     (refine,) = served
+    assert refine.restart_help == "Restart the refine pod.\n"
+    assert refine.variables == {"crm": ()}
     inquirer = refine.inquirer
     assert isinstance(inquirer, SpecSource)
     assert (inquirer.timeout, inquirer.judge, inquirer.spec.name) == (9, None, "crm-qa")
@@ -267,6 +274,7 @@ def test_a_survey_that_didnt_start_from_specs_has_no_judge_pass(
             "--tls-cert and --tls-key go together",
         ),
         (("--owner", "ana@example.com"), "holds no survey; to start one, name its pipeline"),
+        (("--pipeline", "crm", "--restart-help", "missing.md"), "can't read --restart-help"),
     ],
 )
 def test_a_session_that_cant_start_says_why(

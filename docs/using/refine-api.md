@@ -107,7 +107,7 @@ The survey as a whole:
 | `version` | The survey-wide version, for writes about the survey as a whole. |
 | `session` | The open session: `opened` (its event), `owner`, `mode` and `at`; null when none is open. |
 | `closed` | Whether a person has closed this process's session. |
-| `unresolved` | How many decisions are `proposed`, `stale` and `unreviewed`, and how many `questions` are open. |
+| `unresolved` | How many decisions are `proposed`, `stale`, `unreviewed` and `adopted`, and how many `questions` are open. |
 | `subjects` | How many subjects have history. |
 | `code` | Each code base's current revision. |
 | `rendered` | Each spec's last `spec.rendered` event and digest. |
@@ -116,6 +116,16 @@ The survey as a whole:
 | `source` | Whether the session can run inquiries. |
 | `judge_pass` | How far the session's [judge pass](refine.md#judge-pass) has got, or null when it runs none. |
 | `pulled` | The last pull: `at`, `seq` (the last event it took) and `by` (who pulled); null before the first. The session keeps it in memory only, so a restart forgets it. |
+| `sources` | Each of the spec's sources by `name`, with the environment `variables` its connection reads: each one's `name`, and whether it is `set` on the server. Never a value. Empty for a session started without a spec. |
+| `restart_help` | Whether the session was started with `--restart-help`, whose text `GET /restart-help` gives. |
+
+A session reads a source's connection variables when a connection opens,
+from the environment it was started in. A variable that isn't set can't be
+set from outside: whoever runs the session sets it and restarts it.
+`refine serve --restart-help FILE` names a Markdown file with the
+deployment's own steps for that, read once when the session starts, and
+`GET /restart-help` serves it as `text/markdown`, or answers `404` when the
+session has none.
 
 ### `GET /subjects` {#get-subjects}
 
@@ -129,8 +139,8 @@ narrow the list:
 
 Each summary has the subject's `key`, its `kind` (`table`, `column`, `path`,
 `size`, `code` or `pattern`), its `parent`, `version` and `aliases`, its `fact_count`,
-its `current` decision on each channel, the ids of its `proposed`, `stale`
-and `unreviewed` decisions, its open `questions`, its running `inquiries`,
+its `current` decision on each channel, the ids of its `proposed`, `stale`,
+`unreviewed` and `adopted` decisions, its open `questions`, its running `inquiries`,
 whether it is `unresolved`, and its `live` decisions, the proposed and
 accepted ones, in brief:
 
@@ -139,7 +149,8 @@ accepted ones, in brief:
 | `id`, `channel`, `status`, `choice` | The decision. |
 | `by` | Who last acted on it: whoever accepted it, or for a proposal, whoever proposed it. |
 | `at` | When that was: the time of the decision's last event. |
-| `reviewed` | Whether a person accepted it. |
+| `reviewed` | Whether a person accepted it in a session, or confirmed it. |
+| `review` | For an accepted decision, `reviewed`, `unreviewed` (a session accepted it) or `adopted` (its owner accepted it from a starting spec, and nobody has confirmed it yet); null for any other. |
 | `stale` | Whether something it rests on has changed. |
 
 Beside `subjects`, `covered` maps the key of each table in the list, or
@@ -299,13 +310,15 @@ the session stops.
 ## Writing {#writing}
 
 Each of these takes `reasoning` and `if_version` too. The version to send is
-the version of the subject in the table's last column.
+the version of the subject in the table's last column. `reasoning` is
+optional where the body column says so; everywhere else it is required.
 
 | Endpoint | Body | Writes | Version of |
 | --- | --- | --- | --- |
 | `POST /decisions` | `subject`, `choice`, optional `rests_on` and `evidence` | `decision.proposed` | the subject |
 | `POST /decisions/{id}/amend` | `choice`, optional `rests_on` and `evidence` | `decision.amended` | the decision's subject |
-| `POST /decisions/{id}/accept` | | `decision.accepted` | the decision's subject |
+| `POST /decisions/{id}/accept` | optional `reasoning` | `decision.accepted` | the decision's subject |
+| `POST /decisions/{id}/confirm` | optional `reasoning` | `decision.confirmed` | the decision's subject |
 | `POST /decisions/{id}/reject` | | `decision.rejected` | the decision's subject |
 | `POST /decisions/{id}/supersede` | optional `by`, the decision that replaces it | `decision.superseded` | the decision's subject |
 | `POST /questions` | `question`, optional `subject`, `to` and `about` | `question.asked` | the subject, or the survey |
@@ -315,9 +328,16 @@ the version of the subject in the table's last column.
 | `POST /code` | `subject` (a code key), optional `location` and `uses` | `code.added` or `code.updated`, then a fact for each use | the code key |
 | `POST /budgets` | optional `holder` and `budget` | `budget.set` | the survey |
 | `POST /close` | | `session.closed` | the survey |
+| `POST /changes` | `subject`, `choice`, optional `reasoning`, `rests_on` and `evidence` | `decision.proposed`, `decision.superseded` if the subject had a decision, `decision.accepted` | the subject |
+| `POST /changes/{id}/undo` | optional `reasoning` | the events that put back what change `id` replaced | the change's subject |
+| `POST /sizes` | `name`, optional `extends`, `seeds` and `reasoning` | as `POST /changes`, for `size/NAME` | the size |
+| `POST /sizes/remove` | `name`, optional `reasoning` | `decision.superseded` | the size |
+| `POST /patterns` | `glob`, `disposition` (`exclude` or `structure_only`), optional `reasoning` | as `POST /changes`, for `pattern/GLOB` | the pattern |
+| `POST /patterns/remove` | `glob`, optional `reasoning` | `decision.superseded` | the pattern |
 
-A contributor may use every endpoint in the table except accept, reject,
-supersede, close and budgets, which need the owner's role.
+A contributor may propose, amend, ask, answer, withdraw, inquire, claim and
+release subjects, add code and render. Every other write decides something
+or sets a budget, and needs the owner's role.
 
 A decision's `choice` is one of the [decision channels](../survey-format.md#decisions):
 
@@ -345,6 +365,91 @@ writes nothing either. Its parameters are those of the
 | `shape`, `distinct`, `verdict`, `references` | none |
 | `example` | `judged`, the kind of value to invent |
 | `try_rule` | `rule`, and optional `where` and `parents` |
+
+### Changing a decision {#changes}
+
+`POST /changes` gives a subject a new decision in one request: it proposes
+the choice, supersedes the subject's current decision on that channel, if
+there is one, and accepts the new one, so the subject is never without a
+decision in between. A subject with no decision, such as a column nobody has
+decided, takes its first one the same way. Decisions that rested on the one
+replaced are flagged stale, as when one is superseded by hand. Choosing what
+the current decision already says is refused.
+
+A reason is optional when a person changes, accepts or confirms a decision,
+since the choice often speaks for itself. A handling method can still
+require one, whatever the request, when choosing it is only safe for a
+stated reason.
+
+`POST /sizes` adds a size, and `POST /patterns` a table pattern, each as a
+change on its subject. Each refuses a size or pattern the survey already
+has, which is changed with `POST /changes` instead, and a size that extends
+one the survey doesn't have. A pattern that keeps the tables it matches
+isn't a pattern a spec writes, so it is refused. Removing either supersedes
+its decision, and no spec renders it any more. A size another size extends
+can't be removed until that one is removed or changed.
+
+`POST /decisions/{id}/confirm` confirms a decision adopted from the spec a
+survey [started from](refine.md#start-from-specs). Its owner accepted it when
+the survey started, without anyone looking at it in a session, so it reads
+as `adopted` until a person confirms it. Accepting it again is refused: a
+person confirms it instead. Once confirmed it reads as `reviewed`.
+
+### `GET /changes` {#get-changes}
+
+The changes the caller made in the open session, newest first. With
+`everyone=true`, every person's. A change is one request in which a person
+decided something: `change` (a `POST /changes`, size or pattern added),
+`accept`, `reject`, `supersede` (or a size or pattern removed) and
+`confirm`. The session reads them from the log, so a restart keeps them.
+
+| Field | Holds |
+| --- | --- |
+| `id` | The change's number: the sequence number of its first event. |
+| `kind`, `actor`, `at` | What the change did, who made it and when. |
+| `subject`, `channel`, `decision`, `choice` | The decision it acted on, and that decision's choice. For a change, the new decision. |
+| `before` | What there was before: `unresolved`, `proposed`, `accepted` or `adopted`. |
+| `replaced` | For a change that replaced a decision, that decision's id and choice; otherwise null. |
+| `events` | The sequence numbers of the events it wrote. |
+| `undone_by` | The first event of its undo, once it is undone; otherwise null. |
+| `can_undo`, `why_not` | Whether the caller can undo it now, and if not, why. |
+
+### `POST /changes/{id}/undo` {#post-undo}
+
+Undoes a change. Undo never removes events: it writes new ones, each
+carrying `undoes`, the change's number, that put back what was there:
+
+| Change | Undo writes |
+| --- | --- |
+| a change | `decision.superseded` for the new decision, and `decision.accepted` for the one it replaced, if any, which is then current again |
+| an acceptance of a proposal | `decision.superseded`, leaving the subject unresolved |
+| a rejection | `decision.reopened`, which makes the decision a proposal again |
+| a supersession | `decision.accepted`, which makes the decision current again |
+| a confirmation | `decision.unconfirmed`, so the decision reads as `adopted` again |
+
+A decision accepted again by an undo comes back as it was: whoever accepted
+it, adopted or reviewed, confirmed or not. Only the person who made a
+change, or the session's owner, may undo it; anyone else gets `403`. Undo
+goes from the newest back: a change on a subject and channel that a later
+change, not yet undone, also touched is refused with `422`, naming the later
+one. So is a change already undone, one whose decision the session itself
+has moved on since, a size another size now extends, and an acceptance of a
+decision that was already accepted, a reaffirmation or a review, which has
+nothing to put back.
+
+### `GET /patterns/preview?glob=GLOB` {#get-pattern-preview}
+
+The survey's tables a table pattern would match, as a person types it,
+before anything is decided. It matches exactly as a build does, part by part
+from the right and with the spec's `case_sensitive` setting. Each of its
+`tables` has the `table`, its own `disposition`, the pattern that `covered`
+it so far, its newest write on the source (`written`), and `named`: why a
+spec keeps it by name, if it does. A size seeds it, a rule anonymizes one of
+its columns, or a person accepted keeping it. `kept_by_name` lists those
+tables, since a pattern that excludes one takes it out of the copy all the
+same. A glob that isn't a table pattern, such as a plain name, is refused.
+
+### Code bases and closing {#code-and-close}
 
 `POST /code` records a code base at a revision, `code/web-app@4f2a1c`. Each
 of its `uses` is a place in the code that uses a table, column or JSON path:
@@ -494,7 +599,7 @@ that explains it:
 | Status | `error` | When |
 | --- | --- | --- |
 | 401 | `unauthorized` | The request has no token, or one that is unknown, expired or revoked, or an agent's whose sponsor holds no live token. The response has a `WWW-Authenticate: Bearer` header. |
-| 403 | `forbidden` | The caller's role doesn't allow the endpoint, the `Origin` is another site's, a write carried only the cookie and no `Origin`, or a real preview was asked of a session that doesn't serve one, or by someone other than its owner. |
+| 403 | `forbidden` | The caller's role doesn't allow the endpoint, the `Origin` is another site's, a write carried only the cookie and no `Origin`, or a real preview was asked of a session that doesn't serve one, or by someone other than its owner, or an undo of someone else's change by a person who isn't the session's owner. |
 | 404 | `not_found` | No decision, question, inquiry, subject, token or preview sample has that id or key. |
 | 409 | `claimed` | A claim on a subject another actor holds a live claim on, or on one inside or around it. The body also has their `claim`. |
 | 409 | `stale_version` | `if_version` is not the subject's version. The body also has the `subject`, its `version`, and the `events` the caller missed. |

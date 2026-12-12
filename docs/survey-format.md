@@ -139,8 +139,12 @@ The envelope has these fields:
 - `actor`, who wrote it (below).
 - `subject`, the key of what the event is about. Facts and decisions always
   have one; a question about the survey as a whole doesn't.
-- `reasoning`, why the actor did it, in its own words. Every decision event
-  must have it.
+- `reasoning`, why the actor did it, in its own words. An amendment, a
+  rejection and a stale flag must have it. A proposal, an acceptance, a
+  supersession and the events below that confirm and undo may leave it out,
+  since a person changing or confirming a decision often has nothing to add
+  to the choice itself; the API still asks a proposal made on its own for
+  one.
 - `evidence`, a list of what supports it: another event (`{"event": 40}`), a
   place in a code base (`{"code": "code/web-app@4f2a1c", "path":
   "app/models/contact.rb", "line": 12}`), or a PII scan finding (`{"scan":
@@ -158,7 +162,8 @@ writer gave.
 
 An **actor** is who wrote an event. It has an `id` and a `kind`:
 
-- `human`: a person. Only a person can close a session, and a person's
+- `human`: a person. Only a person can close a session, confirm a
+  decision, or write the events that undo a change, and a person's
   acceptance marks a decision as reviewed.
 - `agent`: a program, usually a language model, acting for a person. It names
   its `model` and its `sponsor`, the person it acts for.
@@ -183,10 +188,13 @@ decision.
 | `subject.renamed` | `old` | The subject's previous key, now an alias. |
 | `decision.proposed` | `choice`, `rests_on` | A proposed decision on one of the subject's channels. |
 | `decision.amended` | `decision`, `choice`, `rests_on` | A proposed decision's new choice. |
-| `decision.accepted` | `decision` | A decision accepted, or a stale one reaffirmed. |
+| `decision.accepted` | `decision`, `undoes` | A decision accepted, or a stale one reaffirmed. With `undoes`, a superseded decision made current again by an undo. |
 | `decision.rejected` | `decision` | A proposed decision turned down. |
-| `decision.superseded` | `decision`, `by` | An accepted decision that stops being current, perhaps for decision `by`. |
+| `decision.superseded` | `decision`, `by`, `undoes` | An accepted decision that stops being current, perhaps for decision `by`, or because an undo wrote it. |
 | `decision.flagged_stale` | `decision`, `cause` | A decision whose ground changed: `cause` is a fact or decision it rests on. |
+| `decision.confirmed` | `decision` | A person says a decision adopted from a starting spec looks right. |
+| `decision.unconfirmed` | `decision`, `undoes` | An undo takes a confirmation back: the decision reads as adopted again. |
+| `decision.reopened` | `decision`, `undoes` | An undo takes a rejection back: the decision is a proposal again. |
 | `question.asked` | `question`, `to`, `about` | A question, perhaps for one actor, perhaps about facts and decisions. |
 | `question.answered` | `question`, `answer` | An open question's answer. |
 | `question.withdrawn` | `question` | An open question no longer needed. |
@@ -234,6 +242,12 @@ A survey started from hand-written specs begins with a `spec.adopted` event
 for each spec file, written by the session's owner. The owner's
 `decision.accepted` events for what the files say cite them as evidence, so
 the log shows which files, at which hash, each adopted decision came from.
+
+`undoes` names the change an undo takes back, by the sequence number of the
+change's first event, which comes before the undo in the log. Undo never
+removes an event; it writes these, so the log keeps both the change and its
+undo, and the [refine session API](using/refine-api.md#post-undo) says which
+events each kind of change is undone with.
 
 ## Facts {#facts}
 
@@ -304,6 +318,24 @@ A session can accept decisions as its own actor, such as `session/survey`.
 A decision a session accepted is **unreviewed** until a person accepts it
 again, which marks it reviewed.
 
+A decision its owner accepted from the spec a survey started from cites a
+`spec.adopted` event as evidence, and reads as **adopted**: a person accepted
+it, but nobody looked at it in a session. A `decision.confirmed` event from a
+person marks it reviewed, and `decision.unconfirmed` makes it adopted again.
+Accepting an adopted decision again is refused unless it is stale, since a
+person confirms it instead. Accepting a stale one again clears the flag as
+usual, and it reads as reviewed, since a person looked at it.
+
+Two transitions exist only to undo a person's change, and carry `undoes`:
+
+- `decision.reopened` returns a rejected decision to `proposed`, with no
+  decider.
+- `decision.accepted` makes a superseded decision current again, when no
+  other decision is current on its subject and channel. It comes back as it
+  was, with the same decider and the same adopted, confirmed or reviewed
+  standing. Nothing else accepts a superseded decision, and an undo accepts
+  nothing else.
+
 ### Stale flags {#stale}
 
 A decision's `rests_on` lists the facts and decisions it depends on. When one
@@ -330,8 +362,8 @@ written. The state holds:
   version: the sequence number of its last event;
 - the current decision on each subject's channel;
 - the open questions, the stale decisions, and counts of what is unresolved:
-  proposed decisions, stale decisions, open questions and unreviewed
-  decisions;
+  proposed decisions, stale decisions, open questions, unreviewed decisions
+  and adopted decisions nobody has confirmed;
 - each code base's current revision, the open session, and the last
   rendering of each spec.
 

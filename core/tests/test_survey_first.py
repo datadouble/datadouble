@@ -220,7 +220,7 @@ def test_the_survey_accepts_its_own_decisions_unreviewed(ran: Run) -> None:
     assert isinstance(phone.choice, HandlingChoice)
     assert phone.choice.method is Method.FAKE
     assert phone.rests_on
-    assert "phone in 1 of 1 sampled values" in phone.reasoning
+    assert "phone in 1 of 1 sampled values" in (phone.reasoning or "")
     assert current.decision(contacts("email"), Channel.HANDLING) is None
     drifted = [r for r in current.proposed() if r.subject == contacts("email")]
     assert [r.proposed_by.kind for r in drifted] == [ActorKind.UNKNOWN]
@@ -614,7 +614,9 @@ def test_hand_written_choices_the_survey_agrees_with_are_accepted(
         (accepted,) = [
             e for e in found if isinstance(e, DecisionAccepted) and e.decision == record.id
         ]
-        assert accepted.reasoning.startswith("the pipeline's spec files make the same choice")
+        assert (accepted.reasoning or "").startswith(
+            "the pipeline's spec files make the same choice"
+        )
 
 
 def reshaped(
@@ -871,4 +873,4 @@ def test_a_generated_columns_facts_ground_its_sources_rule(ran: Run) -> None:
     }
     assert email in grounds.values()
     assert lower in grounds.values()
-    assert "(found in email_lower)" in decided.reasoning
+    assert "(found in email_lower)" in (decided.reasoning or "")

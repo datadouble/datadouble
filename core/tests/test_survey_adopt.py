@@ -41,7 +41,7 @@ from datadouble.survey.model import (
 from datadouble.survey.render import render
 from datadouble.survey.serve import AsOwner, application
 from datadouble.survey.session import ACTOR, Options, Refine, SessionError
-from datadouble.survey.state import Coverage, RefusedError, State
+from datadouble.survey.state import Coverage, RefusedError, Review, State
 from fakes import table
 
 FIXTURES = Path(__file__).parent / "fixtures" / "survey"
@@ -167,18 +167,21 @@ def test_the_spec_files_are_recorded_and_cited(started: Refine) -> None:
     assert {event.actor.id for event in accepted} == {"ana"}
 
 
-def test_settings_are_proposed_by_the_unknown_actor_and_accepted_as_reviewed(
+def test_settings_are_proposed_by_the_unknown_actor_and_read_as_adopted(
     started: Refine,
 ) -> None:
     state = started.state
     email = state.decision(ColumnKey(CUSTOMERS, ColumnName("email")), Channel.HANDLING)
     assert email is not None
-    assert (email.status, email.proposed_by, email.reviewed) == (
+    assert (email.status, email.proposed_by, email.review) == (
         DecisionStatus.ACCEPTED,
         UNKNOWN,
-        True,
+        Review.ADOPTED,
     )
-    assert state.unresolved().unreviewed == 0
+    assert not email.reviewed
+    unresolved = state.unresolved()
+    assert unresolved.unreviewed == 0
+    assert unresolved.adopted == len(state.current)
     size = state.decision(SizeKey("dev"), Channel.SIZES)
     assert size is not None
     assert size.status is DecisionStatus.ACCEPTED
@@ -234,7 +237,7 @@ def test_tables_a_pattern_covers_read_as_decided(started: Refine) -> None:
     backup = state.decision(PatternKey("*_backup"), Channel.DISPOSITION)
     assert backup is not None
     assert backup.choice == DispositionChoice(disposition=Disposition.EXCLUDE)
-    assert (backup.proposed_by, backup.reviewed) == (UNKNOWN, True)
+    assert (backup.proposed_by, backup.review) == (UNKNOWN, Review.ADOPTED)
     backups = TableKey(("orders_backup",))
     assert state.covering(backups, case_sensitive=False) == Coverage(
         PatternKey("*_backup"), Disposition.EXCLUDE, backup.id

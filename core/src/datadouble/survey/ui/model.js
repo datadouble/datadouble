@@ -25,6 +25,9 @@ export const EVENT_TYPES = [
   "decision.rejected",
   "decision.superseded",
   "decision.flagged_stale",
+  "decision.confirmed",
+  "decision.unconfirmed",
+  "decision.reopened",
   "question.asked",
   "question.answered",
   "question.withdrawn",
@@ -608,7 +611,8 @@ export function describeEvidence(item) {
 /**
  * What a person may do to a decision from the page, if they hold the owner's role.
  * A proposal can be accepted or rejected. An accepted decision that is stale,
- * or that no person accepted, can be accepted again, which reviews it.
+ * or that only a session accepted, can be accepted again, which reviews it.
+ * One adopted from a starting spec is confirmed instead.
  */
 export function actionsFor(decision, owner) {
   if (!owner) {
@@ -617,10 +621,13 @@ export function actionsFor(decision, owner) {
   if (decision.status === "proposed") {
     return ["accept", "reject"];
   }
-  if (decision.status === "accepted" && (decision.stale.length > 0 || !decision.reviewed)) {
+  if (decision.status !== "accepted") {
+    return [];
+  }
+  if (decision.stale.length > 0 || decision.review === "unreviewed") {
     return ["accept"];
   }
-  return [];
+  return decision.review === "adopted" ? ["confirm"] : [];
 }
 
 /**

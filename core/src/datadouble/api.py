@@ -537,6 +537,10 @@ class _RefineSession(_Request):
     allow_hosts: tuple[str, ...] = ()
     """More host names clients may reach the session by, such as a proxy's or a tunnel's.
     A request whose ``Host`` names none of the session's names is refused."""
+    restart_help: Path | None = None
+    """A Markdown file with the deployment's own steps to restart the session. The web view
+    shows them wherever a source's connection variable must be set, which the session reads
+    only when it starts."""
     owner: str | None = None
     """The person starting the session (default: the operating-system user)."""
     allow_real_preview: bool = False
@@ -1374,6 +1378,17 @@ def _sources(
     return found
 
 
+def _restart_help(path: Path | None) -> str | None:
+    """The text of ``--restart-help``, read when the session starts; a file it can't read fails."""
+    if path is None:
+        return None
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        message = f"can't read --restart-help {path}: {error}"
+        raise refining.SessionError(message) from error
+
+
 def _refine_serve(
     request: RefineServeRequest | RefineOpenRequest, registry: Registry
 ) -> RefineServeResponse:
@@ -1384,6 +1399,7 @@ def _refine_serve(
         sys.stderr.flush()
 
     parse_listen(request.listen)
+    restart_help = _restart_help(request.restart_help)
     spec = None
     if request.spec is not None:
         spec = load_spec(request.spec)
@@ -1409,6 +1425,9 @@ def _refine_serve(
         refine = refining.Refine.start(request.state, options, None, note)
         stack.callback(refine.stop)
         refine.real_preview = request.allow_real_preview
+        refine.restart_help = restart_help
+        if spec is not None:
+            refine.variables = sourcing.connection_variables(spec)
         judging = None
         if spec is not None:
             judging = _sources(refine, spec, registry, (request, stack), note)
