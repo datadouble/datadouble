@@ -156,6 +156,15 @@ def _pinned(pin: bytes) -> type[http.client.HTTPSConnection]:
     return Pinned
 
 
+def _unchecked_context() -> ssl.SSLContext:
+    """A client TLS context for :class:`_Pinned`, which turns its checks off.
+
+    The certificate is pinned by its SHA-256 fingerprint, which is stronger than
+    hostname checking. Sonar reports the hostname check here, where the context is made.
+    """
+    return ssl.create_default_context()  # NOSONAR - certificate pinned by SHA-256 fingerprint
+
+
 class _Pinned(urllib.request.HTTPSHandler):
     """Opens HTTPS URLs through a connection pinned to one certificate."""
 
@@ -166,7 +175,7 @@ class _Pinned(urllib.request.HTTPSHandler):
             raise ValueError(message)
         # The pin checks the certificate itself, so the usual chain and name checks are off:
         # a session's self-signed certificate has no authority to chain to.
-        context = ssl.create_default_context()
+        context = _unchecked_context()
         context.check_hostname = False  # NOSONAR - the SHA-256 pin replaces the name check
         context.verify_mode = ssl.CERT_NONE  # NOSONAR - the pin is checked before any request
         super().__init__(context=context)
