@@ -21,19 +21,27 @@ The pass is the session's own work, so a restarted session carries it on by
 itself: a table whose ``survey`` inquiry was answered is done, and every
 other kept table is judged again. Once every table is done, the pass does
 nothing. A table that fails ends its inquiry as failed and the pass moves on;
-the next start tries it again. When the judge model fails for several tables
-in a row, the pass stops until the session starts again.
+the next start tries it again.
+
+A pass can run all night, so a judge model that goes away for a while
+doesn't end it. A table whose call fails goes to the back of the line and
+is tried again, up to three times. When calls for several tables in a row
+fail, the model is taken to be down: the pass waits, longer each time up to
+ten minutes, and carries on once a call succeeds, without counting the wait
+against any table.
 """
 
 import threading
+import time
 import traceback
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 from pydantic import JsonValue
 
+from datadouble import progress
 from datadouble.catalog import Table
 from datadouble.classify import Judge, ModelEntry
 from datadouble.engine import EngineError, Profile, Profiling, TableStats
@@ -76,15 +84,29 @@ FAILED: Final = (
 """A table's error when its survey failed. Engines' and models' messages can quote a value."""
 UNJUDGED: Final = "the judge model gave the table no verdicts; the next start tries it again"
 """A table's error when the judge read it and found nothing to say."""
-HALTED: Final = (
-    "the judge model failed for several tables in a row, so the pass stopped; it carries on"
-    " when the session starts again"
+JUDGE_FAILED: Final = (
+    "the judge model's calls for the table failed three times; the next start tries it again"
 )
-"""The pass's error when the judge stopped."""
+"""A table's error when its own calls kept failing while the model answered others."""
 NO_CATALOG: Final = (
     "the pass couldn't read the source's catalog; it tries again when the session restarts"
 )
-"""The pass's error when it couldn't start."""
+"""The pass's error when it couldn't read what to judge."""
+BROKEN: Final = (
+    "the pass failed before it judged anything; the session's own output, inside the"
+    " boundary, says why, and the pass tries again when the session restarts"
+)
+"""The pass's error when something unexpected ended it."""
+WAITING: Final = "waiting for the judge"
+"""The pass's state while it waits for the judge model to come back."""
+BACKOFF: Final = (60.0, 120.0, 240.0, 480.0, 600.0)
+"""Seconds the pass waits for a judge model that seems down, the first time, the second..."""
+_TRIES = 3
+"""Calls a table gets while the model answers other tables."""
+_DOWN = 3
+"""Tables whose calls fail in a row, with none succeeding, before the model counts as down."""
+_POLL = 1.0
+"""Seconds between checks that the session is still running, while the pass waits."""
 _KEEP = DispositionChoice(disposition=Disposition.KEEP)
 
 
@@ -162,25 +184,40 @@ class JudgePass:
         self._columns_judged = 0
         self._errors: list[str] = []
         self._skipped = 0
-        self._halted = False
+        self.backoff: tuple[float, ...] = BACKOFF
+        """Seconds to wait for a judge model that seems down, the first time, the second..."""
+        self._failing: set[TableKey] = set()
+        """Tables whose last call failed since a call last succeeded."""
+        self._outages = 0
+        self._until = 0.0
+        """When the pass may call the judge again, on the monotonic clock."""
+        self._tries: dict[TableKey, int] = {}
+        self._asked: dict[TableKey, int] = {}
+        """Each table's running inquiry, kept while it waits for another turn."""
+        self._stats_lock = threading.Lock()
         self._stats: dict[SourceName, Mapping[TableName, TableStats]] = {}
         self._keys: dict[TableName, TableKey] = {}
 
     def start(self) -> threading.Thread:
         """Start the pass in the background; the thread it runs in, which ends with the pass."""
-        thread = threading.Thread(target=self._plan, name="judge-pass", daemon=True)
+        thread = threading.Thread(target=self._main, name="judge-pass", daemon=True)
         thread.start()
         return thread
 
     def report(self) -> JsonValue:
         """How far the pass has got: its state, tables and columns judged, and its errors.
 
-        The state is ``starting``, ``running``, ``done`` once every table has
-        been tried, or ``stopped`` when it stopped before that.
+        The state is ``starting``; ``running``, or ``waiting for the judge``
+        while the judge model seems down; ``done`` once every table has been
+        tried; ``stopped`` when the session stopped first; or ``failed`` when
+        the pass couldn't go on, which the next start tries again.
         """
         with self._lock:
+            state = self._state
+            if state == "running" and time.monotonic() < self._until:
+                state = WAITING
             return {
-                "state": self._state,
+                "state": state,
                 "tables": self._tables,
                 "judged": self._judged,
                 "failed": self._failed,
@@ -193,30 +230,35 @@ class JudgePass:
 
     # Planning
 
+    def _main(self) -> None:
+        # The pool holds whatever the pass raises, so an unexpected failure ends it here.
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="judge-pass") as one:
+            error = one.submit(self._plan).exception()
+        if error is not None:
+            trace = "".join(traceback.format_exception(error))
+            self.log(f"the judge pass failed:\n{trace}")
+            self._error(BROKEN)
+            self._finish("failed")
+
     def _plan(self) -> None:
-        found: tuple[SourceCatalog, ...] | None = None
         try:
             found = sourcing.sources(self.spec, self.registry)
         except (EngineError, RegistryError, SurveyError) as error:
             self.log(f"the judge pass couldn't read the catalog: {error}")
-        finally:
-            # Whatever stopped the read, the report says the pass stopped.
-            if found is None:
-                self._error(NO_CATALOG)
-                self._finish(stopped=True)
-        if found is not None:
-            self._judge_all(found)
-
-    def _judge_all(self, found: Sequence[SourceCatalog]) -> None:
+            self._error(NO_CATALOG)
+            self._finish("failed")
+            return
         targets = self._targets(found)
         if not targets:
-            self._finish(stopped=False)
+            self._finish("done")
             return
         json_text = self.registry.engine(self.spec.engine).capabilities().json_text
         profiler = profiling.TableProfiler(
             self.spec, found, self.options, json_text=json_text, model=self.model
         )
-        width = min(1 if self.model is None else self.model[1].concurrency, len(targets))
+        # A slot of the model is left for the verdicts and examples people ask for.
+        concurrency = 1 if self.model is None else self.model[1].concurrency
+        width = min(max(concurrency - 1, 1), len(targets))
         judge = (
             "with no judge model, so only the detectors run"
             if self.model is None
@@ -226,14 +268,23 @@ class JudgePass:
             self._state = "running"
         self.log(f"the judge pass judges {len(targets)} tables, {width} at a time, {judge}")
         with ThreadPoolExecutor(max_workers=width, thread_name_prefix="judge-pass") as pool:
-            running = {pool.submit(self._one, profiler, target): target for target in targets}
-            for future in as_completed(running):
-                error = future.exception()
-                if error is not None:
-                    # Only inside the boundary: an engine's or a model's message can quote a value.
-                    trace = "".join(traceback.format_exception(error))
-                    self.log(f"the judge pass failed on {running[future].key}:\n{trace}")
-        self._finish(stopped=self._stopping())
+            running: dict[Future[bool], _Target] = {
+                pool.submit(self._one, profiler, target): target for target in targets
+            }
+            while running:
+                finished, _ = wait(running, return_when=FIRST_COMPLETED)
+                for future in finished:
+                    target = running.pop(future)
+                    failure = future.exception()
+                    if failure is not None:
+                        # Only inside the boundary: an engine's or a model's message can quote
+                        # a value.
+                        trace = "".join(traceback.format_exception(failure))
+                        self.log(f"the judge pass failed on {target.key}:\n{trace}")
+                    elif future.result():
+                        # The table waits for another turn, at the back of the line.
+                        running[pool.submit(self._one, profiler, target)] = target
+        self._finish("stopped" if self._stopping() else "done")
 
     def _targets(self, found: Sequence[SourceCatalog]) -> list[_Target]:
         catalog = merge(found)
@@ -264,43 +315,97 @@ class JudgePass:
     # Judging
 
     def _stopping(self) -> bool:
-        with self._lock:
-            halted = self._halted
-        return halted or self.refine.closed or self.refine.stopped
+        return self.refine.closed or self.refine.stopped
 
-    def _one(self, profiler: profiling.TableProfiler, target: _Target) -> None:
-        """Judge one table, as one ``survey`` inquiry; a failure ends it and goes to the pool."""
+    def _one(self, profiler: profiling.TableProfiler, target: _Target) -> bool:
+        """Take one turn at a table, as its ``survey`` inquiry; True when it needs another.
+
+        A failure ends the inquiry as failed and goes on to the pool.
+        """
         if self._stopping():
-            return
-        try:
-            asked = self.refine.record(
-                InquiryAsked(
-                    actor=SURVEY_ACTOR,
-                    subject=target.key,
-                    inquiry=InquiryKind.SURVEY,
-                    reasoning=ASKED,
-                )
-            ).seq
-        except ClosedError:
-            return
+            return False
+        asked = self._asked.get(target.key)
+        if asked is None:
+            try:
+                asked = self.refine.record(
+                    InquiryAsked(
+                        actor=SURVEY_ACTOR,
+                        subject=target.key,
+                        inquiry=InquiryKind.SURVEY,
+                        reasoning=ASKED,
+                    )
+                ).seq
+            except ClosedError:
+                return False
+            self._asked[target.key] = asked
         ended = False
+        again = False
         try:
-            profiled = profiler.judge(self._profile(profiler, target))
-            self._note_skipped(profiler)
-            if self.model is not None and not profiler.judging:
-                # The judge stopped, perhaps while another table failed: this one waits too.
-                self._end(asked, target, UNJUDGED)
-                self._halt()
-            elif profiled is None:
-                self._end(asked, target, UNJUDGED)
-            else:
-                self._record(profiler, target, asked, profiled)
+            again = self._turn(profiler, target, asked)
             ended = True
         except ClosedError:
             ended = True
         finally:
             if not ended:
                 self._end(asked, target, FAILED)
+        return again
+
+    def _turn(self, profiler: profiling.TableProfiler, target: _Target, asked: int) -> bool:
+        self._wait_for_judge()
+        profiled = self._profile(profiler, target)
+        try:
+            judged = profiler.judge(profiled)
+        except profiling.JudgeCallError:
+            self._note_skipped(profiler)
+            return self._call_failed(asked, target)
+        self._note_skipped(profiler)
+        self._call_worked()
+        if judged is None:
+            self._end(asked, target, UNJUDGED)
+        else:
+            self._record(profiler, target, asked, judged)
+        return False
+
+    def _wait_for_judge(self) -> None:
+        """Wait while the judge model seems down; raise ClosedError if the session stops."""
+        while True:
+            with self._lock:
+                remaining = self._until - time.monotonic()
+            if remaining <= 0:
+                return
+            if self._stopping():
+                raise ClosedError
+            time.sleep(min(remaining, _POLL))
+
+    def _call_failed(self, asked: int, target: _Target) -> bool:
+        """Count a table's failed call; True when it gets another turn."""
+        with self._lock:
+            self._failing.add(target.key)
+            down = len(self._failing) >= _DOWN
+            delay = self.backoff[min(self._outages, len(self.backoff) - 1)]
+            if down:
+                self._outages += 1
+                self._until = time.monotonic() + delay
+                tries = 0
+            else:
+                tries = self._tries[target.key] = self._tries.get(target.key, 0) + 1
+            failing = len(self._failing)
+        if down:
+            self.log(
+                f"the judge model failed for {failing} tables in a row; the judge pass waits"
+                f" {progress.duration(delay)} for it"
+            )
+            return True
+        if tries < _TRIES:
+            return True
+        self._end(asked, target, JUDGE_FAILED)
+        return False
+
+    def _call_worked(self) -> None:
+        with self._lock:
+            self._failing.clear()
+            self._outages = 0
+            self._until = 0.0
 
     def _profile(
         self, profiler: profiling.TableProfiler, target: _Target
@@ -320,17 +425,16 @@ class JudgePass:
 
     def _stats_of(self, name: SourceName, reading: Profile) -> Mapping[TableName, TableStats]:
         """Every table's statistics on one source, read once for the whole pass."""
-        with self._lock:
+        with self._stats_lock:
             found = self._stats.get(name)
-        if found is None:
-            try:
-                found = {stats.table: stats for stats in reading.stats()}
-            except EngineError:
-                self.log(f"the judge pass couldn't read the statistics of source {name}")
-                found = {}
-            with self._lock:
+            if found is None:
+                try:
+                    found = {stats.table: stats for stats in reading.stats()}
+                except EngineError:
+                    self.log(f"the judge pass couldn't read the statistics of source {name}")
+                    found = {}
                 self._stats[name] = found
-        return found
+            return found
 
     def _record(
         self,
@@ -394,21 +498,14 @@ class JudgePass:
         for note in new:
             self.log(f"the judge pass: {note}")
 
-    def _halt(self) -> None:
-        with self._lock:
-            self._halted = True
-        self._error(HALTED)
-
     def _error(self, message: str) -> None:
-        """Note an error in the report, once: several workers may find the judge stopped."""
+        """Note an error in the report, once, keeping the latest."""
         with self._lock:
             self._errors = list(dict.fromkeys([*self._errors, message]))[-_ERRORS:]
 
-    def _finish(self, *, stopped: bool) -> None:
+    def _finish(self, state: str) -> None:
         with self._lock:
-            self._state = "stopped" if stopped else "done"
+            self._state = state
             judged, tables, failed = self._judged, self._tables, self._failed
-        self.log(
-            f"the judge pass {'stopped' if stopped else 'is done'}: {judged} of {tables} tables"
-            f" judged, {failed} failed"
-        )
+        said = {"done": "is done", "stopped": "stopped", "failed": "failed"}[state]
+        self.log(f"the judge pass {said}: {judged} of {tables} tables judged, {failed} failed")

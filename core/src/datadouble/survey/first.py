@@ -361,16 +361,39 @@ class Recorder:
     # Writing
 
     def _fact(self, subject: SubjectKey, fact: Fact) -> int:
-        evidence = () if self.answering is None else (EventEvidence(event=self.answering),)
-        event = FactObserved(
-            actor=sessions.SURVEY_ACTOR, subject=subject, fact=fact, evidence=evidence
-        )
-        seq = self.refine.record(event, contradict=self.answering is not None).seq
-        self.written.append(seq)
-        self.facts += 1
+        """Write a fact; one that answers a judge pass reuses the same fact already written.
+
+        A table the pass tried before, and that failed or was cut off partway
+        through writing its answer, would otherwise hold each fact twice.
+        """
+        seq = None if self.answering is None else self._held(subject, fact)
+        if seq is None:
+            evidence = () if self.answering is None else (EventEvidence(event=self.answering),)
+            event = FactObserved(
+                actor=sessions.SURVEY_ACTOR, subject=subject, fact=fact, evidence=evidence
+            )
+            seq = self.refine.record(event, contradict=self.answering is not None).seq
+            self.written.append(seq)
+            self.facts += 1
         if fact.fact in _GROUNDS:
             self.grounds.setdefault(subject, []).append(seq)
         return seq
+
+    def _held(self, subject: SubjectKey, fact: Fact) -> int | None:
+        """The survey's own fact that says ``fact`` about ``subject`` and still holds, if any."""
+        with self.refine.reading() as state:
+            filed = state.subject(subject)
+            held = () if filed is None else (state.facts[seq] for seq in filed.facts)
+            return next(
+                (
+                    record.id
+                    for record in held
+                    if record.contradicted is None
+                    and record.actor == sessions.SURVEY_ACTOR
+                    and record.fact == fact
+                ),
+                None,
+            )
 
     def _decide(
         self, subject: SubjectKey, choice: Choice, reasoning: str, rests_on: tuple[int, ...] = ()

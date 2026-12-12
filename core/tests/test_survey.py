@@ -338,6 +338,44 @@ def test_a_batch_that_cant_sync_leaves_the_log_torn(
         observe(survey, EMAIL)
 
 
+def test_a_survey_started_in_memory_reaches_the_disk_whole_at_its_commit(tmp_path: Path) -> None:
+    path = tmp_path / EVENTS
+    survey = Survey.start(path, SpecName("crm"), 2)
+    survey.append(SessionOpened(actor=REFINE, mode=SessionMode.REFINE, owner=ANA.id))
+    observe(survey, EMAIL)
+    assert not path.exists()
+    assert survey.snapshot().count(b"\n") == 3
+    survey.commit()
+    survey.commit()
+    observe(survey, EMAIL)
+    survey.close()
+    assert replay(path).state.seq == 3
+
+
+def test_a_survey_never_committed_leaves_nothing(tmp_path: Path) -> None:
+    path = tmp_path / EVENTS
+    survey = Survey.start(path, SpecName("crm"), 2)
+    survey.append(SessionOpened(actor=REFINE, mode=SessionMode.REFINE, owner=ANA.id))
+    survey.close()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_commit_leaves_a_log_that_appeared_meanwhile_alone(tmp_path: Path) -> None:
+    path = tmp_path / EVENTS
+    survey = Survey.start(path, SpecName("crm"), 2)
+    path.write_bytes(b"someone else's")
+    with pytest.raises(SurveyError, match="appeared while the survey was starting"):
+        survey.commit()
+    assert path.read_bytes() == b"someone else's"
+
+
+@pytest.mark.usefixtures("survey")
+def test_a_survey_with_no_file_writes_nothing(path: Path) -> None:
+    unwritten = Survey(path.with_name("other.jsonl"), None, replay(path))
+    with pytest.raises(SurveyError, match="was never written"):
+        observe(unwritten, EMAIL)
+
+
 def _short_writes() -> Callable[[int, bytes], int]:
     """An ``os.write`` that writes five bytes, then fails as a full disk does."""
     write = os.write

@@ -95,7 +95,9 @@ a self-signed certificate, the fingerprint.
    (`docs/using/refine.md#judge-pass`); `get_survey`'s `judge_pass` says
    how far it has got. Its proposals come from `session/survey`. Work
    through what it has proposed so far, and check `judge_pass` again before
-   saying the survey is done.
+   saying the survey is done. Its state `waiting for the judge` means the
+   model seems down and the pass waits for it; `failed` means a restart of
+   the session is needed to try again.
 3. **Read a subject in full.** `get_subject` returns its facts, decisions,
    questions, inquiries and events, and its `version`. Every write about it
    sends that version as `if_version`.

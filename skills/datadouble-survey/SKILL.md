@@ -186,7 +186,12 @@ values. Only drift's questions wait for a person. Then, in the background,
 its judge pass (`#judge-pass`) does what `datadouble survey` does for the
 tables with such columns, and proposes rules on top of `keep_real` where it
 finds something. `GET /survey`'s `judge_pass` says how far it has got; wait
-for `done` before telling the person the survey is complete. Such a survey
+for `done` before telling the person the survey is complete. `waiting for
+the judge` means the judge model seems down and the pass will carry on when
+it answers; `failed` means the pass couldn't go on, and restarting the
+session tries again. A new survey's start is written whole or not at all,
+so if the session dies while starting, serving the same state directory
+again simply starts over. Such a survey
 needs `--table-parts` to match how the specs name tables: 1 when they name
 tables bare (a MySQL URL that names the database), 2 for `database.table`,
 and so on. With the wrong number every rule becomes a question instead of

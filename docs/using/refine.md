@@ -281,8 +281,14 @@ session says which.
 Only a new survey does this, and only once. Later sessions on the same state
 directory run drift alone, as the next section describes. A session with
 `--specs` but no `--spec` can't read the catalog, so it runs drift alone too,
-and a person accepts each proposal. If the session stops before it has
-written the start, delete the state directory and serve it again.
+and a person accepts each proposal.
+
+A new survey's first open is written whole or not at all. The session holds
+the whole start in memory, header, catalog, drift and adoption, and writes
+it to `events.jsonl` in one step, as a new file renamed into place. A
+session that fails or is killed before that step leaves no log behind, so
+serving the state directory again simply starts the survey over. There is
+never a survey that adopted half its specs.
 
 ### The judge pass {#judge-pass}
 
@@ -304,25 +310,46 @@ unresolved, with the specs' `keep_real` still current, until a person
 decides. Where the evidence shows nothing, the pass writes the facts and
 proposes nothing.
 
-The pass judges as many tables at once as the judge model's `concurrency`
-allows, and each table opens its own connection to the source, so
-inquiries people ask keep running beside it. Without a judge model, it
-profiles one table at a time and runs only the detectors.
+The pass judges one table fewer at once than the judge model's
+`concurrency` allows, so a `verdict` or `example` inquiry a person asks
+finds the model free rather than waiting behind the whole pass. A model
+that takes one call at a time is shared with the pass call by call. Each
+table opens its own connection to the source, so other inquiries keep
+running beside it. Without a judge model, the pass profiles one table at a
+time and runs only the detectors.
 
-`GET /survey`'s `judge_pass` says how far the pass has got: its state
-(`starting`, `running`, `done`, or `stopped`), the tables and columns judged
-out of the total, the tables that failed, the judge model, and the latest
-errors. The web view shows it as a line under the counts, which updates as
-the pass goes. A survey that didn't start from its specs has no pass, and
+`GET /survey`'s `judge_pass` says how far the pass has got: its state, the
+tables and columns judged out of the total, the tables that failed, the
+judge model, and the latest errors. The state is one of:
+
+- `starting`, while it reads the catalog;
+- `running`;
+- `waiting for the judge`, while the judge model seems down (below);
+- `done`, once every table has been tried;
+- `stopped`, when the session stopped first;
+- `failed`, when the pass couldn't go on, such as when it couldn't read the
+  catalog. The next start tries again.
+
+The web view shows it as a line under the counts, which updates as the pass
+goes. A survey that didn't start from its specs has no pass, and
 `judge_pass` is `null`.
 
 A pass can take hours on a large database, and the session stays usable all
-the while. A table that fails ends its inquiry as `failed`, and the pass
-moves on. Its error quotes nothing from the source; the session's own
-output, inside the boundary, says what went wrong. When the judge model
-fails for three tables in a row, the pass stops. A restarted session carries
-the pass on by itself: a table whose `survey` inquiry was answered is done,
-and every other table is judged again. Once every table is done, the pass
+the while. A judge model that goes away for a while doesn't end it. A table
+whose call to the model fails goes to the back of the line and gets another
+turn, up to three in all, while the model answers other tables. When calls
+for three tables in a row fail and none succeeds, the pass takes the model
+to be down: it waits a minute, then two, then four, up to ten minutes
+between tries, and carries on as soon as a call succeeds. No table loses a
+turn while it waits.
+
+A table that fails for any other reason ends its inquiry as `failed`, and
+the pass moves on. Its error quotes nothing from the source; the session's
+own output, inside the boundary, says what went wrong. A restarted session
+carries the pass on by itself: a table whose `survey` inquiry was answered
+is done, and every other table is judged again. A table cut off partway
+through writing its answer writes no fact twice when it is judged again: a
+fact the survey already holds is reused. Once every table is done, the pass
 does nothing.
 
 ### Hand edits between sessions {#hand-edits}

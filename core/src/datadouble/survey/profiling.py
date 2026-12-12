@@ -119,6 +119,13 @@ class ProfilingError(Exception):
     """A survey's profiling that cannot be carried out."""
 
 
+class JudgeCallError(ProfilingError):
+    """A call to the judge model that failed, after its retries, for a patient profiler.
+
+    The message names the table only: a model's own message can quote what it read.
+    """
+
+
 class Treatment(StrEnum):
     """What the spec does with a table today."""
 
@@ -1011,6 +1018,8 @@ class _Run:
         self.judged = 0
         self.calls = 0
         self.failed_in_a_row = 0
+        self.patient = False
+        """Whether a failed call is the caller's to retry, rather than a reason to stop judging."""
 
     def _treatments(self) -> dict[TableName, Treatment]:
         found = dict.fromkeys(self.catalog.names(), Treatment.COPIED)
@@ -1371,13 +1380,8 @@ class _Run:
             for chunk in slices(
                 part_rows, max(budget - extra, budget // 2), self.options.judge_calls
             ):
-                judge = self.judge
-                if judge is None:
-                    return None
-                try:
-                    answer = judge.judge(part, chunk, part_more)
-                except ClassifyError as error:
-                    self._failed(table, error)
+                answer = self._call(table, part, chunk, part_more)
+                if answer is None:
                     return None
                 with self._judging:
                     self.calls += 1
@@ -1398,13 +1402,32 @@ class _Run:
                 self.judged += 1
         return found if answered else None
 
+    def _call(
+        self, table: str, part: Brief, rows: Sequence[Row], more: Mapping[str, Sequence[str]]
+    ) -> Judgement | None:
+        """One call to the judge; None when there is no judge, or the call failed.
+
+        A patient run raises :class:`JudgeCallError` for a failed call instead.
+        """
+        judge = self.judge
+        if judge is None:
+            return None
+        try:
+            return judge.judge(part, rows, more)
+        except ClassifyError as error:
+            self._failed(table, error)
+            if self.patient:
+                message = f"the judge model's call for {table} failed"
+                raise JudgeCallError(message) from error
+            return None
+
     def _failed(self, table: str, error: ClassifyError) -> None:
         """Record a table lost to a failed call; stop using the model after several in a row."""
         with self._judging:
             if self.judge is None:
                 return
             self.failed_in_a_row += 1
-            if self.failed_in_a_row >= _FAILED_IN_A_ROW:
+            if self.failed_in_a_row >= _FAILED_IN_A_ROW and not self.patient:
                 self.skipped.append(
                     f"judging with model {self._name()} stopped after {self.failed_in_a_row}"
                     f" tables in a row failed, the last {table}: {error}"
@@ -1537,16 +1560,13 @@ class TableProfiler:
         if model is not None:
             self._run.judge, self._run.entry = model
         self._run.covered = set()
+        # The pass retries a failed call itself, so the judge is never switched off.
+        self._run.patient = True
 
     @property
     def catalog(self) -> Catalog:
         """Every source's catalog, merged."""
         return self._run.catalog
-
-    @property
-    def judging(self) -> bool:
-        """Whether the judge model still judges: it stops after several tables in a row fail."""
-        return self._run.judge is not None
 
     @property
     def skipped(self) -> tuple[str, ...]:
@@ -1572,7 +1592,9 @@ class TableProfiler:
         """``profiled`` with the judge's verdicts; None when the judge read it and gave none.
 
         A table the judge has nothing to read of, or that no judge runs for,
-        comes back as it was. Either way the values kept for the judge go.
+        comes back as it was. A failed call raises :class:`JudgeCallError`,
+        and the judge stays on for the next table. Whatever happens, the
+        values kept for the judge go: a retry profiles the table again.
         """
         name = profiled.table
         try:

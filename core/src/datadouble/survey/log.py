@@ -255,17 +255,21 @@ class Survey:
     """A survey's log open for appending, and the state it builds.
 
     Use :meth:`create` for a new survey and :meth:`open` for one that exists.
-    One process at a time has a log open; the lock goes when the log is closed.
+    :meth:`start` begins a new survey in memory, written to disk all at once
+    by :meth:`commit`. One process at a time has a log open; the lock goes
+    when the log is closed.
     """
 
-    def __init__(self, path: Path, handle: BinaryIO, done: Replay) -> None:
-        """Wrap an open, locked, unbuffered log; use :meth:`create` or :meth:`open`."""
+    def __init__(self, path: Path, handle: BinaryIO | None, done: Replay) -> None:
+        """Wrap an open, locked, unbuffered log, or None for one begun in memory."""
         self.path = path
         self.state = done.state
         self.events = list(done.events)
         self.dropped = done.dropped
         self._last = done.last
         self._handle = handle
+        self._pending: bytearray | None = None
+        """A new log's lines, held until :meth:`commit` writes them."""
         self._lock = threading.Lock()
         self._torn: str | None = None
         """Why the file may hold bytes of a failed write, if it may."""
@@ -288,6 +292,45 @@ class Survey:
         _sync_directory(path.parent)
         done = Replay(State(header), (), digest(line), len(line) + 1, None)
         return cls(path, handle, done)
+
+    @classmethod
+    def start(cls, path: Path, pipeline: SpecName, table_parts: int) -> Self:
+        """Start a new log for ``path`` in memory; nothing reaches the disk until :meth:`commit`.
+
+        A session starts a survey this way, so the survey's first open is
+        written whole or not at all: a process that stops before the commit
+        leaves no log behind, and the next one starts the survey over.
+        """
+        header = Header(
+            format_version=FORMAT_VERSION,
+            pipeline=pipeline,
+            table_parts=table_parts,
+            created_at=dt.datetime.now(dt.UTC),
+        )
+        line = encode(header)
+        done = Replay(State(header), (), digest(line), len(line) + 1, None)
+        survey = cls(path, None, done)
+        survey._pending = bytearray(line + b"\n")
+        return survey
+
+    def commit(self) -> None:
+        """Write a log begun with :meth:`start` to disk all at once, and keep it open.
+
+        The lines go to a new file beside ``path``, which is synced and renamed
+        into place, so the log appears whole or not at all. A log already on
+        disk is left as it is.
+        """
+        with self._lock:
+            if self._pending is None:
+                return
+            if self.path.exists():
+                message = f"survey log {self.path} appeared while the survey was starting"
+                raise SurveyError(message)
+            write_atomically(self.path, bytes(self._pending))
+            handle = _locked(self.path, self.path.open("r+b", buffering=0))
+            handle.seek(0, os.SEEK_END)
+            self._handle = handle
+            self._pending = None
 
     @classmethod
     def open(cls, path: Path) -> Self:
@@ -335,7 +378,10 @@ class Survey:
             line = encode(stamped)
             written = EVENT.validate_json(line, context=KeyContext(self.state.header.table_parts))
             self.state.check(written)
-            descriptor = self._handle.fileno()
+            if self._pending is not None:
+                self._pending += line + b"\n"
+                return self._applied(written, line)
+            descriptor = self._handle_of()
             size = os.lseek(descriptor, 0, os.SEEK_END)
             try:
                 _write(descriptor, line + b"\n")
@@ -348,10 +394,20 @@ class Survey:
                 except OSError:
                     self._torn = str(error)
                 raise
-            self.state.apply(written)
-            self.events.append(written)
-            self._last = digest(line)
-            return written
+            return self._applied(written, line)
+
+    def _applied(self, written: Event, line: bytes) -> Event:
+        self.state.apply(written)
+        self.events.append(written)
+        self._last = digest(line)
+        return written
+
+    def _handle_of(self) -> int:
+        """The open log's file descriptor; a log begun in memory has none until its commit."""
+        if self._handle is None:
+            message = f"survey log {self.path} was never written"
+            raise SurveyError(message)
+        return self._handle.fileno()
 
     @contextmanager
     def batched(self) -> Generator[None]:
@@ -371,9 +427,9 @@ class Survey:
         finally:
             with self._lock:
                 self._batched = outer
-                if not outer and self._torn is None:
+                if not outer and self._torn is None and self._pending is None:
                     try:
-                        os.fsync(self._handle.fileno())
+                        os.fsync(self._handle_of())
                     except OSError as error:
                         self._torn = str(error)
                         raise
@@ -381,7 +437,7 @@ class Survey:
     def snapshot(self) -> bytes:
         """The log's bytes as written so far, ending at its last whole line."""
         with self._lock:
-            data = self.path.read_bytes()
+            data = self.path.read_bytes() if self._pending is None else bytes(self._pending)
         return data[: data.rfind(b"\n") + 1]
 
     def since(self, seq: int) -> list[Event]:
@@ -389,8 +445,9 @@ class Survey:
         return self.events[max(seq, 0) :]
 
     def close(self) -> None:
-        """Close the log."""
-        self._handle.close()
+        """Close the log. A log begun in memory and never committed leaves nothing on disk."""
+        if self._handle is not None:
+            self._handle.close()
 
     def __enter__(self) -> Self:
         """Use the survey in a ``with`` block that closes it."""

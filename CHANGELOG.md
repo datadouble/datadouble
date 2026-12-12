@@ -187,9 +187,11 @@ entry here says how to move to it.
   the session runs a judge pass in the background: for each kept table with
   such columns it does what `datadouble survey` does, as a new `survey`
   inquiry, writes the facts and proposes rules on top of `keep_real`. It
-  judges as many tables at once as the judge model allows, carries on after
-  a restart from the tables it hasn't finished, and runs the detectors alone
-  when there is no judge model. `GET /survey` reports its progress as
+  judges one table fewer at once than the judge model allows, waits out a
+  model that goes away, carries on after a restart from the tables it
+  hasn't finished without writing a fact twice, and runs the detectors
+  alone when there is no judge model. A new survey's first open is written
+  whole or not at all, so a session killed partway starts it over. `GET /survey` reports its progress as
   `judge_pass`, which the MCP server's `get_survey` passes on, and the web
   view shows it as a line that updates as the pass goes. `GET
   /subjects/{key}` now answers for a table or column with no history of its

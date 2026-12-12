@@ -134,6 +134,16 @@ test("the judge pass's progress reads as one line", () => {
     "Judge pass done with no judge model, so only the detectors ran: 11 of 12 tables, 30 of 140 columns judged, 1 failed; latest error: crm.orders: it failed",
   );
   assert.equal(model.describePass({ ...pass, state: "stopped" }), "Judge pass stopped: 3 of 12 tables, 30 of 140 columns judged");
+  assert.equal(
+    model.describePass({ ...pass, state: "waiting for the judge" }),
+    "Judge pass waiting for the judge model to come back: 3 of 12 tables, 30 of 140 columns judged",
+  );
+  assert.equal(
+    model.describePass({ ...pass, state: "failed", errors: ["the pass failed"] }),
+    "Judge pass failed, and tries again when the session restarts: 3 of 12 tables, 30 of 140 columns judged; latest error: the pass failed",
+  );
+  assert.equal(model.passMoving({ ...pass, state: "waiting for the judge" }), true);
+  assert.equal(model.passMoving({ ...pass, state: "failed" }), false);
   assert.equal(model.passMoving(pass), true);
   assert.equal(model.passMoving({ ...pass, state: "starting" }), true);
   assert.equal(model.passMoving({ ...pass, state: "done" }), false);
