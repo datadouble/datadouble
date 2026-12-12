@@ -81,7 +81,8 @@ done.
    organization runs a generative model inside the boundary, an AI-assisted
    survey has it judge every table (`docs/using/ai-assisted-survey.md`);
    ask the person early whether one exists, since listing it is the machine
-   owner's job.
+   owner's job. `docs/using/survey-and-refine.md` walks the whole path, from
+   the starting spec to the build.
 2. **The spec** with `datadouble-spec` (and `datadouble-files` if file
    trees come along). It must plan cleanly before anything else.
 3. **The lock.** Without a shell inside the boundary, the first lock comes

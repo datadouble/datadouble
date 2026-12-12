@@ -8,161 +8,174 @@ hide:
 
 **Realistic, safe copies of production data for development and testing.**
 
-## The problem
-
-Most teams start with fixture data: a set of records written by hand and
-checked in beside the code. Fixtures are quick to set up, and then they
-drift. The schema changes and the fixtures don't. Every commit that changes
-the schema has to change the fixtures to match, and over time they fall
-behind.
-
-Fixtures also miss the sharp edges. It is very hard to invent data that hits
-every odd boundary case a system has. Customers and users produce those cases
-without trying, and with some enthusiasm. That is why most teams end up
-wanting production data.
+## The problem {#the-problem}
 
 Developers and test systems work best with data that behaves like
-production. It should have realistic volumes, real edge cases and intact
-relationships between records. But it must not hold real people's data.
+production. It should have realistic volumes, the odd cases real users
+create, and intact relationships between records. But it must not hold real
+people's data. Without a tool built for that, teams settle for one of three
+poor answers:
 
-Getting both at once is hard:
+- **Fixtures that rot.** A set of records written by hand and checked in
+  beside the code is quick to start with. Then the schema changes and the
+  fixtures don't. Every commit that changes the schema has to change the
+  fixtures to match, and over time they fall behind. Fixtures also miss
+  the sharp edges. It is very hard to invent data that hits every odd
+  boundary case a system has. Customers and users produce those cases
+  without trying, and with some enthusiasm. That is why most teams end up
+  wanting production data.
+- **Copies that leak.** A copy of production, cleaned by a script someone
+  wrote once. The script covers the columns that existed when it was
+  written. The next column of email addresses goes out untouched, and real
+  people's data ends up on a laptop.
+- **Subsets that break.** Production holds terabytes, so someone copies a
+  slice. Take some orders without their customers, and the copy fails the
+  first time an application reads it.
 
-- **Production is big.** A database may hold terabytes. Copying all of it
-  for every developer or test run is slow and expensive.
-- **A small piece must still hold together.** If you take some orders, you
-  need their customers and products too, or the copy breaks the first time
-  an application reads it.
-- **Personal data leaks easily.** One unreviewed column of email addresses
-  is enough to put real people's data on a laptop.
-- **Teams run many engines.** A typical estate mixes relational databases,
-  document stores, search indexes, SaaS systems and plain files.
+A typical estate makes all of this harder, since it mixes relational
+databases, document stores, search indexes, SaaS systems and plain files.
 
-## What Datadouble does
+## What Datadouble does {#what-datadouble-does}
 
-Datadouble builds a **golden image**: a small, anonymized, verified copy of a
-production system. It builds the image once, inside production, then stamps
-out as many disposable copies of it as people need.
+Datadouble builds a **golden image**: a small, anonymized, verified copy of
+a production system. It builds the image inside production, where it reads
+a consistent subset of the source, replaces the personal data, and checks
+the result for any that is left. Only then does the image leave production.
+Outside, Datadouble stamps out as many disposable copies of it as people
+need.
 
-To build the image, Datadouble:
+A team describes what it wants in a **spec**, a YAML file. To write the
+spec for a large database, Datadouble surveys the source and works through
+it with the team, a table and a column at a time, so that nobody has to
+read thousands of columns cold.
 
-1. reads a relationally consistent subset of the source, filtering at the
-   source so it never copies the whole thing;
-2. anonymizes that subset;
-3. verifies the result, for example that every reference still has its
-   parent, and scans it for personal data;
-4. packages it as a golden image.
+## A simple spec {#a-simple-spec}
 
-The work happens in a series of **stages**. The first half runs inside the
-**privacy boundary**: the machines and services your organization lets real
-personal data reach, starting with production
-([drawing the boundary](ci-cd.md#drawing-the-boundary)). Only a verified
-golden image crosses out, through a step called `promote`. The second half
-runs outside the boundary and turns the image into copies:
+Picture a small online shop on PostgreSQL. Its `customers` place `orders`,
+each order has `order_items` that point at `products`, and an `events` table
+logs what happens on the site. This spec builds a copy of the shop holding
+the last 30 days of customers and everything that goes with them:
 
-<div class="dd-pipeline" role="figure" aria-label="Pipeline stages split across the privacy boundary" markdown>
-<div class="dd-zone dd-prod">
-<div class="dd-zone-head"><span>Inside the privacy boundary</span><span>real personal data lives here</span></div>
-<div class="dd-stages">
-<span class="dd-stage">plan</span><span class="dd-arrow">→</span>
-<span class="dd-stage">extract</span><span class="dd-arrow">→</span>
-<span class="dd-stage">load</span><span class="dd-arrow">→</span>
-<span class="dd-stage">transform</span><span class="dd-arrow">→</span>
-<span class="dd-stage">package</span><span class="dd-arrow">→</span>
-<span class="dd-stage">verify</span><span class="dd-arrow">→</span>
-<span class="dd-stage">store</span><span class="dd-arrow">→</span>
-<span class="dd-stage dd-gate">promote</span>
-</div>
-</div>
-<div class="dd-crossing">↓ only a <strong>verified golden image</strong> crosses, through the export store ↓</div>
-<div class="dd-zone dd-nonprod">
-<div class="dd-zone-head"><span>Outside the boundary</span><span>read-only access to the export store only</span></div>
-<div class="dd-stages">
-<span class="dd-stage">fetch</span><span class="dd-arrow">→</span>
-<span class="dd-stage">replicate</span><span class="dd-arrow">→</span>
-<span class="dd-stage">announce</span>
-</div>
-</div>
-<div class="dd-ops">Operations on existing images and copies: <span class="dd-stage">claim</span> <span class="dd-stage">release</span> <span class="dd-stage">prune</span> <span class="dd-stage">activate</span></div>
-</div>
+```yaml
+name: shop
+sources:
+  app:
+    engine: postgres
+    connection:
+      dsn:
+        env: SHOP_DSN
+exclude:
+  - "tmp_*"
+subset:
+  seeds:
+    customers: "created_at >= :as_of - interval '30 days'"
+  follow:
+    down:
+      - customers -> orders
+      - orders -> order_items
+anonymize:
+  customers:
+    name:
+      faker: name
+    email:
+      faker: email
+      unique: true
+    notes:
+      scrub: [email, phone_number]
+  events:
+    ip_address:
+      fixed: "0.0.0.0"
+runtime:
+  docker: {}
+store:
+  - filesystem:
+      path: /srv/datadouble/store
+```
 
-`promote` copies the image into an **export store**, the only storage
-non-production can read. On the other side, `fetch` brings the image in,
-`replicate` makes copies of it, and `announce` tells people where those
-copies are. Four more operations manage images and copies already
-made: `claim` takes a copy from a ready pool, `release` destroys copies,
-`prune` removes old images, and `activate` makes copies come from another
-generation that `fetch` already brought in, for example to roll back. The
-[architecture](architecture.md) page walks through every stage.
+Here is what each part says:
 
-## How the pieces fit
-
-A team describes what it wants in a **spec**, a YAML file. The spec defines the
-sources to read, which rows to keep, how to anonymize them and where to
-put the result. Everything else works from that spec:
-
-- **The `datadouble` command** runs the stages, from its command line or
-  from JSON requests.
-- **Adapters** do the work that depends on one system: one per engine, plus
-  adapters for storage, replication, announcing copies, container runtimes
-  and CI/CD. The core contains no engine-specific logic.
-- **CI/CD integrations** for GitHub Actions, GitLab CI, Jenkins and Argo CD
-  run the stages as ready-made jobs on a schedule or on demand.
-- **Agent skills** let a coding agent set up any part of a pipeline, or a
-  whole pipeline at once, in a team's own repositories.
-
-A few features address the problems above directly:
-
-- **Subsetting happens during extract,** pushed down to the source, so
-  multi-terabyte databases never have to be copied in full.
-- **[AI-assisted surveys](using/ai-assisted-survey.md)** find the
-  personal data a spec has to cover. `datadouble survey` shows each table
-  to a generative model inside your privacy boundary, and the model says which columns hold personal data and what
-  kind. Reviewers check a judged list instead of reading every column, and
-  the model catches what patterns can't see, such as a name in a column
-  called `contact`.
-- **Strict mode**, by default, refuses to copy tables or columns that the
-  reviewed catalog lock has never listed. Unreviewed new columns are the
-  usual way unmasked personal data leaks into test copies.
-- **Every build stage writes an artifact with a manifest,** so runs are
-  resumable and stages can be chained in a single command.
-- **Jailer extraction models** are supported natively, so subsets can be
-  designed in Jailer's GUI and run repeatedly by Datadouble.
-
-## Engines
-
-| Kind | Targets |
+| Part | What it says |
 |---|---|
-| Relational | PostgreSQL, MySQL, Microsoft SQL Server, Oracle |
-| Document and key-value | MongoDB, Redis |
-| Search | Elasticsearch, OpenSearch |
-| SaaS | Salesforce |
-| Files | Filesystem trees |
+| `name` | The spec is called `shop`. Every image it builds is named after it. |
+| `sources` | Read one PostgreSQL server, called `app`. Its connection string comes from the environment variable `SHOP_DSN`, so the spec holds no password and is safe to commit. |
+| `exclude` | Leave out every table whose name starts with `tmp_`. |
+| `subset.seeds` | Start from the customers who signed up in the 30 days before the build. `:as_of` is the moment the build started. |
+| `subset.follow` | Follow references down from those customers to their orders, and from the orders to their items. Parents always come along, so the products the items point at are copied too. |
+| `anonymize` | Replace each customer's name and email with fakes, and the emails stay unique. In free-text notes, replace any email or phone number and keep the rest of the text. Set every IP address in `events` to `0.0.0.0`. |
+| `runtime` | Start the database software the build needs in Docker containers. |
+| `store` | Keep the finished image in a directory. |
 
-## Design principles
+The build then checks the image for any personal data the rules missed,
+and fails if it finds some. The [quickstart](using/quickstart.md) builds a
+spec like this one on your own machine, step by step.
 
-When a design choice looks odd, one of these principles is usually the
-reason.
+## The ideas behind it {#concepts}
 
-- **Engine breadth is a core goal.** Nothing is designed for one engine
-  without saying how the others fit.
-- **Assume terabyte-scale sources.** Subsetting is pushed into extract and
-  reads one consistent snapshot.
-- **The core contains no engine-specific logic.** Engine quirks stay inside
-  adapters behind narrow interfaces.
-- **Fail loudly.** No silent configuration merges, and no warn-and-continue for
-  anything that could put real personal data into a copy.
-- **Real personal data stays in production.** Only a verified golden image
-  crosses out, through `promote`.
-- **Wrap mature tools** rather than reimplementing them: native dump tools
-  such as `pg_dump` and `mongodump`, and Jailer extraction models.
+Each of these has a section on the [concepts](concepts.md) page, and a page
+of its own.
 
-## Where to go next
+**[Sources](concepts.md#sources).** A source is a system the spec reads,
+such as one PostgreSQL server. Datadouble reaches each engine through an
+adapter, and covers PostgreSQL, MySQL, SQL Server, Oracle, MongoDB, Redis,
+Elasticsearch, OpenSearch, Salesforce and file trees. A reviewed record of
+the source's tables and columns, the catalog lock, stops a build from
+copying a column nobody has looked at.
 
-- To try it, follow the [quickstart](using/quickstart.md).
-- To write a first spec for a large database, read
+**[Sizes and subsets](concepts.md#sizes-and-subsets).** Seeds choose the
+starting rows, and Datadouble follows references from them so the copy
+holds together. A pipeline has one spec per size, such as a small copy for
+a laptop and a larger one for QA, and the smaller extends the larger.
+
+**[Anonymization rules](concepts.md#anonymization).** Each column that
+holds personal data gets a rule: a fake, a hash, a fixed value, a null, an
+expression, or a scrub that replaces what it finds inside text. Fakes are
+deterministic, so joins on a faked column still match.
+
+**[Verify and the PII scan](concepts.md#verify).** Before an image is
+stored, the build restores it and checks it. The PII scan reads every value
+and fails the build on personal data that no rule replaced and no one
+allowed.
+
+**[The privacy boundary](concepts.md#boundary).** Real personal data stays
+on the machines your organization lets it reach. Datadouble reads sources
+only there, and only a verified image or a survey, which holds no real
+values, crosses out.
+
+**[The build](concepts.md#build).** A build runs in stages, from `plan` to
+`store` inside the boundary, then `promote` to cross it, then `fetch`,
+`replicate` and `announce` outside. Each build makes a new generation of
+the golden image, and copies are made from it.
+
+**[Surveys](concepts.md#surveys).** A survey holds what is known and
+decided about a pipeline's source: facts, decisions, open questions, and
+who did what and why, in a log that holds no real values. The pipeline's
+specs are rendered from it.
+
+**[Refine sessions](concepts.md#refine).** A refine session holds a survey
+inside the boundary while people and agents work on it, through a web view,
+an API and an MCP server. Agents propose, people decide, and every answer
+about the data comes back as counts, kinds and synthetic examples.
+
+## Writing a spec for your own database {#your-own-database}
+
+A spec for a two-table database is easy to write by hand. A spec for a
+production database with hundreds of tables is not. [Writing a spec with
+survey and refine](using/survey-and-refine.md) walks through it from
+nothing to a built image: `datadouble survey` makes the first pass, a
+refine session's web view lets you review it, and `datadouble refine pull`
+writes the reviewed specs into your repository.
+
+## Where to go next {#next}
+
+- To see a build end to end, follow the [quickstart](using/quickstart.md).
+- To write the specs for a real database, read
+  [writing a spec with survey and refine](using/survey-and-refine.md).
+  For the detail behind each step, read
   [surveying a pipeline's source](using/survey.md) and
   [AI-assisted surveys](using/ai-assisted-survey.md).
 - To understand the design, read the [requirements](requirements.md), then
   the [architecture](architecture.md).
 - To see why things are the way they are, read the
   [decision log](decisions.md).
+- For coding agents and other tools, [`llms.txt`](llms.txt) lists the key
+  pages with a line about each.

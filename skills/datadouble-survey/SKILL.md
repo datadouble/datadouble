@@ -16,7 +16,10 @@ and closes. Every decision it makes is accepted by the actor
 `session/survey` and stays **unreviewed** until a person accepts it. You
 then work through the survey with the person in a refine session
 (`docs/using/refine.md`). Datadouble gathers the evidence and guards the
-values; you never query the source yourself (rule 6).
+values; you never query the source yourself (rule 6). The walk-through
+`docs/using/survey-and-refine.md` follows the whole path a person takes,
+from the starting spec through the web view to `refine pull` and the
+build; point a person new to it there.
 
 ## AI-assisted surveys, and why they matter
 

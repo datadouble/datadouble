@@ -19,6 +19,13 @@ You will:
 7. make copies of it;
 8. claim a copy, connect to it, and release it.
 
+The spec on this page is written by hand, because the database has two
+tables and nothing to discover. For a real database with many tables, the
+first spec comes from a survey instead, reviewed in a refine session:
+[writing a spec with survey and refine](survey-and-refine.md) walks
+through that path, and ends where step 4 of this page begins. The
+[concepts](../concepts.md) page explains the terms both pages use.
+
 You need Docker and a checkout of
 [datadouble/datadouble](https://github.com/datadouble/datadouble). Run every
 command from the root of the checkout. The commands work on Linux, and on
@@ -655,6 +662,8 @@ The last command uses a container because on Linux the files under
 
 ## Next
 
+- How to write the specs for a real database:
+  [writing a spec with survey and refine](survey-and-refine.md).
 - How these commands become jobs on both sides of the boundary: the
   [CI/CD integration](../ci-cd.md) design.
 - Jobs for your CI/CD system: [CI/CD libraries](ci-cd-libraries.md).
