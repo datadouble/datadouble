@@ -72,6 +72,7 @@ from datadouble.spec import (
     PathsRule,
     ScrubRule,
 )
+from datadouble.survey.examples import too_close
 from datadouble.survey.keys import (
     ColumnKey,
     PathKey,
@@ -113,6 +114,8 @@ from datadouble.survey.profiling import (
 )
 
 _PATHS = 200
+EXAMPLE_TRIES = 3
+"""Calls to the judge an ``example`` inquiry makes at most, while its examples are too close."""
 """JSON paths a shape reports at most, the most often seen first, as profiling keeps."""
 
 
@@ -262,6 +265,8 @@ class ExampleAnswer(_Answer):
     inquiry: Literal["example"] = "example"
     subject: Subject
     fact: ExampleFact | None
+    rejected: Annotated[int, Field(ge=0)] = 0
+    """Examples dropped first for being too close to a sampled value."""
 
     def facts(self) -> tuple[tuple[SubjectKey, Fact], ...]:
         """The example, if the judge wrote one."""
@@ -461,14 +466,22 @@ def distinct(inside: Inside, subject: ColumnKey | PathKey) -> DistinctAnswer:
 # verdict and example
 
 
-def _judging(
-    inside: Inside, table: Table, column: Column
-) -> tuple[Brief, list[Row], dict[str, str]]:
+@dataclass(frozen=True, slots=True)
+class _Judging:
+    """What the judge reads about a column, and the column's own sampled values, uncut."""
+
+    brief: Brief
+    rows: list[Row]
+    normal: dict[str, str]
+    """Each JSON path's normal form, by the name the judge knows it by."""
+    own: list[str | None]
+
+
+def _judging(inside: Inside, table: Table, column: Column) -> _Judging:
     """What the judge reads: the column's schema and paths, and rows of the whole table.
 
     The rows give context; only the subject's column is asked about. Values
-    are cut as the survey's profiling cuts them. Also each path's normal form, by the
-    name the judge knows it by.
+    are cut as the survey's profiling cuts them.
     """
     if column.kind is ColumnKind.BINARY:
         message = f"{table.name}.{column.name} holds binary data, which the judge doesn't read"
@@ -499,7 +512,7 @@ def _judging(
         ),
         primary_key=tuple(str(k) for k in table.primary_key),
     )
-    return brief, rows, normal
+    return _Judging(brief, rows, normal, own)
 
 
 def _normalized(answer: Judgement, normal: dict[str, str]) -> Judgement:
@@ -531,7 +544,8 @@ def verdict(inside: Inside, subject: ColumnKey | PathKey) -> VerdictAnswer:
     """
     judge, model = _judge(inside)
     table, column, column_key, path = _target(inside, subject)
-    brief, rows, normal = _judging(inside, table, column)
+    judging = _judging(inside, table, column)
+    brief, rows, normal = judging.brief, judging.rows, judging.normal
     answers: list[Judgement] = []
     unreadable = 0
     chunks = slices(rows, inside.judge_call_characters, inside.judge_calls) if rows else []
@@ -567,28 +581,55 @@ def verdict(inside: Inside, subject: ColumnKey | PathKey) -> VerdictAnswer:
     )
 
 
+def _sampled(own: Sequence[str | None], path: str | None) -> list[str]:
+    """A column's sampled values, or the values at one of its JSON paths, as text."""
+    present = [value for value in own if value is not None]
+    if path is None:
+        return present
+    leaves = normal_paths(present).get(path, [])
+    return [
+        leaf if isinstance(leaf, str) else json.dumps(leaf) for leaf in leaves if leaf is not None
+    ]
+
+
 def example(inside: Inside, subject: ColumnKey | PathKey, kind: Judged) -> ExampleAnswer:
     """A synthetic example of what a column or JSON path holds, explaining a verdict of ``kind``.
 
     The judge reads the same rows as for a verdict and is told to invent
-    every part of its example and to copy nothing from them. Nothing checks
-    the example against the rows yet, so this rests on the judge following
-    its instructions.
+    every part of its example and to copy nothing from them. Before the
+    example leaves, it is compared with every value sampled from the subject
+    (:func:`~datadouble.survey.examples.too_close`). One too close to a
+    sampled value is dropped and the judge asked again, up to
+    :data:`EXAMPLE_TRIES` calls in all; the fact counts what was compared and
+    dropped, never what. When every try is too close, the inquiry fails.
     """
     judge, model = _judge(inside)
     if not isinstance(judge, Explainer):
         message = f"the judge model {model} can't write examples"
         raise InquiryError(message)
     table, column, _, path = _target(inside, subject)
-    brief, rows, _ = _judging(inside, table, column)
+    judging = _judging(inside, table, column)
+    sampled = _sampled(judging.own, path)
+    rows = judging.rows
     chunk = slices(rows, inside.judge_call_characters, 1)[0] if rows else []
-    try:
-        written = judge.example(brief, chunk, column.name, path, kind)
-    except ClassifyError as error:
-        message = f"asking for an example of {subject} failed: {error}"
-        raise InquiryError(message) from None
-    fact = None if written is None else ExampleFact(kind=kind, example=written, model=model)
-    return ExampleAnswer(subject=subject, fact=fact)
+    for rejected in range(EXAMPLE_TRIES):
+        try:
+            written = judge.example(judging.brief, chunk, column.name, path, kind)
+        except ClassifyError as error:
+            message = f"asking for an example of {subject} failed: {error}"
+            raise InquiryError(message) from None
+        if written is None:
+            return ExampleAnswer(subject=subject, fact=None, rejected=rejected)
+        if not too_close(kind, written, sampled):
+            fact = ExampleFact(
+                kind=kind, example=written, model=model, checked=len(sampled), rejected=rejected
+            )
+            return ExampleAnswer(subject=subject, fact=fact, rejected=rejected)
+    message = (
+        f"the judge wrote {EXAMPLE_TRIES} examples of {subject}, and each was too close to one"
+        f" of the {len(sampled)} values sampled from it, so none was kept"
+    )
+    raise InquiryError(message)
 
 
 # try_rule

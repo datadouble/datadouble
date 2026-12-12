@@ -207,6 +207,17 @@ entry here says how to move to it.
   table. The
   [refine session](https://datadouble.tightlinesoftware.com/using/refine/#start-from-specs)
   page describes it.
+- **A judge's example is checked against the sampled values**
+  ([#306](https://github.com/datadouble/datadouble/issues/306), decision 204).
+  Before an `example` fact is written, the session compares the example
+  with each value sampled from the subject, by a rule for its kind: no
+  exact copy, no name within a small edit distance, no email at a sampled
+  domain other than a reserved one, and no long shared run of digits for
+  phone numbers and IDs. An example too close is dropped and the judge
+  asked again, up to three calls, and the fact records how many values it
+  was checked against and how many examples were rejected, never which.
+  The [inquiries](https://datadouble.tightlinesoftware.com/inquiries/#example)
+  page describes the rules.
 
 ### Changed
 

@@ -236,7 +236,7 @@ which kind it is:
 | `distinct` | column, JSON path | Distinct values, and how often the most common occur, never which they are. |
 | `verdict` | column, JSON path | A judge model's kind, confidence, and how many calls agreed. |
 | `label` | column, JSON path | What a span model found: kind, values checked, hits and scores. |
-| `example` | column, JSON path | A synthetic example a judge model wrote to explain a verdict. |
+| `example` | column, JSON path | A synthetic example a judge model wrote to explain a verdict, how many sampled values it was `checked` against, and how many examples were `rejected` first as too close to one. |
 | `reference` | column | Another column, and how many sampled values matched it. |
 | `code_use` | table, column, JSON path | A place in a code base that reads, writes, filters on or joins on the subject. |
 | `rule_trial` | column, JSON path | A rule tried on sampled values without a build, and the problems it would hit, as counts: errors by kind, PII scan findings left, outputs too long, of the wrong type or with characters the column's character set can't store. |
