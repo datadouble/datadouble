@@ -23,6 +23,7 @@ import datetime as dt
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import threading
 import urllib.error
@@ -35,7 +36,15 @@ from typing import Annotated, Self
 
 import jwt
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    TypeAdapter,
+    ValidationError,
+    model_validator,
+)
 
 from datadouble.survey.model import Actor, ActorId, ActorKind, Role
 from datadouble.survey.tls import is_loopback
@@ -48,6 +57,9 @@ _TIMEOUT = 10
 """Seconds a call to the provider may take."""
 _MOST_BYTES = 1 << 20
 _LEEWAY = 60
+_MOST_HEADER = 8192
+"""The longest encoded token header read, in characters; real ones are a few dozen."""
+_SEGMENT = re.compile(r"^[A-Za-z0-9_-]+$")
 """Seconds of clock difference with the provider an ID token's times allow."""
 _ALGORITHMS = frozenset(
     {"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"}
@@ -63,6 +75,27 @@ class OidcError(Exception):
         self.status = status
         self.code = code
         super().__init__(message)
+
+
+_HEADER = TypeAdapter(dict[str, JsonValue])
+
+
+def token_header(token: str) -> dict[str, JsonValue]:
+    """The header of a compact JWT, read only to choose the key and algorithm to verify it with.
+
+    It is the token's first segment, base64url-encoded JSON, and nothing in it
+    is trusted: the signature check that follows uses the algorithm only if the
+    provider offers it and the session takes it.
+    """
+    segment, dot, _ = token.partition(".")
+    if dot and len(segment) <= _MOST_HEADER and _SEGMENT.match(segment):
+        padded = segment + "=" * (-len(segment) % 4)
+        try:
+            return _HEADER.validate_json(base64.urlsafe_b64decode(padded))
+        except ValueError:
+            pass
+    message = "the ID token's header is not a base64url-encoded JSON object"
+    raise OidcError(401, "unauthorized", message)
 
 
 class OidcFileError(OidcError):
@@ -406,7 +439,7 @@ class Oidc:
             else {"RS256"}
         )
         try:
-            header = jwt.get_unverified_header(token)
+            header = token_header(token)
             algorithm = header.get("alg")
             if algorithm not in allowed:
                 message = f"the ID token is signed with {algorithm}, which the session won't take"
