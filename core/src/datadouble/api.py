@@ -539,6 +539,10 @@ class _RefineSession(_Request):
     A request whose ``Host`` names none of the session's names is refused."""
     owner: str | None = None
     """The person starting the session (default: the operating-system user)."""
+    allow_real_preview: bool = False
+    """Let the session's owner preview a table's real rows in the web view. Each real
+    preview is recorded in the survey, and the browser must count as inside the privacy
+    boundary. Without it, previews show only stand-ins for real values."""
     workers: int = Field(default=2, ge=1, le=64)
     """Inquiries that run at once."""
     queue: int = Field(default=100, ge=0, le=10000)
@@ -1404,6 +1408,7 @@ def _refine_serve(
         # fails before it starts a model there.
         refine = refining.Refine.start(request.state, options, None, note)
         stack.callback(refine.stop)
+        refine.real_preview = request.allow_real_preview
         judging = None
         if spec is not None:
             judging = _sources(refine, spec, registry, (request, stack), note)
