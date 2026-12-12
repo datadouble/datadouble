@@ -257,6 +257,7 @@ def test_a_decisions_life_through_the_api(client: httpx.Client) -> None:
         "stale": 1,
         "questions": 1,
         "unreviewed": 0,
+        "adopted": 0,
     }
 
 

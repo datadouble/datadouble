@@ -125,7 +125,11 @@ a self-signed certificate, the fingerprint.
    can settle something. Withdraw a question you no longer need answered.
 8. **Catch up.** `events_since` with the last sequence number you saw shows
    what others did: proposals accepted or rejected, new questions, ended
-   inquiries. It stands in for the session's event stream.
+   inquiries. It stands in for the session's event stream. `list_changes`
+   lists what people changed in the session, newest first, and which of
+   those they undid. A person may change a decision outright, or take back
+   an acceptance or a rejection: don't propose again what a person just
+   changed or undid unless new facts say otherwise, and then say why.
 9. **Repeat** until `list_subjects` is empty or holds only proposals waiting
    for a person. Then tell the person what you proposed and what is waiting
    for them.
@@ -176,6 +180,18 @@ or `expression`, each with the spec's anonymization rule for it, or
 `where`. Before proposing a rule for a column with JSON paths, or one whose
 values vary, try it with a `try_rule` inquiry and cite the trial.
 
+Before proposing a table pattern (`pattern/GLOB`), call `preview_pattern`
+with its glob. It lists the survey's tables the glob matches, exactly as a
+build matches them, and `kept_by_name` lists those a spec keeps by name: a
+size seeds it, a rule anonymizes one of its columns, or a person decided to
+keep it. A pattern that excludes such a table takes it out of the copy all
+the same, so narrow the glob, or name each kept table in your reasoning.
+
+Decisions a survey adopted from its starting spec read as `adopted` (the
+`review` of a decision, and the `adopted` ids of a subject) until a person
+confirms them. They are the owner's own, so don't propose to replace one
+unless the facts say it is wrong, and say which facts.
+
 What to propose for a column, such as a faker rule rather than a constant
 and the same faker kind for the same data everywhere, is in the
 `datadouble-survey` skill's "Rules that keep the copy consistent". Follow
@@ -222,7 +238,8 @@ the code does with the column, and why this rule fits.
 
 ## What you never do
 
-- Accept, reject or supersede a decision, or close the session. The server
+- Accept, reject, supersede, change or confirm a decision, undo a change,
+  add or remove a size or table pattern, or close the session. The server
   has no tool for them, and a contributor's token can't do them. When a
   proposal is ready, say so and leave it to a person.
 - Present a proposal as decided. Say "I proposed", not "I set".

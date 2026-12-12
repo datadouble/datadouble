@@ -152,7 +152,8 @@ above it: the decision's reasoning on one line, cut to 100 characters, and
 the decision's id. A decision only a session accepted says so, as in
 `(decision 12, unreviewed)`, until a person accepts it too. So a pull
 request that changes a spec shows why each changed line is there, and which
-lines no person has looked at.
+lines no person has looked at. A person who changes a decision without
+giving a reason gets "no reason given" in its place.
 
 Rendering writes the comment where the entry is new or its value changed,
 and where a person or an agent gave the decision's reasoning. Drift's own

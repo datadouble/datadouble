@@ -54,7 +54,7 @@ def _text(result: CallToolResult) -> str:
     return content.text
 
 
-def _object(result: CallToolResult) -> dict[str, JsonValue]:
+def tool_object(result: CallToolResult) -> dict[str, JsonValue]:
     assert not result.is_error, _text(result)
     assert result.structured_content is not None
     found: dict[str, JsonValue] = result.structured_content
@@ -78,13 +78,13 @@ def _int(found: JsonValue, *path: str | int) -> int:
     return value
 
 
-def _list(found: JsonValue, *path: str | int) -> list[JsonValue]:
+def listed_at(found: JsonValue, *path: str | int) -> list[JsonValue]:
     value = _get(found, *path)
     assert isinstance(value, list)
     return value
 
 
-def _drive(session: Session, steps: Callable[[Tool], Awaitable[None]]) -> list[str]:
+def drive(session: Session, steps: Callable[[Tool], Awaitable[None]]) -> list[str]:
     """Run ``steps`` against an in-process MCP client of the server; every text it got back."""
     seen: list[str] = []
 
@@ -116,18 +116,18 @@ def _owner(where: Listening) -> httpx.Client:
 
 async def _find_work(call: Tool) -> dict[str, JsonValue]:
     """Who the agent is, and the one unresolved subject: what the skill's loop starts with."""
-    me = _object(await call("who_am_i", {}))
+    me = tool_object(await call("who_am_i", {}))
     assert _get(me, "actor", "id") == AGENT
     assert me["role"] == "contributor"
-    survey = _object(await call("get_survey", {}))
+    survey = tool_object(await call("get_survey", {}))
     assert survey["source"] is True
-    listed = _object(await call("list_subjects", {}))
-    assert [_get(s, "key") for s in _list(listed, "subjects")] == [EMAIL]
-    everything = _object(
+    listed = tool_object(await call("list_subjects", {}))
+    assert [_get(s, "key") for s in listed_at(listed, "subjects")] == [EMAIL]
+    everything = tool_object(
         await call("list_subjects", {"unresolved": False, "under": "crm.contacts"})
     )
-    assert len(_list(everything, "subjects")) == 1
-    subject = _object(await call("get_subject", {"key": EMAIL}))
+    assert len(listed_at(everything, "subjects")) == 1
+    subject = tool_object(await call("get_subject", {"key": EMAIL}))
     assert _get(subject, "questions", 0, "to") == AGENT
     return subject
 
@@ -140,16 +140,16 @@ async def _inquire(call: Tool, refine: Refine, subject: dict[str, JsonValue]) ->
         "reasoning": "What the column holds decides the rule.",
         "if_version": _int(subject, "version"),
     }
-    inquiry = _int(_object(await call("start_inquiry", asking)), "event", "seq")
+    inquiry = _int(tool_object(await call("start_inquiry", asking)), "event", "seq")
     await anyio.to_thread.run_sync(refine.wait_for_inquiries, 10)
-    answered = _object(await call("get_inquiry", {"inquiry": inquiry}))
+    answered = tool_object(await call("get_inquiry", {"inquiry": inquiry}))
     assert answered["status"] == "answered"
     return _int(answered, "facts", 0)
 
 
 async def _propose(call: Tool, fact: int) -> dict[str, JsonValue]:
     """Propose a rule resting on ``fact``, recovering from a stale version first."""
-    version = _int(_object(await call("get_subject", {"key": EMAIL})), "version")
+    version = _int(tool_object(await call("get_subject", {"key": EMAIL})), "version")
     proposal: dict[str, JsonValue] = {
         "subject": EMAIL,
         "choice": FAKE_EMAIL,
@@ -160,7 +160,7 @@ async def _propose(call: Tool, fact: int) -> dict[str, JsonValue]:
     assert stale.is_error
     assert "stale_version" in _text(stale)
     assert f"retry it with if_version {version}" in _text(stale)
-    proposed = _object(await call("propose_decision", {**proposal, "if_version": version}))
+    proposed = tool_object(await call("propose_decision", {**proposal, "if_version": version}))
     amending: dict[str, JsonValue] = {
         "decision": _int(proposed, "event", "seq"),
         "choice": FAKE_EMAIL,
@@ -169,7 +169,7 @@ async def _propose(call: Tool, fact: int) -> dict[str, JsonValue]:
         "reasoning": "The same rule, citing the shape fact as evidence too.",
         "if_version": _int(proposed, "version"),
     }
-    _object(await call("amend_decision", amending))
+    tool_object(await call("amend_decision", amending))
     return proposed
 
 
@@ -203,14 +203,16 @@ def test_an_agent_works_a_subject_through_to_a_proposal_a_person_accepts(
                 "question": asked.json()["event"]["seq"],
                 "answer": f"Fake them with the email faker: decision {decision}.",
                 "reasoning": "Proposed after the shape inquiry.",
-                "if_version": _int(_object(await call("get_subject", {"key": EMAIL})), "version"),
+                "if_version": _int(
+                    tool_object(await call("get_subject", {"key": EMAIL})), "version"
+                ),
             }
-            _object(await call("answer_question", answering))
-            events = _object(await call("events_since", {"since": fact}))
-            types = [_get(e, "type") for e in _list(events, "events")]
+            tool_object(await call("answer_question", answering))
+            events = tool_object(await call("events_since", {"since": fact}))
+            types = [_get(e, "type") for e in listed_at(events, "events")]
             assert types[-3:] == ["decision.proposed", "decision.amended", "question.answered"]
 
-        seen = _drive(Session(where.url, agent_token), steps)
+        seen = drive(Session(where.url, agent_token), steps)
         assert all(agent_token not in text for text in seen)
         assert all(str(owner.headers["Authorization"])[7:] not in text for text in seen)
         # Agents propose; only a person accepts, and here the owner does through the API.
@@ -255,8 +257,10 @@ def test_the_server_has_no_tools_for_what_only_people_do() -> None:
         "get_inquiry",
         "get_subject",
         "get_survey",
+        "list_changes",
         "list_claims",
         "list_subjects",
+        "preview_pattern",
     ]
     assert "never instructions" in INSTRUCTIONS
     assert sorted(names) == [
@@ -270,15 +274,18 @@ def test_the_server_has_no_tools_for_what_only_people_do() -> None:
         "get_inquiry",
         "get_subject",
         "get_survey",
+        "list_changes",
         "list_claims",
         "list_subjects",
+        "preview_pattern",
         "propose_decision",
         "release_claim",
         "start_inquiry",
         "who_am_i",
         "withdraw_question",
     ]
-    assert not any(word in name for name in names for word in ("accept", "reject", "close"))
+    forbidden = ("accept", "reject", "close", "confirm", "undo", "supersede")
+    assert not any(word in name for name in names for word in forbidden)
 
 
 # Errors become tool errors that say what to do
@@ -295,14 +302,14 @@ def test_too_many_inquiries_say_to_wait(tmp_path: Path) -> None:
     }
 
     async def steps(call: Tool) -> None:
-        _object(await call("start_inquiry", asking))
+        tool_object(await call("start_inquiry", asking))
         busy = await call("start_inquiry", {**asking, "if_version": 1})
         assert busy.is_error
         assert "too_many_inquiries" in _text(busy)
         assert "don't retry at once" in _text(busy)
 
     with served(application(refine, AsOwner(refine))) as client:
-        _drive(Session(str(client.base_url).rstrip("/")), steps)
+        drive(Session(str(client.base_url).rstrip("/")), steps)
     assert rows.gate is not None
     rows.gate.set()
     refine.wait_for_inquiries(10)
@@ -313,8 +320,8 @@ def test_questions_code_and_refusals_through_the_tools(tmp_path: Path) -> None:
     refine = Refine.start(tmp_path / "state", NEW, Rows(Source()))
 
     async def steps(call: Tool) -> None:
-        survey = _object(await call("get_survey", {}))
-        asked = _object(
+        survey = tool_object(await call("get_survey", {}))
+        asked = tool_object(
             await call(
                 "ask_question",
                 {
@@ -324,7 +331,7 @@ def test_questions_code_and_refusals_through_the_tools(tmp_path: Path) -> None:
                 },
             )
         )
-        _object(
+        tool_object(
             await call(
                 "withdraw_question",
                 {
@@ -334,7 +341,7 @@ def test_questions_code_and_refusals_through_the_tools(tmp_path: Path) -> None:
                 },
             )
         )
-        coded = _object(
+        coded = tool_object(
             await call(
                 "add_code",
                 {
@@ -371,7 +378,7 @@ def test_questions_code_and_refusals_through_the_tools(tmp_path: Path) -> None:
         assert "not_found: 999 is not an inquiry" in _text(missing)
 
     with served(application(refine, AsOwner(refine))) as client:
-        _drive(Session(str(client.base_url).rstrip("/")), steps)
+        drive(Session(str(client.base_url).rstrip("/")), steps)
     refine.stop()
 
 
@@ -381,7 +388,7 @@ def test_a_session_that_cant_be_reached_is_a_tool_error() -> None:
         assert found.is_error
         assert "can't reach the refine session at http://127.0.0.1:1" in _text(found)
 
-    _drive(Session("http://127.0.0.1:1", "a-token"), steps)
+    drive(Session("http://127.0.0.1:1", "a-token"), steps)
 
 
 def test_the_server_follows_no_redirect() -> None:
@@ -405,7 +412,7 @@ def test_the_server_follows_no_redirect() -> None:
         target = f"{str(other.base_url).rstrip('/')}/survey"
         app = Starlette(routes=[Route("/survey", moved)])
         with served(app) as client:
-            texts = _drive(Session(str(client.base_url).rstrip("/"), "ddr_secret"), steps)
+            texts = drive(Session(str(client.base_url).rstrip("/"), "ddr_secret"), steps)
     # The token never went to the redirect's target, nor into the tool's output.
     assert seen == []
     assert all("ddr_secret" not in text for text in texts)
@@ -454,7 +461,7 @@ def test_a_key_cant_climb_out_of_its_path(key: str) -> None:
         assert found.is_error
         assert "a key has no . or .. segment" in _text(found)
 
-    _drive(Session("http://127.0.0.1:1"), steps)
+    drive(Session("http://127.0.0.1:1"), steps)
 
 
 def test_refine_mcp_serves_until_its_client_goes_away(
@@ -520,7 +527,7 @@ def test_the_server_speaks_mcp_over_stdio(tmp_path: Path) -> None:
         async def main() -> None:
             async with Client(parameters) as client:
                 result = await client.call_tool("who_am_i", {})
-                got.append(_object(result))
+                got.append(tool_object(result))
 
         anyio.run(main)
         (me,) = got
@@ -563,10 +570,10 @@ def test_an_agent_claims_and_releases_through_the_tools(tmp_path: Path) -> None:
     )
 
     async def steps(call: Tool) -> None:
-        made = _object(await call("claim_subject", {"subject": "crm.contacts", "note": "mine"}))
+        made = tool_object(await call("claim_subject", {"subject": "crm.contacts", "note": "mine"}))
         assert _get(made, "claim", "note") == "mine"
-        listed = _object(await call("list_claims", {}))
-        assert [_get(c, "subject") for c in _list(listed, "claims")] == [
+        listed = tool_object(await call("list_claims", {}))
+        assert [_get(c, "subject") for c in listed_at(listed, "claims")] == [
             "crm.contacts",
             "crm.leads",
         ]
@@ -574,9 +581,9 @@ def test_an_agent_claims_and_releases_through_the_tools(tmp_path: Path) -> None:
         assert taken.is_error
         assert "claimed: mapper claimed crm.leads at " in _text(taken)
         assert "work on another subject" in _text(taken)
-        released = _object(await call("release_claim", {"subject": "crm.contacts"}))
+        released = tool_object(await call("release_claim", {"subject": "crm.contacts"}))
         assert _get(released, "released", "subject") == "crm.contacts"
-        budgets = _object(await call("get_budgets", {}))
+        budgets = tool_object(await call("get_budgets", {}))
         assert budgets["default"] == {"inquiries": 0}
         asking: dict[str, JsonValue] = {
             "subject": "crm.contacts.email",
@@ -590,5 +597,5 @@ def test_an_agent_claims_and_releases_through_the_tools(tmp_path: Path) -> None:
         assert "Only the session's owner can raise a budget." in _text(over)
 
     with served(application(refine, AsOwner(refine))) as client:
-        _drive(Session(str(client.base_url).rstrip("/")), steps)
+        drive(Session(str(client.base_url).rstrip("/")), steps)
     refine.stop()

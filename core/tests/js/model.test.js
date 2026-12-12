@@ -330,10 +330,12 @@ test("only an owner gets actions, and only where the survey allows them", () => 
   const proposed = { status: "proposed", stale: [], reviewed: false };
   assert.deepEqual(model.actionsFor(proposed, true), ["accept", "reject"]);
   assert.deepEqual(model.actionsFor(proposed, false), []);
-  assert.deepEqual(model.actionsFor({ status: "accepted", stale: [3], reviewed: true }, true), ["accept"]);
-  assert.deepEqual(model.actionsFor({ status: "accepted", stale: [], reviewed: false }, true), ["accept"]);
-  assert.deepEqual(model.actionsFor({ status: "accepted", stale: [], reviewed: true }, true), []);
-  assert.deepEqual(model.actionsFor({ status: "rejected", stale: [], reviewed: false }, true), []);
+  assert.deepEqual(model.actionsFor({ status: "accepted", stale: [3], review: "reviewed" }, true), ["accept"]);
+  assert.deepEqual(model.actionsFor({ status: "accepted", stale: [], review: "unreviewed" }, true), ["accept"]);
+  assert.deepEqual(model.actionsFor({ status: "accepted", stale: [], review: "reviewed" }, true), []);
+  assert.deepEqual(model.actionsFor({ status: "accepted", stale: [], review: "adopted" }, true), ["confirm"]);
+  assert.deepEqual(model.actionsFor({ status: "accepted", stale: [3], review: "adopted" }, true), ["accept"]);
+  assert.deepEqual(model.actionsFor({ status: "rejected", stale: [], review: null }, true), []);
 });
 
 test("a burst of events names the subjects to read again", () => {
