@@ -447,6 +447,13 @@ def test_refine_open_serves_the_survey_it_opened(
         assert survey.state.seq == 2
 
 
+@pytest.mark.parametrize("pin", [b"", b"x" * 31, b"x" * 33])
+def test_an_unchecked_tls_context_needs_a_whole_pin(pin: bytes) -> None:
+    # The pinned connection turns the usual certificate checks off, so it needs a whole pin.
+    with pytest.raises(ValueError, match="32-byte SHA-256 digest"):
+        Session("https://127.0.0.1:1", pin=pin).call("/survey")
+
+
 def test_a_fingerprint_refuses_plain_http() -> None:
     fingerprint = ":".join(["AB"] * 32)
     with pytest.raises(PullError, match="pins an https:// session"):

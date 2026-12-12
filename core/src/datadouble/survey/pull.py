@@ -129,11 +129,15 @@ class _Pinned(urllib.request.HTTPSHandler):
     """Opens HTTPS URLs through a connection pinned to one certificate."""
 
     def __init__(self, pin: bytes) -> None:
+        # The context below checks nothing, so it must never exist without a pin.
+        if len(pin) != hashlib.sha256().digest_size:
+            message = f"a certificate pin is a 32-byte SHA-256 digest, not {len(pin)} bytes"
+            raise ValueError(message)
         # The pin checks the certificate itself, so the usual chain and name checks are off:
         # a session's self-signed certificate has no authority to chain to.
         context = ssl.create_default_context()
-        context.check_hostname = False
-        context.verify_mode = ssl.CERT_NONE
+        context.check_hostname = False  # NOSONAR - the SHA-256 pin replaces the name check
+        context.verify_mode = ssl.CERT_NONE  # NOSONAR - the pin is checked before any request
         super().__init__(context=context)
         self.pin = pin
         self.pinned = context

@@ -131,6 +131,31 @@ class BusyError(SessionError):
     """Another session holds the state directory."""
 
 
+class SurveyedError(SessionError):
+    """A survey started on a state directory that already holds one: a survey runs once."""
+
+    def __init__(self, directory: Path) -> None:
+        """A survey refused for ``directory``."""
+        super().__init__(
+            f"{directory} already holds a survey; a survey runs once for a pipeline, and"
+            " refine serve carries it on"
+        )
+
+
+def _check_first(directory: Path, options: "Options") -> None:
+    """Refuse a survey on a directory that holds one; under the lock, so two can't both run."""
+    if options.mode is SessionMode.SURVEY and (directory / EVENTS).exists():
+        raise SurveyedError(directory)
+
+
+def incomplete(directory: Path, error: BaseException) -> str:
+    """Why a survey failed after it started writing, and what to do: start it again."""
+    return (
+        f"{error}; the survey stopped before it finished, and a survey runs once, so delete"
+        f" {directory} and run survey again"
+    )
+
+
 class StaleVersionError(SessionError):
     """A write whose ``if_version`` is not its subject's version."""
 
@@ -499,6 +524,11 @@ class Refine:
         the unknown actor, and proposes nothing that is already proposed. A
         survey whose session is still open, because its process stopped
         without closing it, carries that session on.
+
+        A ``survey`` session runs once: it refuses a directory that already
+        holds a survey, checked under the lock. If it fails once it has
+        started the survey, the error says to delete the directory and run
+        again.
         """
         try:
             owner = Actor(id=options.owner, kind=ActorKind.HUMAN).id
@@ -513,6 +543,7 @@ class Refine:
         holder = Holder(owner=owner, started=started, pid=os.getpid(), listen=options.listen)
         lock = SessionLock.acquire(directory, holder)
         try:
+            _check_first(directory, options)
             if options.survey is not None:
                 said = seed(options.survey / EVENTS, directory / EVENTS)
                 if said is not None:
@@ -522,8 +553,10 @@ class Refine:
                 refine = cls((directory, survey, lock), inquirer, options, log)
                 files = {} if options.specs is None else spec_files(options.specs, survey)
                 refine._begin(owner, files)
-            except BaseException:
+            except BaseException as error:
                 survey.close()
+                if options.mode is SessionMode.SURVEY and isinstance(error, Exception):
+                    raise SessionError(incomplete(directory, error)) from error
                 raise
         except BaseException:
             lock.release()

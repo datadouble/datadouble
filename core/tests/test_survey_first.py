@@ -3,10 +3,12 @@
 
 """``datadouble survey``: a pipeline's first session, from profiling to rendered specs."""
 
+import dataclasses
 import getpass
 import io
 import json
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,8 +24,8 @@ from datadouble.names import ColumnName, SpecName
 from datadouble.outcome import ExitCode, Outcome
 from datadouble.planner import Capabilities
 from datadouble.registry import Registry
-from datadouble.spec import ImageFormat, load_spec
-from datadouble.survey import first, profiling
+from datadouble.spec import ImageFormat, Spec, load_spec
+from datadouble.survey import first, profiling, render
 from datadouble.survey import session as sessions
 from datadouble.survey.keys import ColumnKey, PathKey, SizeKey, TableKey
 from datadouble.survey.log import EVENTS, Survey
@@ -83,6 +85,10 @@ BARE = "name: crm\nsources:\n  app:\n    engine: fake\n"
 
 def contacts(column: str) -> ColumnKey:
     return ColumnKey(TableKey(("crm", "contacts")), ColumnName(column))
+
+
+def column_of(table_name: str, column: str) -> ColumnKey:
+    return ColumnKey(TableKey(("crm", table_name)), ColumnName(column))
 
 
 def key(table_name: str, column: str | None = None) -> TableKey | ColumnKey:
@@ -317,13 +323,17 @@ def test_a_hand_written_all_size_keeps_the_survey_out_of_sizes(
     specs: Path, engine: ProfilingEngine, tmp_path: Path
 ) -> None:
     (specs / "crm-all.yml").write_text(QA.replace("crm-qa", "crm-all"), encoding="utf-8")
-    response = surveyed(specs / "crm-qa.yml", engine, tmp_path / "state")
+    response = surveyed(specs / "crm-qa.yml", engine, tmp_path / "state", owner="ana@example.com")
     assert isinstance(response, api.SurveyResponse)
     assert response.files == ()
     found, current = events(tmp_path / "state")
     assert current.accepted(Channel.SIZES) == []
     question = next(e for e in found if isinstance(e, QuestionAsked) and e.subject is None)
     assert "already have a size named all" in question.question
+    (ours,) = [r for r in current.proposed() if r.proposed_by == SURVEY_ACTOR]
+    assert ours.choice == SizesChoice(seeds={"*": "TRUE"})
+    (asked,) = owner_questions(found, SizeKey("all"))
+    assert ours.id in asked.about
 
 
 def test_tables_need_one_number_of_parts(tmp_path: Path) -> None:
@@ -605,3 +615,255 @@ def test_hand_written_choices_the_survey_agrees_with_are_accepted(
             e for e in found if isinstance(e, DecisionAccepted) and e.decision == record.id
         ]
         assert accepted.reasoning.startswith("the pipeline's spec files make the same choice")
+
+
+def reshaped(
+    monkeypatch: pytest.MonkeyPatch, **update: Callable[[profiling.Bundle], object]
+) -> None:
+    """Make profiling find what it finds, with each field of its bundle changed by ``update``."""
+    real = profiling.profile
+
+    def found(spec: Spec, registry: Registry, options: profiling.Options) -> profiling.Profiled:
+        profiled = real(spec, registry, options)
+        changes = {field: change(profiled.bundle) for field, change in update.items()}
+        return dataclasses.replace(profiled, bundle=profiled.bundle.model_copy(update=changes))
+
+    monkeypatch.setattr(profiling, "profile", found)
+
+
+def owner_questions(found: list[Event], subject: object) -> list[QuestionAsked]:
+    return [
+        e
+        for e in found
+        if isinstance(e, QuestionAsked) and e.subject == subject and e.to == "ana@example.com"
+    ]
+
+
+def test_a_finding_that_disagrees_is_proposed_and_asked_about(
+    engine: ProfilingEngine, tmp_path: Path
+) -> None:
+    specs = tmp_path / "specs"
+    specs.mkdir()
+    spec = specs / "crm-qa.yml"
+    spec.write_text(QA, encoding="utf-8")
+    # Profiling reads crm-qa.yml; drift reads crm-dev.yml too, which says otherwise.
+    (specs / "crm-dev.yml").write_text(
+        BARE.replace("name: crm", "name: crm-dev")
+        + "structure_only: [crm.test_runs]\n"
+        + "anonymize:\n"
+        + "  crm.accounts:\n    api_token: {null: {}}\n"
+        + "  crm.tickets:\n    client_ip:\n      paths:\n        $.v4: {null: {}}\n"
+        + "subset:\n  virtual_fks:\n    crm.accounts.owner_id -> crm.contacts.id: {}\n",
+        encoding="utf-8",
+    )
+    response = surveyed(spec, engine, tmp_path / "state", owner="ana@example.com")
+    assert isinstance(response, api.SurveyResponse)
+    found, current = events(tmp_path / "state")
+    token, ip, owner = (
+        column_of("accounts", "api_token"),
+        column_of("tickets", "client_ip"),
+        column_of("accounts", "owner_id"),
+    )
+    for subject, channel in (
+        (token, Channel.HANDLING),
+        (ip, Channel.HANDLING),
+        (owner, Channel.RELATIONS),
+        (key("test_runs"), Channel.DISPOSITION),
+    ):
+        assert current.decision(subject, channel) is None
+        ours = [
+            r for r in current.proposed() if r.subject == subject and r.proposed_by == SURVEY_ACTOR
+        ]
+        assert len(ours) == 1, subject
+        (asked,) = owner_questions(found, subject)
+        assert ours[0].id in asked.about
+        drifted = [r for r in current.proposed() if r.proposed_by.kind is ActorKind.UNKNOWN]
+        assert any(r.id in asked.about for r in drifted), subject
+    (asked,) = owner_questions(found, token)
+    assert asked.question.startswith(
+        'The survey gives crm.accounts.api_token {"method":"hash","rule":{"hash":{}}}:'
+    )
+    assert (
+        'from the pipeline\'s spec files, gives crm.accounts.api_token {"method":"null"'
+        in asked.question
+    )
+    assert asked.question.endswith("Which should it be?")
+    (path,) = [r for r in current.proposed() if r.subject == PathKey(ip, "$.v4")]
+    (asked,) = owner_questions(found, ip)
+    assert path.id in asked.about
+
+
+def test_two_parents_for_one_column_are_asked_about(
+    engine: ProfilingEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    second = profiling.InferredReference(
+        child="crm.accounts",
+        column=ColumnName("owner_id"),
+        parent="crm.contacts",
+        key=ColumnName("id"),
+        checked=50,
+        matched=49,
+    )
+    # The first reference found twice decides nothing more.
+    reshaped(
+        monkeypatch,
+        references=lambda bundle: (*bundle.references, bundle.references[0], second),
+    )
+    spec = tmp_path / "crm.yml"
+    spec.write_text(BARE, encoding="utf-8")
+    assert isinstance(
+        surveyed(spec, engine, tmp_path / "state", owner="ana@example.com"), api.SurveyResponse
+    )
+    found, current = events(tmp_path / "state")
+    owner = column_of("accounts", "owner_id")
+    accepted = current.decision(owner, Channel.RELATIONS)
+    assert accepted is not None
+    assert accepted.choice == RelationsChoice(parent=column_of("owners", "id"))
+    (other,) = [r for r in current.proposed() if r.subject == owner]
+    assert other.choice == RelationsChoice(parent=column_of("contacts", "id"))
+    (asked,) = owner_questions(found, owner)
+    assert "crm.contacts.id" in asked.question
+    assert "crm.owners.id" in asked.question
+    assert {accepted.id, other.id} <= set(asked.about)
+
+
+def test_a_survey_session_refuses_a_directory_that_holds_a_survey(tmp_path: Path) -> None:
+    options = Options(
+        owner="ana@example.com", pipeline=SpecName("crm"), table_parts=2, mode=SessionMode.SURVEY
+    )
+    Refine.start(tmp_path, options).stop()
+    with pytest.raises(sessions.SurveyedError, match="already holds a survey"):
+        Refine.start(tmp_path, options)
+
+
+def test_a_survey_started_meanwhile_wins(
+    engine: ProfilingEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = tmp_path / "state"
+    options = Options(
+        owner="ana@example.com", pipeline=SpecName("crm"), table_parts=2, mode=SessionMode.SURVEY
+    )
+
+    def meanwhile(bundle: profiling.Bundle) -> object:
+        Refine.start(state, options).stop()
+        return bundle.references
+
+    reshaped(monkeypatch, references=meanwhile)
+    spec = tmp_path / "crm.yml"
+    spec.write_text(BARE, encoding="utf-8")
+    response = surveyed(spec, engine, state)
+    assert isinstance(response, api.ErrorResponse)
+    assert response.error is api.ErrorCode.SURVEY_FAILED
+    assert response.message.endswith("refine serve carries it on")
+
+
+def test_a_survey_session_that_fails_to_open_says_to_start_again(tmp_path: Path) -> None:
+    specs = tmp_path / "specs"
+    specs.mkdir()
+    (specs / "crm-qa.yml").write_text("- not a mapping\n", encoding="utf-8")
+    options = Options(
+        owner="ana@example.com",
+        pipeline=SpecName("crm"),
+        table_parts=2,
+        specs=specs,
+        mode=SessionMode.SURVEY,
+    )
+    with pytest.raises(SessionError, match=r"delete .*state and run survey again$"):
+        Refine.start(tmp_path / "state", options)
+
+
+def test_a_rule_with_no_finding_is_a_question(
+    engine: ProfilingEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reshaped(
+        monkeypatch,
+        gaps=lambda bundle: tuple(g for g in bundle.gaps if g.column != "api_token"),
+    )
+    spec = tmp_path / "crm.yml"
+    spec.write_text(BARE, encoding="utf-8")
+    assert isinstance(surveyed(spec, engine, tmp_path / "state"), api.SurveyResponse)
+    found, current = events(tmp_path / "state")
+    token = column_of("accounts", "api_token")
+    assert current.decision(token, Channel.HANDLING) is None
+    (asked,) = [e for e in found if isinstance(e, QuestionAsked) and e.subject == token]
+    assert "names no finding behind it" in asked.question
+
+
+def test_a_survey_that_fails_once_started_says_to_start_again(
+    engine: ProfilingEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = tmp_path / "crm.yml"
+    spec.write_text(BARE, encoding="utf-8")
+    out = tmp_path / "out"
+
+    def broken(*_: object) -> None:
+        message = "the disk is full"
+        raise OSError(message)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "replace", broken)
+        response = surveyed(spec, engine, tmp_path / "state", specs=out)
+        assert isinstance(response, api.ErrorResponse)
+        assert response.error is api.ErrorCode.SURVEY_FAILED
+        assert response.message.startswith("the disk is full; ")
+        assert response.message.endswith(f"delete {tmp_path / 'state'} and run survey again")
+        assert list(out.iterdir()) == []
+
+    calls: list[str] = []
+    real = render.RenderedSpec.text
+
+    def second_fails(self: render.RenderedSpec, existing: str | None = None) -> str:
+        calls.append(self.name)
+        if len(calls) == 2:
+            message = "unrenderable"
+            raise render.RenderError(message)
+        return real(self, existing)
+
+    monkeypatch.setattr(render.RenderedSpec, "text", second_fails)
+    response = surveyed(spec, engine, tmp_path / "again", specs=out)
+    assert isinstance(response, api.ErrorResponse)
+    assert "delete" in response.message
+    assert list(out.iterdir()) == []
+
+
+def test_a_window_seeds_tables_whose_exclude_isnt_accepted(
+    engine: ProfilingEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def cut(bundle: profiling.Bundle) -> tuple[profiling.SizeEstimate, ...]:
+        return tuple(
+            size
+            if size.days is None
+            else size.model_copy(update={"seeds": {**size.seeds, "crm.test_runs": "id > 0"}})
+            for size in bundle.sizes
+        )
+
+    reshaped(monkeypatch, sizes=cut)
+    specs = tmp_path / "specs"
+    specs.mkdir()
+    spec = specs / "crm-qa.yml"
+    spec.write_text(
+        BARE.replace("name: crm", "name: crm-qa") + "structure_only: [crm.test_runs]\n",
+        encoding="utf-8",
+    )
+    assert isinstance(surveyed(spec, engine, tmp_path / "state", windows=(7,)), api.SurveyResponse)
+    _, current = events(tmp_path / "state")
+    assert current.decision(key("test_runs"), Channel.DISPOSITION) is None
+    week = current.decision(SizeKey("7d"), Channel.SIZES)
+    assert week is not None
+    assert isinstance(week.choice, SizesChoice)
+    assert week.choice.seeds["crm.test_runs"] == "id > 0"
+
+
+def test_a_generated_columns_facts_ground_its_sources_rule(ran: Run) -> None:
+    email = column_of("notes", "email")
+    lower = column_of("notes", "email_lower")
+    decided = ran.state.decision(email, Channel.HANDLING)
+    assert decided is not None
+    grounds = {
+        e.seq: e.subject
+        for e in ran.events
+        if isinstance(e, FactObserved) and e.seq in decided.rests_on
+    }
+    assert email in grounds.values()
+    assert lower in grounds.values()
+    assert "(found in email_lower)" in decided.reasoning

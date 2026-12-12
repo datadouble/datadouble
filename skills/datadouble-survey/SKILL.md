@@ -119,7 +119,7 @@ Read it rather than guessing. In short:
   disposition for each clutter table, a `handling` rule for each column (or
   JSON path) that looks personal and has a rule that fits, a `relations`
   decision for each inferred reference that matched in at least 95% of
-  sampled values, and a size `all` plus one `<n>d` size per time window.
+  sampled values (rendered as a `subset.virtual_fks` entry), and a size `all` plus one `<n>d` size per time window.
   Each handling decision's reasoning says what was found and whether it is a
   `high` finding (detector matches, or a sure verdict or label) or a
   `review` one (a name or a weak signal only). Treat `review` as a
@@ -129,8 +129,12 @@ Read it rather than guessing. In short:
   nothing in it explains), tables nothing is known to have written to for a
   year, and which sizes the pipeline needs.
 - **Proposals by `unknown`**: what the pipeline's hand-written spec files
-  say, read by drift. Where the survey agreed, it accepted them; where it
-  differed, it left them for the person and made no decision there.
+  say, read by drift. Where the survey agreed, it accepted them.
+- **Proposals by `session/survey`**, not accepted, each with a question to
+  the owner that names both choices and their evidence: where the survey
+  found something other than a live decision or proposal already says (a
+  spec file's choice, a second inferred parent for one column, or path rules
+  against a whole-column rule). Settle each by accepting one side.
 
 `GET /survey` in a refine session gives the counts of unreviewed, proposed
 and stale decisions and open questions.
