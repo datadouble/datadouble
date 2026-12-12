@@ -17,7 +17,8 @@ entry here says how to move to it.
   A survey keeps what is known and decided about a pipeline's source in one
   append-only, hash-chained log of events, `events.jsonl`, with no real
   values in it. The core library's `datadouble.survey` package reads, writes
-  and replays it, one process at a time. No command uses it yet; the
+  and replays it, one process at a time, and `datadouble refine serve`
+  holds one while people and agents refine it. The
   [survey format](https://datadouble.tightlinesoftware.com/survey-format/)
   page describes it.
 - **Inquiries**
@@ -31,9 +32,9 @@ entry here says how to move to it.
   array in some rows, PII the scan still finds, outputs too long or of the
   wrong type, and characters the column's character set can't store. Its
   results are a new survey fact, `rule_trial`. The core library's
-  `datadouble.survey.inquiries` module implements them; no command runs
-  them yet. The MySQL and PostgreSQL adapters answer the counts and reads
-  they need. The
+  `datadouble.survey.inquiries` module implements them, and a refine
+  session runs them. The MySQL and PostgreSQL adapters answer the counts
+  and reads they need. The
   [inquiries](https://datadouble.tightlinesoftware.com/inquiries/) page
   describes them.
 
@@ -51,10 +52,105 @@ entry here says how to move to it.
   renders and proposes each difference as a decision by a new `unknown`
   actor, so a survey can start from specs written by hand. Until someone
   decides a proposal or answers a question, rendering keeps what the spec
-  file says about its subject, so it never takes protection away. No
-  command uses them yet; the
+  file says about its subject, so it never takes protection away. A refine
+  session uses both; the
   [rendering](https://datadouble.tightlinesoftware.com/survey-rendering/)
   page describes them.
+- **`datadouble refine serve`**
+  ([#293](https://github.com/datadouble/datadouble/issues/293), decision 197).
+  A refine session holds one survey in a state directory and serves an HTTP
+  API that people's tools and agents call: reads of the survey and its
+  subjects, the events since a sequence number and a live event stream, and
+  writes that propose, amend, accept, reject and supersede decisions, ask,
+  answer and withdraw questions, record code, run inquiries and close the
+  session. Every write carries its reasoning and the version of the subject
+  its writer read, and a write to a subject that moved on gets `409` with
+  the events it missed. Inquiries run in the background, and their answers
+  become facts; a newer answer that disagrees contradicts the older fact.
+  When a fact is contradicted or a decision superseded, the session flags
+  each decision resting on it stale and asks its decider about it.
+  `POST /render` previews the specs without writing them. A lock lets only
+  one session run on a directory, and a session stopped or crashed carries
+  on when served again; an inquiry the stop interrupted ends as
+  `interrupted`. Inquiries wait in a bounded queue (`--workers` and
+  `--queue`), and asking past it gets `429`. Given the pipeline's spec files, a session runs drift each
+  time it opens: it starts a survey from them, and a hand edit made between
+  sessions becomes a proposal. A session listens on a loopback address
+  only, and treats every caller as its owner until sessions have tokens.
+  The core library now depends on Starlette and uvicorn. The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/)
+  and [API](https://datadouble.tightlinesoftware.com/using/refine-api/)
+  pages describe it.
+- **`datadouble refine open` and `datadouble refine pull`**
+  ([#295](https://github.com/datadouble/datadouble/issues/295), decision 198).
+  A committed survey lives beside its specs as `<pipeline>.survey/`, holding
+  the log `events.jsonl` and `state.json`, a sorted view of what the log
+  says now for readers and diffs. `refine open --survey DIR` starts a
+  session from one: it checks the log's hash chain and seeds the state
+  directory, keeps a state directory that has gone further, and refuses one
+  that disagrees. `refine pull` fetches a running session's log through the
+  new `GET /survey/events.jsonl`, checks its chain, and writes the survey and
+  the specs it renders into a checkout, keeping each spec's hand-written
+  lines; every file is replaced whole, and a pull never replaces a log that
+  the session's doesn't continue. `refine pull --close` closes the session
+  and takes the log as it closed. A pull reads the session's URL and token
+  from `--url` and `--token`, or from `DATADOUBLE_REFINE_URL` and
+  `DATADOUBLE_REFINE_TOKEN`, and trusts a session's self-signed certificate
+  by the fingerprint the session printed, `--fingerprint` or
+  `DATADOUBLE_REFINE_FINGERPRINT`. `--pipeline` refuses a session holding
+  another pipeline's survey, and without it a pull refuses a directory that
+  holds only other pipelines' surveys. A pull follows no redirect.
+  `GET /survey` reports the last pull. The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/#open-pull)
+  page explains why to pull often.
+- **Tokens, roles and TLS for refine sessions**
+  ([#294](https://github.com/datadouble/datadouble/issues/294), decision 199).
+  `datadouble refine serve --listen` takes any address, and every request
+  needs a token, on loopback too. The first serve of a state directory prints
+  an owner URL with the owner's token; `--new-owner-token` replaces it. The
+  owner issues, lists and revokes tokens for people and agents through
+  `/tokens`. An owner may do everything; a contributor may propose, ask,
+  answer, run inquiries and add code, but not decide, close the session or
+  issue tokens. An agent's token is a contributor's and works only while its
+  sponsor holds a live token. Events name the actor the token names. Tokens
+  are kept as SHA-256 digests in `tokens.json`, so they survive a restart. A
+  browser opens a URL with `?token=` and gets a cookie, named for the
+  session's port, holding a sign-in that lasts at most 12 hours and ends when
+  its token is revoked or the browser signs out; the event stream uses it too,
+  and every stream ends when its token stops working. Beyond loopback a
+  session serves HTTPS, with `--tls-cert` and `--tls-key` or a self-signed
+  certificate whose fingerprint it prints; `--no-tls` serves plain HTTP with a
+  warning. Every request must also name the session in its `Host`, which
+  `--allow-host` extends (a name given there may also be served by a TLS
+  proxy, whose `https://` page origin the session takes), carry no other
+  site's `Origin`, and send `POST` bodies as `application/json`, so a web page
+  can't drive a session on loopback through cross-site requests or DNS
+  rebinding.
+
+### Changed
+
+- **`datadouble survey` replaces `datadouble discover`**
+  ([#292](https://github.com/datadouble/datadouble/issues/292), decision 200).
+  A survey profiles the source as discover did, then starts the pipeline's
+  survey with what it found: facts for sizes, counts, shapes, labels,
+  verdicts and references; decisions for clutter, inferred references,
+  rules that fit the personal-looking columns, and a size per time window,
+  each accepted by `session/survey` and unreviewed until a person accepts
+  it; and questions for what it can't decide. Where a decision or proposal
+  already there says otherwise, such as a hand-written spec's choice, it
+  proposes its own without accepting it and asks the owner which it should
+  be. It renders the pipeline's specs, now with accepted references as
+  `subset.virtual_fks` entries, which drift reads back, and closes. Run it with `datadouble survey --spec SPEC --state DIR
+  --pipeline NAME`; `--sample-rows`, `--timeout` and `--windows` keep their
+  names. `discover` is removed, with its `bundle.json`, `summary.md`,
+  `suggested.yml`, `sizes/` and the `sample` level, so `--output`,
+  `--level`, `--acknowledge-destination` and `--sample-values` are gone.
+  The `discover_failed` error is now `survey_failed`. To move, rename the
+  spec's `discover:` section to `survey:` (it holds `model`), and run a
+  survey where you ran discover, then review it in a refine session. The
+  `datadouble-discover` agent skill is now `datadouble-survey`. The
+  [survey](https://datadouble.tightlinesoftware.com/using/survey/) page
+  describes it.
 
 ## [0.1.4] - 2026-12-09
 

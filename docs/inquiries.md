@@ -16,7 +16,7 @@ more facts in the pipeline's [survey](survey-format.md). This page covers:
 4. how an answer becomes facts in the survey.
 
 The `datadouble.survey.inquiries` module of the core library implements
-inquiries. No command runs them yet.
+inquiries, and a [refine session](using/refine.md#inquiries) runs them.
 
 ## The kinds of inquiry {#kinds}
 
@@ -52,7 +52,7 @@ per-query time limit.
 
 ### shape {#shape}
 
-`shape` samples a column, as `discover` samples it, and reports what the
+`shape` samples a column, as `datadouble survey` samples it, and reports what the
 sample holds: values read, nulls, counts per value class (such as `email`,
 `date` or `short-text`) and per PII detector, and how many values read as
 prose. It leaves out the shortest and longest lengths a `shape` fact can
@@ -60,16 +60,16 @@ hold, since each is an exact figure from one row.
 
 For a text or JSON column, `shape` also reports every JSON path it finds in
 the sampled documents, each with a shape of its own. Paths are named as
-`discover` names them, so a key that looks like data, such as an email
+a survey names them, so a key that looks like data, such as an email
 address used as a key, shows as `[*]` rather than as itself. A path that
 holds a string in some rows and an array in others shows as two paths,
 `$.phone` and `$.phone[*]`. That difference is what breaks a `paths` rule at
 build time, so `shape` is the first place to see it.
 
-Paths come in the order `discover` ranks them, the ones found in the most
+Paths come in the order a survey ranks them, the ones found in the most
 documents first. A subject key writes `[*]` both for an array's elements and
 for members whose keys look like data, so where a document has both at one
-place, `$.*` and `$[*]` in `discover`'s names, `shape` reports them as one
+place, `$.*` and `$[*]` in a survey's profiling names, `shape` reports them as one
 path with the leaves of both.
 
 Asked about one JSON path, `shape` reports that path and the paths nested
@@ -90,7 +90,7 @@ list names (see
 [choosing the models](using/choosing-models.md)), what the subject holds. The
 judge reads the column's schema, the JSON paths found in it, and sampled rows
 of its whole table for context, and answers with a kind, such as `person`,
-`email` or `none`, and a confidence. Calls are merged as `discover` merges
+`email` or `none`, and a confidence. Calls are merged as a survey merges
 them, so `agreed` says how many calls gave the kind. Asked about a column,
 `verdict` answers for the column and each of its paths. Asked about a path,
 it answers for that path only. Two names for one path, as under `shape`, get
@@ -120,7 +120,7 @@ what a build would run into.
 
 `references` checks how many of a column's sampled distinct values another
 column holds. Without parameters, it checks the column's declared foreign
-keys and the tables its name suggests, as `discover` does: `customer_id`
+keys and the tables its name suggests, as a survey does: `customer_id`
 suggests `customers.id`. A driver can also name the candidate columns to
 check. A candidate the engine can't check, such as a PostgreSQL table in
 another database, is counted as unchecked.
@@ -134,7 +134,7 @@ and those types have no field that can hold a sampled value. They hold:
 - counts and confidences;
 - kinds from fixed lists: value classes, PII detectors, verdict kinds and
   rule errors;
-- subject keys, whose JSON paths are named as `discover` names them;
+- subject keys, whose JSON paths are named as a survey names them;
 - what the driver wrote: conditions, expressions and rules;
 - model names, and the character set names the engine's catalog gives;
 - the judge's invented example.
@@ -219,3 +219,9 @@ function turns an answer into `fact.observed` events, with the actor who
 asked and their reasoning, ready for the survey's log to append. A `shape`
 answer on a JSON column, for example, becomes one fact for the column and
 one for each of its paths.
+
+A [refine session](using/refine.md#inquiries) records the whole exchange. An
+`inquiry.asked` event names the inquiry and its parameters, the answer's
+facts follow with the inquiry as their evidence, and an `inquiry.ended` event
+lists them. A newer fact that answers the same question differently marks
+the older one contradicted.

@@ -54,6 +54,10 @@ from datadouble.survey.model import (
     FactRemapped,
     HandlingChoice,
     Header,
+    InquiryAsked,
+    InquiryEnded,
+    InquiryKind,
+    InquiryOutcome,
     QuestionAnswered,
     QuestionAsked,
     QuestionWithdrawn,
@@ -147,6 +151,26 @@ class QuestionRecord:
 
 
 @dataclass(slots=True)
+class InquiryRecord:
+    """An inquiry: what was asked, and how it ended, if it has."""
+
+    id: int
+    subject: SubjectKey
+    asked: InquiryAsked
+    outcome: InquiryOutcome | None = None
+    """None while it runs."""
+    ended: int | None = None
+    """The ``inquiry.ended`` event."""
+    facts: tuple[int, ...] = ()
+    error: str | None = None
+
+    @property
+    def kind(self) -> InquiryKind:
+        """The kind of inquiry."""
+        return self.asked.inquiry
+
+
+@dataclass(slots=True)
 class SubjectRecord:
     """Everything filed under one subject, by sequence number."""
 
@@ -155,6 +179,7 @@ class SubjectRecord:
     facts: list[int] = field(default_factory=list[int])
     decisions: list[int] = field(default_factory=list[int])
     questions: list[int] = field(default_factory=list[int])
+    inquiries: list[int] = field(default_factory=list[int])
     aliases: list[SubjectKey] = field(default_factory=list[SubjectKey])
     """Names the subject had before, oldest first."""
 
@@ -210,6 +235,16 @@ _FACT_SUBJECTS: dict[str, tuple[type, ...]] = {
     "rule_trial": (ColumnKey, PathKey),
 }
 
+_INQUIRY_SUBJECTS: dict[InquiryKind, tuple[type, ...]] = {
+    InquiryKind.COUNT: (TableKey,),
+    InquiryKind.SHAPE: (ColumnKey, PathKey),
+    InquiryKind.DISTINCT: (ColumnKey, PathKey),
+    InquiryKind.VERDICT: (ColumnKey, PathKey),
+    InquiryKind.EXAMPLE: (ColumnKey, PathKey),
+    InquiryKind.TRY_RULE: (ColumnKey, PathKey),
+    InquiryKind.REFERENCES: (ColumnKey,),
+}
+
 _LIVE = frozenset({DecisionStatus.PROPOSED, DecisionStatus.ACCEPTED})
 
 type _Change = Callable[[], None]
@@ -256,6 +291,7 @@ class State:
         self.facts: dict[int, FactRecord] = {}
         self.decisions: dict[int, DecisionRecord] = {}
         self.questions: dict[int, QuestionRecord] = {}
+        self.inquiries: dict[int, InquiryRecord] = {}
         self.current: dict[tuple[SubjectKey, Channel], int] = {}
         """The accepted decision on each subject's channel."""
         self.code: dict[str, str] = {}
@@ -309,6 +345,14 @@ class State:
         return [
             record for record in self.questions.values() if record.status is QuestionStatus.OPEN
         ]
+
+    def takes_fact(self, subject: SubjectKey, kind: str) -> bool:
+        """Whether a fact of ``kind``, such as ``code_use``, can be about ``subject``."""
+        return isinstance(self.resolve(subject), _FACT_SUBJECTS[kind])
+
+    def running(self) -> list[InquiryRecord]:
+        """Inquiries asked and not yet ended, oldest first."""
+        return [record for record in self.inquiries.values() if record.outcome is None]
 
     def dependents(self, seq: int) -> list[DecisionRecord]:
         """Live decisions that rest on the fact or decision ``seq``."""
@@ -375,6 +419,8 @@ class State:
                 change = self._question(event)
             case CodeAdded() | CodeUpdated():
                 change = self._code(event)
+            case InquiryAsked() | InquiryEnded():
+                change = self._inquiry(event)
             case SessionOpened() | SessionClosed():
                 change = self._session(event)
             case SpecRendered():
@@ -560,6 +606,8 @@ class State:
             self.decisions[seq].subject = new
         for seq in record.questions:
             self.questions[seq].subject = new
+        for seq in record.inquiries:
+            self.inquiries[seq].subject = new
         for channel in Channel:
             current = self.current.pop((old, channel), None)
             if current is not None:
@@ -793,6 +841,45 @@ class State:
 
         return closed
 
+    # Inquiries
+
+    def _inquiry(self, event: InquiryAsked | InquiryEnded) -> _Change:
+        if isinstance(event, InquiryAsked):
+            subject = self.resolve(event.subject)
+            if not isinstance(subject, _INQUIRY_SUBJECTS[event.inquiry]):
+                message = (
+                    f"event {event.seq}: a {event.inquiry} inquiry can't be about a"
+                    f" {_noun(subject)}"
+                )
+                raise RefusedError(message)
+
+            def asked() -> None:
+                self.inquiries[event.seq] = InquiryRecord(event.seq, subject, event)
+                self._touch(subject, event.seq).inquiries.append(event.seq)
+
+            return asked
+        record = self.inquiries.get(event.inquiry)
+        if record is None:
+            message = f"event {event.seq}: {event.inquiry} is not an inquiry"
+            raise RefusedError(message)
+        self._subject_of(event, record.subject, f"inquiry {record.id}")
+        if record.outcome is not None:
+            message = f"event {event.seq}: inquiry {record.id} already ended, {record.outcome}"
+            raise RefusedError(message)
+        for seq in event.facts:
+            fact = self._fact(event, seq)
+            if seq < record.id:
+                message = f"event {event.seq}: fact {fact.id} came before inquiry {record.id}"
+                raise RefusedError(message)
+
+        def ended() -> None:
+            record.outcome = event.outcome
+            record.ended = event.seq
+            record.facts = event.facts
+            record.error = event.error
+
+        return ended
+
     # Code
 
     def _code(self, event: CodeAdded | CodeUpdated) -> _Change:
@@ -846,6 +933,13 @@ class State:
         ):
             message = (
                 f"event {event.seq}: only a person closes a session, or a survey session itself"
+            )
+            raise RefusedError(message)
+        running = self.running()
+        if running:
+            message = (
+                f"event {event.seq}: inquiry {running[0].id} is still running; end every"
+                " inquiry before the session closes"
             )
             raise RefusedError(message)
         return lambda: setattr(self, "session", None)

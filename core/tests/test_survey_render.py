@@ -8,7 +8,6 @@ import pytest
 import yaml
 from pydantic import JsonValue
 
-from datadouble.discover import Signal
 from datadouble.names import ColumnName, SpecName
 from datadouble.spec import (
     ExpressionRule,
@@ -43,12 +42,14 @@ from datadouble.survey.model import (
     HandlingChoice,
     Method,
     QuestionAsked,
+    RelationsChoice,
     ScanEvidence,
     SessionMode,
     SessionOpened,
     SizesChoice,
     SubjectRenamed,
 )
+from datadouble.survey.profiling import Signal
 from datadouble.survey.render import (
     Item,
     RenderError,
@@ -60,6 +61,7 @@ from datadouble.survey.render import (
     render,
     size_of,
     table_key,
+    virtual_reference,
 )
 
 ANA = Actor(id="ana@example.com", kind=ActorKind.HUMAN)
@@ -805,6 +807,11 @@ subset:
   edges:
     crm.leads.owner_id -> crm.users:
       follow: all
+  virtual_fks:
+    crm.leads.owner_id -> crm.users.id: {}
+    crm.notes.subject_id -> crm.leads.id:   # notes on leads
+      when: "subject_type = 'Lead'"
+    crm.tickets.contact_id -> crm.contacts: {}   # the parent's key: stays as written
 anonymize:
   crm.contacts:
     email:
@@ -882,7 +889,7 @@ def _accept_all(survey: Survey, events: list[DecisionProposed | QuestionAsked]) 
             )
 
 
-def _spec(path: Path) -> Mapping[str, object]:
+def as_document(path: Path) -> Mapping[str, object]:
     spec: Spec = read_spec(path).spec
     document = spec.model_dump(mode="json")
     # Order doesn't matter in these lists, and an excluded table has no structure to keep.
@@ -902,11 +909,17 @@ def test_a_hand_written_spec_round_trips_through_a_survey(survey: Survey, tmp_pa
     assert all(event.actor == UNKNOWN for event in events)
     questions = [event for event in events if isinstance(event, QuestionAsked)]
     assert [question.question.split(",")[0] for question in questions] == [
-        "crm-qa.yml anonymizes tickets"
+        "crm-qa.yml anonymizes tickets",
+        "crm-qa.yml declares the virtual reference 'crm.tickets.contact_id -> crm.contacts'",
     ]
     reasons = {str(event.subject): event.reasoning for event in events}
     assert reasons["crm.audit_log"] == (
         "crm-qa.yml gives crm.audit_log exclude; the survey has no decision on it"
+    )
+    assert reasons["crm.notes.subject_id"] == (
+        "crm-qa.yml says crm.notes.subject_id refers to"
+        ' {"parent":"crm.leads.id","when":"subject_type = \'Lead\'"}; the survey has no decision'
+        " on it"
     )
     assert reasons["crm.users.email"] == (
         "crm-qa.yml allows every email finding the PII scan makes in crm.users.email;"
@@ -916,12 +929,13 @@ def test_a_hand_written_spec_round_trips_through_a_survey(survey: Survey, tmp_pa
     for name, spec in render(survey.state).items():
         (rendered / f"{name}.yml").write_text(spec.text(files[f"{name}.yml"]))
     for name in files:
-        assert _spec(rendered / name) == _spec(hand / name)
+        assert as_document(rendered / name) == as_document(hand / name)
     text = (rendered / "crm-qa.yml").read_text()
     assert text.startswith("# The CRM pipeline's QA copy. Hand-written before the survey.\n")
     assert "  crm:  # the CRM's MySQL replica\n" in text
     assert "# crm-qa.yml sets crm.contacts.ssn to" in text
     assert "# Small enough for a laptop.\n" in (rendered / "crm-dev.yml").read_text()
+    assert "    crm.tickets.contact_id -> crm.contacts: {}\n" in text
     again = {name: (rendered / name).read_text() for name in files}
     assert drift(survey.state, again) == []
 
@@ -976,6 +990,140 @@ def test_drift_proposes_each_hand_edit(survey: Survey) -> None:
                 ' it keeps real values; the survey\'s decision 14 says {"method":"false_alarm"}'
             ),
         ),
+    ]
+
+
+OWNER_ID = ColumnKey(LEADS, ColumnName("owner_id"))
+USER_ID = ColumnKey(TableKey(("crm", "users")), ColumnName("id"))
+
+
+def test_references_render_virtual_fks(survey: Survey) -> None:
+    sized(survey)
+    decide(survey, OWNER_ID, RelationsChoice(parent=USER_ID), "owner ids are user ids")
+    decide(survey, NOTES, RelationsChoice(parent=None))
+    subject = ColumnKey(TableKey(("crm", "notes")), ColumnName("subject_id"))
+    lead_id = ColumnKey(LEADS, ColumnName("id"))
+    decide(survey, subject, RelationsChoice(parent=lead_id, when="subject_type = 'Lead'"))
+    decide(survey, SizeKey("dev"), SizesChoice(extends="qa", seeds={"crm.contacts": "id < 5"}))
+    specs = render(survey.state)
+    assert specs[CRM_QA].text() == (
+        "name: crm-qa\n"
+        "subset:\n"
+        "  # looks right (decision 2)\n"
+        "  seeds:\n"
+        "    crm.contacts: id < 100\n"
+        "  virtual_fks:\n"
+        "    # owner ids are user ids (decision 4)\n"
+        "    crm.leads.owner_id -> crm.users.id: {}\n"
+        "    # looks right (decision 8)\n"
+        "    crm.notes.subject_id -> crm.leads.id:\n"
+        "      when: subject_type = 'Lead'\n"
+    )
+    assert "virtual_fks" not in specs[CRM_DEV].text()
+    written = "name: crm-dev\nsubset:\n  virtual_fks:\n    crm.a.b -> crm.c.d: {}\n"
+    assert "virtual_fks" not in specs[CRM_DEV].text(written)
+    # An entry the survey can't hold gives way to the survey's own of the same name.
+    written = (
+        "name: crm-qa\nsubset:\n  virtual_fks:\n"
+        "    crm.leads.owner_id -> crm.users.id: {when: ''}\n"
+    )
+    document = yaml.safe_load(specs[CRM_QA].text(written))
+    assert document["subset"]["virtual_fks"]["crm.leads.owner_id -> crm.users.id"] == {}
+
+
+@pytest.mark.parametrize(
+    ("text", "value", "held"),
+    [
+        ("crm.leads.owner_id -> crm.users.id", None, RelationsChoice(parent=USER_ID)),
+        (
+            "crm.leads.owner_id->crm.users.id",
+            {"when": "x = 1"},
+            RelationsChoice(parent=USER_ID, when="x = 1"),
+        ),
+        ("crm.leads.owner_id -> crm.users.id", {"when": ""}, None),
+        ("crm.leads.owner_id -> crm.users.id", {"when": "x", "other": 1}, None),
+        ("crm.leads.owner_id -> crm.users.id", [], None),
+        ("crm.leads.owner_id -> crm.users", {}, None),
+        ("crm.leads.(a, b) -> crm.users.(id, x)", {}, None),
+        ("crm.leads.owner_id", {}, None),
+        ("a -> b -> c", {}, None),
+        ("leads.owner_id -> crm.users.id", {}, None),
+    ],
+)
+def test_which_virtual_fks_a_survey_holds(
+    text: str, value: JsonValue, held: RelationsChoice | None
+) -> None:
+    found = virtual_reference(text, value, 2)
+    assert (None if found is None else found[1]) == held
+    if found is not None:
+        assert found[0] == OWNER_ID
+
+
+def test_written_virtual_fks_wait_while_a_proposal_is_open(survey: Survey) -> None:
+    sized(survey)
+    decide(survey, OWNER_ID, RelationsChoice(parent=USER_ID))
+    survey.append(
+        DecisionProposed(
+            actor=UNKNOWN,
+            subject=OWNER_ID,
+            choice=RelationsChoice(parent=ColumnKey(CONTACTS, ColumnName("id"))),
+            reasoning="a hand edit",
+        )
+    )
+    written = (
+        "name: crm-qa\n"
+        "subset:\n"
+        "  virtual_fks:\n"
+        "    crm.leads.owner_id -> crm.contacts.id: {}\n"
+        "    crm.leads.old_id -> crm.users.id: {}\n"
+        "    crm.leads.(a, b) -> crm.users: {}\n"
+    )
+    document = yaml.safe_load(render(survey.state)[CRM_QA].text(written))
+    assert document["subset"]["virtual_fks"] == {
+        "crm.leads.owner_id -> crm.contacts.id": {},
+        "crm.leads.(a, b) -> crm.users": {},
+    }
+
+
+def test_drift_reads_virtual_fks(survey: Survey) -> None:
+    sized(survey)
+    decide(survey, OWNER_ID, RelationsChoice(parent=USER_ID))
+    events = drift(
+        survey.state, {"crm-qa.yml": "name: crm-qa\nsubset: {seeds: {crm.contacts: id < 100}}\n"}
+    )
+    assert [
+        (str(event.subject), event.choice)
+        for event in events
+        if isinstance(event, DecisionProposed)
+    ] == [("crm.leads.owner_id", RelationsChoice(parent=None))]
+    two = {
+        "crm-qa.yml": (
+            "name: crm-qa\nsubset:\n  seeds: {crm.contacts: id < 100}\n"
+            "  virtual_fks: {crm.leads.owner_id -> crm.users.id: {}}\n"
+        ),
+        "crm-dev.yml": (
+            "extends: crm-qa.yml\nname: crm-dev\n"
+            "subset: {virtual_fks: {crm.leads.owner_id -> crm.contacts.id: {}}}\n"
+        ),
+    }
+    events = drift(survey.state, two)
+    questions = [event.question for event in events if isinstance(event, QuestionAsked)]
+    disagree = {
+        "crm-qa.yml": two["crm-qa.yml"],
+        "crm-micro.yml": two["crm-qa.yml"]
+        .replace("crm-qa", "crm-micro")
+        .replace("users", "contacts"),
+    }
+    asked = [event for event in drift(survey.state, disagree) if isinstance(event, QuestionAsked)]
+    assert [event.subject for event in asked] == [OWNER_ID]
+    assert asked[0].question.startswith("crm-micro.yml says crm.leads.owner_id refers to")
+    assert questions[0].startswith(
+        "crm-dev.yml extends another spec and sets its own subset.virtual_fks"
+    )
+    assert not [
+        event
+        for event in events
+        if isinstance(event, DecisionProposed) and event.subject == OWNER_ID
     ]
 
 

@@ -26,7 +26,8 @@ This page describes the survey's file format. It covers, in order:
 
 The `datadouble.survey` package of the core library reads and writes the
 format (decision 196), and [rendering](survey-rendering.md) turns a survey
-into its pipeline's specs. No command uses either yet.
+into its pipeline's specs. A [refine session](using/refine.md) holds a survey
+while people and agents work on it.
 
 ## The log {#log}
 
@@ -176,6 +177,8 @@ decision.
 | `question.withdrawn` | `question` | An open question no longer needed. |
 | `code.added` | `location` | A code base at the subject's revision, and where it lives. |
 | `code.updated` | `previous` | A code base moved from revision `previous` to the subject's. |
+| `inquiry.asked` | `inquiry` and its parameters | An [inquiry](inquiries.md) about the subject, started. |
+| `inquiry.ended` | `inquiry`, `outcome`, `facts`, `error` | An inquiry `answered` with `facts`, `failed` with an `error`, or `interrupted`. |
 | `session.opened` | `mode`, `owner` | A session of mode `survey` or `refine`, and the person who started it. |
 | `session.closed` | | The session ended. |
 | `spec.rendered` | `spec`, `digest` | A spec rendered from the accepted decisions, and its file's hash. |
@@ -187,6 +190,11 @@ about an existing fact, decision or question carries that record's subject.
 
 Every event other than `session.opened` must come while a session is open, and
 only one session is open at a time.
+
+An inquiry is named by its `inquiry.asked` event, and ends once. The facts an
+`inquiry.ended` event lists must come after the inquiry, and only an answered
+inquiry has facts. A session can't close while an inquiry is still running,
+so whatever ends a session first ends its inquiries as `interrupted`.
 
 ## Facts {#facts}
 
@@ -208,8 +216,8 @@ which kind it is:
 | `rule_trial` | column, JSON path | A rule tried on sampled values without a build, and the problems it would hit, as counts: errors by kind, PII scan findings left, outputs too long, of the wrong type or with characters the column's character set can't store. |
 
 The value classes, detectors and verdict kinds are the ones
-[`discover`](using/discover.md) and
-[AI-assisted discovery](using/ai-assisted-discovery.md) report.
+[`datadouble survey`](using/survey.md) and
+[AI-assisted surveys](using/ai-assisted-survey.md) record.
 [Inquiries](inquiries.md) are how drivers ask for most of these facts, and
 that page describes what each `rule_trial` field counts.
 
@@ -329,6 +337,21 @@ event where it broke:
 
 A survey is never repaired automatically. Edit `events.jsonl` only through
 Datadouble, since any change by hand breaks the chain.
+
+### What the chain proves {#what-the-chain-proves}
+
+The chain catches accidents: a bad merge, an editor that changed a line, a
+copy cut short in the middle. It doesn't catch forgery. The hashes need no
+key, so anyone who can write the file can write a whole new chain, with
+events attributed to anyone, and it replays as well as a real one. Dropping
+whole lines from the end also leaves a shorter log that is still a whole
+chain; a committed survey's `state.json` names the last event and its hash,
+so a review can see when the log and it disagree.
+
+So an actor's name on an event says who the session that wrote it
+believed it was, and a committed survey's history is only as trustworthy as
+the repository it is committed to: who may push to it, and who reviews what
+they push.
 
 ## No real values {#no-real-values}
 

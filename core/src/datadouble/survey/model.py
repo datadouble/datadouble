@@ -37,7 +37,6 @@ from pydantic import (
 
 from datadouble.catalog import ColumnKind, Limit
 from datadouble.classify import Judged, Kind
-from datadouble.discover import Signal, ValueClass
 from datadouble.locales import Detector
 from datadouble.names import FileDigest, SpecName, check_name
 from datadouble.spec import (
@@ -60,6 +59,7 @@ from datadouble.survey.keys import (
     column_key,
     parse_key,
 )
+from datadouble.survey.profiling import Signal, ValueClass
 
 FORMAT_VERSION: Literal[1] = 1
 """The format this release writes, and the only one it reads."""
@@ -579,6 +579,32 @@ class DecisionStatus(StrEnum):
     SUPERSEDED = "superseded"
 
 
+class InquiryKind(StrEnum):
+    """The kinds of inquiry; :mod:`datadouble.survey.inquiries` has a function for each."""
+
+    COUNT = "count"
+    SHAPE = "shape"
+    DISTINCT = "distinct"
+    VERDICT = "verdict"
+    EXAMPLE = "example"
+    TRY_RULE = "try_rule"
+    REFERENCES = "references"
+
+
+class InquiryOutcome(StrEnum):
+    """How an inquiry ended.
+
+    - ``answered``: its answer's facts are in the log, before the event that ends it.
+    - ``failed``: it couldn't be answered; the event says why, quoting no value.
+    - ``interrupted``: its session stopped before it finished, or closed while it ran.
+      Nothing runs it again by itself.
+    """
+
+    ANSWERED = "answered"
+    FAILED = "failed"
+    INTERRUPTED = "interrupted"
+
+
 class SessionMode(StrEnum):
     """Which command opened a session."""
 
@@ -743,6 +769,78 @@ class CodeUpdated(_About):
     """The revision it moves from."""
 
 
+_INQUIRY_PARAMETERS: dict[InquiryKind, frozenset[str]] = {
+    InquiryKind.COUNT: frozenset({"condition"}),
+    InquiryKind.SHAPE: frozenset(),
+    InquiryKind.DISTINCT: frozenset(),
+    InquiryKind.VERDICT: frozenset(),
+    InquiryKind.EXAMPLE: frozenset({"judged"}),
+    InquiryKind.TRY_RULE: frozenset({"rule", "where"}),
+    InquiryKind.REFERENCES: frozenset({"parents"}),
+}
+_REQUIRED_PARAMETERS: dict[InquiryKind, frozenset[str]] = {
+    InquiryKind.EXAMPLE: frozenset({"judged"}),
+    InquiryKind.TRY_RULE: frozenset({"rule"}),
+}
+
+
+class InquiryAsked(_Reasoned):
+    """An actor asks an inquiry about the subject; its id is this event's sequence number.
+
+    The parameters a kind takes: ``condition`` for ``count``; ``judged``, the
+    kind of value to invent, for ``example``; ``rule`` and perhaps ``where``
+    for ``try_rule``; and perhaps ``parents``, the columns to check, for
+    ``references``.
+    """
+
+    type: Literal["inquiry.asked"] = "inquiry.asked"
+    inquiry: InquiryKind
+    condition: Condition | None = None
+    judged: Judged | None = None
+    rule: TriedRule | None = None
+    where: Condition | None = None
+    parents: tuple[ColumnRef, ...] = ()
+
+    @model_validator(mode="after")
+    def _parameters_fit_the_kind(self) -> Self:
+        given = {
+            name
+            for name in ("condition", "judged", "rule", "where", "parents")
+            if getattr(self, name) not in (None, ())
+        }
+        extra = given - _INQUIRY_PARAMETERS[self.inquiry]
+        if extra:
+            message = f"{self.inquiry} inquiries take no {', '.join(sorted(extra))}"
+            raise ValueError(message)
+        missing = _REQUIRED_PARAMETERS.get(self.inquiry, frozenset()) - given
+        if missing:
+            message = f"{self.inquiry} inquiries need {', '.join(sorted(missing))}"
+            raise ValueError(message)
+        return self
+
+
+class InquiryEnded(_About):
+    """An inquiry ended: answered, failed or interrupted. It carries the inquiry's subject."""
+
+    type: Literal["inquiry.ended"] = "inquiry.ended"
+    inquiry: Seq
+    outcome: InquiryOutcome
+    facts: tuple[Seq, ...] = ()
+    """The facts the answer gave, written before this event."""
+    error: Text | None = None
+    """Why a failed inquiry failed, in Datadouble's words, which quote no value."""
+
+    @model_validator(mode="after")
+    def _fits_the_outcome(self) -> Self:
+        if (self.error is not None) != (self.outcome is InquiryOutcome.FAILED):
+            message = "an inquiry that failed says why, and only one that failed does"
+            raise ValueError(message)
+        if self.facts and self.outcome is not InquiryOutcome.ANSWERED:
+            message = "only an answered inquiry has facts"
+            raise ValueError(message)
+        return self
+
+
 class SessionOpened(_Free):
     """A session opens; its actor writes this event."""
 
@@ -783,6 +881,8 @@ type Event = Annotated[
     | QuestionWithdrawn
     | CodeAdded
     | CodeUpdated
+    | InquiryAsked
+    | InquiryEnded
     | SessionOpened
     | SessionClosed
     | SpecRendered,

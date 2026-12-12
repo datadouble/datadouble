@@ -1,0 +1,1196 @@
+# Copyright (c) 2026- Tight Line LLC
+# SPDX-License-Identifier: MIT
+
+"""A refine session: one process holding one pipeline's survey, and every change to it.
+
+:class:`Refine` is the session without its HTTP API (:mod:`datadouble.survey.serve`
+adds that). It keeps the survey's log open in a state directory, holds the
+directory's lock so no second session opens on it, and makes every write the
+API offers: each takes the caller's reasoning and the version of the subject
+the caller last saw, and returns the event it wrote.
+
+- **Versions.** A subject's version is the sequence number of its last event.
+  A write whose ``if_version`` isn't its subject's version is refused with
+  :class:`StaleVersionError`, which carries the events the caller missed.
+  Writes about the survey as a whole, such as a question with no subject or
+  closing the session, use the version of the last such event.
+- **Stale flags.** When a fact a live decision rests on is contradicted, or a
+  decision it rests on is superseded, the session flags the decision stale
+  and asks its decider to look again. The decision itself doesn't change.
+- **Inquiries** run in the background, at most ``workers`` at once. An
+  answer's facts are written as they arrive, a newer answer to the same
+  question contradicts the older fact when they differ, and an
+  ``inquiry.ended`` event closes each inquiry. One still running when the
+  process stops is ended as ``interrupted`` when the next session starts.
+- **Restart.** Starting on a state directory whose survey has an open session
+  carries that session on: the log is replayed, a torn last line is dropped,
+  and nothing is asked again by itself.
+- **Moving a survey in and out.** A session can start from a committed
+  survey (:attr:`Options.survey`), whose log seeds the state directory, and
+  :meth:`Refine.pull` hands out the log as written, for ``refine pull``.
+"""
+
+import dataclasses
+import datetime as dt
+import fcntl
+import getpass
+import json
+import os
+import queue
+import sys
+import threading
+from collections.abc import Callable, Generator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import IO, Annotated, Protocol, Self
+
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
+
+from datadouble.classify import Judged
+from datadouble.names import SpecName
+from datadouble.survey.drift import drift
+from datadouble.survey.inquiries import Answer, InquiryError, Inside, ask, events
+from datadouble.survey.keys import SubjectKey
+from datadouble.survey.log import EVENTS, Survey, seed
+from datadouble.survey.model import (
+    Actor,
+    ActorId,
+    ActorKind,
+    Choice,
+    CodeAdded,
+    CodePath,
+    CodeRef,
+    CodeUpdated,
+    CodeUse,
+    CodeUseFact,
+    ColumnRef,
+    Condition,
+    CountFact,
+    DecisionAccepted,
+    DecisionAmended,
+    DecisionFlaggedStale,
+    DecisionProposed,
+    DecisionRejected,
+    DecisionStatus,
+    DecisionSuperseded,
+    DistinctFact,
+    Event,
+    EventEvidence,
+    Evidence,
+    Fact,
+    FactContradicted,
+    FactObserved,
+    InquiryAsked,
+    InquiryEnded,
+    InquiryKind,
+    InquiryOutcome,
+    LabelFact,
+    Location,
+    QuestionAnswered,
+    QuestionAsked,
+    QuestionWithdrawn,
+    Reasoning,
+    ReferenceFact,
+    RuleTrialFact,
+    Seq,
+    SessionClosed,
+    SessionMode,
+    SessionOpened,
+    ShapeFact,
+    Subject,
+    Text,
+    TriedRule,
+    VerdictFact,
+)
+from datadouble.survey.render import render, spec_file
+from datadouble.survey.state import DecisionRecord, RefusedError, State, SurveyError
+
+LOCK = "session.lock"
+"""The lock file in a state directory, naming the session that holds it."""
+
+ACTOR = Actor(id="session/refine", kind=ActorKind.SESSION)
+"""Who a refine session writes as: the events it writes itself, such as stale flags."""
+
+SURVEY_ACTOR = Actor(id="session/survey", kind=ActorKind.SESSION)
+"""Who a survey session writes as: its facts, decisions and questions, and its close."""
+
+_ACTORS = {SessionMode.REFINE: ACTOR, SessionMode.SURVEY: SURVEY_ACTOR}
+
+_INTERRUPTED = "the session stopped before the inquiry finished; ask it again to rerun it"
+_UNEXPECTED = (
+    "the inquiry failed unexpectedly; the session's own output, inside the boundary, says why"
+)
+
+
+class SessionError(SurveyError):
+    """A session that can't start, or a write it can't make."""
+
+
+class BusyError(SessionError):
+    """Another session holds the state directory."""
+
+
+class SurveyedError(SessionError):
+    """A survey started on a state directory that already holds one: a survey runs once."""
+
+    def __init__(self, directory: Path) -> None:
+        """A survey refused for ``directory``."""
+        super().__init__(
+            f"{directory} already holds a survey; a survey runs once for a pipeline, and"
+            " refine serve carries it on"
+        )
+
+
+def _check_first(directory: Path, options: "Options") -> None:
+    """Refuse a survey on a directory that holds one; under the lock, so two can't both run."""
+    if options.mode is SessionMode.SURVEY and (directory / EVENTS).exists():
+        raise SurveyedError(directory)
+
+
+def incomplete(directory: Path, error: BaseException) -> str:
+    """Why a survey failed after it started writing, and what to do: start it again."""
+    return (
+        f"{error}; the survey stopped before it finished, and a survey runs once, so delete"
+        f" {directory} and run survey again"
+    )
+
+
+class StaleVersionError(SessionError):
+    """A write whose ``if_version`` is not its subject's version."""
+
+    def __init__(
+        self, subject: SubjectKey | None, version: int, given: int, missed: Sequence[Event]
+    ) -> None:
+        """A write that expected ``given`` where the subject is at ``version``."""
+        self.subject = subject
+        self.version = version
+        self.missed = missed
+        what = "the survey" if subject is None else str(subject)
+        super().__init__(
+            f"{what} is at version {version}, not {given}; read the events since and try again"
+        )
+
+
+class NotFoundError(SessionError):
+    """A decision, question, inquiry or subject the survey doesn't have."""
+
+
+class ClosedError(SessionError):
+    """A write after the session closed."""
+
+
+class NoSourceError(SessionError):
+    """An inquiry asked of a session that has no source to ask."""
+
+
+class QueueFullError(SessionError):
+    """An inquiry asked while as many are running or waiting as the session takes."""
+
+
+class Inquirer(Protocol):
+    """Where a session's inquiries run: a source's read-only profiling session, inside."""
+
+    def inside(self, subject: SubjectKey) -> AbstractContextManager[Inside]:
+        """What an inquiry about ``subject`` runs against, for as long as it runs."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class Caller:
+    """Who makes a request. The API's authorization hook says who."""
+
+    actor: Actor
+
+
+@dataclass(frozen=True, slots=True)
+class Written:
+    """What a write wrote: its own event, and what the session wrote because of it."""
+
+    event: Event
+    also: tuple[Event, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Options:
+    """How a session starts."""
+
+    owner: str
+    """The person who starts it, as an actor id."""
+    pipeline: SpecName | None = None
+    """The pipeline, needed to start a survey; it must match an existing survey's."""
+    table_parts: int | None = None
+    """How many parts a table's name has, needed to start a survey."""
+    specs: Path | None = None
+    """The directory of the pipeline's spec files, which drift compares with the survey."""
+    listen: str = ""
+    """Where the session listens, for the lock file."""
+    survey: Path | None = None
+    """A committed survey's directory, such as ``crm.survey``, to start the state directory
+    from (``refine open``)."""
+    workers: int = 2
+    """Inquiries that run at once."""
+    queue: int = 100
+    """Inquiries that may wait for a worker; past that, asking another is refused."""
+    mode: SessionMode = SessionMode.REFINE
+    """Which command opens the session: ``refine``, or ``survey``, which closes itself."""
+
+
+@dataclass(frozen=True, slots=True)
+class Pull:
+    """The last time someone pulled the survey out of the session."""
+
+    at: dt.datetime
+    seq: int
+    """The last event the pull took."""
+    by: str
+    """Who pulled it, as an actor id."""
+
+
+@dataclass(frozen=True, slots=True)
+class Holder:
+    """The session that holds a state directory's lock."""
+
+    owner: str
+    started: str
+    pid: int | None = None
+    listen: str = ""
+
+
+class SessionLock:
+    """A state directory's lock: one session at a time, released when its process ends."""
+
+    def __init__(self, path: Path, handle: IO[str], holder: Holder) -> None:
+        """Wrap a held lock; use :meth:`acquire`."""
+        self.path = path
+        self.holder = holder
+        self._handle = handle
+
+    @classmethod
+    def acquire(cls, directory: Path, holder: Holder) -> Self:
+        """Take the lock of ``directory``, or say which session holds it.
+
+        The lock is an advisory lock on an open file, so the operating system
+        releases it when the process ends, however it ends.
+        """
+        path = directory / LOCK
+        handle = path.open("a+", encoding="utf-8")
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            handle.seek(0)
+            text = handle.read()
+            handle.close()
+            raise BusyError(_busy(directory, text)) from None
+        held = cls(path, handle, holder)
+        held.record(holder)
+        return held
+
+    def record(self, holder: Holder) -> None:
+        """Write who holds the lock into it, for a second session to report."""
+        self.holder = holder
+        self._handle.seek(0)
+        self._handle.truncate()
+        found = {
+            "owner": holder.owner,
+            "started": holder.started,
+            "pid": holder.pid,
+            "listen": holder.listen,
+        }
+        self._handle.write(json.dumps(found) + "\n")
+        self._handle.flush()
+
+    def release(self) -> None:
+        """Release the lock."""
+        self._handle.close()
+
+
+def _busy(directory: Path, text: str) -> str:
+    try:
+        found = json.loads(text)
+        held = Holder(
+            owner=str(found["owner"]),
+            started=str(found["started"]),
+            pid=found.get("pid"),
+            listen=str(found.get("listen") or ""),
+        )
+    except (ValueError, KeyError, TypeError):
+        return f"another refine session is running on {directory}"
+    where = f" on {held.listen}" if held.listen else ""
+    return (
+        f"another refine session is running on {directory}: {held.owner}'s, started"
+        f" {held.started}{where} (process {held.pid}); stop it first, or use another"
+        " state directory"
+    )
+
+
+def _question_of(fact: Fact) -> tuple[object, ...] | None:
+    """What question a fact answers, so a newer answer can contradict it; None if none can."""
+    match fact:
+        case CountFact():
+            return ("count", fact.condition)
+        case ShapeFact() | DistinctFact():
+            return (fact.fact,)
+        case VerdictFact() | LabelFact():
+            return (fact.fact, fact.model)
+        case ReferenceFact():
+            return ("reference", str(fact.parent))
+        case RuleTrialFact():
+            return ("rule_trial", fact.rule.model_dump_json(), fact.where)
+        case _:
+            return None
+
+
+# Requests: what each write takes. The API reads them from JSON bodies.
+
+
+class _Request(BaseModel):
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+
+
+class Note(_Request):
+    """What every write takes: why, and the version of its subject the caller last saw."""
+
+    reasoning: Reasoning
+    if_version: Annotated[int, Field(ge=0)]
+    """The subject's version as the caller last saw it; 0 for a subject with no history."""
+
+
+class Propose(Note):
+    """A decision to propose."""
+
+    subject: Subject
+    choice: Choice
+    rests_on: tuple[Seq, ...] = ()
+    evidence: tuple[Evidence, ...] = ()
+
+
+class Amend(Note):
+    """A proposed decision's new choice."""
+
+    choice: Choice
+    rests_on: tuple[Seq, ...] = ()
+    evidence: tuple[Evidence, ...] = ()
+
+
+class Supersede(Note):
+    """An accepted decision to stop, perhaps for a newer one."""
+
+    by: Seq | None = None
+
+
+class Ask(Note):
+    """A question, about a subject or, with none, the survey as a whole."""
+
+    subject: Subject | None = None
+    question: Text
+    to: ActorId | None = None
+    about: tuple[Seq, ...] = ()
+
+
+class Reply(Note):
+    """A question's answer."""
+
+    answer: Text
+
+
+class Inquire(Note):
+    """An inquiry to run, with the parameters its kind takes."""
+
+    subject: Subject
+    inquiry: InquiryKind
+    condition: Condition | None = None
+    judged: Judged | None = None
+    rule: TriedRule | None = None
+    where: Condition | None = None
+    parents: tuple[ColumnRef, ...] = ()
+
+
+class CodeUseFound(_Request):
+    """A place where a code base uses a table, column or JSON path."""
+
+    subject: Subject
+    path: CodePath
+    line: Annotated[int, Field(ge=1)] | None = None
+    use: CodeUse
+
+
+class AddCode(Note):
+    """A code base at a revision, where it lives, and the uses a driver found in it."""
+
+    subject: CodeRef
+    location: Location | None = None
+    uses: tuple[CodeUseFound, ...] = ()
+
+
+def operator() -> str:
+    """The operating-system user running Datadouble: who owns a session by default."""
+    try:
+        return getpass.getuser()
+    except (KeyError, OSError):
+        return f"uid {os.getuid()}"
+
+
+def pipeline_files(directory: Path, pipeline: str) -> dict[str, str]:
+    """The texts of a pipeline's spec files in ``directory``, by name: ``<pipeline>-*``."""
+    return {
+        path.name: path.read_text(encoding="utf-8")
+        for path in sorted(directory.iterdir())
+        if path.name.startswith(f"{pipeline}-")
+        and path.suffix in {".yml", ".yaml", ".json"}
+        and path.is_file()
+    }
+
+
+def spec_files(directory: Path, survey: Survey) -> dict[str, str]:
+    """The texts of the survey's pipeline's spec files in ``directory``, by name.
+
+    They are the files named ``<pipeline>-*``, in YAML or JSON. A directory
+    with none of them is refused, since drift would then propose nothing.
+    """
+    pipeline = survey.state.header.pipeline
+    found = pipeline_files(directory, pipeline)
+    if not found:
+        message = f"{directory} has no spec files named {pipeline}-<size>.yml"
+        raise SessionError(message)
+    return found
+
+
+class Refine:
+    """A refine session: a survey held open in a state directory, and its writes.
+
+    Use :meth:`start`. Every method is safe to call from any thread.
+    """
+
+    def __init__(
+        self,
+        held: tuple[Path, Survey, SessionLock],
+        inquirer: Inquirer | None,
+        options: Options,
+        log: Callable[[str], None],
+    ) -> None:
+        """Wrap a state directory, its open survey and its lock; use :meth:`start`."""
+        self.directory, self.survey, self._lock = held
+        self.inquirer = inquirer
+        self.log = log
+        self.closed = False
+        self.stopped = False
+        self.last_pull: Pull | None = None
+        """The last pull of the survey, kept in memory only: a restart forgets it."""
+        self._mutex = threading.RLock()
+        self._owner = options.owner
+        self.mode = options.mode
+        self.actor = _ACTORS[options.mode]
+        self._workers = max(options.workers, 1)
+        self._queue = max(options.queue, 0)
+        self._waiting: queue.SimpleQueue[tuple[Inquirer, InquiryAsked] | None] = queue.SimpleQueue()
+        self._pending = 0
+        """Inquiries this process has queued or is running."""
+        self._idle = threading.Condition(self._mutex)
+        self._pool: list[threading.Thread] = []
+        self._listeners: list[Callable[[], None]] = []
+        self._answers: dict[int, Answer] = {}
+        self._loose = 0
+        self._flagged: set[tuple[int, int]] = set()
+        self._asked: set[tuple[int, int]] = set()
+        for event in self.survey.events:
+            self._remember(event)
+
+    @property
+    def state(self) -> State:
+        """The survey's state. Read it inside :meth:`reading`."""
+        return self.survey.state
+
+    @property
+    def owner(self) -> Actor:
+        """The person whose session this is."""
+        session = self.state.session
+        owner = session.owner if session is not None else self._owner
+        return Actor(id=owner, kind=ActorKind.HUMAN)
+
+    @classmethod
+    def start(
+        cls,
+        directory: Path,
+        options: Options,
+        inquirer: Inquirer | None = None,
+        log: Callable[[str], None] = lambda _: None,
+    ) -> Self:
+        """Take ``directory``'s lock, open or start its survey, and open or resume a session.
+
+        A directory with no survey starts one, which needs ``pipeline`` and
+        ``table_parts``. With ``specs``, drift then proposes every owned
+        setting of the pipeline's spec files that the survey doesn't hold, as
+        the unknown actor, and proposes nothing that is already proposed. A
+        survey whose session is still open, because its process stopped
+        without closing it, carries that session on.
+
+        A ``survey`` session runs once: it refuses a directory that already
+        holds a survey, checked under the lock. If it fails once it has
+        started the survey, the error says to delete the directory and run
+        again.
+        """
+        try:
+            owner = Actor(id=options.owner, kind=ActorKind.HUMAN).id
+        except ValidationError:
+            message = (
+                f"{options.owner!r} can't own a session: an owner is a person's login or address,"
+                " in lowercase letters, digits and . _ @ + -"
+            )
+            raise SessionError(message) from None
+        directory.mkdir(parents=True, exist_ok=True)
+        started = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+        holder = Holder(owner=owner, started=started, pid=os.getpid(), listen=options.listen)
+        lock = SessionLock.acquire(directory, holder)
+        try:
+            _check_first(directory, options)
+            if options.survey is not None:
+                said = seed(options.survey / EVENTS, directory / EVENTS)
+                if said is not None:
+                    log(said)
+            survey = _open_survey(directory / EVENTS, options)
+            try:
+                refine = cls((directory, survey, lock), inquirer, options, log)
+                files = {} if options.specs is None else spec_files(options.specs, survey)
+                refine._begin(owner, files)
+            except BaseException as error:
+                survey.close()
+                if options.mode is SessionMode.SURVEY and isinstance(error, Exception):
+                    raise SessionError(incomplete(directory, error)) from error
+                raise
+        except BaseException:
+            lock.release()
+            raise
+        return refine
+
+    def _begin(self, owner: str, specs: Mapping[str, str]) -> None:
+        with self._mutex:
+            if self.survey.dropped is not None:
+                self.log(self.survey.dropped)
+            session = self.state.session
+            if session is not None and session.mode is not self.mode:
+                message = (
+                    f"the survey in {self.directory} has an open {session.mode} session, which"
+                    f" stopped before it finished; a {self.mode} session can't carry it on"
+                )
+                raise SessionError(message)
+            if session is None:
+                opened = SessionOpened(
+                    actor=self.actor,
+                    mode=self.mode,
+                    owner=owner,
+                    reasoning=f"{owner} started a {self.mode} session",
+                )
+                self._append(opened)
+            for record in self.state.running():
+                # A crash may have come between an answer's facts and their contradictions.
+                for seq in self._facts_of(record.id):
+                    self._contradict_older(seq, self.state.facts[seq].fact)
+                self._append(
+                    InquiryEnded(
+                        actor=self.actor,
+                        subject=record.subject,
+                        inquiry=record.id,
+                        outcome=InquiryOutcome.INTERRUPTED,
+                        reasoning=_INTERRUPTED,
+                    )
+                )
+            for cause in self._changed():
+                self._flag(cause)
+            for found in drift(self.state, specs):
+                self._append(found)
+
+    def _facts_of(self, inquiry: int) -> list[int]:
+        """The facts written as the answer to ``inquiry``, which name it as their evidence."""
+        cited = EventEvidence(event=inquiry)
+        return [
+            event.seq
+            for event in self.survey.since(inquiry)
+            if isinstance(event, FactObserved) and cited in event.evidence
+        ]
+
+    def _changed(self) -> list[int]:
+        """Facts that were contradicted and decisions that were superseded, in log order."""
+        facts = [seq for seq, record in self.state.facts.items() if record.contradicted]
+        decisions = [
+            seq
+            for seq, record in self.state.decisions.items()
+            if record.status is DecisionStatus.SUPERSEDED
+        ]
+        return sorted(facts + decisions)
+
+    # Reading
+
+    @contextmanager
+    def reading(self) -> Generator[State]:
+        """Hold the state still while reading it."""
+        with self._mutex:
+            yield self.state
+
+    def since(self, seq: int, limit: int | None = None) -> list[Event]:
+        """The events after ``seq``, at most ``limit`` of them."""
+        with self._mutex:
+            found = self.survey.since(seq)
+        return found if limit is None else found[:limit]
+
+    def version(self, subject: SubjectKey | None) -> int:
+        """A subject's version, or the survey-wide version for None."""
+        with self._mutex:
+            if subject is None:
+                return self._loose
+            record = self.state.subject(subject)
+            return 0 if record is None else record.version
+
+    def answer_of(self, inquiry: int) -> Answer | None:
+        """An inquiry's whole answer, while this process still has it."""
+        with self._mutex:
+            return self._answers.get(inquiry)
+
+    def render(self, files: Mapping[str, str]) -> dict[str, str]:
+        """Every spec's file name and text, rendered into ``files``' texts; writes nothing."""
+        with self._mutex:
+            rendered = render(self.state)
+        return {
+            spec_file(name): spec.text(files.get(spec_file(name)))
+            for name, spec in rendered.items()
+        }
+
+    def pull(self, caller: Caller, *, record: bool = False) -> bytes:
+        """The log as written so far, byte for byte; with ``record``, it counts as the last pull."""
+        with self._mutex:
+            data = self.survey.snapshot()
+            if record:
+                at = dt.datetime.now(dt.UTC)
+                self.last_pull = Pull(at=at, seq=self.state.seq, by=caller.actor.id)
+        return data
+
+    def subscribe(self, wake: Callable[[], None]) -> Callable[[], None]:
+        """Call ``wake`` after every event written, and when the session stops; returns undo."""
+        with self._mutex:
+            self._listeners.append(wake)
+
+        def undo() -> None:
+            with self._mutex:
+                self._listeners.remove(wake)
+
+        return undo
+
+    # Writing
+
+    def propose(self, caller: Caller, request: Propose) -> Written:
+        """Propose a decision on one of a subject's channels."""
+        with self._mutex:
+            self._check_ground(request.rests_on)
+            event = DecisionProposed(
+                actor=caller.actor,
+                subject=request.subject,
+                choice=request.choice,
+                rests_on=request.rests_on,
+                evidence=request.evidence,
+                reasoning=request.reasoning,
+            )
+            return self._write(request.subject, request.if_version, event)
+
+    def amend(self, caller: Caller, decision: int, request: Amend) -> Written:
+        """Change a proposed decision's choice before anyone accepts or rejects it."""
+        with self._mutex:
+            record = self._decision(decision)
+            self._check_ground(request.rests_on)
+            event = DecisionAmended(
+                actor=caller.actor,
+                subject=record.subject,
+                decision=decision,
+                choice=request.choice,
+                rests_on=request.rests_on,
+                evidence=request.evidence,
+                reasoning=request.reasoning,
+            )
+            return self._write(record.subject, request.if_version, event)
+
+    def accept(self, caller: Caller, decision: int, request: Note) -> Written:
+        """Accept a proposed decision, reaffirm a stale one, or review a session's acceptance."""
+        with self._mutex:
+            record = self._decision(decision)
+            event = DecisionAccepted(
+                actor=caller.actor,
+                subject=record.subject,
+                decision=decision,
+                reasoning=request.reasoning,
+            )
+            return self._write(record.subject, request.if_version, event)
+
+    def reject(self, caller: Caller, decision: int, request: Note) -> Written:
+        """Reject a proposed decision."""
+        with self._mutex:
+            record = self._decision(decision)
+            event = DecisionRejected(
+                actor=caller.actor,
+                subject=record.subject,
+                decision=decision,
+                reasoning=request.reasoning,
+            )
+            return self._write(record.subject, request.if_version, event)
+
+    def supersede(self, caller: Caller, decision: int, request: Supersede) -> Written:
+        """Stop an accepted decision being current, perhaps for a newer one.
+
+        Decisions that rest on it are flagged stale, and their deciders asked.
+        """
+        with self._mutex:
+            record = self._decision(decision)
+            event = DecisionSuperseded(
+                actor=caller.actor,
+                subject=record.subject,
+                decision=decision,
+                by=request.by,
+                reasoning=request.reasoning,
+            )
+            return self._write(record.subject, request.if_version, event)
+
+    def ask(self, caller: Caller, request: Ask) -> Written:
+        """Ask a question, about a subject or the survey as a whole."""
+        event = QuestionAsked(
+            actor=caller.actor,
+            subject=request.subject,
+            question=request.question,
+            to=request.to,
+            about=request.about,
+            reasoning=request.reasoning,
+        )
+        return self._write(request.subject, request.if_version, event)
+
+    def answer(self, caller: Caller, question: int, request: Reply) -> Written:
+        """Answer an open question."""
+        with self._mutex:
+            subject = self._question(question)
+            event = QuestionAnswered(
+                actor=caller.actor,
+                subject=subject,
+                question=question,
+                answer=request.answer,
+                reasoning=request.reasoning,
+            )
+            return self._write(subject, request.if_version, event)
+
+    def withdraw(self, caller: Caller, question: int, request: Note) -> Written:
+        """Withdraw an open question that no longer needs an answer."""
+        with self._mutex:
+            subject = self._question(question)
+            event = QuestionWithdrawn(
+                actor=caller.actor, subject=subject, question=question, reasoning=request.reasoning
+            )
+            return self._write(subject, request.if_version, event)
+
+    def inquire(self, caller: Caller, request: Inquire) -> Written:
+        """Ask an inquiry. It runs in the background; the log says how it ends."""
+        inquirer = self.inquirer
+        if inquirer is None:
+            message = (
+                "this session has no source to ask; start it with one of the pipeline's specs"
+                " to run inquiries"
+            )
+            raise NoSourceError(message)
+        event = InquiryAsked(
+            actor=caller.actor,
+            subject=request.subject,
+            reasoning=request.reasoning,
+            inquiry=request.inquiry,
+            condition=request.condition,
+            judged=request.judged,
+            rule=request.rule,
+            where=request.where,
+            parents=request.parents,
+        )
+        with self._mutex:
+            if self._pending >= self._workers + self._queue:
+                message = (
+                    f"{self._pending} inquiries are running or waiting, as many as this session"
+                    f" takes ({self._workers} workers and a queue of {self._queue}); ask again"
+                    " once some have ended"
+                )
+                raise QueueFullError(message)
+            written = self._write(request.subject, request.if_version, event)
+            asked = self.state.inquiries[written.event.seq].asked
+            self._pending += 1
+            self._fill()
+            self._waiting.put((inquirer, asked))
+        return written
+
+    def add_code(self, caller: Caller, request: AddCode) -> Written:
+        """Add a code base at a revision, or move one to a new revision, and record its uses."""
+        code = request.subject
+        with self._mutex:
+            for use in request.uses:
+                if not self.state.takes_fact(use.subject, "code_use"):
+                    message = f"a code use is about a table, column or JSON path, not {use.subject}"
+                    raise RefusedError(message)
+            current = self.state.code.get(code.name)
+            event: Event
+            if current is None:
+                event = CodeAdded(
+                    actor=caller.actor,
+                    subject=code,
+                    location=request.location,
+                    reasoning=request.reasoning,
+                )
+            else:
+                event = CodeUpdated(
+                    actor=caller.actor, subject=code, previous=current, reasoning=request.reasoning
+                )
+            written = self._write(code, request.if_version, event)
+            found = tuple(
+                self._append(
+                    FactObserved(
+                        actor=caller.actor,
+                        subject=use.subject,
+                        fact=CodeUseFact(code=code, path=use.path, line=use.line, use=use.use),
+                        reasoning=request.reasoning,
+                    )
+                )
+                for use in request.uses
+            )
+            return Written(written.event, (*written.also, *found))
+
+    def close(self, caller: Caller, request: Note) -> Written:
+        """Close the session: end running inquiries as interrupted, then write who closed it."""
+        with self._mutex:
+            self._writable()
+            self._check_version(None, request.if_version)
+            if caller.actor.kind is not ActorKind.HUMAN:
+                message = f"{caller.actor.id} can't close the session; only a person closes one"
+                raise RefusedError(message)
+            ended = [
+                self._append(
+                    InquiryEnded(
+                        actor=self.actor,
+                        subject=record.subject,
+                        inquiry=record.id,
+                        outcome=InquiryOutcome.INTERRUPTED,
+                        reasoning="the session closed while the inquiry ran",
+                    )
+                )
+                for record in self.state.running()
+            ]
+            closed = self._append(SessionClosed(actor=caller.actor, reasoning=request.reasoning))
+            self.closed = True
+            return Written(closed, tuple(ended))
+
+    def record(self, event: Event) -> Event:
+        """Write an event the session makes as itself, such as a survey's facts and decisions."""
+        with self._mutex:
+            self._writable()
+            if event.actor != self.actor:
+                message = (
+                    f"a {self.mode} session records only its own events, not {event.actor.id}'s"
+                )
+                raise RefusedError(message)
+            return self._append(event)
+
+    def finish(self, reasoning: str) -> Event:
+        """Close a survey session as itself, once its work is written."""
+        with self._mutex:
+            self._writable()
+            if self.mode is not SessionMode.SURVEY:
+                message = "only a survey session closes itself; a person closes a refine session"
+                raise RefusedError(message)
+            closed = self._append(SessionClosed(actor=self.actor, reasoning=reasoning))
+            self.closed = True
+            return closed
+
+    def stop(self) -> None:
+        """Stop serving: wake every watcher, and release the survey and the lock.
+
+        Inquiries still running are left in the log as running; the next
+        session on the directory ends them as interrupted.
+        """
+        with self._mutex:
+            if self.stopped:
+                return
+            self.stopped = True
+            for _ in self._pool:
+                self._waiting.put(None)
+            self._notify()
+            self.survey.close()
+            self._lock.release()
+
+    def listening(self, url: str) -> None:
+        """Record where the session listens, now that it does, in its lock."""
+        with self._mutex:
+            self._lock.record(dataclasses.replace(self._lock.holder, listen=url))
+
+    def wait_for_inquiries(self, timeout: float | None = None) -> bool:
+        """Wait until no inquiry is running in this process; False if ``timeout`` passed first."""
+        with self._idle:
+            return self._idle.wait_for(lambda: self._pending == 0, timeout)
+
+    # Inside writes
+
+    def _writable(self) -> None:
+        if self.closed or self.stopped:
+            message = "the session is closed; start a new one to make changes"
+            raise ClosedError(message)
+
+    def _check_version(self, subject: SubjectKey | None, given: int) -> None:
+        current = self.version(subject)
+        if given == current:
+            return
+        if subject is None:
+            missed: list[Event] = [e for e in self.survey.since(given) if e.subject is None]
+        else:
+            record = self.state.subject(subject)
+            seqs = [] if record is None else [s for s in record.events if s > given]
+            missed = [self.survey.events[seq - 1] for seq in seqs]
+        raise StaleVersionError(
+            None if subject is None else self.state.resolve(subject), current, given, missed
+        )
+
+    def _write(self, subject: SubjectKey | None, if_version: int, event: Event) -> Written:
+        with self._mutex:
+            self._writable()
+            self._check_version(subject, if_version)
+            written = self._append(event)
+            before = len(self.survey.events)
+            match written:
+                case DecisionSuperseded():
+                    self._flag(written.decision)
+                case _:
+                    pass
+            return Written(written, tuple(self.survey.events[before:]))
+
+    def _append(self, event: Event) -> Event:
+        written = self.survey.append(event)
+        self._remember(written)
+        self._notify()
+        return written
+
+    def _remember(self, event: Event) -> None:
+        if event.subject is None:
+            self._loose = event.seq
+        match event:
+            case DecisionFlaggedStale():
+                self._flagged.add((event.decision, event.cause))
+            case QuestionAsked(about=(decision, cause)) if event.actor.kind is ActorKind.SESSION:
+                self._asked.add((decision, cause))
+            case _:
+                pass
+
+    def _notify(self) -> None:
+        for wake in list(self._listeners):
+            wake()
+
+    def _decision(self, seq: int) -> DecisionRecord:
+        record = self.state.decisions.get(seq)
+        if record is None:
+            message = f"{seq} is not a decision"
+            raise NotFoundError(message)
+        return record
+
+    def _question(self, seq: int) -> SubjectKey | None:
+        record = self.state.questions.get(seq)
+        if record is None:
+            message = f"{seq} is not a question"
+            raise NotFoundError(message)
+        return record.subject
+
+    def _check_ground(self, rests_on: tuple[int, ...]) -> None:
+        """Refuse to rest a decision on a fact that no longer holds, or a decision gone."""
+        for seq in rests_on:
+            fact = self.state.facts.get(seq)
+            if fact is not None and fact.contradicted is not None:
+                message = (
+                    f"fact {seq} no longer holds (event {fact.contradicted} contradicts it);"
+                    " rest the decision on what replaced it"
+                )
+                raise RefusedError(message)
+            decision = self.state.decisions.get(seq)
+            if decision is not None and decision.status is DecisionStatus.SUPERSEDED:
+                message = f"decision {seq} was superseded; rest the decision on what replaced it"
+                raise RefusedError(message)
+
+    # Stale flags
+
+    def _decider(self, record: DecisionRecord) -> str:
+        actor = record.decided_by if record.decided_by is not None else record.proposed_by
+        if actor.kind in {ActorKind.HUMAN, ActorKind.AGENT}:
+            return actor.id
+        return self.owner.id
+
+    def _flag(self, cause: int) -> None:
+        """Flag every live decision that rests on ``cause`` stale, and ask its decider."""
+        fact = self.state.facts.get(cause)
+        if fact is not None:
+            how = f"fact {cause}, which event {fact.contradicted} contradicts"
+        else:
+            record = self.state.decisions[cause]
+            how = f"decision {cause}, which is no longer current"
+            if record.superseded_by is not None:
+                how += f" (decision {record.superseded_by} replaces it)"
+        for dependent in self.state.dependents(cause):
+            pair = (dependent.id, cause)
+            if pair not in self._flagged:
+                self._append(
+                    DecisionFlaggedStale(
+                        actor=self.actor,
+                        subject=dependent.subject,
+                        decision=dependent.id,
+                        cause=cause,
+                        reasoning=f"the decision rests on {how}",
+                    )
+                )
+            if pair not in self._asked:
+                self._append(
+                    QuestionAsked(
+                        actor=self.actor,
+                        subject=dependent.subject,
+                        to=self._decider(dependent),
+                        about=pair,
+                        question=(
+                            f"Decision {dependent.id} rests on {how}. Does it still hold? Accept"
+                            " it again to keep it, or propose another and supersede it."
+                        ),
+                        reasoning="a decision's ground changed, so its decider should look again",
+                    )
+                )
+
+    # Inquiries
+
+    def _work(self) -> None:
+        """Run queued inquiries, one at a time, until the session stops."""
+        while (item := self._waiting.get()) is not None:
+            inquirer, asked = item
+            try:
+                self._run(inquirer, asked)
+            finally:
+                with self._idle:
+                    self._pending -= 1
+                    self._idle.notify_all()
+                    if sys.exc_info()[0] is not None:
+                        # The inquiry failed in a way nobody explained: the exception ends
+                        # this worker, so another takes its place.
+                        self._pool.remove(threading.current_thread())
+                        self._fill()
+
+    def _fill(self) -> None:
+        """Start workers until there are as many as the session runs."""
+        while len(self._pool) < self._workers and not self.stopped:
+            worker = threading.Thread(target=self._work, name="inquiries", daemon=True)
+            self._pool.append(worker)
+            worker.start()
+
+    def _run(self, inquirer: Inquirer, asked: InquiryAsked) -> None:
+        with self._mutex:
+            if not self._live(asked):
+                return
+        ended = False
+        try:
+            try:
+                with inquirer.inside(asked.subject) as inside:
+                    answer = ask(inside, asked)
+            except InquiryError as error:
+                self._end(asked, InquiryOutcome.FAILED, str(error))
+            else:
+                self._answered(asked, answer)
+            ended = True
+        finally:
+            if not ended:
+                self._end(asked, InquiryOutcome.FAILED, _UNEXPECTED)
+
+    def _live(self, asked: InquiryAsked) -> bool:
+        record = self.state.inquiries.get(asked.seq)
+        return not self.stopped and record is not None and record.outcome is None
+
+    def _end(self, asked: InquiryAsked, outcome: InquiryOutcome, error: str | None) -> None:
+        with self._mutex:
+            if not self._live(asked):
+                return
+            record = self.state.inquiries[asked.seq]
+            self._append(
+                InquiryEnded(
+                    actor=self.actor,
+                    subject=record.subject,
+                    inquiry=asked.seq,
+                    outcome=outcome,
+                    error=error,
+                    reasoning=f"the {asked.inquiry} inquiry {outcome}",
+                )
+            )
+
+    def _answered(self, asked: InquiryAsked, answer: Answer) -> None:
+        with self._mutex:
+            if not self._live(asked):
+                return
+            evidence = (EventEvidence(event=asked.seq),)
+            facts: list[int] = []
+            for event in events(answer, asked.actor, reasoning=asked.reasoning, evidence=evidence):
+                seq = self._append(event).seq
+                facts.append(seq)
+                self._contradict_older(seq, event.fact)
+            record = self.state.inquiries[asked.seq]
+            self._append(
+                InquiryEnded(
+                    actor=self.actor,
+                    subject=record.subject,
+                    inquiry=asked.seq,
+                    outcome=InquiryOutcome.ANSWERED,
+                    facts=tuple(facts),
+                    reasoning=f"the {asked.inquiry} inquiry answered with {len(facts)} facts",
+                )
+            )
+            self._answers[asked.seq] = answer
+
+    def _contradict_older(self, newer: int, fact: Fact) -> None:
+        question = _question_of(fact)
+        if question is None:
+            return
+        record = self.state.subjects[self.state.facts[newer].subject]
+        for seq in list(record.facts):
+            older = self.state.facts[seq]
+            if (
+                seq != newer
+                and older.contradicted is None
+                and _question_of(older.fact) == question
+                and older.fact != fact
+            ):
+                self._append(
+                    FactContradicted(
+                        actor=self.actor,
+                        subject=older.subject,
+                        fact=seq,
+                        by=newer,
+                        reasoning=f"fact {newer} answers the same question differently",
+                    )
+                )
+                self._flag(seq)
+
+
+def _open_survey(path: Path, options: Options) -> Survey:
+    """Open the survey at ``path``, or start one."""
+    if not path.exists():
+        if options.pipeline is None or options.table_parts is None:
+            message = (
+                f"{path.parent} holds no survey; to start one, name its pipeline and how many"
+                " parts its tables' names have"
+            )
+            raise SessionError(message)
+        return Survey.create(path, options.pipeline, options.table_parts)
+    survey = Survey.open(path)
+    header = survey.state.header
+    mismatched = [
+        f"{what} {given} (the survey's is {theirs})"
+        for what, given, theirs in (
+            ("pipeline", options.pipeline, header.pipeline),
+            ("table name parts", options.table_parts, header.table_parts),
+        )
+        if given is not None and given != theirs
+    ]
+    if mismatched:
+        survey.close()
+        message = f"the survey in {path.parent} doesn't match: " + "; ".join(mismatched)
+        raise SessionError(message)
+    return survey
+
+
+def json_of(event: Event) -> JsonValue:
+    """An event as the log writes it, as JSON data."""
+    data: JsonValue = json.loads(event.model_dump_json(exclude_none=True))
+    return data

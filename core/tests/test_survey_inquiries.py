@@ -55,7 +55,6 @@ from datadouble.survey.inquiries import (
     ANSWER,
     Answer,
     InquiryError,
-    InquiryKind,
     Inside,
     count,
     distinct,
@@ -71,6 +70,7 @@ from datadouble.survey.log import EVENTS, Survey
 from datadouble.survey.model import (
     Actor,
     ActorKind,
+    InquiryKind,
     RuleError,
     RuleTrialFact,
     SessionMode,
@@ -624,7 +624,7 @@ TAGS = [{"id": str(n), "payload": json.dumps({"tags": ["a", "b"]})} for n in ran
     for n in range(6, 12)
 ]
 """Documents where ``$.tags`` holds an array in some rows and data-like keys in others, two
-paths to ``discover`` (``$.tags[*]`` and ``$.tags.*``) that share one normal form."""
+paths to profiling (``$.tags[*]`` and ``$.tags.*``) that share one normal form."""
 
 
 @dataclass

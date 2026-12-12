@@ -11,8 +11,12 @@ with no survey behind it is all drift, so a session can start from specs
 written by hand: accept the proposals, and the survey renders the same specs.
 
 Drift never accepts anything, and it proposes nothing it has already
-proposed and nobody has decided. What a survey can't hold, it asks about
-instead, as a question by the same actor.
+proposed and nobody has decided. Nor does it propose again what a file still
+says after a person turned it down: a value drift proposed last for a
+subject's channel and that was rejected or superseded since, or, where drift
+never proposed one, a value a person's own decision there had and that was
+turned down. A file that changes to another value is proposed again. What a
+survey can't hold, it asks about instead, as a question by the same actor.
 """
 
 import json
@@ -22,7 +26,6 @@ from typing import Final
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
-from datadouble.discover import Signal
 from datadouble.names import ColumnName
 from datadouble.spec import (
     EXTENDS,
@@ -42,15 +45,18 @@ from datadouble.survey.model import (
     Channel,
     Choice,
     DecisionProposed,
+    DecisionStatus,
     Disposition,
     DispositionChoice,
     Evidence,
     HandlingChoice,
     Method,
     QuestionAsked,
+    RelationsChoice,
     ScanEvidence,
     SizesChoice,
 )
+from datadouble.survey.profiling import Signal
 from datadouble.survey.render import (
     Known,
     SpecFileError,
@@ -65,6 +71,7 @@ from datadouble.survey.render import (
     spec_file,
     strings,
     table_key,
+    virtual_reference,
 )
 from datadouble.survey.state import DecisionRecord, State
 
@@ -88,6 +95,7 @@ _OWNED_BY_BASE = (
     (("structure_only",), "structure_only"),
     (("anonymize",), "anonymize"),
     (("verify", "pii_scan", "allow"), "verify.pii_scan.allow"),
+    (("subset", "virtual_fks"), "subset.virtual_fks"),
 )
 
 
@@ -102,7 +110,7 @@ class _Found:
     """What the file does, as reasoning says it."""
 
 
-def _choice(rule: Rule) -> HandlingChoice:
+def handling_of(rule: Rule) -> HandlingChoice:
     """The handling a spec's rule makes; an expression's condition moves to the handling."""
     where = rule.where if isinstance(rule, ExpressionRule) else None
     bare = rule.model_copy(update={"where": None}) if isinstance(rule, ExpressionRule) else rule
@@ -125,6 +133,9 @@ def _scans(record: DecisionRecord) -> tuple[str, ...]:
     choice = record.choice
     false_alarm = isinstance(choice, HandlingChoice) and choice.method is Method.FALSE_ALARM
     return scan_kinds(record.evidence) if false_alarm else ()
+
+
+_TURNED_DOWN = frozenset({DecisionStatus.REJECTED, DecisionStatus.SUPERSEDED})
 
 
 def _same(record: DecisionRecord, choice: Choice, evidence: tuple[Evidence, ...]) -> bool:
@@ -156,9 +167,25 @@ class _Drift:
         evidence: tuple[Evidence, ...] = (),
     ) -> None:
         resolved = self.state.resolve(subject)
-        for record in self.state.proposed():
-            if record.subject == resolved and _same(record, choice, evidence):
-                return
+        channel = Channel(choice.channel)
+        history = [
+            record
+            for record in self.state.decisions.values()
+            if record.subject == resolved and record.channel is channel
+        ]
+        if any(
+            record.status is DecisionStatus.PROPOSED and _same(record, choice, evidence)
+            for record in history
+        ):
+            return
+        drifted = [record for record in history if record.proposed_by == UNKNOWN]
+        # What drift proposed last stands for what the file said then: a file that still says
+        # it, after a person turned it down, has not changed.
+        said = drifted[-1:] or history
+        if any(
+            record.status in _TURNED_DOWN and _same(record, choice, evidence) for record in said
+        ):
+            return
         self.proposals.append(
             DecisionProposed(
                 actor=UNKNOWN,
@@ -236,6 +263,44 @@ class _Drift:
                 reasoning = f"no spec excludes {record.subject} or copies it without rows"
                 self.propose(record.subject, keep, reasoning + _against(record))
 
+    # References
+
+    def relations(self, roots: Iterable[tuple[str, Mapping[str, JsonValue]]]) -> None:
+        found: dict[SubjectKey, tuple[RelationsChoice, str]] = {}
+        for file, document in roots:
+            written = lookup(document, ("subset", "virtual_fks"))
+            for name, value in written.items() if isinstance(written, dict) else ():
+                held = virtual_reference(name, value, self.parts, self.known)
+                if held is None:
+                    self.ask(
+                        None,
+                        f"{file} declares the virtual reference {name!r}, which a survey can't"
+                        " hold: it holds one column that refers to one column of a table named"
+                        " in full, so it leaves this one as written. Should it move into the"
+                        " survey?",
+                    )
+                    continue
+                key = self.state.resolve(held[0])
+                earlier = found.setdefault(key, (held[1], file))
+                if earlier[0] != held[1]:
+                    self.ask(
+                        key,
+                        f"{earlier[1]} says {key} refers to {_said(earlier[0])} and {file} says"
+                        f" {_said(held[1])}; a survey keeps one reference for every size."
+                        " Which should it be?",
+                    )
+        for key, (choice, file) in sorted(found.items(), key=lambda entry: str(entry[0])):
+            current = self.state.decision(key, Channel.RELATIONS)
+            if current is None or current.choice != choice:
+                reasoning = f"{file} says {key} refers to {_said(choice)}{_against(current)}"
+                self.propose(key, choice, reasoning)
+        for record in self.state.accepted(Channel.RELATIONS):
+            chosen = record.choice
+            refers = isinstance(chosen, RelationsChoice) and chosen.parent is not None
+            if record.subject not in found and refers:
+                reasoning = f"no spec declares a virtual reference from {record.subject}"
+                self.propose(record.subject, RelationsChoice(), reasoning + _against(record))
+
     # Handling
 
     def rules(self, file: str, document: Mapping[str, JsonValue]) -> dict[SubjectKey, _Found]:
@@ -264,9 +329,9 @@ class _Drift:
                 key = ColumnKey(owned[name][0], ColumnName(column))
                 if isinstance(rule, PathsRule):
                     for path, inner in rule.paths.items():
-                        self.found(found, PathKey(key, normal_path(path)), _choice(inner), file)
+                        self.found(found, PathKey(key, normal_path(path)), handling_of(inner), file)
                 else:
-                    self.found(found, key, _choice(rule), file)
+                    self.found(found, key, handling_of(rule), file)
         return found
 
     def found(
@@ -339,7 +404,8 @@ def drift(state: State, files: Mapping[str, str]) -> list[Drift]:
     ``files`` maps each spec file's name, such as ``crm-qa.yml``, to its
     text. Each must be named ``<pipeline>-<size>.yml`` for the spec it holds,
     and a size that extends another names that size's file. Proposals come
-    first, sizes then dispositions then handling, and questions last.
+    first, sizes then dispositions then handling then references, and
+    questions last.
     """
     run = _Drift(state, known_tables(state))
     pipeline = state.header.pipeline
@@ -376,4 +442,5 @@ def drift(state: State, files: Mapping[str, str]) -> list[Drift]:
     if roots:
         run.dispositions(roots)
         run.handling(roots)
+        run.relations(roots)
     return [*run.proposals, *run.questions]

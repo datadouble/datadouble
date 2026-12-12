@@ -1,0 +1,328 @@
+<!-- Copyright (c) 2026- Tight Line LLC -->
+<!-- SPDX-License-Identifier: MIT -->
+
+# Refine session API {#refine-api}
+
+A [refine session](refine.md) serves this HTTP API. People's tools and agents
+use it to read a survey, follow its changes, propose and decide, ask
+questions, and run inquiries. This page covers the conventions every
+endpoint shares, how a caller presents a token, then the endpoints that
+read, the event stream, the endpoints that write, the token endpoints, and
+the errors.
+
+## Conventions {#conventions}
+
+Requests and responses are JSON. Every request carries a token, and the
+token's role decides which endpoints the caller may use. The
+[refine session](refine.md#reach) page explains tokens, roles and TLS.
+
+**Subjects** are written as [subject keys](../survey-format.md#keys), such as
+`crm.contacts`, `crm.contacts.email`, `crm.contacts.profile:$.address.city`,
+`size/qa` or `code/web-app@4f2a1c`. A key in a path is written as it is, dots
+and all: `GET /subjects/crm.contacts.email`.
+
+**Events** come back as they are in the log, in the
+[survey format](../survey-format.md#events), with fields that have no value
+left out.
+
+**Every write** takes two fields besides its own:
+
+- `reasoning`, why the caller is doing it, in their own words;
+- `if_version`, the version of the subject the caller read: the sequence
+  number of the subject's last event, or 0 for a subject with no history.
+  Writes about the survey as a whole use the survey-wide version from
+  `GET /survey`.
+
+A write answers with what it wrote:
+
+```json
+{"event": {"seq": 63, "type": "decision.superseded", "...": "..."}, "also": [{"seq": 64, "type": "decision.flagged_stale", "...": "..."}, {"seq": 65, "type": "question.asked", "...": "..."}], "version": 63}
+```
+
+`event` is the write's own event, `also` lists the events the session wrote
+because of it, such as stale flags and their questions, and `version` is the
+subject's version after the write.
+
+## Presenting a token {#auth}
+
+A program sends its token in a header on every request:
+
+```console
+$ curl -H "Authorization: Bearer ddr_5f0c2a9e41b7d368_..." https://survey-host:8750/survey
+```
+
+A browser can't add that header to every request it makes, and an
+`EventSource` can't add headers at all. So a browser opens a URL with the
+token in its query, `?token=`, as in the owner URL. The session answers
+`303 See Other`, signs the browser in with a cookie, and sends the browser
+to the same URL without the token, so the token leaves the address bar and
+the history. From then on the browser's requests carry the cookie, the
+event stream's included.
+
+The cookie never holds the token. It holds a sign-in the session makes from
+the token, `ddb_...`, which:
+
+- lasts 12 hours at most, and never past the token's own expiry;
+- ends when the token is revoked, and when the browser sends
+  `POST /sign-out`;
+- is kept in the session's memory only, so a restart signs every browser
+  out; open the URL with `?token=` again.
+
+The cookie is named for the session's port, `datadouble_refine_8750`, and is
+`HttpOnly`, `SameSite=Strict`, and `Secure` over HTTPS or through a TLS
+proxy named with `--allow-host`. Browsers keep cookies apart by host but not
+by port, so the name keeps two sessions on one machine from signing each
+other's browsers out. What the name can't do is hide the cookie: the
+browser sends it to every server on the same host name, whatever its port.
+Another web server on that host can read the sign-in from its requests and
+act as its holder until the sign-in ends. That is why the cookie holds a
+short-lived sign-in and not the token. Don't sign in with a browser at a
+host name that serves pages you don't trust, and sign out when done.
+
+A write that carries only the cookie must also carry an `Origin` header
+naming the host it was sent to, as a browser's own `fetch` from the
+session's page does. A page on another site can't write with the browser's
+cookie that way. Programs use the header instead, and need no `Origin`.
+
+A session compares a token with its stored digest in constant time, and
+no response or message quotes a token.
+
+Before it reads a token, a session checks three things about every
+request, which the [refine session](refine.md#tokens) page explains: its
+`Host` names the session, its `Origin`, if any, is the session's own, and a
+`POST` has `Content-Type: application/json`, even one with an empty body
+(send `{}`).
+
+## Reading {#reading}
+
+### `GET /survey` {#get-survey}
+
+The survey as a whole:
+
+| Field | Holds |
+| --- | --- |
+| `pipeline`, `table_parts`, `created_at` | The survey's header. |
+| `seq` | The last event's sequence number. |
+| `version` | The survey-wide version, for writes about the survey as a whole. |
+| `session` | The open session: `opened` (its event), `owner`, `mode` and `at`; null when none is open. |
+| `closed` | Whether a person has closed this process's session. |
+| `unresolved` | How many decisions are `proposed`, `stale` and `unreviewed`, and how many `questions` are open. |
+| `subjects` | How many subjects have history. |
+| `code` | Each code base's current revision. |
+| `rendered` | Each spec's last `spec.rendered` event and digest. |
+| `inquiries` | The inquiries still running. |
+| `source` | Whether the session can run inquiries. |
+| `pulled` | The last pull: `at`, `seq` (the last event it took) and `by` (who pulled); null before the first. The session keeps it in memory only, so a restart forgets it. |
+
+### `GET /subjects` {#get-subjects}
+
+A summary of every subject with history, in key order. Two query parameters
+narrow the list:
+
+- `unresolved=true`, only subjects with a proposed or stale decision, or an
+  open question;
+- `under=KEY`, only the subject and what is inside it, such as a table's
+  columns and their JSON paths.
+
+Each summary has the subject's `key`, its `kind` (`table`, `column`, `path`,
+`size` or `code`), its `parent`, `version` and `aliases`, its `fact_count`,
+its `current` decision on each channel, the ids of its `proposed`, `stale`
+and `unreviewed` decisions, its open `questions`, its running `inquiries`,
+and whether it is `unresolved`.
+
+### `GET /subjects/{key}` {#get-subject}
+
+One subject's summary, as above, with everything about it in full: its
+`events`, and its `facts`, `decisions`, `questions` and `inquiries`. Here
+`questions` and `inquiries` list every one, open or not. An old key finds the
+subject under its new name.
+
+### `GET /events?since=N&limit=M` {#get-events}
+
+The events after sequence number `since` (default 0), at most `limit` of
+them (default 1000), and the log's last sequence number as `seq`. A client
+that reads in pages asks again from the last event it got.
+
+### `GET /survey/events.jsonl` {#get-survey-log}
+
+The survey's log, `events.jsonl`, byte for byte as the session wrote it so
+far, as `application/x-ndjson`. It ends at the last whole line. This is what
+[`datadouble refine pull`](refine.md#pull) fetches. A `GET` with
+`?record=true`, as `refine pull` sends, counts as a pull in `GET /survey`'s
+`pulled`; other reads of the log, and any `HEAD`, don't. A contributor may pull; `POST
+/close?pull=true`, like any close, needs the owner. A client that writes the log anywhere
+should check its hash chain first, as `refine pull` does.
+
+### `GET /inquiries/{id}` {#get-inquiry}
+
+One inquiry, named by its `inquiry.asked` event: its `subject`, its kind as
+`inquiry`, the `asked` event, its `status` (`running`, `answered`, `failed`
+or `interrupted`), the `inquiry.ended` event as `ended`, the `facts` it
+wrote, its `error` when it failed, and its whole `answer`. The answer is
+kept only while the session that ran the inquiry is running.
+
+## Following changes {#stream}
+
+### `GET /events/stream` {#get-events-stream}
+
+The survey's events as [server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html),
+from the one after `since`, then each new event as the session writes it:
+
+```text
+id: 63
+event: decision.superseded
+data: {"seq":63,"type":"decision.superseded",...}
+```
+
+Each message's `id` is the event's sequence number, so a client that
+reconnects with the standard `Last-Event-ID` header, or `?since=`, misses
+nothing. A quiet stream gets a comment line every 15 seconds, which keeps
+proxies from closing it. The stream ends after `session.closed`, and when
+the session stops.
+
+## Writing {#writing}
+
+Each of these takes `reasoning` and `if_version` too. The version to send is
+the version of the subject in the table's last column.
+
+| Endpoint | Body | Writes | Version of |
+| --- | --- | --- | --- |
+| `POST /decisions` | `subject`, `choice`, optional `rests_on` and `evidence` | `decision.proposed` | the subject |
+| `POST /decisions/{id}/amend` | `choice`, optional `rests_on` and `evidence` | `decision.amended` | the decision's subject |
+| `POST /decisions/{id}/accept` | | `decision.accepted` | the decision's subject |
+| `POST /decisions/{id}/reject` | | `decision.rejected` | the decision's subject |
+| `POST /decisions/{id}/supersede` | optional `by`, the decision that replaces it | `decision.superseded` | the decision's subject |
+| `POST /questions` | `question`, optional `subject`, `to` and `about` | `question.asked` | the subject, or the survey |
+| `POST /questions/{id}/answer` | `answer` | `question.answered` | the question's subject, or the survey |
+| `POST /questions/{id}/withdraw` | | `question.withdrawn` | the question's subject, or the survey |
+| `POST /inquiries` | `subject`, `inquiry`, and the kind's parameters | `inquiry.asked` | the subject |
+| `POST /code` | `subject` (a code key), optional `location` and `uses` | `code.added` or `code.updated`, then a fact for each use | the code key |
+| `POST /close` | | `session.closed` | the survey |
+
+A contributor may use every endpoint in the table except accept, reject,
+supersede and close, which need the owner's role.
+
+A decision's `choice` is one of the [decision channels](../survey-format.md#decisions):
+
+```json
+{"subject": "crm.contacts.email", "choice": {"channel": "handling", "method": "fake", "rule": {"faker": "email"}}, "rests_on": [40], "reasoning": "The app emails these addresses.", "if_version": 40}
+```
+
+The [survey format](../survey-format.md) gives the rules each write follows.
+Only a person accepts, rejects or supersedes; an agent proposes. A decision
+can't rest on a contradicted fact or a superseded decision. Superseding a
+decision flags each live decision that rests on it stale and asks its decider
+about it, in the response's `also`.
+
+`POST /inquiries` answers `202 Accepted` with the `inquiry.asked` event, and
+the inquiry waits for one of the session's workers and runs in the
+background. A session takes as many inquiries as it has workers and queue
+places; past that it answers `429` and writes nothing. Its parameters are those of the
+[kind](../inquiries.md#kinds):
+
+| Kind | Parameters |
+| --- | --- |
+| `count` | optional `condition` |
+| `shape`, `distinct`, `verdict`, `references` | none |
+| `example` | `judged`, the kind of value to invent |
+| `try_rule` | `rule`, and optional `where` and `parents` |
+
+`POST /code` records a code base at a revision, `code/web-app@4f2a1c`. Each
+of its `uses` is a place in the code that uses a table, column or JSON path:
+`{"subject": "crm.contacts.email", "path": "app/models/contact.rb", "line": 12, "use": "read"}`.
+The session writes each use as a `code_use` fact. A code base seen before
+moves to the new revision.
+
+`POST /close` ends the session. Only a person can close it, and the process
+exits once it answers. Since nothing can pull the survey after that,
+`POST /close?pull=true` also returns the log as it closed, as `log`, the
+text of `events.jsonl` with `session.closed` at its end, and counts as a
+pull. `refine pull --close` uses it.
+
+### `POST /render` {#post-render}
+
+A preview of every spec the accepted decisions render, without writing any
+file. The body may hold `files`, the current spec files' texts by name, and
+each spec is rendered into its file. It takes no `reasoning` or
+`if_version`, since it writes nothing.
+
+```json
+{"specs": [{"file": "crm-qa.yml", "text": "name: crm-qa\n..."}]}
+```
+
+## Callers and tokens {#tokens}
+
+### `GET /me` {#get-me}
+
+Who the caller is: their `actor`, their `role`, and their `token`'s record,
+as below. `GET /` answers the same, so the owner URL lands somewhere.
+
+### `POST /sign-out` {#post-sign-out}
+
+Ends the browser sign-in the request's cookie holds, and clears the cookie.
+It answers `{"signed_out": true}`, or `false` for a request that came with
+a bearer token, which it leaves alone. Revoke a token to end it.
+
+### Streams re-check their token {#stream-tokens}
+
+`GET /events/stream` checks its caller's token when it connects, and again
+on every event and every second after. When the token is revoked or
+expires, when an agent's sponsor no longer holds a live token, or when a
+browser's sign-in ends, the stream sends the comment
+`: the token no longer works; the stream ends` and ends.
+
+### `POST /tokens` {#post-tokens}
+
+Owner only. Issues a token and answers `201 Created` with it, as `token`,
+and its `record`. The token is shown in this response only; the session
+keeps its digest.
+
+| Field | Holds |
+| --- | --- |
+| `holder` | The person's login or address, or the agent's name, as an [actor id](../survey-format.md#actors). |
+| `kind` | `human` or `agent`. |
+| `model` | For an agent, the model it runs on. |
+| `sponsor` | For an agent, the person it acts for, who must hold a live token. Default: the caller. |
+| `role` | `contributor` (the default) or `owner`. An agent's token is always a contributor's. |
+| `expires_in_hours` | How long the token lasts, 1 to 2160 hours. Default: 168, a week. |
+
+```json
+{"holder": "survey-agent", "kind": "agent", "model": "claude-opus-5-5", "expires_in_hours": 24}
+```
+
+### `GET /tokens` {#get-tokens}
+
+Owner only. Every token's record, live or not, in the order they were
+issued. A record has the token's `id`, its `actor`, `role`, `issued_by`,
+`issued_at`, `expires_at` and `revoked_at`, whether it is the owner's own
+token (`founding`), and whether it is `live` now. It never holds the token
+or its digest.
+
+### `POST /tokens/{id}/revoke` {#post-revoke}
+
+Owner only. Revokes a token at once, and answers with its record. Revoking
+a token again changes nothing. The owner's own token can't be revoked
+here: serve the session again with `--new-owner-token` to replace it.
+
+## Errors {#errors}
+
+A request that fails gets a JSON body with an `error` code and a `message`
+that explains it:
+
+| Status | `error` | When |
+| --- | --- | --- |
+| 401 | `unauthorized` | The request has no token, or one that is unknown, expired or revoked, or an agent's whose sponsor holds no live token. The response has a `WWW-Authenticate: Bearer` header. |
+| 403 | `forbidden` | The caller's role doesn't allow the endpoint, the `Origin` is another site's, or a write carried only the cookie and no `Origin`. |
+| 404 | `not_found` | No decision, question, inquiry, subject or token has that id or key. |
+| 409 | `stale_version` | `if_version` is not the subject's version. The body also has the `subject`, its `version`, and the `events` the caller missed. |
+| 410 | `closed` | The session is closed and takes no more writes. |
+| 415 | `unsupported_media_type` | A `POST` without `Content-Type: application/json`. |
+| 421 | `misdirected` | The `Host` doesn't name the session. |
+| 422 | `invalid_request` | The body doesn't fit the endpoint. `details` lists each problem's `location` and `problem`. |
+| 422 | `refused` | The survey's rules refuse the write, or a key or a spec file can't be read. |
+| 429 | `too_many_inquiries` | An inquiry, while as many are running or waiting as the session takes (`--workers` plus `--queue`). Ask again once some have ended. |
+| 503 | `no_source` | An inquiry, in a session started without a spec. |
+
+A 409 is not a failure to report: the caller reads the missed events, decides
+again whether the write still makes sense, and retries it with the new
+version.

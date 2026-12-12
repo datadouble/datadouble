@@ -29,7 +29,6 @@ from pydantic import JsonValue
 from datadouble import api
 from datadouble.catalog import describe_changes
 from datadouble.ci import Agent, JobKind, Side, SpecSourceKind, masking
-from datadouble.discover import Level, Severity
 from datadouble.outcome import ExitCode
 from datadouble.prune import PruneTarget
 from datadouble.registry import RegistryError, installed
@@ -43,6 +42,7 @@ class _Arguments(argparse.Namespace):
 
     command: str
     ci_command: str
+    refine_command: str
     json: bool
     dry_run: bool
     ci: str | None
@@ -98,6 +98,14 @@ class _Arguments(argparse.Namespace):
     sample_values: int | None
     timeout: int | None
     windows: list[int] | None
+    state: str
+    pipeline: str | None
+    table_parts: int | None
+    specs: str | None
+    listen: str | None
+    workers: int | None
+    queue: int | None
+    survey: str
 
 
 class UsageError(Exception):
@@ -174,29 +182,221 @@ def _windows(text: str) -> list[int]:
     return days
 
 
-def _discover_parser(add: _Add) -> None:
-    found = add(
-        api.Command.DISCOVER,
-        "profile a spec's sources and write evidence for deciding what the spec should say",
-    )
-    found.add_argument("--spec", required=True, help="the spec file, in YAML or JSON")
-    found.add_argument(
-        "--output",
+def _refine_parsers(add: _Add) -> None:
+    refine = add("refine", "hold a pipeline's survey and refine it with people and agents")
+    actions = refine.add_subparsers(dest="refine_command", required=True, metavar="ACTION")
+    summary = "serve a refine session's HTTP API on a survey, until a person closes the session"
+    serving = actions.add_parser("serve", help=summary, description=summary)
+    refine.commands["serve"] = serving
+    _session_arguments(serving)
+    summary = "start a refine session from a committed survey, then serve it as serve does"
+    opening = actions.add_parser("open", help=summary, description=summary)
+    refine.commands["open"] = opening
+    opening.add_argument(
+        "--survey",
         required=True,
-        help="the directory to write bundle.json, summary.md, suggested.yml, sizes/ and, at the"
-        " sample level, samples.json into",
+        metavar="DIR",
+        help="the committed survey's directory, such as crm.survey, which holds its"
+        " events.jsonl. Its log starts the state directory; a state directory whose survey"
+        " continues it carries on instead, and one whose survey disagrees is refused",
+    )
+    _session_arguments(opening)
+    summary = (
+        "fetch a refine session's survey, and write it and the specs it renders into a directory"
+    )
+    pulling = actions.add_parser("pull", help=summary, description=summary)
+    refine.commands["pull"] = pulling
+    pulling.add_argument(
+        "--url",
+        help="the session's URL, such as http://127.0.0.1:8750 (default: the"
+        " DATADOUBLE_REFINE_URL environment variable)",
+    )
+    pulling.add_argument(
+        "--token",
+        help="the token to call the session with (default: the DATADOUBLE_REFINE_TOKEN"
+        " environment variable)",
+    )
+    pulling.add_argument(
+        "--fingerprint",
+        metavar="SHA256",
+        help="the SHA-256 fingerprint of the session's TLS certificate, as the session printed"
+        " it, to trust that certificate and only it, such as a self-signed one (default: the"
+        " DATADOUBLE_REFINE_FINGERPRINT environment variable)",
+    )
+    pulling.add_argument(
+        "--pipeline",
+        help="the pipeline whose survey the session must hold; a session holding another is"
+        " refused. Without it, a directory that holds other pipelines' surveys and none of"
+        " the session's is refused",
+    )
+    pulling.add_argument(
+        "--to",
+        metavar="DIR",
+        help="the directory to write <pipeline>.survey/ and the rendered specs into, usually"
+        " the checkout that holds the pipeline's specs (default: the current directory)",
+    )
+    pulling.add_argument(
+        "--close",
+        metavar="REASONING",
+        help="close the session with this reasoning, and pull the survey as it closed",
+    )
+
+
+def _session_arguments(serving: argparse.ArgumentParser) -> None:
+    serving.add_argument(
+        "--state",
+        required=True,
+        metavar="DIR",
+        help="the session's state directory, which holds the survey's events.jsonl and the"
+        " session's lock. Serving it again after a stop carries the session on",
+    )
+    serving.add_argument(
+        "--pipeline",
+        help="the pipeline, to start a survey in a state directory that has none; it must"
+        " match an existing survey's",
+    )
+    serving.add_argument(
+        "--table-parts",
+        type=int,
+        metavar="N",
+        help="how many parts a table's name has for the source's engine, to start a survey:"
+        " 2 for MySQL, 3 for PostgreSQL",
+    )
+    serving.add_argument(
+        "--spec",
+        help="one of the pipeline's specs, whose sources and judge model answer inquiries."
+        " Without it, the session takes no inquiries. Without --specs, drift reads the spec"
+        " files beside it",
+    )
+    serving.add_argument(
+        "--specs",
+        metavar="DIR",
+        help="the directory of the pipeline's spec files, named <pipeline>-<size>.yml. Each"
+        " time a session opens, it proposes every owned setting they hold that the survey"
+        " doesn't, as the unknown actor (drift)",
+    )
+    serving.add_argument(
+        "--listen",
+        metavar="HOST:PORT",
+        help="the address and port to listen on, such as 0.0.0.0:8750; port 0 picks a free"
+        " one. Every caller needs a token, on any address (default: 127.0.0.1:8750)",
+    )
+    serving.add_argument(
+        "--tls-cert",
+        metavar="PEM",
+        help="a certificate to serve TLS with, and --tls-key its key. Without them, a session"
+        " listening beyond loopback makes a self-signed certificate in the state directory"
+        " and prints its fingerprint",
+    )
+    serving.add_argument("--tls-key", metavar="PEM", help="the private key of --tls-cert")
+    serving.add_argument(
+        "--no-tls",
+        action="store_true",
+        default=None,
+        help="serve plain HTTP beyond loopback, with a warning: only behind a tunnel or proxy"
+        " that encrypts the connection",
+    )
+    serving.add_argument(
+        "--allow-host",
+        dest="allow_hosts",
+        action="append",
+        metavar="NAME",
+        help="another host name clients reach the session by, such as a proxy's or a"
+        " tunnel's; a request whose Host the session doesn't answer to is refused. Repeat"
+        " for more",
+    )
+    serving.add_argument(
+        "--new-owner-token",
+        action="store_true",
+        default=None,
+        help="replace the owner's token, revoking the old one, and print the new owner URL",
+    )
+    serving.add_argument(
+        "--owner",
+        help="the person starting the session, as a login or address (default: the"
+        " operating-system user)",
+    )
+    serving.add_argument(
+        "--workers",
+        type=int,
+        metavar="N",
+        help="inquiries that run at once (default: 2)",
+    )
+    serving.add_argument(
+        "--queue",
+        type=int,
+        metavar="N",
+        help="inquiries that may wait for a worker; asking for more answers 429 (default: 100)",
+    )
+    serving.add_argument(
+        "--timeout",
+        type=int,
+        metavar="SECONDS",
+        help="how long each profiling query of an inquiry may run (default: 30)",
+    )
+
+
+def _refine_serve_fields(arguments: _Arguments) -> dict[str, JsonValue]:
+    fields: dict[str, JsonValue] = {"state": arguments.state}
+    names = (
+        "pipeline",
+        "table_parts",
+        "spec",
+        "specs",
+        "listen",
+        "tls_cert",
+        "tls_key",
+        "no_tls",
+        "new_owner_token",
+        "allow_hosts",
+        "owner",
+        "workers",
+        "queue",
+        "timeout",
+    )
+    return _set(fields, arguments, *names)
+
+
+def _refine_open_fields(arguments: _Arguments) -> dict[str, JsonValue]:
+    return {"survey": arguments.survey, **_refine_serve_fields(arguments)}
+
+
+def _refine_pull_fields(arguments: _Arguments) -> dict[str, JsonValue]:
+    return _set({}, arguments, "url", "token", "fingerprint", "pipeline", "to", "close")
+
+
+def _survey_parser(add: _Add) -> None:
+    found = add(
+        api.Command.SURVEY,
+        "profile a pipeline's source, start its survey with what was found, and render its specs",
     )
     found.add_argument(
-        "--level",
-        choices=[level.value for level in Level],
-        help="profile (the default) writes counts, classes and shapes only; sample also writes"
-        " a few rows per table to samples.json",
+        "--spec",
+        required=True,
+        help="one of the pipeline's specs, whose sources are profiled. A new size that extends"
+        " no other starts from its text",
     )
     found.add_argument(
-        "--acknowledge-destination",
-        metavar="TEXT",
-        help="where the sampled values will go, such as the AI endpoint a reviewer uses."
-        " Required by --level sample, and recorded with who ran discover and when",
+        "--state",
+        required=True,
+        metavar="DIR",
+        help="the new survey's state directory, which must hold no survey yet",
+    )
+    found.add_argument(
+        "--pipeline",
+        required=True,
+        help="the pipeline the survey describes; its specs are named <pipeline>-<size>.yml",
+    )
+    found.add_argument(
+        "--specs",
+        metavar="DIR",
+        help="the directory of the pipeline's spec files, which drift reads and the rendered"
+        " specs are written to (default: the spec's directory)",
+    )
+    found.add_argument(
+        "--owner",
+        help="the person running the survey, as a login or address (default: the"
+        " operating-system user)",
     )
     found.add_argument(
         "--sample-rows",
@@ -205,46 +405,36 @@ def _discover_parser(add: _Add) -> None:
         help="rows sampled per table, and values checked per inferred reference (default: 1000)",
     )
     found.add_argument(
-        "--sample-values",
-        type=int,
-        metavar="N",
-        help="rows per table written to samples.json at the sample level (default: 5)",
-    )
-    found.add_argument(
         "--timeout",
         type=int,
         metavar="SECONDS",
-        help="how long each profiling query may run before discover moves on without it"
+        help="how long each profiling query may run before the survey moves on without it"
         " (default: 30)",
     )
     found.add_argument(
         "--windows",
         type=_windows,
         metavar="DAYS",
-        help="the time windows to count rows and estimate sizes for, comma-separated"
+        help="the time windows to count rows and render sizes for, comma-separated"
         " (default: 7,30,90,365)",
     )
     found.add_argument(
         "--quiet",
         action="store_true",
-        help="write no progress lines to standard error while discover works",
+        help="write no progress lines to standard error while the survey works",
     )
 
 
-def _discover_fields(arguments: _Arguments) -> dict[str, JsonValue]:
-    fields: dict[str, JsonValue] = {"spec": arguments.spec, "output": arguments.output}
+def _survey_fields(arguments: _Arguments) -> dict[str, JsonValue]:
+    fields: dict[str, JsonValue] = {
+        "spec": arguments.spec,
+        "state": arguments.state,
+        "pipeline": arguments.pipeline,
+    }
     fields["progress"] = not arguments.quiet
     if arguments.windows:
         fields["windows"] = list[JsonValue](arguments.windows)
-    return _set(
-        fields,
-        arguments,
-        "level",
-        "acknowledge_destination",
-        "sample_rows",
-        "sample_values",
-        "timeout",
-    )
+    return _set(fields, arguments, "specs", "owner", "sample_rows", "timeout")
 
 
 def _spec_arguments(parser: argparse.ArgumentParser) -> None:
@@ -605,7 +795,7 @@ def build_parser() -> CommandParser:
     planning = add(api.Command.PLAN, "plan a build without extracting anything")
     _spec_arguments(planning)
     _override_arguments(planning)
-    _discover_parser(add)
+    _survey_parser(add)
     run = add(api.Command.RUN, "run build stages, or resume a generation")
     run.add_argument(
         "stages", type=_stages, help=f"the stages to run, comma-separated: {','.join(Stage)}"
@@ -628,6 +818,7 @@ def build_parser() -> CommandParser:
     )
     _operation_parsers(add)
     _ci_parsers(add)
+    _refine_parsers(add)
     add("api", "read a JSON request from standard input, and run it")
     return parser
 
@@ -800,7 +991,7 @@ _FIELDS: dict[str, Callable[[_Arguments], dict[str, JsonValue]]] = {
         "output": arguments.output,
     },
     api.Command.PLAN: _override_fields,
-    api.Command.DISCOVER: _discover_fields,
+    api.Command.SURVEY: _survey_fields,
     api.Command.RUN: _run_fields,
     api.Command.PROMOTE: _promote_fields,
     api.Command.FETCH: _group_fields,
@@ -812,6 +1003,9 @@ _FIELDS: dict[str, Callable[[_Arguments], dict[str, JsonValue]]] = {
     api.Command.COPIES: _group_fields,
     api.Command.PRUNE: _prune_fields,
     api.Command.CI_INIT: _ci_init_fields,
+    api.Command.REFINE_SERVE: _refine_serve_fields,
+    api.Command.REFINE_OPEN: _refine_open_fields,
+    api.Command.REFINE_PULL: _refine_pull_fields,
 }
 
 
@@ -820,7 +1014,11 @@ def build_request(arguments: _Arguments) -> str:
 
     The parser only accepts commands listed here, so the lookup cannot miss.
     """
-    command = f"ci.{arguments.ci_command}" if arguments.command == "ci" else arguments.command
+    command = arguments.command
+    if command == "ci":
+        command = f"ci.{arguments.ci_command}"
+    elif command == "refine":
+        command = f"refine.{arguments.refine_command}"
     fields = _FIELDS[command](arguments)
     if arguments.ci:
         bridge: dict[str, JsonValue] = {"system": arguments.ci}
@@ -869,17 +1067,16 @@ def _plan_lines(response: api.PlanResponse) -> list[str]:
     return lines
 
 
-def _discover_lines(response: api.DiscoverResponse) -> list[str]:
-    bundle = response.bundle
-    high = sum(1 for gap in bundle.gaps if gap.severity is Severity.HIGH)
-    cluttered = sum(1 for table in bundle.tables if table.clutter)
+def _survey_lines(response: api.SurveyResponse) -> list[str]:
     lines = [
-        f"discover ({bundle.level}): {len(bundle.tables)} tables",
-        f"  {len(bundle.gaps)} columns look personal and have no rule ({high} high)",
-        f"  {len(bundle.references)} inferred references, {cluttered} clutter tables",
+        (
+            f"survey of {response.pipeline} in {response.state}: {response.facts} facts,"
+            f" {response.decisions} decisions accepted (unreviewed), {response.questions}"
+            f" questions open, at event {response.seq}"
+        ),
     ]
     lines.extend(f"  wrote {path}" for path in response.files)
-    lines.extend(f"warning: {item}" for item in bundle.skipped)
+    lines.extend(f"warning: {item}" for item in response.skipped)
     return lines
 
 
@@ -994,7 +1191,7 @@ def _simple(
     | api.SchemaResponse
     | api.SpecResponse
     | api.LockResponse
-    | api.DiscoverResponse
+    | api.SurveyResponse
     | api.CiInitResponse,
 ) -> str:
     match response:
@@ -1012,10 +1209,42 @@ def _simple(
             return "\n".join(lines)
         case api.CiInitResponse():
             return "\n".join(_ci_lines(response))
-        case api.DiscoverResponse():
-            return "\n".join(_discover_lines(response))
+        case api.SurveyResponse():
+            return "\n".join(_survey_lines(response))
         case _:
             assert_never(response)
+
+
+def _ended(
+    response: api.ImportJailerResponse | api.RefineServeResponse | api.RefinePullResponse,
+) -> str:
+    match response:
+        case api.ImportJailerResponse():
+            lines = [f"wrote {response.output} and {response.lock}"]
+            lines.extend(f"  {line}" for line in response.report)
+            return "\n".join(lines)
+        case api.RefineServeResponse():
+            ended = (
+                "closed"
+                if response.closed
+                else "stopped with the session still open; serve the state directory again to"
+                " carry on"
+            )
+            return f"refine session on {response.pipeline} {ended}, at event {response.seq}"
+        case api.RefinePullResponse():
+            return _pulled(response)
+        case _:
+            assert_never(response)
+
+
+def _pulled(response: api.RefinePullResponse) -> str:
+    lines = [
+        f"pulled the {response.pipeline} survey at event {response.seq} into {response.survey}"
+    ]
+    lines.extend(f"wrote {spec}" for spec in response.specs)
+    if response.closed:
+        lines.append("the session is closed; commit what the pull wrote")
+    return "\n".join(lines)
 
 
 def summarize(response: api.Response) -> str:
@@ -1026,14 +1255,12 @@ def summarize(response: api.Response) -> str:
             | api.SchemaResponse()
             | api.SpecResponse()
             | api.LockResponse()
-            | api.DiscoverResponse()
+            | api.SurveyResponse()
             | api.CiInitResponse()
         ):
             return _simple(response)
-        case api.ImportJailerResponse():
-            lines = [f"wrote {response.output} and {response.lock}"]
-            lines.extend(f"  {line}" for line in response.report)
-            return "\n".join(lines)
+        case api.ImportJailerResponse() | api.RefineServeResponse() | api.RefinePullResponse():
+            return _ended(response)
         case api.PlanResponse():
             return "\n".join(_plan_lines(response))
         case api.RunResponse():

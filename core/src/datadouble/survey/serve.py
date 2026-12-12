@@ -1,0 +1,1028 @@
+# Copyright (c) 2026- Tight Line LLC
+# SPDX-License-Identifier: MIT
+
+"""A refine session's HTTP API: an ASGI application over :class:`~datadouble.survey.session.Refine`.
+
+The API is built on Starlette and served by uvicorn. Every request passes
+through one authorization hook, which says who the caller is and what their
+role lets them do (:mod:`datadouble.survey.access`); :func:`serve` always
+checks tokens, on any address. ``docs/refine-api.md`` lists the endpoints.
+
+Reads return the state as JSON. Writes take a JSON body with ``reasoning``
+and ``if_version``, and return the event they wrote, the events the session
+wrote because of it, and the subject's new version. A stale ``if_version``
+gets ``409`` and the events the caller missed. ``GET /events/stream`` sends
+every event as a server-sent event whose id is its sequence number, so a
+watcher that reconnects with ``Last-Event-ID`` or ``since`` misses nothing.
+"""
+
+import asyncio
+import contextlib
+import ipaddress
+import json
+import socket
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from http import HTTPStatus
+from urllib.parse import urlsplit
+
+import uvicorn
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
+from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
+from starlette.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
+from starlette.routing import Route
+
+from datadouble.survey.access import (
+    AuthError,
+    Authorize,
+    Grant,
+    Issue,
+    Role,
+    TokenAuth,
+    Tokens,
+    cookie_name,
+)
+from datadouble.survey.keys import SubjectKey, SubjectKeyError, parent, parse_key
+from datadouble.survey.model import DecisionStatus, Event, KeyContext
+from datadouble.survey.render import RenderError, SpecFileError
+from datadouble.survey.session import (
+    AddCode,
+    Amend,
+    Ask,
+    Caller,
+    ClosedError,
+    Inquire,
+    NoSourceError,
+    Note,
+    NotFoundError,
+    Propose,
+    Pull,
+    QueueFullError,
+    Refine,
+    Reply,
+    SessionError,
+    StaleVersionError,
+    Supersede,
+    Written,
+    json_of,
+)
+from datadouble.survey.state import (
+    DecisionRecord,
+    FactRecord,
+    InquiryRecord,
+    QuestionRecord,
+    QuestionStatus,
+    RefusedError,
+    State,
+    SubjectRecord,
+)
+from datadouble.survey.tls import Encryption, TlsOptions, encryption, is_loopback
+
+DEFAULT_LISTEN = "127.0.0.1:8750"
+"""Where a session listens unless told otherwise."""
+_HIGHEST_PORT = 65535
+
+_QUIET = 15
+"""Seconds an event stream waits without events before it sends a comment to keep it open."""
+
+
+LOOPBACK_NAMES = frozenset({"localhost", "127.0.0.1", "::1"})
+"""The names a session on loopback answers to."""
+
+
+class GuardError(Exception):
+    """A request the guard turns away before its token is read: wrong host, origin or body type."""
+
+    def __init__(self, status: int, code: str, message: str) -> None:
+        """A refusal with ``status`` and the API's error ``code``."""
+        self.status = status
+        self.code = code
+        super().__init__(message)
+
+
+def _host_name(header: str) -> str | None:
+    try:
+        return urlsplit(f"//{header}").hostname
+    except ValueError:
+        return None
+
+
+@dataclass(frozen=True, slots=True)
+class Guard:
+    """What every request must pass before its token is read, whoever the caller is.
+
+    - Its ``Host`` names the session: one of ``names``, or with
+      ``any_address``, any IP address. A web page that has a name of its own
+      resolve to the session (DNS rebinding) is refused, since its requests
+      name the page's host.
+    - An ``Origin``, when present, is the session's own: a page on another
+      site can't call the API from a browser.
+    - A ``POST`` has a JSON body, so a page can't send one in a form or a
+      ``no-cors`` fetch, which need no preflight.
+    """
+
+    names: frozenset[str] = LOOPBACK_NAMES
+    any_address: bool = False
+    proxied: frozenset[str] = frozenset()
+    """Names given with ``--allow-host``. A proxy in front of the session may serve them over
+    HTTPS while it talks plain HTTP to the session, so a browser's ``Origin`` for them may be
+    ``https://`` with the same host."""
+
+    def __call__(self, request: Request) -> None:
+        """Refuse ``request`` with :class:`GuardError` unless it passes."""
+        host = request.headers.get("host", "")
+        name = _host_name(host)
+        if name is None or not self._known(name):
+            message = (
+                "the request's Host doesn't name this session; reach it at the address it"
+                " printed, or start it with --allow-host for another name"
+            )
+            raise GuardError(421, "misdirected", message)
+        origin = request.headers.get("origin")
+        if origin is not None and origin.lower() not in self._origins(request, host):
+            message = "the request comes from another site's page, which may not call the session"
+            raise GuardError(403, "forbidden", message)
+        if request.method == "POST":
+            media = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+            if media != "application/json":
+                message = "a POST's body is JSON, sent with Content-Type: application/json"
+                raise GuardError(415, "unsupported_media_type", message)
+
+    def _origins(self, request: Request, host: str) -> set[str]:
+        """The origins a page of this session has, seen in a request to ``host``."""
+        own = {f"{request.url.scheme}://{host}".lower()}
+        if _host_name(host) in self.proxied:
+            own.add(f"https://{host}".lower())
+        return own
+
+    def behind_proxy(self, request: Request) -> bool:
+        """Whether ``request`` names a host a TLS proxy may serve (``--allow-host``)."""
+        return _host_name(request.headers.get("host", "")) in self.proxied
+
+    def _known(self, name: str) -> bool:
+        if name in self.names:
+            return True
+        if not self.any_address:
+            return False
+        try:
+            ipaddress.ip_address(name)
+        except ValueError:
+            return False
+        return True
+
+
+@dataclass(frozen=True, slots=True)
+class AsOwner:
+    """Every caller is the session's owner: a seam for tests, which pass it explicitly.
+
+    Nothing that serves a session uses it: :func:`serve` always checks tokens.
+    """
+
+    refine: Refine
+
+    def __call__(self, request: Request) -> Grant:
+        """The owner, whoever asks."""
+        del request
+        return Grant(Caller(self.refine.owner), Role.OWNER)
+
+
+class ListenError(SessionError):
+    """An address a session can't listen on."""
+
+
+def parse_listen(text: str) -> tuple[str, int]:
+    """The host and port of ``HOST:PORT``, such as ``0.0.0.0:8750`` or ``[::1]:0``."""
+    host, colon, port = text.rpartition(":")
+    host = host.removeprefix("[").removesuffix("]")
+    if not colon or not host or not port.isdigit() or int(port) > _HIGHEST_PORT:
+        message = f"--listen takes HOST:PORT, such as {DEFAULT_LISTEN}, not {text!r}"
+        raise ListenError(message)
+    return host, int(port)
+
+
+# JSON views of the state
+
+
+def _dump(model: BaseModel) -> JsonValue:
+    data: JsonValue = json.loads(model.model_dump_json(exclude_none=True))
+    return data
+
+
+def _key(key: SubjectKey | None) -> str | None:
+    return None if key is None else str(key)
+
+
+def _noun(key: SubjectKey) -> str:
+    return type(key).__name__.removesuffix("Key").lower()
+
+
+def _fact(record: FactRecord) -> JsonValue:
+    return {
+        "id": record.id,
+        "subject": str(record.subject),
+        "fact": _dump(record.fact),
+        "actor": _dump(record.actor),
+        "at": record.at.isoformat(),
+        "contradicted": record.contradicted,
+    }
+
+
+def _decision(record: DecisionRecord) -> JsonValue:
+    return {
+        "id": record.id,
+        "subject": str(record.subject),
+        "channel": str(record.channel),
+        "status": str(record.status),
+        "choice": _dump(record.choice),
+        "proposed_by": _dump(record.proposed_by),
+        "decided_by": None if record.decided_by is None else _dump(record.decided_by),
+        "reviewed": record.reviewed,
+        "reasoning": record.reasoning,
+        "rests_on": list(record.rests_on),
+        "evidence": [_dump(item) for item in record.evidence],
+        "stale": list(record.stale),
+        "superseded_by": record.superseded_by,
+        "version": record.version,
+    }
+
+
+def _question(record: QuestionRecord) -> JsonValue:
+    return {
+        "id": record.id,
+        "subject": _key(record.subject),
+        "question": record.question,
+        "asked_by": _dump(record.asked_by),
+        "to": record.to,
+        "about": list(record.about),
+        "status": str(record.status),
+        "answer": record.answer,
+    }
+
+
+def _inquiry(record: InquiryRecord, answer: BaseModel | None) -> JsonValue:
+    return {
+        "id": record.id,
+        "subject": str(record.subject),
+        "inquiry": str(record.kind),
+        "asked": json_of(record.asked),
+        "status": "running" if record.outcome is None else str(record.outcome),
+        "ended": record.ended,
+        "facts": list(record.facts),
+        "error": record.error,
+        "answer": None if answer is None else _dump(answer),
+    }
+
+
+_LIVE = frozenset({DecisionStatus.PROPOSED, DecisionStatus.ACCEPTED})
+_TRUE = frozenset({"1", "true", "yes"})
+
+
+def _unresolved(state: State, record: SubjectRecord) -> bool:
+    """Whether the subject has a proposed or stale decision, or an open question."""
+    for seq in record.decisions:
+        decision = state.decisions[seq]
+        if decision.status is DecisionStatus.PROPOSED or (
+            decision.stale and decision.status in _LIVE
+        ):
+            return True
+    return any(state.questions[seq].status is QuestionStatus.OPEN for seq in record.questions)
+
+
+def _summary(state: State, record: SubjectRecord) -> JsonValue:
+    decisions = [state.decisions[seq] for seq in record.decisions]
+    current = {
+        str(channel): seq for (key, channel), seq in state.current.items() if key == record.key
+    }
+    return {
+        "key": str(record.key),
+        "kind": _noun(record.key),
+        "parent": _key(parent(record.key)),
+        "version": record.version,
+        "aliases": [str(alias) for alias in record.aliases],
+        "fact_count": len(record.facts),
+        "current": dict(sorted(current.items())),
+        "proposed": [d.id for d in decisions if d.status is DecisionStatus.PROPOSED],
+        "stale": [d.id for d in decisions if d.stale and d.status in _LIVE],
+        "unreviewed": [
+            d.id for d in decisions if d.status is DecisionStatus.ACCEPTED and not d.reviewed
+        ],
+        "questions": [
+            seq for seq in record.questions if state.questions[seq].status is QuestionStatus.OPEN
+        ],
+        "inquiries": [seq for seq in record.inquiries if state.inquiries[seq].outcome is None],
+        "unresolved": _unresolved(state, record),
+    }
+
+
+def _held(state: State, record: SubjectRecord) -> JsonValue:
+    """What holds for a subject now: its facts, live decisions and open questions."""
+    current: dict[str, JsonValue] = {
+        str(channel): seq for (key, channel), seq in state.current.items() if key == record.key
+    }
+    return {
+        "kind": _noun(record.key),
+        "parent": _key(parent(record.key)),
+        "version": record.version,
+        "aliases": [str(alias) for alias in record.aliases],
+        "current": current,
+        "facts": [
+            _fact(state.facts[seq]) for seq in record.facts if state.facts[seq].contradicted is None
+        ],
+        "decisions": [
+            _decision(state.decisions[seq])
+            for seq in record.decisions
+            if state.decisions[seq].status in _LIVE
+        ],
+        "questions": [
+            _question(state.questions[seq])
+            for seq in record.questions
+            if state.questions[seq].status is QuestionStatus.OPEN
+        ],
+    }
+
+
+def state_document(state: State, last: str) -> bytes:
+    """``state.json``: what a survey's log says now, for readers and diffs.
+
+    It holds the header, the last event and the hash of its line (``last``),
+    the open session, the counts of what is unresolved, code revisions and
+    renderings, and for each subject its facts that aren't contradicted, its
+    proposed and accepted decisions, and its open questions. Keys are sorted
+    and lists are in log order, so the same log always gives the same bytes.
+    """
+    header = state.header
+    unresolved = state.unresolved()
+    session = state.session
+    document: JsonValue = {
+        "format_version": header.format_version,
+        "pipeline": header.pipeline,
+        "table_parts": header.table_parts,
+        "created_at": header.created_at.isoformat(),
+        "seq": state.seq,
+        "last": last,
+        "session": None
+        if session is None
+        else {
+            "opened": session.opened,
+            "owner": session.owner,
+            "mode": str(session.mode),
+            "at": session.at.isoformat(),
+        },
+        "unresolved": {
+            "proposed": unresolved.proposed,
+            "stale": unresolved.stale,
+            "questions": unresolved.questions,
+            "unreviewed": unresolved.unreviewed,
+        },
+        "code": dict(sorted(state.code.items())),
+        "rendered": {
+            str(name): {"event": event.seq, "digest": event.digest}
+            for name, event in state.rendered.items()
+        },
+        "questions": [
+            _question(record) for record in state.open_questions() if record.subject is None
+        ],
+        "subjects": {str(record.key): _held(state, record) for record in state.walk()},
+    }
+    text = json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False)
+    return f"{text}\n".encode()
+
+
+def _within(key: SubjectKey, outer: SubjectKey) -> bool:
+    current: SubjectKey | None = key
+    while current is not None:
+        if current == outer:
+            return True
+        current = parent(current)
+    return False
+
+
+def _written(refine: Refine, written: Written) -> JsonValue:
+    return {
+        "event": json_of(written.event),
+        "also": [json_of(event) for event in written.also],
+        "version": refine.version(written.event.subject),
+    }
+
+
+def _error(status: int, code: str, message: str, **more: JsonValue) -> JSONResponse:
+    return JSONResponse({"error": code, "message": message, **more}, status_code=status)
+
+
+def _sse(event: Event) -> str:
+    data = event.model_dump_json(exclude_none=True)
+    return f"id: {event.seq}\nevent: {event.type}\ndata: {data}\n\n"
+
+
+_FAILURES: tuple[tuple[type[Exception], int, str], ...] = (
+    (NotFoundError, 404, "not_found"),
+    (ClosedError, 410, "closed"),
+    (NoSourceError, 503, "no_source"),
+    (QueueFullError, 429, "too_many_inquiries"),
+    (RefusedError, 422, "refused"),
+    (SubjectKeyError, 422, "refused"),
+    (RenderError, 422, "refused"),
+    (SpecFileError, 422, "refused"),
+)
+
+
+def _failed(error: Exception) -> JSONResponse:
+    """The response for a request that failed in a way the API explains."""
+    if isinstance(error, GuardError):
+        return _error(error.status, error.code, str(error))
+    if isinstance(error, AuthError):
+        unknown = error.status == HTTPStatus.UNAUTHORIZED
+        refused = _error(error.status, "unauthorized" if unknown else "forbidden", str(error))
+        if unknown:
+            refused.headers["WWW-Authenticate"] = 'Bearer realm="datadouble refine"'
+        return refused
+    if isinstance(error, StaleVersionError):
+        missed: list[JsonValue] = [json_of(event) for event in error.missed]
+        return _error(
+            409,
+            "stale_version",
+            str(error),
+            subject=_key(error.subject),
+            version=error.version,
+            events=missed,
+        )
+    if isinstance(error, ValidationError):
+        details: list[JsonValue] = [
+            {
+                "location": ".".join(str(part) for part in item["loc"]) or "(body)",
+                "problem": item["msg"],
+            }
+            for item in error.errors(include_url=False)
+        ]
+        return _error(422, "invalid_request", "the request is not valid", details=details)
+    status, code = next((s, c) for kind, s, c in _FAILURES if isinstance(error, kind))
+    return _error(status, code, str(error))
+
+
+_EXPLAINED: tuple[type[Exception], ...] = (
+    GuardError,
+    AuthError,
+    StaleVersionError,
+    ValidationError,
+    *(kind for kind, _, _ in _FAILURES),
+)
+
+
+class _Render(BaseModel):
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+
+    files: dict[str, str] = Field(default_factory=dict[str, str])
+    """Spec files' current texts, by name, to render into; a file not given renders alone."""
+
+
+type _Handler = Callable[[Request, Caller], Awaitable[Response]]
+
+
+_NO_TOKENS = "this session has no tokens: every caller acts as its owner"
+
+
+class _Api:
+    def __init__(
+        self,
+        refine: Refine,
+        authorize: Authorize,
+        tokens: Tokens | None,
+        guard: Guard,
+        stopping: Callable[[], bool],
+    ) -> None:
+        self.refine = refine
+        self.authorize = authorize
+        self.guard = guard
+        self.tokens = tokens
+        self.stopping = stopping
+        self.closed: Callable[[], None] = lambda: None
+
+    @property
+    def context(self) -> KeyContext:
+        return KeyContext(self.refine.state.header.table_parts)
+
+    def endpoint(
+        self, handler: _Handler, needs: Role = Role.CONTRIBUTOR
+    ) -> Callable[[Request], Awaitable[Response]]:
+        async def answered(request: Request) -> Response:
+            try:
+                self.guard(request)
+                if request.method == "GET" and "token" in request.query_params:
+                    return self._welcome(request)
+                grant = self.authorize(request)
+                if not grant.role.covers(needs):
+                    message = (
+                        f"{grant.caller.actor.id} is a {grant.role}, and only an {needs} may"
+                        f" {request.method} {request.url.path}"
+                    )
+                    raise AuthError(403, message)
+                request.state.grant = grant
+                return await handler(request, grant.caller)
+            except _EXPLAINED as error:
+                return _failed(error)
+
+        return answered
+
+    def _welcome(self, request: Request) -> Response:
+        """A browser opening a URL with ``?token=``: sign it in with a cookie, off the URL.
+
+        The cookie holds a short-lived sign-in made from the token, not the token.
+        """
+        if self.tokens is None:
+            raise NotFoundError(_NO_TOKENS)
+        credential, ends = self.tokens.sign_in(request.query_params["token"])
+        url = request.url.remove_query_params("token")
+        target = url.path + (f"?{url.query}" if url.query else "")
+        response = RedirectResponse(target, status_code=303)
+        response.set_cookie(
+            cookie_name(request),
+            credential,
+            max_age=max(int((ends - self.tokens.now()).total_seconds()), 0),
+            path="/",
+            httponly=True,
+            secure=request.url.scheme == "https" or self.guard.behind_proxy(request),
+            samesite="strict",
+        )
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+
+    def _subject(self, request: Request) -> SubjectKey:
+        return parse_key(request.path_params["key"], self.refine.state.header.table_parts)
+
+    @staticmethod
+    def _number(request: Request, name: str, default: int | None = None) -> int:
+        text = request.query_params.get(name)
+        if text is None:
+            if default is None:
+                text = request.path_params[name]
+            else:
+                return default
+        if not str(text).isdigit():
+            message = f"{name} is a whole number, not {text!r}"
+            raise RefusedError(message)
+        return int(text)
+
+    async def _body[M: BaseModel](self, request: Request, kind: type[M]) -> M:
+        raw = await request.body()
+        return kind.model_validate_json(raw or b"{}", context=self.context)
+
+    # Callers and tokens
+
+    async def me(self, request: Request, caller: Caller) -> Response:
+        del caller
+        grant: Grant = request.state.grant
+        body: JsonValue = {
+            "actor": _dump(grant.caller.actor),
+            "role": str(grant.role),
+            "token": None if grant.token is None else grant.token.shown(self._tokens().now()),
+        }
+        return JSONResponse(body)
+
+    def _tokens(self) -> Tokens:
+        if self.tokens is None:
+            raise NotFoundError(_NO_TOKENS)
+        return self.tokens
+
+    async def sign_out(self, request: Request, caller: Caller) -> Response:
+        del caller
+        grant: Grant = request.state.grant
+        if self.tokens is not None:
+            self.tokens.sign_out(grant)
+        response = JSONResponse({"signed_out": grant.browser is not None})
+        response.delete_cookie(cookie_name(request), path="/")
+        return response
+
+    async def list_tokens(self, request: Request, caller: Caller) -> Response:
+        del request, caller
+        tokens = self._tokens()
+        now = tokens.now()
+        return JSONResponse({"tokens": [record.shown(now) for record in tokens.records()]})
+
+    async def issue(self, request: Request, caller: Caller) -> Response:
+        del caller
+        tokens = self._tokens()
+        body = await self._body(request, Issue)
+        token, record = await run_in_threadpool(tokens.issue, request.state.grant, body)
+        shown = record.shown(tokens.now())
+        return JSONResponse({"token": token, "record": shown}, status_code=201)
+
+    async def revoke(self, request: Request, caller: Caller) -> Response:
+        del caller
+        tokens = self._tokens()
+        record = await run_in_threadpool(tokens.revoke, request.path_params["id"])
+        return JSONResponse({"record": record.shown(tokens.now())})
+
+    # Reads
+
+    async def survey(self, request: Request, caller: Caller) -> Response:
+        del request, caller
+        with self.refine.reading() as state:
+            header = state.header
+            unresolved = state.unresolved()
+            session = state.session
+            body: JsonValue = {
+                "pipeline": header.pipeline,
+                "table_parts": header.table_parts,
+                "created_at": header.created_at.isoformat(),
+                "seq": state.seq,
+                "version": self.refine.version(None),
+                "session": None
+                if session is None
+                else {
+                    "opened": session.opened,
+                    "owner": session.owner,
+                    "mode": str(session.mode),
+                    "at": session.at.isoformat(),
+                },
+                "closed": self.refine.closed,
+                "unresolved": {
+                    "proposed": unresolved.proposed,
+                    "stale": unresolved.stale,
+                    "questions": unresolved.questions,
+                    "unreviewed": unresolved.unreviewed,
+                },
+                "subjects": len(state.subjects),
+                "code": dict(sorted(state.code.items())),
+                "rendered": {
+                    str(name): {"event": event.seq, "digest": event.digest}
+                    for name, event in sorted(state.rendered.items())
+                },
+                "inquiries": [record.id for record in state.running()],
+                "source": self.refine.inquirer is not None,
+                "pulled": _pulled(self.refine.last_pull),
+            }
+        return JSONResponse(body)
+
+    async def log(self, request: Request, caller: Caller) -> Response:
+        # Only a pull that asks counts as one, and never a HEAD, which reads nothing.
+        record = request.method == "GET" and request.query_params.get("record") in _TRUE
+        data = await run_in_threadpool(lambda: self.refine.pull(caller, record=record))
+        return Response(data, media_type="application/x-ndjson")
+
+    async def subjects(self, request: Request, caller: Caller) -> Response:
+        del caller
+        unresolved = request.query_params.get("unresolved") in _TRUE
+        under_text = request.query_params.get("under")
+        with self.refine.reading() as state:
+            under = None
+            if under_text is not None:
+                under = state.resolve(parse_key(under_text, state.header.table_parts))
+            found = [
+                _summary(state, record)
+                for record in state.walk()
+                if (under is None or _within(record.key, under))
+                and (not unresolved or _unresolved(state, record))
+            ]
+        return JSONResponse({"subjects": found})
+
+    async def subject(self, request: Request, caller: Caller) -> Response:
+        del caller
+        key = self._subject(request)
+        with self.refine.reading() as state:
+            record = state.subject(key)
+            if record is None:
+                message = f"{key} has no history in the survey"
+                raise NotFoundError(message)
+            body: JsonValue = {
+                **_as_dict(_summary(state, record)),
+                "events": list(record.events),
+                "facts": [_fact(state.facts[seq]) for seq in record.facts],
+                "decisions": [_decision(state.decisions[seq]) for seq in record.decisions],
+                "questions": [_question(state.questions[seq]) for seq in record.questions],
+                "inquiries": [
+                    _inquiry(state.inquiries[seq], self.refine.answer_of(seq))
+                    for seq in record.inquiries
+                ],
+            }
+        return JSONResponse(body)
+
+    async def events(self, request: Request, caller: Caller) -> Response:
+        del caller
+        since = self._number(request, "since", 0)
+        limit = self._number(request, "limit", 1000)
+        found = self.refine.since(since, limit)
+        with self.refine.reading() as state:
+            seq = state.seq
+        return JSONResponse({"events": [json_of(event) for event in found], "seq": seq})
+
+    async def stream(self, request: Request, caller: Caller) -> Response:
+        del caller
+        header = request.headers.get("last-event-id")
+        since = self._number(request, "since", int(header) if header and header.isdigit() else 0)
+        grant: Grant = request.state.grant
+        return StreamingResponse(
+            self._streamed(since, lambda: self._holds(grant)),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    def _holds(self, grant: Grant) -> bool:
+        """Whether ``grant`` still holds: its token, its sponsor's, and its browser sign-in."""
+        if self.tokens is None:
+            return True
+        try:
+            self.tokens.recheck(grant)
+        except AuthError:
+            return False
+        return True
+
+    async def _streamed(self, since: int, holds: Callable[[], bool]) -> AsyncIterator[str]:
+        loop = asyncio.get_running_loop()
+        wake = asyncio.Event()
+
+        def woken() -> None:
+            # A write can come after the server's loop has closed; nobody is watching then.
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(wake.set)
+
+        undo = self.refine.subscribe(woken)
+        sent = since
+        quiet = 0
+        try:
+            while True:
+                wake.clear()
+                # Checked on every wake and every second: a token revoked or expired, or an
+                # agent's sponsor gone, ends the stream instead of feeding it events.
+                if not holds():
+                    yield ": the token no longer works; the stream ends\n\n"
+                    return
+                # Read the stop first: close writes its last events before it sets closed, so
+                # the events read after a stop is seen include them.
+                ending = self.refine.closed or self.refine.stopped or self.stopping()
+                for event in self.refine.since(sent):
+                    yield _sse(event)
+                    sent = event.seq
+                if ending:
+                    return
+                try:
+                    await asyncio.wait_for(wake.wait(), timeout=1)
+                except TimeoutError:
+                    quiet += 1
+                    if quiet >= _QUIET:
+                        quiet = 0
+                        yield ": the session is still here\n\n"
+        finally:
+            undo()
+
+    async def inquiry(self, request: Request, caller: Caller) -> Response:
+        del caller
+        seq = self._number(request, "id")
+        with self.refine.reading() as state:
+            record = state.inquiries.get(seq)
+            if record is None:
+                message = f"{seq} is not an inquiry"
+                raise NotFoundError(message)
+            body = _inquiry(record, self.refine.answer_of(seq))
+        return JSONResponse(body)
+
+    async def render(self, request: Request, caller: Caller) -> Response:
+        del caller
+        given = await self._body(request, _Render)
+        texts = await run_in_threadpool(self.refine.render, given.files)
+        return JSONResponse({"specs": [{"file": f, "text": t} for f, t in texts.items()]})
+
+    # Writes
+
+    async def _wrote(self, write: Callable[[], Written], status: int = 200) -> Response:
+        written = await run_in_threadpool(write)
+        return JSONResponse(_written(self.refine, written), status_code=status)
+
+    async def propose(self, request: Request, caller: Caller) -> Response:
+        body = await self._body(request, Propose)
+        return await self._wrote(lambda: self.refine.propose(caller, body))
+
+    async def amend(self, request: Request, caller: Caller) -> Response:
+        seq = self._number(request, "id")
+        body = await self._body(request, Amend)
+        return await self._wrote(lambda: self.refine.amend(caller, seq, body))
+
+    async def accept(self, request: Request, caller: Caller) -> Response:
+        seq = self._number(request, "id")
+        body = await self._body(request, Note)
+        return await self._wrote(lambda: self.refine.accept(caller, seq, body))
+
+    async def reject(self, request: Request, caller: Caller) -> Response:
+        seq = self._number(request, "id")
+        body = await self._body(request, Note)
+        return await self._wrote(lambda: self.refine.reject(caller, seq, body))
+
+    async def supersede(self, request: Request, caller: Caller) -> Response:
+        seq = self._number(request, "id")
+        body = await self._body(request, Supersede)
+        return await self._wrote(lambda: self.refine.supersede(caller, seq, body))
+
+    async def ask(self, request: Request, caller: Caller) -> Response:
+        body = await self._body(request, Ask)
+        return await self._wrote(lambda: self.refine.ask(caller, body))
+
+    async def answer(self, request: Request, caller: Caller) -> Response:
+        seq = self._number(request, "id")
+        body = await self._body(request, Reply)
+        return await self._wrote(lambda: self.refine.answer(caller, seq, body))
+
+    async def withdraw(self, request: Request, caller: Caller) -> Response:
+        seq = self._number(request, "id")
+        body = await self._body(request, Note)
+        return await self._wrote(lambda: self.refine.withdraw(caller, seq, body))
+
+    async def inquire(self, request: Request, caller: Caller) -> Response:
+        body = await self._body(request, Inquire)
+        return await self._wrote(lambda: self.refine.inquire(caller, body), status=202)
+
+    async def code(self, request: Request, caller: Caller) -> Response:
+        body = await self._body(request, AddCode)
+        return await self._wrote(lambda: self.refine.add_code(caller, body))
+
+    async def close(self, request: Request, caller: Caller) -> Response:
+        body = await self._body(request, Note)
+        pull = request.query_params.get("pull") in _TRUE
+
+        def closing() -> tuple[Written, bytes | None]:
+            # One hold of the session's lock: nothing is written between the close and the pull.
+            with self.refine.reading():
+                written = self.refine.close(caller, body)
+                return written, self.refine.pull(caller, record=True) if pull else None
+
+        written, log = await run_in_threadpool(closing)
+        answer = _as_dict(_written(self.refine, written))
+        if log is not None:
+            answer = {**answer, "log": log.decode()}
+        self.closed()
+        return JSONResponse(answer)
+
+
+def _pulled(pull: Pull | None) -> JsonValue:
+    if pull is None:
+        return None
+    return {"at": pull.at.isoformat(), "seq": pull.seq, "by": pull.by}
+
+
+def _as_dict(value: JsonValue) -> Mapping[str, JsonValue]:
+    return value if isinstance(value, dict) else {}
+
+
+def application(
+    refine: Refine,
+    authorize: Authorize,
+    *,
+    guard: Guard | None = None,
+    stopping: Callable[[], bool] = lambda: False,
+    on_close: Callable[[], None] = lambda: None,
+) -> Starlette:
+    """The session's HTTP API, as an ASGI application.
+
+    ``authorize`` says who each request's caller is: :class:`TokenAuth` when
+    serving, whose tokens the token endpoints manage, and :class:`AsOwner`
+    only in tests. ``guard``
+    checks every request first, whatever ``authorize`` is; by default it
+    accepts the loopback names only. ``stopping`` tells event streams the
+    server is shutting down, and ``on_close`` runs after a person closes the
+    session.
+    """
+    tokens = authorize.tokens if isinstance(authorize, TokenAuth) else None
+    api = _Api(refine, authorize, tokens, guard or Guard(), stopping)
+    api.closed = on_close
+    get, post = ["GET"], ["POST"]
+    owner = Role.OWNER
+
+    def route(
+        path: str, handler: _Handler, methods: list[str], needs: Role = Role.CONTRIBUTOR
+    ) -> Route:
+        return Route(path, api.endpoint(handler, needs), methods=methods)
+
+    routes = [
+        route("/", api.me, get),
+        route("/me", api.me, get),
+        route("/sign-out", api.sign_out, post),
+        route("/tokens", api.list_tokens, get, owner),
+        route("/tokens", api.issue, post, owner),
+        route("/tokens/{id}/revoke", api.revoke, post, owner),
+        route("/survey", api.survey, get),
+        route("/survey/events.jsonl", api.log, get),
+        route("/subjects", api.subjects, get),
+        route("/subjects/{key:path}", api.subject, get),
+        route("/events", api.events, get),
+        route("/events/stream", api.stream, get),
+        route("/decisions", api.propose, post),
+        route("/decisions/{id}/amend", api.amend, post),
+        route("/decisions/{id}/accept", api.accept, post, owner),
+        route("/decisions/{id}/reject", api.reject, post, owner),
+        route("/decisions/{id}/supersede", api.supersede, post, owner),
+        route("/questions", api.ask, post),
+        route("/questions/{id}/answer", api.answer, post),
+        route("/questions/{id}/withdraw", api.withdraw, post),
+        route("/inquiries", api.inquire, post),
+        route("/inquiries/{id}", api.inquiry, get),
+        route("/code", api.code, post),
+        route("/render", api.render, post),
+        route("/close", api.close, post, owner),
+    ]
+    return Starlette(routes=routes)
+
+
+@dataclass(frozen=True, slots=True)
+class Listening:
+    """Where a session listens, as its clients reach it."""
+
+    url: str
+    """The session's base URL."""
+    owner_url: str | None
+    """The owner's URL with their token, when this start made one; shown once."""
+    encryption: Encryption | None
+
+
+def shown_host(host: str) -> str:
+    """``host`` as a URL shows it: this machine's name for every address, IPv6 in brackets."""
+    with contextlib.suppress(ValueError):
+        if ipaddress.ip_address(host).is_unspecified:
+            host = socket.gethostname()
+    return f"[{host}]" if ":" in host else host
+
+
+def guard_for(host: str, allow: tuple[str, ...] = ()) -> Guard:
+    """The guard of a session listening on ``host``.
+
+    It always answers to the loopback names, ``host`` and ``allow``, and takes
+    an ``https://`` page's ``Origin`` for a name in ``allow``, which a proxy
+    may serve over TLS. Beyond
+    loopback it also answers to this machine's names and to any IP address,
+    since no page can rebind a name it doesn't control to an address.
+    """
+    proxied = frozenset(name.lower() for name in allow)
+    names = {*LOOPBACK_NAMES, host.lower(), *proxied}
+    if is_loopback(host):
+        return Guard(frozenset(names), proxied=proxied)
+    names |= {socket.gethostname().lower(), socket.getfqdn().lower()}
+    return Guard(frozenset(names), any_address=True, proxied=proxied)
+
+
+@dataclass(frozen=True, slots=True)
+class Reach:
+    """How clients reach a session, besides its address."""
+
+    tls: TlsOptions = field(default_factory=TlsOptions)
+    new_owner_token: bool = False
+    """Replace the owner's token, revoking the old one."""
+    allow_hosts: tuple[str, ...] = ()
+    """More names clients may reach the session by, such as a proxy's or a tunnel's."""
+    say: Callable[[str], None] = lambda _: None
+    """Where warnings go."""
+
+
+def serve(
+    refine: Refine,
+    listen: str = DEFAULT_LISTEN,
+    ready: Callable[[Listening], None] = lambda _: None,
+    reach: Reach | None = None,
+) -> None:
+    """Serve ``refine``'s API on ``listen`` until a person closes the session or a signal stops it.
+
+    Every request needs a token. The owner's token is made the first time a
+    state directory is served, or again with ``reach.new_owner_token``, and
+    ``ready`` gets it in the owner URL, once the session listens; port 0
+    picks a free port. TLS follows :func:`datadouble.survey.tls.encryption`.
+    """
+    reach = reach or Reach()
+    host, port = parse_listen(listen)
+    encrypted = encryption(reach.tls, host, refine.directory, reach.say)
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    listening = socket.create_server((host, port), family=family)
+    # Made once the port is bound, so a token is never made that nobody is shown.
+    tokens, secret = Tokens.open(refine.directory, refine.owner, renew=reach.new_owner_token)
+    servers: list[uvicorn.Server] = []
+
+    def stopping() -> bool:
+        return any(server.should_exit for server in servers)
+
+    def closed() -> None:
+        for server in servers:
+            server.should_exit = True
+
+    app = application(
+        refine,
+        TokenAuth(tokens),
+        guard=guard_for(host, reach.allow_hosts),
+        stopping=stopping,
+        on_close=closed,
+    )
+    config = uvicorn.Config(
+        app,
+        lifespan="off",
+        log_config=None,
+        access_log=False,
+        timeout_graceful_shutdown=5,
+        ssl_certfile=None if encrypted is None else encrypted.cert,
+        ssl_keyfile=None if encrypted is None else encrypted.key,
+    )
+    server = uvicorn.Server(config)
+    servers.append(server)
+    bound = listening.getsockname()[1]
+    scheme = "http" if encrypted is None else "https"
+    url = f"{scheme}://{shown_host(host)}:{bound}"
+    owner_url = None if secret is None else f"{url}/?token={secret}"
+    ready(Listening(url, owner_url, encrypted))
+    with contextlib.suppress(KeyboardInterrupt):
+        server.run(sockets=[listening])

@@ -390,7 +390,7 @@ class MysqlSession:
 
     @contextmanager
     def profile(self, timeout: int) -> Generator[Profile]:
-        """Profile for ``discover``: the connection read-only, each query time-limited."""
+        """Profile for surveys and inquiries: the connection read-only, each query time-limited."""
         yield prepare(self.connection, self.databases, self.catalog(), timeout)
 
     @contextmanager

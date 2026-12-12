@@ -1,0 +1,515 @@
+<!-- Copyright (c) 2026- Tight Line LLC -->
+<!-- SPDX-License-Identifier: MIT -->
+
+# Running a refine session {#refine}
+
+A pipeline's [survey](../survey-format.md) holds what is known and decided
+about its source. Refining it is a conversation: an agent asks the source a
+question, proposes a rule, and a person accepts it or asks something back.
+All of them need to see the same survey, and their writes must not trample
+each other.
+
+A pipeline's survey usually starts with
+[`datadouble survey`](survey.md), which records what profiling the source
+found and makes a first, unreviewed pass at the decisions. A **refine
+session** is the process that carries the work on from there. It holds one
+survey's log, serves an HTTP API that people's tools and agents call, runs
+[inquiries](../inquiries.md) against the source in the background, and keeps
+every change in the log as it happens. This page covers:
+
+1. starting a session, and the options it takes;
+2. reaching a session: its one port, tokens and roles, and TLS;
+3. spec files: starting a survey from them, and hand edits between sessions;
+4. how writes avoid trampling each other;
+5. inquiries, and what happens to decisions when the ground under them moves;
+6. previewing the specs;
+7. moving a survey in and out: `refine open` and `refine pull`;
+8. stopping, crashing and carrying on;
+9. what a session doesn't do yet.
+
+The [refine session API](refine-api.md) page documents every endpoint.
+
+## Starting a session {#start}
+
+`datadouble refine serve` starts a session on a **state directory**. The
+directory holds the survey's `events.jsonl` and the session's lock file,
+`session.lock`, and nothing else. A new survey needs its pipeline's name and
+how many parts its tables' names have, 2 for MySQL and 3 for PostgreSQL:
+
+```console
+$ datadouble refine serve --state surveys/crm --pipeline crm --table-parts 2 \
+    --spec specs/crm-qa.yml
+refine: serving the crm survey at http://127.0.0.1:8750, from surveys/crm (event 1); a person ends the session with POST /close
+refine: owner URL, which acts as ana; keep it secret: http://127.0.0.1:8750/?token=ddr_5f0c2a9e41b7d368_...
+```
+
+The owner URL carries the owner's token. The [next section](#reach) says
+what to do with it.
+
+The session runs until a person closes it through the API, or until it gets
+a signal such as Ctrl-C. When it ends, it prints one line saying whether the
+session was closed or only stopped, and at which event.
+
+The options are:
+
+- `--state DIR`, the state directory. It is the only option a session always
+  needs.
+- `--pipeline` and `--table-parts`, to start a survey in a directory that has
+  none. For an existing survey they may be left out; if given, they must
+  match the survey's header.
+- `--spec SPEC`, one of the pipeline's specs. Its sources answer inquiries,
+  and the judge model its `survey.model` names answers `verdict` and
+  `example` inquiries. Without it, the session takes no inquiries. Running
+  inquiries reads real data, so a session with a spec runs only on a machine
+  inside the privacy boundary, like `datadouble survey`.
+- `--specs DIR`, the directory of the pipeline's spec files, which the
+  session compares with the survey each time it opens (next section).
+  Without it, a session given `--spec` reads the spec files beside that
+  spec.
+- `--listen HOST:PORT`, where the API listens, such as `0.0.0.0:8750` for
+  every address. The default is `127.0.0.1:8750`, and port 0 picks a free
+  port.
+- `--tls-cert PEM` and `--tls-key PEM`, a certificate and its key to serve
+  TLS with, and `--no-tls` to serve plain HTTP beyond loopback ([TLS](#tls)).
+- `--new-owner-token`, to replace the owner's token and print a new owner
+  URL, and `--allow-host NAME`, another name clients reach the session by
+  ([tokens](#tokens)).
+- `--owner`, the person starting the session. It defaults to the
+  operating-system user.
+- `--workers N`, how many inquiries run at once (default 2), and `--timeout
+  SECONDS`, how long each of an inquiry's profiling queries may run (default
+  30).
+- `--queue N`, how many more inquiries may wait for a worker (default 100).
+  Past that, asking another gets `429 Too Many Requests`, and the caller asks
+  again once some have ended.
+
+Only one session runs on a state directory at a time. A second one fails at
+once and names the first:
+
+```console
+$ datadouble refine serve --state surveys/crm
+error: another refine session is running on surveys/crm: ana@example.com's, started 2026-12-11T09:00:00+00:00 on http://127.0.0.1:8750 (process 41234); stop it first, or use another state directory
+```
+
+The lock is an operating-system file lock, which the system releases when the
+process ends, however it ends. A session that crashed never leaves a lock
+behind.
+
+## Reaching a session {#reach}
+
+A session runs inside the privacy boundary, and the people and agents who
+drive it are often outside. Some networks give them no pods and no port
+forwarding, only one open port on a machine. A session therefore needs one
+port and nothing else: the API, its event stream and everything later
+releases add share it. It must be safe to expose that port, so every
+request carries a token and, beyond loopback, the connection is encrypted.
+
+### Tokens and roles {#tokens}
+
+Every request needs a token, on every address, loopback included, and no
+option turns that off. Listening on loopback alone keeps nobody out: any
+program on the machine can reach the port, and so can any web page the
+person visits. A page can send a request across sites, or give a name of its
+own the address `127.0.0.1` (DNS rebinding) and read the answers. Without
+tokens it could propose and close, or run count inquiries to learn facts
+about real values.
+
+So a session doesn't trust a caller for where it connects from. Every
+request carries a token, and before the token is read it must also pass
+three checks, which no page in a browser can:
+
+- Its `Host` names the session. A session answers to `localhost`,
+  `127.0.0.1`, `[::1]` and its listen host. Beyond loopback it also answers
+  to the machine's own names and to any IP address. `--allow-host NAME` adds
+  a name, such as a proxy's or a tunnel's. Any other `Host` gets `421`,
+  which is what a rebinding page sends.
+- Its `Origin`, if it has one, is the session's own. A page on another site
+  gets `403`.
+- A `POST` sends JSON, with `Content-Type: application/json`, which a page
+  can't send to another site without the browser asking the session first.
+
+The first time a state directory is served, the session makes a token for
+its owner and prints it in the **owner URL**. The URL acts as the owner, so
+treat it like a password. Opening it in a browser signs the browser in.
+Other clients send the part after `?token=` in an `Authorization: Bearer`
+header.
+
+The session keeps only each token's SHA-256 digest, in `tokens.json` in the
+state directory, readable by its owner only. Tokens therefore survive a
+restart, and the owner URL keeps working, but the session can't print the
+owner URL again. A restarted session says so instead. Whoever lost the URL
+serves the directory again with `--new-owner-token`, which revokes the old
+owner token and prints a new URL. A session opened by a new owner, after the
+last one was closed, makes the new owner a token the same way.
+
+The owner gives other people and agents their own tokens with
+`POST /tokens` ([API](refine-api.md#tokens)), lists them and revokes them.
+Each token records who holds it, their kind (`human` or `agent`), an
+agent's model and sponsor, its role, who issued it and when it expires.
+Every event its holder writes names that actor. A request can't claim to be
+someone else, since no request body names its actor.
+
+A token carries one of two roles:
+
+| Role | May |
+| --- | --- |
+| `owner` | Everything: read, propose, ask and answer, run inquiries, add code, accept, reject and supersede decisions, close the session, and issue, list and revoke tokens. |
+| `contributor` | Read, propose and amend decisions, ask, answer and withdraw questions, run inquiries, add code and preview the specs. |
+
+An agent's token is always a contributor's: agents propose, and people
+decide. An agent acts for a sponsor, a person who holds a token, and its
+token works only while the sponsor holds a live one. Revoking a person's
+last token cuts off the agents acting for them too. A token for another
+person or an agent lasts 7 days unless the owner asks for another time, up
+to 90 days. The owner's own token doesn't expire.
+
+### TLS {#tls}
+
+A session on loopback serves plain HTTP: the traffic never leaves the
+machine. Beyond loopback it serves HTTPS:
+
+- With `--tls-cert` and `--tls-key`, it uses that certificate, such as one
+  the organization's certificate authority signed. Clients then trust it as
+  they trust any other site.
+- Without them, it makes a self-signed certificate in `tls/` in the state
+  directory and prints its SHA-256 fingerprint. The certificate is kept, so
+  the fingerprint stays the same across restarts until it is a week from
+  expiring, a year after it was made. A browser warns about it: compare the
+  fingerprint the browser shows with the one the session printed before
+  going on. Other clients can trust `tls/cert.pem` itself, copied from the
+  machine, such as with `curl --cacert cert.pem`.
+
+```console
+$ datadouble refine serve --state surveys/crm --listen 0.0.0.0:8750
+refine: serving the crm survey at https://survey-host:8750, from surveys/crm (event 41); a person ends the session with POST /close
+refine: TLS certificate SHA-256 fingerprint (self-signed, in the state directory): 2A:6A:50:EE:...:B5:B9
+refine: the owner URL printed when this state directory was first served still works; serve with --new-owner-token to replace it
+```
+
+`--no-tls` serves plain HTTP beyond loopback, and the session prints a
+warning, since tokens and the survey then cross the network unencrypted.
+Use it only behind a tunnel or proxy that encrypts the connection itself.
+
+### Through a tunnel {#tunnel}
+
+When no port can be opened at all, a tunnel can carry one: an SSH local
+forward such as `ssh -L 8750:127.0.0.1:8750 survey-host`, or a tunnel
+service the organization runs. Leave the session on loopback, and clients
+reach it at their end of the tunnel with the same tokens. An SSH forward
+keeps the name `localhost`, whatever the port. A tunnel service that gives
+the session a name of its own needs that name in `--allow-host`. A browser
+signs in at the tunnel's address, since its cookie belongs to the host it
+was set on.
+
+The cookie is named for the port the browser reaches, such as
+`datadouble_refine_8750`, so two sessions forwarded to one machine keep
+separate sign-ins. Browsers send a host's cookies to every port on it,
+though, so any other web server reachable at the same name, such as
+another forward to `localhost`, receives the cookie too. The cookie holds a
+sign-in that lasts at most 12 hours and ends when its token is revoked, not
+the token itself; sign out with `POST /sign-out` when done
+([API](refine-api.md#post-sign-out)).
+
+A proxy that serves the session over HTTPS and talks plain HTTP to it,
+such as a tunnel service's or a load balancer's, works the same way. Give
+its name with `--allow-host`. The session then also takes a browser page's
+`Origin` of `https://` and that name, which a page served by the proxy
+sends even though the request reaches the session as plain HTTP, and marks
+the browser's cookie `Secure`. Only names given with `--allow-host` get this:
+the session never takes an `https://` origin for its own plain-HTTP
+address.
+
+## Spec files and hand edits {#from-specs}
+
+Each time a session opens with the pipeline's spec files, it reads every
+`<pipeline>-*.yml`, `.yaml` and `.json` file in their directory and runs
+[drift](../survey-rendering.md#drift): it compares the files with what the
+survey renders, and proposes every difference. That serves two cases.
+
+The first is a pipeline whose specs were written by hand, and which has no
+survey yet. Drift against the new, empty survey finds everything. Every setting the survey owns becomes a
+proposed decision, and whatever a survey can't hold becomes a question. All
+of them are written by the `unknown` actor, since nobody knows who chose
+them or why.
+
+```console
+$ datadouble refine serve --state surveys/crm --pipeline crm --table-parts 2 \
+    --specs specs --spec specs/crm-qa.yml
+```
+
+The proposals then go through the session like any other: a person reads
+each one, accepts it or replaces it, and the survey renders the same specs
+again. Accepting every proposal unchanged renders specs equal to the files
+the survey started from.
+
+The second is a hand edit made between sessions, such as someone changing
+the dev size's seeds in `crm-dev.yml`. At the next open, drift proposes the
+edit as a decision by the `unknown` actor. Until a person decides it,
+rendering keeps what the file says, so the edit is never undone without
+someone choosing to undo it.
+
+Drift proposes nothing that already has an open proposal with the same
+choice, and asks no question that is already open. Nor does it propose again
+a value a person turned down: when a file still says what drift last
+proposed for a setting, and a person rejected that proposal or superseded
+it, the file hasn't changed since, and drift leaves it. A file that changes
+to another value, or back to an older one, is proposed again. So opening a
+session again on unchanged files writes nothing new, even when the survey
+has moved on from what the files say. A directory that holds none of
+the pipeline's spec files is refused.
+
+## Writing without trampling {#versions}
+
+Several people and agents write to one survey at once. Each of them reads
+some state, thinks, and writes a change. If someone else changed the same
+subject in between, the change may rest on something no longer true.
+
+Every subject therefore has a **version**: the sequence number of the last
+event about it. Every write names the version its writer read, as
+`if_version`, along with its `reasoning`. If the subject has moved on, the
+session refuses the write with `409 Conflict` and returns the events the
+writer missed. The writer reads them, decides again, and retries with the
+new version. Writes to different subjects never conflict.
+
+Questions about the survey as a whole, and closing the session, use the
+survey-wide version: the sequence number of the last event that has no
+subject.
+
+Each write returns the event it caused, the events the session wrote because
+of it (see the next section), and the subject's new version.
+
+## Inquiries and stale decisions {#inquiries}
+
+`POST /inquiries` asks the source a question. The session records an
+`inquiry.asked` event, answers `202 Accepted` at once, and runs the inquiry
+in the background. Each inquiry opens its own connection to the source that
+holds its table, with the source's read-only, time-limited profiling session,
+and closes it when it ends. When the inquiry finishes, the session appends
+its facts, written by the actor who asked, and an `inquiry.ended` event that
+lists them. A failed inquiry ends with an error message in Datadouble's
+words, which quotes no value. `GET /inquiries/{id}` shows an inquiry's
+status, and while the session runs, its whole answer.
+
+An answer can disagree with an earlier one. When a new fact answers the same
+question as an older fact, such as the row count of the same table under the
+same condition, and gives a different answer, the session marks the older
+fact contradicted. An `example` never contradicts anything, since each one
+is a new value the judge invents.
+
+A decision rests on the facts and decisions it names in `rests_on`. When one
+of those stops holding, because a fact is contradicted or a decision is
+superseded, the decision itself doesn't change. The session instead flags it
+stale and asks its decider about it:
+
+```text
+Decision 57 rests on decision 41, which is no longer current (decision 63 replaces it). Does it still hold? Accept it again to keep it, or propose another and supersede it.
+```
+
+The question goes to whoever accepted the decision, or for a proposal, to
+whoever proposed it. When that was the session or the `unknown` actor, it
+goes to the session's owner. A new decision can't rest on a fact that is
+contradicted or a decision that is superseded.
+
+## Previewing the specs {#render}
+
+`POST /render` renders every spec of the pipeline from the accepted
+decisions, as [rendering](../survey-rendering.md) describes, and returns each
+file's name and text. It writes nothing. Send the current spec files' texts
+in the request, and each spec is rendered into its file, keeping every line
+the survey doesn't own.
+
+## Moving a survey in and out {#open-pull}
+
+A session's state directory lives wherever the session runs, often a
+machine inside the privacy boundary. The survey's home is the pipeline's
+repository, beside its specs, where a pull request shows the spec changes
+and the reasoning behind them together. Two commands move the survey
+between the two. The session itself never holds git credentials and never
+touches the repository: the driver, the person or agent working from their
+own checkout, pulls the survey and commits it.
+
+A committed survey is a directory named after its pipeline, such as
+`crm.survey`, beside the spec files:
+
+```text
+specs/
+  crm-qa.yml
+  crm-dev.yml
+  crm.survey/
+    events.jsonl
+    state.json
+```
+
+`events.jsonl` is the survey's log, byte for byte as the session wrote it.
+`state.json` says what the log says now, for people reading the repository
+and for reviewing a diff, since a diff of the log only shows new lines at
+its end. It holds the header, the last event and the hash of its line, the
+open session, how much is unresolved, code revisions and renderings, the
+open questions about the survey as a whole, and for each subject its facts
+that aren't contradicted, its proposed and accepted decisions, and its open
+questions. Its keys are sorted and its lists are in log order, so the same
+log always gives the same file. Nothing reads `state.json` back: the log is
+the survey, and `state.json` is a view of it.
+
+### Opening a committed survey {#open}
+
+`datadouble refine open` starts a session from a committed survey. It takes
+every option `refine serve` takes, plus `--survey`:
+
+```console
+$ datadouble refine open --survey specs/crm.survey --state surveys/crm --spec specs/crm-qa.yml
+refine: started the state directory from specs/crm.survey/events.jsonl, at event 412
+refine: serving the crm survey at http://127.0.0.1:8750, from surveys/crm (event 413); a person ends the session with POST /close
+```
+
+It checks the committed log's hash chain first, and refuses a log that is
+broken or that ends in an incomplete line, since a pull never writes one.
+Then it compares the log with the state directory's:
+
+- A state directory with no survey yet gets a copy of the committed log.
+- A state directory whose log the committed one continues, because someone
+  pulled and committed after this directory was last served, gets the
+  committed log in place of its own.
+- A state directory whose log continues the committed one, because it was
+  served after the last pull, keeps its own log and carries on. Nothing in
+  it is lost.
+- A state directory whose log disagrees with the committed one, so that
+  neither continues the other, is refused. Use an empty state directory, or
+  open the survey the directory was started from.
+
+Tokens belong to the state directory, not to the survey, so a state
+directory that `refine open` starts makes a new owner token and prints its
+owner URL, as a first `refine serve` does.
+
+A survey pulled while its session was open carries that session on, as a
+restart does, with the same owner. A survey whose session was closed opens a
+new one, owned by whoever runs `refine open`.
+
+### Pulling {#pull}
+
+`datadouble refine pull` fetches the survey from a running session and
+writes it into a directory, usually the checkout that holds the pipeline's
+specs:
+
+```console
+$ export DATADOUBLE_REFINE_TOKEN=ddr_5f0c2a9e41b7d368_...
+$ datadouble refine pull --url http://127.0.0.1:8750 --to specs
+pulled the crm survey at event 431 into specs/crm.survey
+wrote specs/crm-qa.yml
+wrote specs/crm-dev.yml
+```
+
+A pull fetches the log as the session wrote it, checks its hash chain
+locally, and writes `<pipeline>.survey/events.jsonl` and `state.json`. Then
+it renders every spec from the pulled survey into the file already in the
+directory, as [previewing](#render) does, so every line the survey doesn't
+own, comments included, stays as it was. A spec with no file yet gets a new
+one. Each file is written to a temporary file first and renamed into place,
+so a reader sees either the old file or the new one, never part of one.
+
+A pull never throws away events. If the directory already holds a survey
+log that the session's log doesn't continue, the pull is refused and writes
+nothing. That happens when the session didn't start from the committed
+survey; commit or move the old one aside first.
+
+The options are:
+
+- `--url URL`, the session's address. Without it, a pull reads the
+  `DATADOUBLE_REFINE_URL` environment variable.
+- `--token TOKEN`, the [token](#tokens) to call the session with, sent as a
+  bearer token. Without it, a pull reads `DATADOUBLE_REFINE_TOKEN`. Every
+  session needs one. A contributor's token can pull; only the owner's can
+  close.
+- `--fingerprint SHA256`, the SHA-256 fingerprint the session printed for
+  its TLS certificate. Without it, a pull reads
+  `DATADOUBLE_REFINE_FINGERPRINT`. With a fingerprint, the pull trusts the
+  certificate with that fingerprint and no other, which is how it reaches a
+  session serving a [self-signed certificate](#tls). Colons and case don't
+  matter. Without one, an HTTPS session's certificate must chain to an
+  authority the machine trusts, and a self-signed one is refused. Neither
+  case turns checking off.
+- `--pipeline NAME`, the pipeline whose survey the session must hold. A
+  session that holds another pipeline's survey is refused before anything is
+  written, and with `--close` before the session closes, so a URL that names
+  the wrong session can't write its survey and specs into your checkout.
+  Without `--pipeline`, a pull is refused when the directory holds other
+  pipelines' surveys and none of the session's; once the directory holds
+  the session's survey, a pull needs no `--pipeline`.
+- `--to DIR`, where to write. The default is the current directory.
+- `--close REASONING`, which closes the session with that reasoning and
+  pulls the survey as it closed (next section).
+
+### Pull often {#pull-often}
+
+The state directory is the only copy of everything since the last pull.
+Losing it, with the machine it is on or by deleting it, loses every
+decision, question and answer since then. So pull often, and commit what
+each pull writes: after a batch of decisions, before a break, and whenever
+the work would hurt to redo. A pull changes nothing in the session, so
+pulling more often costs nothing. `GET /survey` reports the last pull as
+`pulled`, with its time, the last event it took and who pulled, so a tool
+can show how long ago it was. The session keeps that in memory only, so
+after a restart it reports no pull until the next one.
+
+Closing a session is its last pull. A session's process exits once it is
+closed, so `refine pull --close REASONING` closes the session and takes the
+log as it closed in one step, `session.closed` included. Commit what it
+wrote, and the next `refine open` starts a new session from there.
+
+### Trusting a committed survey {#trust}
+
+`refine open` checks a committed log's hash chain, which catches a damaged
+or hand-edited file. It can't tell a forged log from a real one: anyone
+who can push to the repository can write a log whose events name anyone,
+with a chain that holds. A survey's history is only as trustworthy as the
+repository it is committed to, so protect the branch it lives on and
+review what changes it, as for the specs themselves. The [survey
+format](../survey-format.md#what-the-chain-proves) says what the chain
+proves.
+
+## Stopping and carrying on {#restart}
+
+A session that stops leaves its survey open: Ctrl-C, a signal or a crash all
+end the process, but not the session. Serving the same state directory again
+replays the log and carries on. The `session.opened` event is not written
+again, and every subject keeps its version, so clients carry on where they
+were. A client watching `GET /events/stream` reconnects with the
+`Last-Event-ID` header, or `?since=`, and gets every event it missed.
+
+Every write is synced to disk before the API answers it. A crash in the
+middle of a write can leave half a line at the end of `events.jsonl`. That
+line was never acknowledged, so the restarted session drops it, says so,
+and writes the next event in its place.
+
+The restart also tidies what the crash interrupted:
+
+- An inquiry that was running ends as `interrupted`. Nothing runs it again on
+  its own; whoever asked can ask again. Facts it had already written stay,
+  and an older fact one of them disagrees with is marked contradicted, as
+  the answer would have done.
+- A decision whose ground changed, but which the crash left unflagged, is
+  flagged stale and its decider asked, as above.
+
+A person closes the session with `POST /close`. The session ends any
+inquiries still running as `interrupted`, writes `session.closed`, and the
+process exits. Serving the directory again then opens a new session, owned by
+whoever starts it. Only a person can close a session; an agent's request is
+refused. The one exception is the session `datadouble survey` runs, in
+`survey` mode, which closes itself when it has rendered the specs. A survey
+session that stopped before that can't be carried on by a refine session:
+delete its state directory and run the survey again.
+
+## Limits {#limits}
+
+A session is the first part of a larger design, and some of it isn't there
+yet:
+
+- Two roles only. Roles scoped to part of a survey, sign-in through an
+  identity provider, and agents allowed to accept decisions come later.
+- No web interface or MCP server comes with Datadouble yet. Clients use the
+  HTTP API directly.
+- An inquiry's whole answer is kept in memory only. After a restart, its facts
+  are in the survey but the answer itself is gone. So is the time of the last
+  pull.
+- A session starts no span models, so a `try_rule` inquiry on a `scrub` rule
+  counts each value it tries under the `no_model` error.

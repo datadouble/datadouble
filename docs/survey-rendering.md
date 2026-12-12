@@ -16,7 +16,8 @@ This page explains both directions. It covers, in order:
    survey can start from specs written by hand.
 
 The core library's `datadouble.survey.render` and `datadouble.survey.drift`
-modules do both. No command calls them yet.
+modules do both. A [refine session](using/refine.md) previews the specs with
+`POST /render`, and its `--specs` option starts a survey from spec files.
 
 ## What the survey owns {#owned}
 
@@ -34,9 +35,10 @@ describe it:
 | `exclude`, `structure_only` | table dispositions |
 | `anonymize` | column and JSON path handling |
 | `verify.pii_scan.allow` | false alarms that a PII scan finding backs |
+| `subset.virtual_fks` | the references columns make |
 
-Everything else is hand-written: `sources`, `subset.follow` and
-`subset.edges`, `hooks`, `verify.pii_scan.locales` and `verify.assertions`,
+Everything else is hand-written: `sources`, `subset.follow`,
+`subset.edges`, `subset.strategy`, `hooks`, `verify.pii_scan.locales` and `verify.assertions`,
 `store`, `replicate`, `prune` and the rest. Rendering never changes them.
 
 A size that only narrows another renders as a spec that
@@ -44,7 +46,7 @@ A size that only narrows another renders as a spec that
 own seeds. Dispositions and handling are decided once for the whole pipeline,
 so they render into the specs that extend nothing, and the narrower sizes
 inherit them. If a size that extends another has its own `exclude`,
-`structure_only`, `anonymize` or `allow`, drift asks about it, and rendering
+`structure_only`, `anonymize`, `allow` or `virtual_fks`, drift asks about it, and rendering
 takes it out once nobody has a question or proposal about that size open.
 
 ## How decisions render {#decisions}
@@ -103,8 +105,28 @@ anonymize:
 A `false_alarm` whose evidence includes a PII scan finding also renders an
 entry in `verify.pii_scan.allow`, so the scan accepts every value its
 detector flags in that column or path: `crm.contacts.email: {email: ["%"]}`.
-A scan finding from discover's own `ipv4` detector renders no entry, since
+A scan finding from the survey's own `ipv4` detector renders no entry, since
 the PII scan doesn't look for it.
+
+### References {#references}
+
+A column decided to refer to a column of another table becomes an entry in
+`subset.virtual_fks`, keyed `child.column -> parent.column` with both tables
+named in full, so subsetting follows it like a declared foreign key. A
+decision with a `when` condition renders it as the entry's `when`, and the
+reference holds only for the rows it selects:
+
+```yaml
+subset:
+  virtual_fks:
+    # 50 of 50 sampled values of crm.accounts.owner_id are keys of crm.owners.id... (decision 40, unreviewed)
+    crm.accounts.owner_id -> crm.owners.id: {}
+    # Notes on leads. (decision 52)
+    crm.notes.subject_id -> crm.leads.id:
+      when: subject_type = 'Lead'
+```
+
+A decision that a column refers to nothing renders no entry.
 
 ### Comments {#comments}
 
@@ -154,7 +176,11 @@ leaves those as written:
   rule inside a path), since a JSON path key has one level;
 - `allow` entries with patterns of their own, such as
   `crm.contacts.website: ["%.example.com"]`, since a false alarm allows every
-  value its detector flags.
+  value its detector flags;
+- `virtual_fks` entries that name a parent table without its column, such as
+  `crm.tickets.contact_id -> crm.contacts`, or several columns, or a table
+  by a short name, since a reference decision is from one column to one
+  column.
 
 An entry the survey renders replaces a written entry of the same name.
 
@@ -176,11 +202,12 @@ what it says about that subject, and the survey's own entry for it waits:
 - a column's rule under `anonymize` stays as written, whole, when the
   column or a JSON path inside it has one open, with the comment
   `as written: a proposal or question about it is open`;
-- an `allow` entry for the column or path stays.
+- an `allow` entry for the column or path stays;
+- a `virtual_fks` entry from the column stays, with the same comment.
 
 Where the file says nothing about such a subject, the accepted decision, if
 there is one, renders as usual. A size that extends another keeps its own
-`exclude`, `structure_only`, `anonymize` and `allow` while a question or
+`exclude`, `structure_only`, `anonymize`, `allow` and `virtual_fks` while a question or
 proposal about the size is open.
 
 So drift's proposals are safe to leave for later. A hand edit that added a
@@ -191,9 +218,8 @@ lets the next render take it out.
 
 People will keep editing specs by hand, and a spec may exist long before its
 survey does. **Drift** is the difference between a spec file and what the
-survey renders for it. When a session opens, it compares each spec file
-with the survey and proposes every difference as a decision, for a person to
-accept or reject.
+survey renders for it. Drift compares each spec file with the survey and
+proposes every difference as a decision, for a person to accept or reject.
 
 The proposals come from an `unknown` actor, since nobody knows who made the
 edit. An unknown actor, like an agent, can propose but can't accept, reject
@@ -220,25 +246,40 @@ Drift reads each difference this way:
   count of matched values is unknown, so the finding has none.
 - A column the survey anonymizes, or allows findings in, that no spec does,
   proposes `keep_real`.
+- A `virtual_fks` entry from one column to one column proposes that
+  reference, with its `when`. A column the survey says refers to another,
+  and that no spec's `virtual_fks` does, proposes that it refers to nothing.
 
 What a survey can't hold, drift asks about instead, as a question by the
 same actor: a spec file not named `<pipeline>-<size>.yml`, a spec that
 extends a file that isn't another size's, a narrower size with its own
 `exclude` or `anonymize`, two specs that disagree about one table or column,
 a column with both a rule and an `allow` entry, and the `anonymize` tables
-that stay as written.
+and `virtual_fks` entries that stay as written.
 
 Drift proposes nothing it has already proposed that nobody has decided yet,
-and asks nothing it has already asked that nobody has answered. Opening a
-session again doesn't repeat itself.
+and asks nothing it has already asked that nobody has answered. It also
+leaves a value a person turned down: when a file still says what drift last
+proposed for a subject's channel, and that proposal was rejected or
+superseded, the file hasn't changed since. Where drift never proposed
+anything for the channel, a value a person's own decision had there and that
+was turned down is left too. A file that changes to another value is
+proposed again. So running drift again on unchanged files doesn't repeat
+itself.
+
+A [refine session](using/refine.md#from-specs) runs drift each time it
+opens with the pipeline's spec files. So a hand edit made between sessions
+becomes a proposal at the next open, and rendering keeps the edit while the
+proposal is open. A hand edit is never undone without a person deciding to.
 
 ### Starting from a hand-written spec {#from-a-spec}
 
 A spec with no survey behind it is all drift: every owned setting is a
-difference. So a survey can start from specs written by hand. Open a session
-on an empty survey, run drift over the specs, and accept the proposals. The
-survey then renders the same specs, with each rule's comment naming the
+difference. So a survey can start from specs written by hand. Start a
+refine session with `--specs` on an empty state directory, and accept the
+proposals. The survey then renders the same specs, with each rule's comment naming the
 decision it came from. Datadouble's tests check this round trip on a spec
 with sizes, excludes, structure-only tables, rules for columns and JSON
-paths, an expression with a condition, and allowed findings: the rendered
+paths, an expression with a condition, allowed findings, and virtual
+references: the rendered
 specs load to the same settings as the hand-written ones.

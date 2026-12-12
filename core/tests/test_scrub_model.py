@@ -144,8 +144,8 @@ def test_the_plan_names_each_rules_model(tmp_path: Path, monkeypatch: pytest.Mon
     assert rules["public.users.name"] == ScrubRule(scrub=(ScrubKind.ADDRESS,), model="pii-multi")
     assert rules["public.comments.body"] == ScrubRule(scrub=(ScrubKind.EMAIL,))
     assert [m.name for m in found.models] == ["pii-en", "pii-multi"]
-    # discover.model chooses for rules that name none.
-    chosen = planned(NOTE + "discover:\n  model: pii-multi\n")
+    # survey.model chooses for rules that name none.
+    chosen = planned(NOTE + "survey:\n  model: pii-multi\n")
     assert [m.name for m in chosen.models] == ["pii-multi"]
     # A spec without model kinds never reads the list.
     monkeypatch.setenv("DATADOUBLE_MODELS", str(tmp_path / "missing.yml"))
@@ -187,15 +187,15 @@ def test_scrub_inside_json_names_its_model(tmp_path: Path, monkeypatch: pytest.M
         ),
         (
             [],
-            NOTE + "discover:\n  model: pii-fr\n",
+            NOTE + "survey:\n  model: pii-fr\n",
             (
-                "public.users.note: scrub lists person, and the spec's discover.model names"
+                "public.users.note: scrub lists person, and the spec's survey.model names"
                 " 'pii-fr', which this machine's model list doesn't hold (listed: none)"
             ),
         ),
         (
             LISTED,
-            NOTE + "discover:\n  model: judge\n",
+            NOTE + "survey:\n  model: judge\n",
             (
                 "public.users.note: scrub lists person, and model 'judge' is a generative model"
                 " (kind openai) that judges whole tables and cannot mark names in text; give the"

@@ -16,14 +16,18 @@ own machine and introduces the ideas the other pages assume.
 
 ## Setting up a pipeline
 
-- [Discovering what to copy](discover.md): evidence for a first spec on a
-  large database, from `datadouble discover`: sizes, clutter, and personal
-  data the spec doesn't cover.
-- [AI-assisted discovery](ai-assisted-discovery.md): a generative model
+- [Surveying a pipeline's source](survey.md): the first pass at a
+  pipeline's specs on a large database, from `datadouble survey`: sizes,
+  clutter, and rules for the personal data it finds, for people to review.
+- [AI-assisted surveys](ai-assisted-survey.md): a generative model
   inside your boundary judges every table for personal data, so reviewers
   check a list instead of reading every column.
 - [Spec sizes](spec-sizes.md): a micro, a QA and a staging copy from one
   spec, with `extends`, and the lock each size uses.
+- [Running a refine session](refine.md): one process that holds a
+  pipeline's survey while people and agents ask the source questions,
+  propose rules and decide them. The [refine session API](refine-api.md)
+  lists its endpoints.
 - [Extensions, plugins and modules](source-requirements.md): sources that
   use more than the bare server, and the images their copies need.
 - [CI/CD libraries](ci-cd-libraries.md): jobs for GitHub Actions, GitLab
