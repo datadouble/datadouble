@@ -152,6 +152,11 @@ It prints an owner URL, which carries the owner's token. Only one session
 runs on a directory; if one is running, it names its owner. Don't start or
 stop someone else's session: tell the person it is running.
 
+If the person added the refine MCP server (`datadouble refine mcp`), make
+these calls through its tools instead of the HTTP API: the
+`datadouble-refine` skill says how to set it up, which tool does what, and
+what to do when a write is refused as stale or an inquiry as one too many.
+
 Every request to a session needs a token (`docs/using/refine.md#reach`).
 Never print, log, commit or paste a token or an owner URL: the owner URL
 acts as the session's owner. If the person gives you a token, send it only

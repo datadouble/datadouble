@@ -16,7 +16,7 @@ package = false
 # The number of checker suppressions allowed in the repository; see
 # scripts/check_source.py. Raising it needs a reason in the pull request.
 [tool.datadouble]
-suppressions = 39
+suppressions = 40
 
 [tool.uv.workspace]
 members = [
@@ -70,7 +70,7 @@ datadouble-argocd = { workspace = true }
 
 [dependency-groups]
 dev = [
-    "datadouble",
+    "datadouble[mcp]",
     "datadouble-btrfs",
     "datadouble-conformance",
     "datadouble-docker",
@@ -132,6 +132,9 @@ ignore = [
     "PLR0913",  # test builders take many keyword arguments with defaults
     "PLR2004",  # literal values are the point of a test
     "S101",     # pytest uses assert
+]
+"core/src/datadouble/survey/mcp_server.py" = [
+    "PLR0913",  # each tool's parameters are the fields of the API call it makes
 ]
 "adapters/salesforce/src/**" = [
     "S608",     # SOQL and SQLite name quoted objects and fields; values are escaped or bound

@@ -1,0 +1,192 @@
+---
+name: datadouble-refine
+description: Drive a Datadouble refine session as an agent through its MCP server (datadouble refine mcp) - read a pipeline survey's unresolved subjects, ask value-free inquiries about the source data, propose decisions (table dispositions, column handling, relations, sizes) with reasoning, answer questions addressed to you, and leave acceptance to people. Use when a person gives you a refine session to work on, asks you to work through a survey, or wants the refine MCP server set up in Claude Code or another MCP client.
+---
+
+# Driving a refine session
+
+Follow `../RULES.md` throughout.
+
+A **refine session** holds one pipeline's survey: what is known and decided
+about its source database. It runs inside the privacy boundary and serves an
+HTTP API. `datadouble refine mcp` is an MCP server that runs beside you,
+outside the boundary, and turns that API into tools. You read the survey,
+ask the source questions whose answers never hold a real value, and propose
+decisions. People accept or reject what you propose. Read
+`docs/using/refine.md` for the whole picture, and its section "Agents and
+MCP" (`#mcp`) for the server.
+
+This skill covers the agent's side of a session through the MCP server. A
+pipeline's first round starts with `datadouble survey`; the
+`datadouble-survey` skill covers running it, the order to work through its
+findings with the person, and the rules that keep proposed anonymization
+consistent. Follow both when a person works through a survey with you.
+
+## Setting it up
+
+The person sets up the server; you never handle its token (rule 6). They
+need three things from whoever runs the session:
+
+- the session's URL, such as `https://survey-host:8750`;
+- an agent token for you, which the owner issues with `POST /tokens`
+  (`kind: agent`, your name as `holder`, your model as `model`). An agent's
+  token is always a contributor's, and works only while its sponsor holds a
+  live token;
+- for a session serving its own self-signed certificate, the SHA-256
+  fingerprint it printed.
+
+The server needs the `mcp` extra: `pip install 'datadouble[mcp]'`, or
+`uv tool install 'datadouble[mcp]'`. Tell the person; don't install it
+yourself (rule 1).
+
+In Claude Code, the person adds the server with their values in place of
+the placeholders:
+
+```console
+$ claude mcp add --transport stdio datadouble-refine \
+    --env DATADOUBLE_REFINE_URL=https://survey-host:8750 \
+    --env DATADOUBLE_REFINE_TOKEN=<agent token> \
+    --env DATADOUBLE_REFINE_FINGERPRINT=<fingerprint> \
+    -- datadouble refine mcp
+```
+
+That stores the token in their Claude Code settings. To keep it out of
+every file, a project's `.mcp.json` can name environment variables the
+person exports before starting Claude Code, and Claude Code fills them in:
+
+```json
+{
+  "mcpServers": {
+    "datadouble-refine": {
+      "command": "datadouble",
+      "args": ["refine", "mcp"],
+      "env": {
+        "DATADOUBLE_REFINE_URL": "${DATADOUBLE_REFINE_URL}",
+        "DATADOUBLE_REFINE_TOKEN": "${DATADOUBLE_REFINE_TOKEN}",
+        "DATADOUBLE_REFINE_FINGERPRINT": "${DATADOUBLE_REFINE_FINGERPRINT}"
+      }
+    }
+  }
+}
+```
+
+Any other MCP client that starts stdio servers takes the same `command`,
+`args` and `env`. `--url`, `--token` and `--fingerprint` work in `args` too,
+but then the token sits in the client's configuration in plain text. A URL
+with `?token=` in it, such as the owner URL, is refused: the token goes in
+`DATADOUBLE_REFINE_TOKEN`.
+
+If the tools fail with `unauthorized`, the token is wrong, expired or
+revoked, or its sponsor holds no live token: ask the person for a new one.
+If they fail with "can't reach the refine session", check the URL and, for
+a self-signed certificate, the fingerprint.
+
+## The loop
+
+1. **Know who you are.** Call `who_am_i` once. Its `actor.id` is the name
+   questions addressed to you carry in `to`.
+2. **Find the work.** `list_subjects` lists the unresolved subjects: those
+   with a proposed or stale decision, or an open question. `get_survey`
+   says how much is unresolved overall and whether the session can run
+   inquiries (`source`). Pass `under` to work one table at a time.
+3. **Read a subject in full.** `get_subject` returns its facts, decisions,
+   questions, inquiries and events, and its `version`. Every write about it
+   sends that version as `if_version`.
+4. **Ask the data when the facts don't settle it.** `start_inquiry` (next
+   section) returns at once with the inquiry's id. Poll `get_inquiry` until
+   its status is `answered`, `failed` or `interrupted`, then read the facts
+   it wrote.
+5. **Propose a decision.** `propose_decision` with a `choice`, `rests_on`
+   naming the facts and decisions it relies on, and `reasoning` that says
+   what you relied on and why. Fix a proposal of your own with
+   `amend_decision` while nobody has decided it.
+6. **Answer questions addressed to you** with `answer_question`, and ask your
+   own with `ask_question` when only a person, or the application's code,
+   can settle something. Withdraw a question you no longer need answered.
+7. **Catch up.** `events_since` with the last sequence number you saw shows
+   what others did: proposals accepted or rejected, new questions, ended
+   inquiries. It stands in for the session's event stream.
+8. **Repeat** until `list_subjects` is empty or holds only proposals waiting
+   for a person. Then tell the person what you proposed and what is waiting
+   for them.
+
+## What inquiries return
+
+Every inquiry answers in a fixed shape built from counts, kinds and
+invented values, never a value from the source. That is what lets you read
+them outside the boundary.
+
+| Kind | Subject | Parameters | Returns |
+| --- | --- | --- | --- |
+| `count` | table | optional `condition`, SQL in the engine's language, with `:as_of` for now | how many rows match |
+| `shape` | column, JSON path | none | value classes, nulls, PII detector counts, and the JSON paths inside, each with its own shape |
+| `distinct` | column, JSON path | none | how many distinct values, and the frequencies of the most common: counts only |
+| `verdict` | column, JSON path | none | what the judge model says it holds, such as `email` or `none`, with a confidence |
+| `example` | column, JSON path | `judged`, the kind of value to invent | one value the judge invented in the subject's style |
+| `try_rule` | column, JSON path | `rule`, optional `where` and `parents` | the problems a build would hit with that rule, as counts |
+| `references` | column | optional `parents` | for each candidate column, values checked and matched |
+
+`docs/inquiries.md` explains each. An `example` is invented, not sampled:
+say so if you show one to the person. Never ask for a real value, and never
+write one into reasoning, a question or an answer.
+
+## Proposing decisions
+
+A `choice` names its channel:
+
+| Channel | Subject | Choice |
+| --- | --- | --- |
+| `disposition` | table | `{"channel": "disposition", "disposition": "keep"}`, or `structure_only`, or `exclude` |
+| `handling` | column, JSON path | `{"channel": "handling", "method": "fake", "rule": {"faker": "email"}}` |
+| `relations` | column | `{"channel": "relations", "parent": "crm.accounts.id"}`, optionally with `when`; no `parent` says it references nothing |
+| `sizes` | size, such as `size/qa` | `{"channel": "sizes", "seeds": {"crm.contacts": "created_at >= :as_of - INTERVAL 90 DAY"}}` |
+
+A handling `method` is `fake`, `hash`, `scrub`, `null`, `format_preserving`
+or `expression`, each with the spec's anonymization rule for it, or
+`keep_real` or `false_alarm`, which take no rule. Only `expression` takes a
+`where`. Before proposing a rule for a column with JSON paths, or one whose
+values vary, try it with a `try_rule` inquiry and cite the trial.
+
+What to propose for a column, such as a faker rule rather than a constant
+and the same faker kind for the same data everywhere, is in the
+`datadouble-survey` skill's "Rules that keep the copy consistent". Follow
+them here too.
+
+Cite what a decision rests on. When a fact in `rests_on` is later
+contradicted, or a decision in it superseded, the session flags your
+decision stale and asks you about it. A stale flag's question is settled by
+proposing again or amending, not by answering alone.
+
+Reasoning is kept in the survey for good, and people read it in the pull
+request that commits the specs. Write it for them: what the facts say, what
+the code does with the column, and why this rule fits.
+
+## When a write is refused
+
+- **`stale_version` (409):** someone wrote about the subject after you read
+  it. The error lists the events you missed and the subject's new version.
+  Read them, decide again whether your write still makes sense (someone may
+  have proposed the same thing, or decided otherwise), and only then retry
+  with the new version. Never retry blindly with the new number.
+- **`too_many_inquiries` (429):** the session is running or queueing as many
+  inquiries as it takes. Nothing was written. Wait for your running
+  inquiries to end, checking with `get_inquiry` or `events_since`, before
+  asking again, and ask for fewer at once.
+- **`invalid_request` or `refused` (422):** the body doesn't fit, or the
+  survey's rules refuse the write, such as a decision resting on a
+  contradicted fact. The message says which; fix the call.
+- **`forbidden` (403):** something only a person may do. Don't look for a
+  way around it.
+- **`no_source` (503):** the session was started without a spec, so it runs
+  no inquiries. Work from the facts already there, and tell the person.
+- **`closed` (410):** a person closed the session. Stop.
+
+## What you never do
+
+- Accept, reject or supersede a decision, or close the session. The server
+  has no tool for them, and a contributor's token can't do them. When a
+  proposal is ready, say so and leave it to a person.
+- Present a proposal as decided. Say "I proposed", not "I set".
+- Handle the token: never ask for it, print it or put it in a file (rule 6).
+- Ask for real values or read data around the session. Inquiries are the
+  only way you learn about the data.

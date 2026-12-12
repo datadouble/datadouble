@@ -64,6 +64,16 @@ class PullError(SurveyError):
     """A pull the session refused, or that couldn't reach it."""
 
 
+class RefusedError(PullError):
+    """A call the session answered with an error: its status and the JSON body explaining it."""
+
+    def __init__(self, message: str, status: int, said: dict[str, JsonValue]) -> None:
+        """Say ``message``, for a call answered with ``status`` and the body ``said``."""
+        super().__init__(message)
+        self.status = status
+        self.said = said
+
+
 def parse_fingerprint(text: str) -> bytes:
     """The SHA-256 digest a fingerprint such as ``AB:CD:...`` names, colons and case aside."""
     digits = text.strip().removeprefix("SHA256:").replace(":", "").lower()
@@ -207,7 +217,7 @@ class Session:
                 found: bytes = answer.read()
                 return found
         except urllib.error.HTTPError as error:
-            raise PullError(_refused(self.url, error)) from None
+            raise _refused(self.url, error) from None
         except urllib.error.URLError as error:
             message = f"can't reach the refine session at {self.url}: {error.reason}"
             raise PullError(message) from None
@@ -221,13 +231,15 @@ class Session:
             raise PullError(message) from None
 
 
-def _refused(url: str, error: urllib.error.HTTPError) -> str:
+def _refused(url: str, error: urllib.error.HTTPError) -> RefusedError:
     try:
-        said = json.loads(error.read())
+        said = _OBJECT.validate_json(error.read())
         reason = str(said["message"])
-    except (ValueError, KeyError, TypeError):
+    except (ValidationError, KeyError):
+        said = {}
         reason = str(error.reason)
-    return f"the refine session at {url} refused ({error.code}): {reason}"
+    message = f"the refine session at {url} refused ({error.code}): {reason}"
+    return RefusedError(message, error.code, said)
 
 
 @dataclass(frozen=True, slots=True)

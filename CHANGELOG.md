@@ -150,6 +150,24 @@ entry here says how to move to it.
   JavaScript tests with Node's own test runner (`make test-js`). The
   [refine session](https://datadouble.tightlinesoftware.com/using/refine/#web-view)
   page describes it.
+- **`datadouble refine mcp` and the `datadouble-refine` skill**
+  ([#298](https://github.com/datadouble/datadouble/issues/298), decision 202).
+  An MCP server over standard input and output wraps a refine session's
+  API, so any MCP client can drive a session as an agent with no code of
+  its own. It has a tool for each thing a contributor may do: read the
+  survey, its unresolved subjects and one subject in full, read the events
+  since a sequence number in place of the event stream, run and read
+  inquiries, propose and amend decisions, ask, answer and withdraw
+  questions, and add code. It has none to accept, reject, supersede or
+  close. It reaches the session as `refine pull` does, with the same
+  options and environment variables, holds one token and never quotes it,
+  and turns `409 stale_version` and `429 too_many_inquiries` into errors
+  that say what to do next. It needs the new `mcp` extra,
+  `pip install 'datadouble[mcp]'`. The `datadouble-refine` agent skill
+  teaches the loop and how to add the server to Claude Code or another
+  client. The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/#mcp)
+  page describes it.
 
 ### Changed
 
