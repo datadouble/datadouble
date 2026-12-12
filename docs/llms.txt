@@ -1,0 +1,41 @@
+# Datadouble
+
+> Datadouble makes realistic, safe copies of production data for development and testing. A spec (YAML) says which sources to read, which rows to keep, and how to anonymize them. A build reads a consistent subset inside the privacy boundary, anonymizes it, scans it for personal data, and publishes a verified golden image that copies are made from. To write a spec for a large database, `datadouble survey` makes a first pass and a refine session (web view, HTTP API, MCP server) lets people and agents review it; agents propose, people decide, and nobody outside the boundary sees a real value.
+
+Start with the concepts page, then the survey-and-refine walk-through. Agents that drive a refine session should read the walk-through's "What you're looking at" section and the refine session guide's "Agents and MCP" section.
+
+## Get started
+
+- [Home](https://datadouble.tightlinesoftware.com/): the problem, a simple complete spec, and the ideas in a paragraph each
+- [Concepts](https://datadouble.tightlinesoftware.com/concepts/): sources, sizes and subsets, anonymization rules, verify and the PII scan, the privacy boundary, the build, surveys, refine sessions and rendering
+- [Writing a spec with survey and refine](https://datadouble.tightlinesoftware.com/using/survey-and-refine/): from nothing to a built image, with every region of the refine web view named and explained
+- [Quickstart](https://datadouble.tightlinesoftware.com/using/quickstart/): a hand-written spec for a two-table database, built, promoted, fetched and copied on one machine
+
+## Guides
+
+- [Guides index](https://datadouble.tightlinesoftware.com/using/): every task-oriented page
+- [Surveying a pipeline's source](https://datadouble.tightlinesoftware.com/using/survey/): what `datadouble survey` reads, records and renders
+- [AI-assisted surveys](https://datadouble.tightlinesoftware.com/using/ai-assisted-survey/): a judge model inside the boundary finds personal data
+- [Choosing the models](https://datadouble.tightlinesoftware.com/using/choosing-models/): the machine's model list, and how a spec picks from it
+- [Running a refine session](https://datadouble.tightlinesoftware.com/using/refine/): serving, tokens and roles, TLS, inquiries, the web view, agents and MCP, pull
+- [Spec sizes](https://datadouble.tightlinesoftware.com/using/spec-sizes/): several sizes of copy from one pipeline with `extends`
+- [CI/CD libraries](https://datadouble.tightlinesoftware.com/using/ci-cd-libraries/): jobs for GitHub Actions, GitLab CI, Jenkins and Argo CD
+- [Agent skills](https://datadouble.tightlinesoftware.com/using/agent-skills/): the Claude Code plugin that sets a pipeline up
+
+## Reference
+
+- [Spec reference](https://datadouble.tightlinesoftware.com/using/spec-reference/): every spec configuration option, generated from the JSON Schema
+- [CLI reference](https://datadouble.tightlinesoftware.com/using/cli-reference/): every command and option, generated from the CLI
+- [Survey format](https://datadouble.tightlinesoftware.com/survey-format/): the event log, subject keys, facts, decisions and questions
+- [Inquiries](https://datadouble.tightlinesoftware.com/inquiries/): the questions a session asks the source, and why no answer can carry a value
+- [Rendering specs from a survey](https://datadouble.tightlinesoftware.com/survey-rendering/): which settings a survey owns, and drift
+- [Refine session API](https://datadouble.tightlinesoftware.com/using/refine-api/): every endpoint
+- [Anonymization](https://datadouble.tightlinesoftware.com/anonymization/): every rule method, hooks, and the PII scan
+- [Subsetting](https://datadouble.tightlinesoftware.com/subsetting/): seeds, references and their policies
+- [Excludes and strict mode](https://datadouble.tightlinesoftware.com/excludes-and-strict-mode/): leaving tables out, and the catalog lock
+
+## Optional
+
+- [Architecture](https://datadouble.tightlinesoftware.com/architecture/): stages, images, adapters and design principles
+- [CI/CD integration](https://datadouble.tightlinesoftware.com/ci-cd/): jobs on both sides of the privacy boundary
+- [Decision log](https://datadouble.tightlinesoftware.com/decisions/): why things are the way they are

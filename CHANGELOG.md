@@ -451,6 +451,25 @@ entry here says how to move to it.
   flags them all stale with one question, and rendered specs name the
   policy beside each one. `GET /policies` and the MCP tool `list_policies`
   show what a policy selects before anyone accepts it.
+- **The documentation leads with the survey-and-refine path**
+  ([#321](https://github.com/datadouble/datadouble/issues/321)). The home
+  page and the README start with the problem, a simple complete spec for a
+  small shop, and the concepts in a paragraph each. A new
+  [concepts](https://datadouble.tightlinesoftware.com/concepts/) page
+  explains sources, sizes and subsets, anonymization rules, verify and the
+  PII scan, the privacy boundary, the build, surveys, refine sessions and
+  rendering, each linking to its full page. A new walk-through,
+  [writing a spec with survey and refine](https://datadouble.tightlinesoftware.com/using/survey-and-refine/),
+  goes from nothing to a built image: `datadouble survey`, `refine serve`,
+  every region of the web view by name, deciding tables and columns, the
+  assistant, the row preview, sizes, `refine pull` and the build. An
+  `llms.txt` at the site's root lists the key pages for coding agents, and
+  the agent skills point at the walk-through. The site's
+  navigation is now Get started, Guides, Reference, Design and Project.
+  The engines, the pipeline diagram and the design principles move from the
+  home page to the concepts and architecture pages. The walk-through shows
+  the generated screenshots of the web view, each beside the idea it
+  explains. No page is removed.
 - **`datadouble survey` replaces `datadouble discover`**
   ([#292](https://github.com/datadouble/datadouble/issues/292), decision 200).
   A survey profiles the source as discover did, then starts the pipeline's

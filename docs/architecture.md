@@ -3,7 +3,8 @@
 This page explains how Datadouble turns a production system into safe copies,
 and how its code is put together to do that. It covers, in order:
 
-1. [The problem](#the-problem): the four facts that shape the design.
+1. [The problem](#the-problem): the four facts that shape the design, and
+   the principles that follow from them.
 2. [The pipeline](#pipeline): the stages a run goes through, and where each
    one runs.
 3. [What a build reads](#sources): sources, their add-ons and their database
@@ -37,6 +38,24 @@ page:
   series of stages, and each stage saves its output. Resuming a failed or
   changed run starts again from the first stage that needs to run, not from
   the beginning.
+
+### Design principles {#principles}
+
+When a design choice looks odd, one of these principles is usually the
+reason.
+
+- **Engine breadth is a core goal.** Nothing is designed for one engine
+  without saying how the others fit.
+- **Assume terabyte-scale sources.** Subsetting is pushed into extract and
+  reads one consistent snapshot.
+- **The core contains no engine-specific logic.** Engine quirks stay inside
+  adapters behind narrow interfaces.
+- **Fail loudly.** No silent configuration merges, and no warn-and-continue for
+  anything that could put real personal data into a copy.
+- **Real personal data stays in production.** Only a verified golden image
+  crosses out, through `promote`.
+- **Wrap mature tools** rather than reimplementing them: native dump tools
+  such as `pg_dump` and `mongodump`, and Jailer extraction models.
 
 ## The pipeline {#pipeline}
 

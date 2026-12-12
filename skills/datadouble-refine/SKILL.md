@@ -14,7 +14,10 @@ outside the boundary, and turns that API into tools. You read the survey,
 ask the source questions whose answers never hold a real value, and propose
 decisions. People accept or reject what you propose. Read
 `docs/using/refine.md` for the whole picture, and its section "Agents and
-MCP" (`#mcp`) for the server.
+MCP" (`#mcp`) for the server. `docs/using/survey-and-refine.md` is the
+walk-through a person follows; its section "What you're looking at"
+(`#web-view`) names every region of the web view, so you can tell the
+person where to look for what you proposed.
 
 This skill covers the agent's side of a session through the MCP server. A
 pipeline's first round starts with `datadouble survey`; the
