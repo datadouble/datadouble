@@ -735,7 +735,7 @@ def test_a_removed_pattern_asks_about_the_tables_it_left_undecided(
     old, kept, other = (TableKey(("crm", name)) for name in ("tmp_old", "tmp_keep", "tmp_both"))
     for table in (old, kept, other):
         refine.record(FactObserved(actor=ACTOR, subject=table, fact=VolumeFact(written=written)))
-    choose(client, "crm.tmp_keep", KEEP)
+    choose(client, "crm.tmp_keep", EXCLUDE)
     call(client, "/patterns", "pattern/tmp_*", glob="tmp_*", disposition="exclude")
     call(client, "/patterns", "pattern/*_both", glob="*_both", disposition="structure_only")
     removed = call(client, "/patterns/remove", "pattern/tmp_*", glob="tmp_*")
@@ -755,9 +755,11 @@ def test_a_removed_pattern_asks_about_the_tables_it_left_undecided(
     assert answered["question"] == asked["seq"]
     assert answered["answer"] == f"decision {disposed['event']['seq'].n} decides its disposition"
     assert refine.state.open_questions() == []
-    # Undoing the removal puts the pattern back, and asks nothing more.
-    undone = undo(client, removed["event"]["seq"].n, "pattern/tmp_*")
-    assert not [e for e in undone["also"] if e["type"] == "question.asked"]
+    # Undoing the removal would put the pattern back over a table a person kept with rows.
+    refused = undo(client, removed["event"]["seq"].n, "pattern/tmp_*", 422)
+    assert (
+        "would exclude tables a person decided to keep with rows: crm.tmp_old" in refused["message"]
+    )
     same_on_replay(refine)
 
 
@@ -829,3 +831,35 @@ def test_the_rules_for_supporting_a_decision(refine: Refine) -> None:
     append(DecisionAccepted(actor=ANA.actor, subject=email, decision=decision))
     with pytest.raises(RefusedError, match="only a proposed decision can be supported"):
         append(DecisionSupported(actor=ANA.actor, subject=email, decision=decision))
+
+
+def test_a_kept_table_and_a_pattern_that_takes_it_out_cant_both_stand(
+    client: httpx.Client, refine: Refine
+) -> None:
+    for name in ("tmp_keep", "tmp_old"):
+        refine.record(FactObserved(actor=ACTOR, subject=TableKey(("crm", name)), fact=VolumeFact()))
+    # A person keeps a table with rows: a pattern over it is refused, naming it.
+    choose(client, "crm.tmp_keep", KEEP)
+    for disposition, verb in (("exclude", "exclude"), ("structure_only", "copy without rows")):
+        refused = call(
+            client, "/patterns", "pattern/tmp_*", 422, glob="tmp_*", disposition=disposition
+        )
+        assert refused["message"] == (
+            f"pattern/tmp_* would {verb} tables a person decided to keep with rows: crm.tmp_keep;"
+            " narrow the pattern, or change those decisions first"
+        )
+    # A narrower pattern that leaves it out is fine.
+    call(client, "/patterns", "pattern/tmp_o*", glob="tmp_o*", disposition="structure_only")
+    # The other way round: keeping a table a pattern covers is refused, naming the pattern,
+    # whether by a change or by accepting a proposal.
+    message = (
+        "table pattern pattern/tmp_o* would copy without rows crm.tmp_old, so it can't be kept"
+        " with rows; narrow or remove the pattern first"
+    )
+    assert choose(client, "crm.tmp_old", KEEP, 422)["message"] == message
+    proposal = propose(client, "crm.tmp_old", KEEP)
+    accepted = call(client, f"/decisions/{proposal}/accept", "crm.tmp_old", 422)
+    assert accepted["message"] == message
+    # A pattern's change to keep, or a table's to exclude, is never refused.
+    choose(client, "crm.tmp_old", EXCLUDE)
+    same_on_replay(refine)

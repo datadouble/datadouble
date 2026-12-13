@@ -46,7 +46,7 @@ const state = {
   consented: false,
   restartHelp: null,
   sizeForm: null,
-  patternForm: { glob: "", disposition: "exclude", reason: "", found: null },
+  patternForm: { glob: "", disposition: "exclude", reason: "", found: null, refused: null },
   patternMatches: new Map(),
   deadDays: 365,
   dead: null,
@@ -463,7 +463,11 @@ function setConnection(connection) {
  * Send a write about `key` with the version of it the person saw, and say
  * what it did. A decision a person can undo gets an Undo in the toast.
  */
-async function write(path, body, key, done) {
+/**
+ * Post a write, refresh what it touched and say it worked. A refusal goes to
+ * `refused`, when given, so a form can show it beside its fields.
+ */
+async function write(path, body, key, done, refused = null) {
   try {
     const answer = await post(path, { ...body, if_version: versionOf(key) });
     await refreshSubjects(key === null ? [] : [key]);
@@ -478,6 +482,10 @@ async function write(path, body, key, done) {
     if (error instanceof ApiError && error.code === "stale_version" && key !== null) {
       await refreshSubjects([key]);
       render();
+    }
+    if (refused !== null && error instanceof ApiError && error.code === "refused") {
+      refused(error.message);
+      return null;
     }
     failed(error, done ?? "The session refused that");
     return null;
@@ -2620,6 +2628,7 @@ function patternEditor(form) {
   const found = form.found;
   const update = (event) => {
     form.glob = event.target.value;
+    form.refused = null;
     clearTimeout(previewTimer);
     previewTimer = setTimeout(async () => {
       if (form.glob.trim() === "") {
@@ -2673,15 +2682,19 @@ function patternEditor(form) {
             notify("Type the glob first.", "warn");
             return;
           }
-          const answer = await write("patterns", { glob, disposition: form.disposition, ...(form.reason.trim() ? { reasoning: form.reason.trim() } : {}) }, `pattern/${glob}`, `Added the pattern ${glob}`);
+          const answer = await write("patterns", { glob, disposition: form.disposition, ...(form.reason.trim() ? { reasoning: form.reason.trim() } : {}) }, `pattern/${glob}`, `Added the pattern ${glob}`, (message) => {
+            form.refused = message;
+            renderMain();
+          });
           if (answer !== null) {
-            state.patternForm = { glob: "", disposition: "exclude", reason: "", found: null };
+            state.patternForm = { glob: "", disposition: "exclude", reason: "", found: null, refused: null };
             state.patternMatches.clear();
             renderMain();
           }
         }, { class: "btn primary" }),
-        el("span", { class: "hint" }, "The session matches as a build does: part by part from the right, with the spec's case setting. A table kept by name is still left out when a pattern excludes it."),
+        el("span", { class: "hint" }, "The session matches as a build does: part by part from the right, with the spec's case setting. It refuses a pattern over a table a person decided to keep with rows, naming it."),
       ),
+      form.refused ? el("p", { class: "pill danger", role: "alert" }, form.refused) : null,
     ),
   ];
 }

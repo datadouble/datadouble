@@ -462,7 +462,11 @@ reason is part of the decision.
 change on its subject. Each refuses a size or pattern the survey already
 has, which is changed with `POST /changes` instead, and a size that extends
 one the survey doesn't have. A pattern that keeps the tables it matches
-isn't a pattern a spec writes, so it is refused. Removing either supersedes
+isn't a pattern a spec writes, so it is refused. So, with `422`, is one
+that matches a table a person decided to keep with rows, naming those
+tables; and `POST /changes` or `POST /decisions/{id}/accept` keeping, with
+rows, a table such a pattern covers is refused the same way, naming the
+pattern (see [changing and undoing](refine.md#change)). Removing either supersedes
 its decision, and no spec renders it any more. A size another size extends
 can't be removed until that one is removed or changed.
 

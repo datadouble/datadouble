@@ -22,7 +22,7 @@ from datadouble.names import ColumnName, SpecName
 from datadouble.planner import Capabilities
 from datadouble.registry import Registry
 from datadouble.spec import ImageFormat, Spec, load_spec
-from datadouble.survey import judging, profiling
+from datadouble.survey import judging, patterns, profiling
 from datadouble.survey import source as sourcing
 from datadouble.survey.first import Recorder
 from datadouble.survey.keys import ColumnKey, PatternKey, TableKey
@@ -57,6 +57,7 @@ from datadouble.survey.session import (
     Refine,
     RemovePattern,
 )
+from datadouble.survey.state import RefusedError
 from fake_engine import FakeEngine
 from fakes import FakeSource
 
@@ -739,43 +740,74 @@ def test_a_finished_pass_judges_what_the_survey_comes_to_keep(setup: Setup) -> N
     assert _until(judge_pass, report["judged"])["tables"] == report["tables"]
 
 
-def test_a_pattern_added_judges_nothing_and_one_removed_lets_its_tables_be_judged(
+def test_a_pattern_covered_table_is_never_judged_and_a_kept_one_never_covered(
     setup: Setup,
 ) -> None:
-    judge_pass = setup.judge_pass(FakeJudge(answers=ANSWERS))
-    first = run(judge_pass)
     refine = setup.refine
     ana = Caller(Actor(id="ana", kind=ActorKind.HUMAN))
-    pattern = PatternKey("crm.sess*")
-    refine.add_pattern(
-        ana,
-        AddPattern(
-            glob="crm.sess*",
-            disposition=Disposition.EXCLUDE,
-            reasoning="not needed",
-            if_version=refine.version(pattern),
-        ),
-    )
+
+    def pattern(glob: str, disposition: Disposition) -> None:
+        refine.add_pattern(
+            ana,
+            AddPattern(
+                glob=glob,
+                disposition=disposition,
+                reasoning="r",
+                if_version=refine.version(PatternKey(glob)),
+            ),
+        )
+
+    # The specs kept crm.contacts by their silence, which a pattern may still take out:
+    # then the pass spends nothing on it.
+    pattern("crm.contact*", Disposition.EXCLUDE)
+    judge_pass = setup.judge_pass(FakeJudge(answers=ANSWERS))
+    first = run(judge_pass)
+    assert "crm.contacts" not in ended(refine)
+    # A person can't keep a table with rows under a pattern that takes it out...
     sessions = TableKey(("crm", "sessions"))
-    # Kept by name, but the pattern takes it out all the same, so it isn't judged.
-    refine.choose(
-        ana,
-        Choose(
-            subject=sessions,
-            choice=DispositionChoice(disposition=Disposition.KEEP),
-            reasoning="tests need its rows",
-            if_version=refine.version(sessions),
-        ),
+    pattern("crm.sess*", Disposition.STRUCTURE_ONLY)
+    keep = Choose(
+        subject=sessions,
+        choice=DispositionChoice(disposition=Disposition.KEEP),
+        reasoning="tests need its rows",
+        if_version=refine.version(sessions),
     )
-    settled = _until(judge_pass, first["judged"])
-    assert settled["tables"] == first["tables"]
-    assert "crm.sessions" not in ended(refine)
+    with pytest.raises(
+        RefusedError, match=r"pattern/crm\.sess\* would copy without rows crm\.sessions"
+    ):
+        refine.choose(ana, keep)
+    # ...so once the pattern goes and the person keeps it, the pass judges it.
     refine.remove_pattern(
         ana,
-        RemovePattern(glob="crm.sess*", reasoning="after all", if_version=refine.version(pattern)),
+        RemovePattern(
+            glob="crm.sess*",
+            reasoning="after all",
+            if_version=refine.version(PatternKey("crm.sess*")),
+        ),
     )
+    refine.choose(ana, keep.model_copy(update={"if_version": refine.version(sessions)}))
     assert _until(judge_pass, first["judged"] + 1)["tables"] == first["tables"] + 1
     assert ended(refine)["crm.sessions"] is InquiryOutcome.ANSWERED
+    # Every table whose copy holds rows was judged; only the one a pattern takes out wasn't.
+    state = refine.state
+    copied = {
+        str(table)
+        for table in patterns.tables(state)
+        if state.covering(table, case_sensitive=refine.case_sensitive) is None
+        and (record := state.decision(table, Channel.DISPOSITION)) is not None
+        and record.choice == KEPT
+    }
+    assert "crm.sessions" in copied
+    assert "crm.contacts" not in copied
+    assert copied <= set(ended(refine))
+    # And a pattern can't then be added over the table the person kept.
+    with pytest.raises(
+        RefusedError, match=r"tables a person decided to keep with rows: crm\.sessions"
+    ):
+        pattern("crm.s*", Disposition.EXCLUDE)
+
+
+KEPT = DispositionChoice(disposition=Disposition.KEEP)
 
 
 @dataclass

@@ -464,12 +464,13 @@ only, and `judge_pass` counts it among the tables. That happens when a
 person keeps a table a removed [table pattern](#change) excluded, keeps a
 table the specs copied without rows, or a column's handling goes back to
 keeping real values. A column already judged isn't judged again, so
-adding a table pattern judges nothing; and a table a pattern excludes or
-copies without rows isn't judged, even one a person kept by name, since the
-pattern takes it out all the same. That holds for a pattern added while the
-pass runs, too: a table it takes out is dropped before its turn, with no
-call to the judge, and leaves the count. Removing that pattern lets it be
-judged.
+adding a table pattern judges nothing. A table a pattern excludes or copies
+without rows isn't judged at all, since its copy holds no rows; no table a
+person kept with rows is ever under such a pattern (see [changing and
+undoing](#change)). That holds for a pattern added while the pass runs,
+too: a table it takes out is dropped before its turn, with no call to the
+judge, and leaves the count. Removing that pattern lets it be judged once
+it is kept.
 A table that failed waits for the next start, as before. The pass reads the
 sources' catalogs and the spec files' hooks once, when the session starts,
 since neither changes while it runs; a restart reads both again, so a
@@ -744,7 +745,19 @@ changes. While a person types a new glob, `GET /patterns/preview` says
 which of the survey's tables it would match, exactly as a build would, and
 which of them a spec keeps by name: one a size seeds, one with a column a
 rule anonymizes, or one a person decided to keep. A pattern that excludes
-such a table takes it out of the copy all the same.
+such a table takes it out of the copy all the same, as a build matches
+every table a pattern names, whatever its own decision says.
+
+So a table a person decided to keep with rows and a pattern that would
+exclude it, or copy it without rows, can't both stand. Whichever comes
+second is refused, and the refusal names the other: adding or accepting
+such a pattern names the kept tables it matches, and keeping such a table,
+by a change or by accepting a proposal, names the pattern. Narrow the
+pattern, or change those decisions, first. An undo that would bring the
+two together is refused the same way. A keep adopted from the specs, or
+one the session accepted itself, doesn't count, since nobody chose it over
+the pattern. The web view shows the refusal in the pattern form, under the
+glob.
 
 A table a pattern covered may have no disposition of its own, since the
 pattern decided it. Removing the pattern would leave such a table to be

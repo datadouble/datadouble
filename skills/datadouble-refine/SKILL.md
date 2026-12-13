@@ -133,6 +133,9 @@ a self-signed certificate, the fingerprint.
    When a person removes a table pattern, the session asks them about each
    table it left with no disposition; propose one for such a table, with
    evidence, and the session answers its question once a person accepts it.
+   Don't propose an `exclude` or `structure_only` pattern over a table a
+   person kept with rows, or a keep for a table such a pattern covers: the
+   session refuses to accept either, naming the other (decision 261).
 8. **Use the code and the hooks.** `list_code_bases` lists the code bases a
    person added, the uses the session's scan found in them, and their
    `coverage`: kept tables no code uses, and excluded tables some code

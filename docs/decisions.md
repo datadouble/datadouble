@@ -3013,6 +3013,12 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 
 **Why:** Many decisions share one reason, and deciding them one by one buys no review: a person checks the rule once, with the list of what it selects in front of them. Writing each decision into the log, rather than deriving it when read as table patterns are, keeps rendering, stale flags and audit trails working as they do for every other decision, and lets a person take any one subject back. Letting only a person accept keeps the rule that agents propose and people decide, at the scale where it matters most.
 
+### 261. A table kept with rows and a pattern that takes it out can't both stand {#decision-261}
+
+**Decided:** In a refine session, accepting an `exclude` or `structure_only` table pattern that matches a table a person or a granted agent decided to keep with rows is refused, naming those tables. So is keeping, with rows, a table such a pattern covers, naming the pattern; and so is an undo that would bring the two together. A keep adopted from a spec, or one the session accepted itself, doesn't count. The [refine session](using/refine.md#change) page documents it.
+
+**Why:** A build excludes every table a pattern matches, whatever the table's own decision says, and the spec has no way to say "but not this one". Letting a person's keep stand under such a pattern would show a decision the build ignores. Adding that exception to the spec format was the alternative, at the cost of a new syntax every reader of a spec must learn; refusing the conflict keeps the spec as it is and makes the person settle it while the reason is in front of them. With no table kept with rows ever under such a pattern, the judge pass can skip every table a pattern covers without missing one whose rows are copied.
+
 ### 307. The assistant plans in the session, and the browser acts {#decision-307}
 
 **Decided:** A refine session has an assistant. A person types a request in plain words, and the session's judge model turns it into a plan of the API's ordinary writes. The session only plans, and the browser sends each write once the person confirms the plan. The [API](using/refine-api.md#post-assistant) documents it.
