@@ -196,7 +196,7 @@ them outside the boundary.
 | `count` | table | optional `condition`, SQL in the engine's language, with `:as_of` for now | how many rows match |
 | `shape` | column, JSON path | none | value classes, nulls, PII detector counts, and the JSON paths inside, each with its own shape |
 | `distinct` | column, JSON path | none | how many distinct values, and the frequencies of the most common: counts only |
-| `verdict` | column, JSON path | none | what the judge model says it holds, such as `email` or `none`, with a confidence |
+| `verdict` | column, JSON path | none | what the judge model says it holds, such as `email` or `none`, with a confidence and usually a one-sentence `reason` you can cite |
 | `example` | column, JSON path | `judged`, the kind of value to invent | one value the judge invented in the subject's style |
 | `try_rule` | column, JSON path | `rule`, optional `where` and `parents` | the problems a build would hit with that rule, as counts |
 | `references` | column | optional `parents` | for each candidate column, values checked and matched |

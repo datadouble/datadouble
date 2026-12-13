@@ -53,6 +53,7 @@ from datadouble.classify import (
     Verdict,
     load_models,
     select,
+    unquoted,
 )
 from datadouble.engine import (
     EngineError,
@@ -349,6 +350,9 @@ class ColumnVerdict(_Model):
     """Calls that gave this kind."""
     calls: int
     """Calls that judged the table, each with different rows."""
+    reason: str | None = None
+    """Why, in one sentence of the judge's own words, from the surest call that gave this kind;
+    None when no such call gave one that quotes no sampled value."""
 
 
 class ClassifierInfo(_Model):
@@ -980,8 +984,16 @@ def merged(judgements: Sequence[Judgement]) -> dict[tuple[str, str | None], Colu
         counts = Counter(v.kind for v in pool)
         top = {k: max(v.confidence for v in pool if v.kind is k) for k in counts}
         kind = max(counts, key=lambda k: (counts[k], top[k]))
+        reasons = sorted(
+            (v for v in pool if v.kind is kind and v.reason), key=lambda v: -v.confidence
+        )
         found[key] = ColumnVerdict(
-            path=key[1], kind=kind, confidence=round(top[kind], 3), agreed=counts[kind], calls=calls
+            path=key[1],
+            kind=kind,
+            confidence=round(top[kind], 3),
+            agreed=counts[kind],
+            calls=calls,
+            reason=reasons[0].reason if reasons else None,
         )
     return found
 
@@ -1414,7 +1426,7 @@ class _Run:
         if judge is None:
             return None
         try:
-            return judge.judge(part, rows, more)
+            return unquoted(judge.judge(part, rows, more), rows, more)
         except ClassifyError as error:
             self._failed(table, error)
             if self.patient:
@@ -2000,6 +2012,7 @@ def _gap(profiled: TableProfile, column: ColumnProfile, advice: Advice) -> Gap:
         f"the model judged it {verdict.kind}"
         + (f" at {verdict.path}" if verdict.path else "")
         + f" (confidence {verdict.confidence:.2f}, {verdict.agreed} of {verdict.calls} calls)"
+        + (f": {verdict.reason}" if verdict.reason else "")
         for verdict in _judged(column)
     )
     hits = sum(column.signals.values())

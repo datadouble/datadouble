@@ -41,7 +41,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import Protocol, runtime_checkable
@@ -282,6 +282,8 @@ class Verdict:
     path: str | None
     kind: Judged
     confidence: float
+    reason: str | None = None
+    """One sentence on why, in the judge's words; None when it gave none, or quoted a value."""
 
 
 @dataclass(slots=True)
@@ -369,6 +371,19 @@ class _RawVerdict(BaseModel):
     kind: Judged = Field(strict=False)
     """A JSON string, so read leniently; the enum still bounds it."""
     confidence: float = Field(ge=0, le=1)
+    reason: str = ""
+    """Left out by a judge that gives none."""
+
+
+REASON_LENGTH = 300
+"""The longest reason kept, in characters; a longer one is cut at a word."""
+
+
+def _reason(text: str) -> str | None:
+    reason = " ".join(text.split())
+    if len(reason) > REASON_LENGTH:
+        reason = reason[: REASON_LENGTH - 3].rsplit(" ", 1)[0] + "..."
+    return reason or None
 
 
 def _verdict(item: object, paths: Mapping[str, frozenset[str]]) -> Verdict | None:
@@ -380,7 +395,48 @@ def _verdict(item: object, paths: Mapping[str, frozenset[str]]) -> Verdict | Non
     if known is None or (raw.path and raw.path not in known):
         return None
     return Verdict(
-        column=raw.column, path=raw.path or None, kind=raw.kind, confidence=raw.confidence
+        column=raw.column,
+        path=raw.path or None,
+        kind=raw.kind,
+        confidence=raw.confidence,
+        reason=_reason(raw.reason),
+    )
+
+
+QUOTE_LENGTH = 4
+"""The shortest sampled value a reason may not contain."""
+
+
+def _plain(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+def unquoted(
+    judgement: Judgement, rows: Sequence[Row], more: Mapping[str, Sequence[str]]
+) -> Judgement:
+    """``judgement`` without the reasons that contain a value the judge read.
+
+    A reason leaves the session beside its verdict, so it may quote no sampled
+    value of :data:`QUOTE_LENGTH` characters or more, ignoring case and runs of
+    spaces. The verdict stays; only its reason goes.
+    """
+    values = {_plain(value) for row in rows for value in row.values() if value}
+    values.update(_plain(value) for found in more.values() for value in found)
+    values = {value for value in values if len(value) >= QUOTE_LENGTH}
+
+    def quotes(reason: str) -> bool:
+        plain = _plain(reason)
+        return any(value in plain for value in values)
+
+    return Judgement(
+        verdicts=[
+            replace(verdict, reason=None)
+            if verdict.reason is not None and quotes(verdict.reason)
+            else verdict
+            for verdict in judgement.verdicts
+        ],
+        dropped=judgement.dropped,
+        unreadable=judgement.unreadable,
     )
 
 

@@ -36,7 +36,7 @@ from pydantic import (
 )
 
 from datadouble.catalog import ColumnKind, Limit
-from datadouble.classify import Judged, Kind
+from datadouble.classify import REASON_LENGTH, Judged, Kind
 from datadouble.locales import Detector
 from datadouble.names import FileDigest, SpecName, check_name
 from datadouble.spec import (
@@ -155,6 +155,9 @@ Digest = Annotated[FileDigest, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
 
 Reasoning = Annotated[str, Field(min_length=1, max_length=8000)]
 """Why an actor did something, in its own words."""
+
+Reason = Annotated[str, Field(min_length=1, max_length=REASON_LENGTH)]
+"""A judge's one sentence on why it gave a verdict."""
 
 Text = Annotated[str, Field(min_length=1, max_length=8000)]
 """A question or an answer, in an actor's own words."""
@@ -427,6 +430,9 @@ class VerdictFact(_Model):
     """Calls that gave this kind."""
     calls: Count
     model: ModelName
+    reason: Reason | None = None
+    """Why, in one sentence of the judge's own words. The session drops a reason that
+    contains a value the judge read, so it may be left out."""
 
 
 class LabelFact(_Model):

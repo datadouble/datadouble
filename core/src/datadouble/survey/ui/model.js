@@ -911,7 +911,7 @@ export function describeFact(fact) {
     case "distinct":
       return `${fact.distinct} distinct of ${fact.sampled} sampled`;
     case "verdict":
-      return `verdict ${fact.kind}, confidence ${fact.confidence} (${fact.agreed} of ${fact.calls} calls, ${fact.model})`;
+      return `verdict ${fact.kind}, confidence ${fact.confidence} (${fact.agreed} of ${fact.calls} calls, ${fact.model})${fact.reason ? `: ${fact.reason}` : ""}`;
     case "label":
       return `label ${fact.kind}: ${fact.hits} of ${fact.checked}, best score ${fact.max_score} (${fact.model})`;
     case "example":
@@ -1368,8 +1368,11 @@ const WHY = {
  */
 export function whySuggested(verdict, choice) {
   const fact = verdict.fact;
-  const sure = `${Math.round(fact.confidence * 100)}%`;
-  const read = `The judge model ${fact.model} reads the column as ${fact.kind.replaceAll("_", " ")}, ${sure} sure; ${fact.agreed} of ${fact.calls} calls agreed (fact ${verdict.id}).`;
+  const kind = fact.kind.replaceAll("_", " ");
+  // The judge's own sentence when it gave one, else how sure it was and how many calls agreed.
+  const read = fact.reason
+    ? `The judge model ${fact.model} reads the column as ${kind}: ${fact.reason.replace(/[.!?]?$/, ".")} (fact ${verdict.id})`
+    : `The judge model ${fact.model} reads the column as ${kind}, ${Math.round(fact.confidence * 100)}% sure; ${fact.agreed} of ${fact.calls} calls agreed (fact ${verdict.id}).`;
   const because = WHY[fact.kind] ?? "That kind holds nothing personal, so its real values can be kept.";
   return `${read} ${because} Proposed: ${describeChoice(choice)}.`;
 }

@@ -95,8 +95,14 @@ list names (see
 [choosing the models](using/choosing-models.md)), what the subject holds. The
 judge reads the column's schema, the JSON paths found in it, and sampled rows
 of its whole table for context, and answers with a kind, such as `person`,
-`email` or `none`, and a confidence. Calls are merged as a survey merges
-them, so `agreed` says how many calls gave the kind. Asked about a column,
+`email` or `none`, a confidence, and a reason: one sentence in its own
+words, such as "Values are addresses at many domains". Calls are merged as
+a survey merges them, so `agreed` says how many calls gave the kind, and
+the reason is the surest one among the calls that gave it. The judge is
+told never to quote the rows, and the session checks: a reason that
+contains any value the judge read, of four characters or more, ignoring
+case and spacing, is dropped before it leaves, and the verdict keeps no
+reason. Asked about a column,
 `verdict` answers for the column and each of its paths. Asked about a path,
 it answers for that path only. Two names for one path, as under `shape`, get
 one verdict, merged from both. The judge doesn't read binary columns, so

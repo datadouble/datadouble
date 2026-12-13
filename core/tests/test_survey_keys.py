@@ -292,6 +292,7 @@ TEXT_FIELDS = {
     "CountFact.condition": "a condition a driver wrote",
     "StructureFact.type": "the catalog's type name",
     "VerdictFact.model": "a model name",
+    "VerdictFact.reason": "the judge's own sentence, dropped if it contains a sampled value",
     "LabelFact.model": "a model name",
     "ExampleFact.example": "a synthetic example the judge wrote",
     "ExampleFact.model": "a model name",
@@ -388,6 +389,7 @@ def test_inquiry_answers_hold_only_reviewed_text_fields() -> None:
                 found.add(f"{item.__name__}.{name}")
     assert found <= set(TEXT_FIELDS)
     assert "ExampleFact.example" in found
+    assert "VerdictFact.reason" in found
 
 
 def test_no_field_is_named_for_a_value() -> None:

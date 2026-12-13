@@ -306,7 +306,9 @@ value cut to 500 characters, and more values of its sparse columns (see
 [Load on the source](#load)). The model answers for each column, and each
 JSON path in one, with a kind (`person`, `email`, `phone_number`, `address`,
 `location`, `national_id`, `payment_card`, `date_of_birth`, `ip_address`,
-`credential`, `free_text` or `none`) and a confidence. A table whose rows
+`credential`, `free_text` or `none`), a confidence and a reason, one
+sentence in its own words that quotes no value (the survey drops one that
+does; see [verdict](../inquiries.md#verdict)). A table whose rows
 run past about 100,000 characters is judged in up to three calls, each with
 different rows, and the answers are merged: if any call says a column is
 personal, it is, and `agreed` says how many calls gave that kind.
