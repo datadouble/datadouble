@@ -1152,7 +1152,10 @@ A subject nobody decided blocks nothing, because a build already does
 something with it: it keeps a table with no disposition, and copies the
 real values of a column or JSON path of a kept table with no handling. Its
 row says so, as `keep · default` or `keep real · default`, or `keep real ·
-judge` when the judge found nothing personal in it. Its card says it in a
+judge` when the judge found nothing personal in it. When the judge read a
+column as something personal and nobody has decided it, the row says what
+the judge read, such as `keep real · judge read free text`, in the warning
+color, so a column that may hold personal data never looks settled. Its card says it in a
 sentence, such as **Kept real: the judge found nothing personal**, **Kept
 real: nobody has judged it yet**, or the kind the judge read it as, and offers
 **Confirm** where that is the likely answer, on a table and on a column the

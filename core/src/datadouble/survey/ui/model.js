@@ -791,7 +791,9 @@ export function shortActor(actor) {
  * accepted it, or `spec` when it came from the starting spec; a table
  * pattern names itself; a hook is its own source; a subject nobody decided
  * says what a build does anyway, by `default`, or by the `judge` when the
- * judge found nothing personal in it. An open proposal that would change
+ * judge found nothing personal in it. One the judge read as something
+ * personal says what the judge read, with `warn` set, so a column that may
+ * hold personal data never looks settled. An open proposal that would change
  * that is `proposed`, shown as `text → proposed`; one that would leave it
  * as it is only names who proposed it.
  */
@@ -801,10 +803,11 @@ export function rowSummary(node) {
   let text = "";
   let by = null;
   let pattern = null;
+  let warn = false;
   const live = currentLive(node.summary, channel);
   const hook = node.summary?.rewritten_by?.[0];
   if (node.level !== "table" && node.level !== "column" && node.level !== "path") {
-    return { text, by, proposed: null, pattern };
+    return { text, by, warn, proposed: null, pattern };
   }
   if (live !== null) {
     text = describeChoice(live.choice);
@@ -817,16 +820,26 @@ export function rowSummary(node) {
     text = hook.label;
   } else if (node.kept) {
     text = node.level === "table" ? "keep" : "keep real";
-    by = node.summary?.judged === "none" ? "judge" : "default";
+    const judged = node.summary?.judged ?? null;
+    if (judged === "none") {
+      by = "judge";
+    } else if (node.level !== "table" && judged !== null) {
+      by = `judge read ${judged.replaceAll("_", " ")}`;
+      warn = true;
+    } else {
+      by = "default";
+    }
   }
   let proposed = proposal === null ? null : describeChoice(proposal.choice);
   if (proposed !== null && proposed === text) {
     by = shortActor(proposal.by);
     proposed = null;
+    warn = false;
   } else if (proposed !== null) {
     by = null;
+    warn = false;
   }
-  return { text, by, proposed, pattern };
+  return { text, by, warn, proposed, pattern };
 }
 
 /**
