@@ -396,12 +396,13 @@ def _mentioned(state: State, request: str, shown: SubjectKey | None) -> list[Jso
 
 def _change(state: State, change: Change) -> JsonValue:
     subject, channel = slot(state, change)
+    decision = None if change.decision is None else state.decisions[change.decision]
     return {
         "id": change.id,
         "kind": str(change.kind),
         "subject": str(subject),
-        "channel": str(channel),
-        "choice": _json(state.decisions[change.decision].choice),
+        "channel": None if channel is None else str(channel),
+        "choice": None if decision is None else _json(decision.choice),
         "undone": change.undone is not None,
     }
 

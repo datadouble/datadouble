@@ -12,6 +12,10 @@ entry here says how to move to it.
 
 ### Added
 
+- **Undo a code base's change**: adding or removing a code base in a
+  refine session is a change in `GET /changes`, and an owner undoes it as
+  any other: an addition is removed again, and a removal puts the code base
+  back at the revision it left, with its uses.
 - **A judge says why**: each verdict carries the judge's one-sentence
   reason, which the survey stores on the `verdict` fact and the web view
   shows beside a proposal it made. A reason that contains any value the

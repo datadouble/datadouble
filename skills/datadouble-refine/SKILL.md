@@ -148,7 +148,9 @@ a self-signed certificate, the fingerprint.
    first, and which of those they undid. A person may change a decision
    outright, or take back an acceptance or a rejection: don't propose again
    what a person just changed or undid unless new facts say otherwise, and
-   then say why.
+   then say why. Adding and removing a code base are changes too
+   (`add_code`, `remove_code`); when one is undone, the code base's uses
+   come or go with it, so read the subjects you cited them on again.
 10. **Repeat** until `list_subjects` is empty or holds only proposals
     waiting for a person. Then tell the person what you proposed and what is
     waiting for them. Point them at the session's web view

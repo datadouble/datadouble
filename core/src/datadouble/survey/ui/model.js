@@ -1064,8 +1064,16 @@ export function actionsFor(decision, decides) {
 
 /** A change in GET /changes, as the Changes drawer says it. */
 export function describeChange(change) {
-  const what = describeChoice(change.choice);
   const subject = change.subject;
+  // A code base's change has no choice: it names the code base at the revision it added or removed.
+  const code = {
+    add_code: { text: `Added code base ${subject}`, note: "undo takes it out again, with its uses" },
+    remove_code: { text: `Removed code base ${subject}`, note: "undo puts it back at that revision, with its uses" },
+  }[change.kind];
+  if (code !== undefined) {
+    return code;
+  }
+  const what = describeChoice(change.choice);
   const verbs = {
     change: change.before === "unresolved" ? `Set ${subject} to` : `Changed ${subject} to`,
     accept: `Accepted on ${subject}:`,

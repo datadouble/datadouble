@@ -1089,6 +1089,8 @@ class CodeAdded(_About):
     """The environment variable on the session's server that holds a token for a git URL."""
     pinned: Pinning | None = None
     """What the revision is; none for a code base an agent added at a revision it read."""
+    undoes: Seq | None = None
+    """The removal this puts back, if an undo wrote it."""
 
 
 class CodeUpdated(_About):
@@ -1103,6 +1105,8 @@ class CodeRemoved(_About):
     """A code base leaves the survey; the subject is its current revision."""
 
     type: Literal["code.removed"] = "code.removed"
+    undoes: Seq | None = None
+    """The addition this takes back, if an undo wrote it."""
 
 
 _INQUIRY_PARAMETERS: dict[InquiryKind, frozenset[str]] = {

@@ -581,7 +581,12 @@ class State:
             event.undoes
             if isinstance(
                 event,
-                DecisionAccepted | DecisionSuperseded | DecisionUnconfirmed | DecisionReopened,
+                DecisionAccepted
+                | DecisionSuperseded
+                | DecisionUnconfirmed
+                | DecisionReopened
+                | CodeAdded
+                | CodeRemoved,
             )
             else None
         )

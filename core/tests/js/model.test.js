@@ -753,6 +753,10 @@ test("a change in the drawer says what it did, what it replaced and what undo do
     note: "was keep real · undo makes it read as from spec again",
   });
   assert.deepEqual(change("lock"), { text: "lock on crm.contacts.email: fake: email", note: "" });
+  // A code base's change has no choice to describe.
+  const code = (kind) => model.describeChange({ kind, subject: "code/app@abc123", channel: null, choice: null, before: "absent", replaced: null });
+  assert.deepEqual(code("add_code"), { text: "Added code base code/app@abc123", note: "undo takes it out again, with its uses" });
+  assert.deepEqual(code("remove_code"), { text: "Removed code base code/app@abc123", note: "undo puts it back at that revision, with its uses" });
 });
 
 // Following the session

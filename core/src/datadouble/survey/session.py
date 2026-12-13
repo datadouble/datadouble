@@ -41,6 +41,7 @@ import dataclasses
 import datetime as dt
 import fcntl
 import getpass
+import itertools
 import json
 import os
 import queue
@@ -64,7 +65,15 @@ from datadouble.survey import rights, sql
 from datadouble.survey.adopt import Start, adopt, catalog_facts, table_keys
 from datadouble.survey.authority import LockRecord
 from datadouble.survey.budgets import Ledger, Spend, charging, metered
-from datadouble.survey.changes import Change, changes, extending, slot, undoing, why_not
+from datadouble.survey.changes import (
+    Change,
+    ChangeKind,
+    changes,
+    extending,
+    slot,
+    undoing,
+    why_not,
+)
 from datadouble.survey.claims import Claim, Claims
 from datadouble.survey.drift import drift
 from datadouble.survey.hooks import AFTER_TRANSFORM, HookCheck, HookEntry, read_hooks, suspects
@@ -1470,6 +1479,9 @@ class Refine:
         they still decide at its subject.
         """
         subject, channel = slot(self.state, change)
+        if channel is None:
+            rights.require(self.state, caller, None, Role.OWNER, "undo a code base's change")
+            return
         if caller.actor.id != self.owner.id:
             rights.require(self.state, caller, subject, Role.DECIDER, "undo a change")
         rights.unlocked(self.state, caller, subject, channel, "undo a change")
@@ -1501,6 +1513,8 @@ class Refine:
             if reason is not None:
                 message = f"change {seq} can't be undone: {reason}"
                 raise RefusedError(message)
+            if change.code is not None:
+                return self._undo_code(caller, change, change.code, request.reasoning)
             before = len(self.survey.events)
             with self.batched():
                 for event in undoing(self.state, change, caller.actor, request.reasoning):
@@ -1508,6 +1522,71 @@ class Refine:
                     if isinstance(written, DecisionSuperseded):
                         self._flag(written.decision)
             return Written(self.survey.events[before], tuple(self.survey.events[before + 1 :]))
+
+    def _undo_code(
+        self, caller: Caller, change: Change, code: CodeKey, reasoning: str | None
+    ) -> Written:
+        """Take back a code base's addition, or put back the code base a removal took out.
+
+        A code base put back is at the revision it left, with the uses its
+        removal contradicted observed again; a rescan moves it on.
+        """
+        before = len(self.survey.events)
+        with self.batched():
+            if change.kind is ChangeKind.ADD_CODE:
+                current = self._base(code.name)
+                self._append(
+                    CodeRemoved(
+                        actor=caller.actor, subject=current, undoes=change.id, reasoning=reasoning
+                    )
+                )
+                self._retire(code.name, [], f"undoing change {change.id} took code base out")
+                coding.forget(self._cache(code.name))
+            else:
+                self._append(self._readded(caller, change, code, reasoning))
+                for record in self._removed_uses(change.id):
+                    self._append(
+                        FactObserved(
+                            actor=caller.actor,
+                            subject=record.subject,
+                            fact=record.fact,
+                            reasoning=reasoning,
+                        )
+                    )
+        return Written(self.survey.events[before], tuple(self.survey.events[before + 1 :]))
+
+    def _readded(
+        self, caller: Caller, change: Change, code: CodeKey, reasoning: str | None
+    ) -> CodeAdded:
+        """The code base a removal took out, added again where and as it was read."""
+        added = next(
+            event
+            for event in reversed(self.survey.events[: change.id])
+            if isinstance(event, CodeAdded)
+            and isinstance(event.subject, CodeKey)
+            and event.subject.name == code.name
+        )
+        return CodeAdded(
+            actor=caller.actor,
+            subject=code,
+            location=added.location,
+            ref=added.ref,
+            paths=added.paths,
+            credentials=added.credentials,
+            pinned=added.pinned,
+            undoes=change.id,
+            reasoning=reasoning,
+        )
+
+    def _removed_uses(self, removal: int) -> list[FactRecord]:
+        """The uses a code base's removal, event ``removal``, contradicted right after it."""
+        after = itertools.takewhile(
+            lambda event: isinstance(event, FactContradicted) and event.actor == self.actor,
+            self.survey.events[removal:],
+        )
+        return [
+            self.state.facts[event.fact] for event in after if isinstance(event, FactContradicted)
+        ]
 
     def reject(self, caller: Caller, decision: int, request: Note) -> Written:
         """Reject a proposed decision."""

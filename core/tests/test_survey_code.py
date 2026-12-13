@@ -7,6 +7,7 @@ Every repository here is a local one in a temporary directory, read by path or
 by a ``file://`` URL, so no test reaches the network.
 """
 
+import dataclasses
 import json
 import os
 import subprocess
@@ -19,6 +20,7 @@ from test_survey_session import ANA, MAPPER, NEW, Rows
 from datadouble.catalog import ColumnKind
 from datadouble.names import ColumnName
 from datadouble.survey import code
+from datadouble.survey.changes import Change, ChangeKind
 from datadouble.survey.code import CodeError, Found, Where, check, is_url, references, snapshot
 from datadouble.survey.keys import CodeKey, ColumnKey, TableKey
 from datadouble.survey.model import (
@@ -44,6 +46,7 @@ from datadouble.survey.session import (
     AddCode,
     Caller,
     CodeUseFound,
+    Decide,
     Note,
     NotFoundError,
     Propose,
@@ -494,3 +497,84 @@ def test_only_an_owner_adds_or_removes_a_code_base(refine: Refine, repository: P
     assert refine.rescan_code(ben, "web-app", note) == Rescanned(key, refine.version(key))
     with pytest.raises(ForbiddenError, match="only an owner may remove a code base"):
         refine.remove_code(ben, "web-app", note)
+
+
+def _changed(refine: Refine, seq: int) -> tuple[Change, str | None]:
+    return next((change, why) for change, why in refine.changes(ANA) if change.id == seq)
+
+
+def test_adding_and_removing_a_code_base_are_changes_undo_takes_back(
+    refine: Refine, repository: Path
+) -> None:
+    added = add(refine, f"file://{repository}", ref="main")
+    key = added.event.subject
+    assert isinstance(key, CodeKey)
+    change, why = _changed(refine, added.event.seq)
+    assert (change.kind, change.code, change.decision, change.before) == (
+        ChangeKind.ADD_CODE,
+        key,
+        None,
+        "absent",
+    )
+    assert change.events == (added.event.seq, *(event.seq for event in added.also))
+    assert why is None
+    undone = refine.undo(ANA, change.id, Decide(reasoning="r", if_version=refine.version(key)))
+    assert isinstance(undone.event, CodeRemoved)
+    assert undone.event.undoes == change.id
+    assert {e.fact for e in undone.also if isinstance(e, FactContradicted)} == {
+        e.seq for e in added.also
+    }
+    assert refine.state.code == {}
+    assert not (refine.directory / "code" / "web-app.git").exists()
+    assert _changed(refine, change.id) == (
+        dataclasses.replace(change, undone=undone.event.seq),
+        f"event {undone.event.seq} already undid it",
+    )
+    # A removal is undone too: the code base comes back where and as it was read,
+    # at the revision it left, with its uses.
+    again = add(refine, f"file://{repository}", ref="main", if_version=refine.version(key))
+    removed = refine.remove_code(
+        ANA, "web-app", Note(reasoning="r", if_version=refine.version(key))
+    )
+    blocked = _changed(refine, again.event.seq)[1]
+    assert (
+        blocked == f"change {removed.event.seq} came after it on code base web-app; undo that first"
+    )
+    gone, why = _changed(refine, removed.event.seq)
+    assert (gone.kind, gone.before, gone.events, why) == (
+        ChangeKind.REMOVE_CODE,
+        "present",
+        (removed.event.seq,),
+        None,
+    )
+    back = refine.undo(ANA, gone.id, Decide(reasoning="r", if_version=refine.version(key)))
+    assert isinstance(back.event, CodeAdded)
+    assert (back.event.subject, back.event.location, back.event.ref, back.event.undoes) == (
+        key,
+        f"file://{repository}",
+        "main",
+        gone.id,
+    )
+    assert uses(back) == uses(again)
+    assert refine.state.code == {"web-app": key.revision}
+    assert refine.rescan_code(
+        ANA, "web-app", Note(reasoning="r", if_version=refine.version(key))
+    ) == Rescanned(key, refine.version(key))
+
+
+def test_a_code_base_change_the_survey_moved_past_cant_be_undone(refine: Refine) -> None:
+    key = CodeKey("jobs", "1a2b")
+    added = refine.survey.append(CodeAdded(actor=ANA.actor, subject=key, reasoning="r"))
+    refine.record(CodeRemoved(actor=ACTOR, subject=key, reasoning="the session took it out"))
+    assert _changed(refine, added.seq)[1] == "code base jobs is no longer in the survey"
+    refine.record(CodeAdded(actor=ACTOR, subject=key, reasoning="the session put it back"))
+    removed = refine.survey.append(CodeRemoved(actor=ANA.actor, subject=key, reasoning="r"))
+    refine.record(CodeAdded(actor=ACTOR, subject=key, reasoning="and back again"))
+    assert _changed(refine, removed.seq)[1] == "code base jobs is in the survey again, at 1a2b"
+    with pytest.raises(RefusedError, match="which isn't before it in the log"):
+        refine.survey.append(CodeRemoved(actor=ANA.actor, subject=key, undoes=99, reasoning="r"))
+    # Only an owner undoes a code base's change, as only an owner makes one:
+    # its maker, once no longer an owner, can't.
+    demoted = Caller(ANA.actor, Role.CONTRIBUTOR)
+    with pytest.raises(ForbiddenError, match="only an owner may undo a code base's change"):
+        refine.undo(demoted, removed.seq, Decide(reasoning="r", if_version=refine.version(key)))
