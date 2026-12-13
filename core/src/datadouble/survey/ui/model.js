@@ -361,10 +361,10 @@ export function confirmable(node) {
  * only sign of it.
  */
 export const STATUSES = [
-  { id: "unresolved", icon: "⨯", label: "Unresolved", help: "The session counts it unresolved: a proposal, a stale decision or an open question waits for a person" },
-  { id: "proposed", icon: "◐", label: "Proposed", help: "Has a proposal waiting for a person" },
   { id: "question", icon: "?", label: "Question", help: "Has an open question" },
   { id: "stale", icon: "⟳", label: "Stale", help: "Rests on something that changed" },
+  { id: "proposed", icon: "◐", label: "Proposed", help: "Has a proposal waiting for a person" },
+  { id: "unresolved", icon: "⨯", label: "Unresolved", help: "The session counts it unresolved for a reason none of the other statuses names" },
   { id: "unreviewed", icon: "◇", label: "Unreviewed", help: "Accepted by the session or an agent, or kept because nobody decided, and no person has looked" },
   { id: "accepted", icon: "✓", label: "Accepted", help: "A person accepted it" },
   { id: "adopted", icon: "≡", label: "From spec", help: "Adopted from the spec the survey started from, not yet confirmed" },
@@ -374,7 +374,7 @@ export const STATUSES = [
 const ORDER = STATUSES.map((status) => status.id);
 
 /** The statuses that wait for a person. */
-export const ATTENTION = ["unresolved", "proposed", "question", "stale", "unreviewed"];
+export const ATTENTION = ["question", "stale", "proposed", "unresolved", "unreviewed"];
 
 /** A status's icon, word and help, by id. */
 export function statusInfo(id) {
@@ -399,14 +399,14 @@ function moreUrgent(a, b) {
 export function statusOf(node) {
   const summary = node.summary;
   if (summary !== null) {
-    if (summary.proposed.length > 0) {
-      return "proposed";
-    }
     if (summary.questions.length > 0) {
       return "question";
     }
     if (summary.stale.length > 0) {
       return "stale";
+    }
+    if (summary.proposed.length > 0) {
+      return "proposed";
     }
     if (summary.unresolved) {
       return "unresolved";
@@ -613,14 +613,12 @@ export function formatHash(view) {
 
 /**
  * Whether a node passes the view on its own, without what is below it: its
- * status is one the view shows, or the view shows Unresolved and the session
- * counts it unresolved, its key matches the name filter, and it
+ * status is one the view shows, its key matches the name filter, and it
  * changed when the view asks. `marks` holds the survey's `session` (the
  * session.opened event) and `pulled` (the last pull's event, or 0 before any).
  */
 export function passes(node, view, marks) {
-  const shown = (node.status !== null && view.show.includes(node.status)) || (node.unresolved && view.show.includes("unresolved"));
-  if (!shown) {
+  if (node.status === null || !view.show.includes(node.status)) {
     return false;
   }
   if (!nameMatches(view.q, node.key ?? node.fullName)) {
@@ -688,13 +686,9 @@ export function visibleRows(tree, view, marks, open, shown) {
   return rows;
 }
 
-/**
- * How many subjects in the schema tree have each status. Unresolved counts
- * every subject the session counts unresolved, whatever its own status says
- * (proposed, question or stale), so the toggle shows all that waits.
- */
+/** How many subjects in the schema tree have each status; each has one, so they add up to the subjects. */
 export function statusCounts(tree) {
-  return Object.fromEntries(ORDER.map((id) => [id, id === "unresolved" ? tree.root.below : (tree.root.tally[id] ?? 0)]));
+  return Object.fromEntries(ORDER.map((id) => [id, tree.root.tally[id] ?? 0]));
 }
 
 /** Whether a summary of a size, pattern, code base or policy waits for a person. */
@@ -762,38 +756,62 @@ export function describeChoice(choice) {
   }
 }
 
-/** What a build does with an undecided node, in a row: the short form beside a proposal. */
-function keptWords(node, proposed) {
-  if (!node.kept) {
-    return "";
+/** Who an actor is, in a word or two, for a row: a person or agent by id, the survey, the session, its judge. */
+export function shortActor(actor) {
+  if (actor.kind === "session") {
+    if (actor.model) {
+      return "judge";
+    }
+    return actor.id.replace(/^session\//, "");
   }
-  return proposed === null ? node.kept : node.kept.split(":")[0];
+  if (actor.kind === "unknown") {
+    return "hand edit";
+  }
+  return actor.id;
 }
 
-/** What a row says about its subject: its current decision, and a proposal as `old → new`. */
+/**
+ * What a row says about its subject, one thing at a time: what a build will
+ * do with it (`text`), then who said so (`by`). A decision names who last
+ * accepted it, or `spec` when it came from the starting spec; a table
+ * pattern names itself; a hook is its own source; a subject nobody decided
+ * says what a build does anyway, by `default`, or by the `judge` when the
+ * judge found nothing personal in it. An open proposal that would change
+ * that is `proposed`, shown as `text → proposed`; one that would leave it
+ * as it is only names who proposed it.
+ */
 export function rowSummary(node) {
-  const summary = node.summary;
-  const proposal = newestProposal(summary);
-  const proposed = proposal === null ? null : describeChoice(proposal.choice);
-  if (node.level === "table") {
-    const own = currentChoice(node, "disposition");
-    if (own === null && node.covered) {
-      return { text: `${node.covered.disposition.replaceAll("_", " ")} by ${node.covered.glob}`, proposed, pattern: node.covered.glob };
-    }
-    return { text: own === null ? keptWords(node, proposed) : describeChoice(own), proposed, pattern: null };
+  const proposal = newestProposal(node.summary);
+  const channel = node.level === "table" ? "disposition" : "handling";
+  let text = "";
+  let by = null;
+  let pattern = null;
+  const live = currentLive(node.summary, channel);
+  const hook = node.summary?.rewritten_by?.[0];
+  if (node.level !== "table" && node.level !== "column" && node.level !== "path") {
+    return { text, by, proposed: null, pattern };
   }
-  if (node.level === "column" || node.level === "path") {
-    const hook = node.summary?.rewritten_by?.[0];
-    const own = currentChoice(node, "handling");
-    if (own !== null) {
-      return { text: describeChoice(own), proposed, pattern: null };
-    }
-    if (hook !== undefined) {
-      return { text: hook.label, proposed, pattern: null };
-    }
-    return { text: keptWords(node, proposed), proposed, pattern: null };
+  if (live !== null) {
+    text = describeChoice(live.choice);
+    by = live.review === "adopted" ? "spec" : shortActor(live.by);
+  } else if (node.level === "table" && node.covered) {
+    text = node.covered.disposition.replaceAll("_", " ");
+    by = `pattern ${node.covered.glob}`;
+    pattern = node.covered.glob;
+  } else if (node.level !== "table" && hook !== undefined) {
+    text = hook.label;
+  } else if (node.kept) {
+    text = node.level === "table" ? "keep" : "keep real";
+    by = node.summary?.judged === "none" ? "judge" : "default";
   }
-  return { text: "", proposed: null, pattern: null };
+  let proposed = proposal === null ? null : describeChoice(proposal.choice);
+  if (proposed !== null && proposed === text) {
+    by = shortActor(proposal.by);
+    proposed = null;
+  } else if (proposed !== null) {
+    by = null;
+  }
+  return { text, by, proposed, pattern };
 }
 
 /**
@@ -812,7 +830,8 @@ export function rowActions(node, role) {
   const proposal = newestProposal(summary);
   if (proposal !== null && decides) {
     const what = describeChoice(proposal.choice);
-    actions.push({ action: "accept", icon: "✓", label: `Accept ${what}` }, { action: "reject", icon: "✕", label: `Reject ${what}` });
+    const verb = rowSummary(node).proposed === null ? "Confirm" : "Accept";
+    actions.push({ action: "accept", icon: "✓", label: `${verb} ${what}` }, { action: "reject", icon: "✕", label: `Reject ${what}` });
   }
   if ((summary?.questions ?? []).length > 0) {
     actions.push({ action: "answer", icon: "↳", label: "Answer the question" });

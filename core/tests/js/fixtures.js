@@ -32,6 +32,7 @@ function defaultChoice(channel) {
  * - `proposals` lists open proposals' choices; `proposed` lists bare ids of more.
  * - `stale`, `questions` and `rewrittenBy` fill those lists as given.
  * - `judged` is the kind the newest verdict gives it, if any.
+ * - `unresolved` overrides what the session would say, for a reason the page has no name for.
  */
 export function summary(key, kind, parent, options = {}) {
   const current = {};
@@ -72,7 +73,7 @@ export function summary(key, kind, parent, options = {}) {
     adopted,
     questions: options.questions ?? [],
     inquiries: [],
-    unresolved: Boolean(proposed.length || options.stale?.length || options.questions?.length),
+    unresolved: options.unresolved ?? Boolean(proposed.length || options.stale?.length || options.questions?.length),
     judged: options.judged ?? null,
     live,
     locks: [],
