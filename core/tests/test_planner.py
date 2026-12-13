@@ -688,6 +688,66 @@ anonymize:
     assert rules["public.users.name"] == FixedRule(fixed=True)
 
 
+def test_fixed_values_fill_dates_times_flags_and_numbers() -> None:
+    live = shop()
+    users = live.tables[0]
+    kinds = {
+        "email": (ColumnKind.DATE, "date"),
+        "name": (ColumnKind.TIMESTAMP, "timestamp"),
+        "created": (ColumnKind.BOOLEAN, "boolean"),
+        "note": (ColumnKind.DECIMAL, "numeric(6,2)"),
+    }
+    columns = tuple(
+        c.model_copy(update={"kind": kinds[c.name][0], "type": kinds[c.name][1]})
+        if c.name in kinds
+        else c
+        for c in users.columns
+    )
+    typed = live.model_copy(
+        update={"tables": (users.model_copy(update={"columns": columns}), *live.tables[1:])}
+    )
+    body = """
+anonymize:
+  users:
+    email:
+      fixed: "2001-02-03"
+    name:
+      fixed: "2001-02-03 04:05:06"
+    created:
+      fixed: true
+    note:
+      fixed: 12.5
+"""
+    rules = {str(r.column): r for r in planned(body, live=typed, lock=typed).anonymization}
+    assert rules["public.users.created"].kind is ColumnKind.BOOLEAN
+    wrong = """
+anonymize:
+  users:
+    email:
+      fixed: "tomorrow"
+    name:
+      fixed: "2001-02-03 04:05:06Z"
+    created:
+      fixed: 1
+    note:
+      fixed: 12345.678
+"""
+    with pytest.raises(PlanError) as caught:
+        planned(wrong, live=typed, lock=typed)
+    assert caught.value.problems == (
+        "public.users.email is a date column, and the fixed value isn't a date such as 2001-02-03",
+        (
+            "public.users.name is a timestamp column, and the fixed value has a time zone; give"
+            " the time without one, as the copy's server reads it"
+        ),
+        "public.users.created is a boolean column, and the fixed value isn't true or false",
+        (
+            "public.users.note is a numeric(6,2) column, which holds 2 decimal places, and the"
+            " fixed value has 3"
+        ),
+    )
+
+
 def test_fixed_values_a_column_cannot_store_fail_the_plan() -> None:
     caps = CAPABILITIES.model_copy(
         update={"limits": (TypeLimit(pattern=r"varchar\((\d+)\)", unit=LimitUnit.CHARACTERS),)}
@@ -727,7 +787,7 @@ anonymize:
     assert caught.value.problems == (
         "public.users.email holds at most 4 characters, and the fixed value is 12 long",
         "public.users.name cannot be null, so the null rule cannot apply",
-        "public.users.created is a integer column; this rule needs text",
+        "public.users.created is an integer column, and the fixed value isn't an integer",
         (
             "public.users.note stores the LATIN1 character set, which can't hold every"
             " character of the fixed value"

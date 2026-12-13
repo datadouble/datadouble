@@ -18,7 +18,7 @@ from datadouble.planner import PlannedRule
 from datadouble.programs import Completed
 from datadouble.runtime import Container, Server
 from datadouble.settings import SettingsError, parse_settings
-from datadouble.spec import FakerKind, FakerRule, FixedRule, NullOptions, NullRule, Rule
+from datadouble.spec import FakerKind, FakerRule, FixedRule, FixedValue, NullOptions, NullRule, Rule
 from datadouble.subset import (
     AllOf,
     AllRows,
@@ -50,7 +50,7 @@ from datadouble_elasticsearch.server import (
     start_command,
 )
 from datadouble_elasticsearch.source import is_open, keys, mapped, table_columns
-from datadouble_elasticsearch.working import changer, check_snapshot, serve_command
+from datadouble_elasticsearch.working import changer, check_snapshot, serve_command, typed_fixed
 
 AS_OF = dt.datetime(2026, 1, 2, tzinfo=dt.UTC)
 CITY = ColumnName("address.city")
@@ -337,3 +337,18 @@ def test_null_and_value_changers() -> None:
     assert swap("a") == "b"
     fixed = changer(rule(FixedRule(fixed=-5)), {"1": "-5", "a": "-5"})
     assert fixed([1, "a"]) == [-5, "-5"]
+
+
+def test_fixed_values_keep_a_field_s_json_type() -> None:
+    column = ColumnRef(table=TableName.of("t"), column=ColumnName("n"))
+
+    def rule(kind: ColumnKind, value: FixedValue) -> PlannedRule:
+        return PlannedRule(column=column, kind=kind, type="t", rule=FixedRule(fixed=value))
+
+    flag = changer(rule(ColumnKind.BOOLEAN, value=True), {})
+    assert flag([False, None, {"a": 1}]) == [True, None, {"a": 1}]
+    assert changer(rule(ColumnKind.FLOAT, 1.5), {})(3) == 1.5
+    assert changer(rule(ColumnKind.DECIMAL, "2.25"), {})("9.99") == 2.25
+    when = changer(rule(ColumnKind.TIMESTAMP, "2001-02-03 04:05:06"), {})
+    assert when(981173106000) == "2001-02-03T04:05:06"
+    assert typed_fixed(rule(ColumnKind.TEXT, "x")) is None

@@ -16,6 +16,7 @@ from datadouble.engine import EngineError
 from datadouble.names import ColumnName, TableName
 from datadouble.registry import installed
 from datadouble.runtime import Completed, Container, Server
+from datadouble.spec import FixedRule
 from datadouble.subset import (
     AllOf,
     AllRows,
@@ -30,7 +31,7 @@ from datadouble_mongodb import MongoEngine
 from datadouble_mongodb.filters import as_document, as_list, keys, lookup, parse, query
 from datadouble_mongodb.server import MongoServer, Tools, default_image, upsert_user
 from datadouble_mongodb.source import sampled_columns, schema_columns
-from datadouble_mongodb.working import DatabaseInfo
+from datadouble_mongodb.working import DatabaseInfo, typed_fixed
 
 AS_OF = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
 C = ColumnName
@@ -184,3 +185,12 @@ def test_engine(tmp_path: Path) -> None:
         "datadouble",
     )
     assert engine.server(tmp_path, "mongo:9.0.8").image == "mongo:9.0.8"
+
+
+def test_fixed_values_keep_a_field_s_bson_type() -> None:
+    assert typed_fixed(FixedRule(fixed=True), ColumnKind.BOOLEAN) is True
+    assert typed_fixed(FixedRule(fixed=2), ColumnKind.FLOAT) == 2.0
+    assert typed_fixed(FixedRule(fixed="2.50"), ColumnKind.DECIMAL) == Decimal128("2.50")
+    assert typed_fixed(FixedRule(fixed="2001-02-03 04:05:06"), ColumnKind.TIMESTAMP) == (
+        dt.datetime(2001, 2, 3, 4, 5, 6, tzinfo=dt.UTC)
+    )

@@ -126,6 +126,12 @@ def harness(tmp_path: Path) -> EngineHarness:
         sample_column=ColumnRef(table=TableName.of("Contact"), column=ColumnName("Email")),
         scratch=scratch,
         runtime=runtime_for_tests(),
+        typed_columns=(
+            ColumnRef(table=TableName.of("Contact"), column=ColumnName("HasOptedOutOfEmail")),
+            ColumnRef(table=TableName.of("Opportunity"), column=ColumnName("CloseDate")),
+            ColumnRef(table=TableName.of("Opportunity"), column=ColumnName("Amount")),
+            ColumnRef(table=TableName.of("Opportunity"), column=ColumnName("Probability")),
+        ),
         snapshot=False,
     )
 

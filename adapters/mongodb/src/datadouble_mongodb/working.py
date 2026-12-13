@@ -18,18 +18,20 @@ from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from bson import Decimal128
 from pydantic import BaseModel, ConfigDict
 from pymongo import UpdateMany
 from pymongo.database import Database
 from pymongo.errors import PyMongoError
 
 from datadouble import progress
-from datadouble.catalog import Requirement
+from datadouble.catalog import ColumnKind, Requirement
 from datadouble.engine import EngineError, RestoredImage, TableCount, Transformation, one_extract
 from datadouble.files import copy_tree, move_tree
+from datadouble.fixed import stored
 from datadouble.names import ColumnRef, TableName
 from datadouble.planner import Fixup, Plan, PlannedGroup, PlannedRule
-from datadouble.spec import ExpressionRule, Hook, ImageFormat, NullRule
+from datadouble.spec import ExpressionRule, FixedRule, Hook, ImageFormat, NullRule
 from datadouble.subset import Edge, EdgeMode
 from datadouble_mongodb.filters import Document, as_document, as_list, parse
 from datadouble_mongodb.server import MongoServer, Tools
@@ -243,6 +245,11 @@ class MongoWorking:
                         parse(where, _EPOCH, f"the `where` for {rule.column}") if where else {}
                     )
                     collection.update_many(match_, [{"$set": {field: value["value"]}}])
+                case FixedRule() if rule.kind in _TYPED:
+                    collection.update_many(
+                        {field: {"$type": _TYPED[rule.kind]}},
+                        {"$set": {field: typed_fixed(rule.rule, rule.kind)}},
+                    )
                 case _:
                     originals = [v for v in collection.distinct(field) if isinstance(v, str | int)]
                     mapping = transformation.mapper(rule, [str(v) for v in originals])
@@ -306,6 +313,32 @@ class MongoWorking:
             if image_format is ImageFormat.LOGICAL:
                 server.tool("mongorestore", [f"--archive={image / _ARCHIVE}", "--gzip"])
             yield MongoRestored(client[info.database])
+
+
+_TYPED: dict[ColumnKind, str] = {
+    ColumnKind.BOOLEAN: "bool",
+    ColumnKind.FLOAT: "double",
+    ColumnKind.DECIMAL: "decimal",
+    ColumnKind.TIMESTAMP: "date",
+}
+"""The BSON type a fixed value fills in each kind of field it writes as that type, not text."""
+
+
+def typed_fixed(rule: FixedRule, kind: ColumnKind) -> object:
+    """The BSON value ``rule`` writes in a boolean, number or date field of ``kind``.
+
+    A date without a time zone is read as UTC, as MongoDB stores every date.
+    """
+    text = stored(rule.fixed, kind)
+    match kind:
+        case ColumnKind.BOOLEAN:
+            return text == "1"
+        case ColumnKind.FLOAT:
+            return float(text)
+        case ColumnKind.DECIMAL:
+            return Decimal128(text)
+        case _:
+            return dt.datetime.fromisoformat(text).replace(tzinfo=dt.UTC)
 
 
 def _typed(original: object, replacement: str) -> object:

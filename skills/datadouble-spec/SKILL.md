@@ -244,10 +244,15 @@ strategy. Points people miss:
   country set to `US`, suggest `fixed: "0.0.0.0"` rather than an
   `expression` or a hook: it works on every engine and at JSON paths, and
   the build knows the column is handled. It takes a string, number, boolean
-  or `null` (`fixed: null` is `null: {}`); a text column stores the value's
-  text, an integer column takes only an integer, and other kinds need an
-  `expression`. Nulls stay null. The plan refuses a value longer than the
-  column, one with characters its character set can't store (PostgreSQL
+  or `null` (`fixed: null` is `null: {}`). A text column stores the value's
+  text; an integer column takes an integer; a decimal or float column a
+  number; a boolean column `true` or `false`; a date column
+  `"2001-02-03"`; a timestamp column `"2001-02-03 04:05:06"`, with no time
+  zone. Times of day, UUIDs, binary and JSON columns need an `expression`
+  (or `paths` inside JSON). Nulls stay null. The plan refuses a value of the
+  wrong kind, one with more decimal places or digits than a decimal
+  column's precision, one longer than the column, one with characters its
+  character set can't store (PostgreSQL
   and MySQL record the set), and any value in a column in a unique index,
   where two rows would share it: suggest a unique `faker` or `hash` there.
   On engines whose catalog doesn't record those, the transform fails

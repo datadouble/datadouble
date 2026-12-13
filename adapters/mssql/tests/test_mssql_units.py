@@ -272,6 +272,7 @@ def test_text_forms() -> None:
     assert as_text("c", "nvarchar") == "CAST(c AS NVARCHAR(MAX))"
     assert from_text("v", "image") == "CONVERT(VARBINARY(MAX), v, 2)"
     assert from_text("v", "int") == "v"
+    assert from_text("v", "datetime") == "CAST(v AS DATETIME2)"
     assert field(None) == struct.pack("<i", -1)
     assert field("") == struct.pack("<i", 0)
     assert field("é") == struct.pack("<i", 2) + "é".encode("utf-16-le")

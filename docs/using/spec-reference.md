@@ -218,7 +218,7 @@ The `files` engine adapter reads the tree. Each top-level directory is a table, 
 
 Replace each value with one value, the same in every row, such as `fixed: "0.0.0.0"`.
 
-The plan checks the value against the column: a text column takes any value, as its text, and an integer column takes an integer. The value must fit the column's length and character set, and a column in a unique index cannot take it. `fixed: null` is the same as `null: {}`. Rows whose value is null keep it, as with every strategy but `null` and `expression`.
+The plan checks the value against the column's kind and type. A text column takes any value, as its text; an integer column, an integer; a decimal or float column, a number; a boolean column, `true` or `false`; a date column, a date such as `"2001-02-03"`; and a timestamp column, a date and time without a time zone, such as `"2001-02-03 04:05:06"`. The value must fit the column's length, precision and character set, and a column in a unique index cannot take it. `fixed: null` is the same as `null: {}`. Rows whose value is null keep it, as with every strategy but `null` and `expression`.
 
 | Field | Type | Default | Description |
 |---|---|---|---|

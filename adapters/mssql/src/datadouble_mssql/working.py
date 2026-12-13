@@ -90,6 +90,7 @@ _PLACEHOLDERS: dict[ColumnKind, str] = {
     ColumnKind.UUID: "'00000000-0000-0000-0000-000000000000'",
 }
 _FROM_BINARY = frozenset({"binary", "varbinary", "image"})
+_ROUNDED_TIMES = frozenset({"datetime", "smalldatetime"})
 _EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
 _EXACT = "Latin1_General_100_BIN2"
 """Compares text by code point, so values a case-insensitive database treats as
@@ -132,9 +133,16 @@ def format_file(table: ExtractedTable) -> str:
 
 
 def from_text(value: str, system_type: str) -> str:
-    """An expression converting text written by ``as_text`` back to ``system_type``."""
+    """An expression converting text written by ``as_text``, or a fixed value, to ``system_type``.
+
+    ``datetime`` and ``smalldatetime`` read at most three digits of a second
+    from text, so their text goes through ``datetime2``, which reads seven
+    and rounds to what the column holds.
+    """
     if system_type in _FROM_BINARY:
         return compose("CONVERT(VARBINARY(MAX), {}, 2)", value)
+    if system_type in _ROUNDED_TIMES:
+        return compose("CAST({} AS DATETIME2)", value)
     return value
 
 

@@ -66,8 +66,9 @@ The plan checks that each rule fits its column:
 - `faker` needs a text column, except `date_of_birth`, which also takes date
   and timestamp columns;
 - `hash` and `format_preserving` need a text or integer column;
-- `fixed` needs a text column, or an integer column for an integer value,
-  and a value the column can store (see [one value in every row](#fixed));
+- `fixed` needs a text, integer, decimal, float, boolean, date or timestamp
+  column, and a value of that kind the column can store (see
+  [one value in every row](#fixed));
 - `null` needs a column that can be null;
 - `scrub` needs a text column;
 - `paths` needs a text column, or a JSON column on the SQL engines that
@@ -636,15 +637,46 @@ every engine that has column rules, and at JSON paths, because Datadouble
 applies it value by value like the other strategies above.
 
 The value is a string, a number, a boolean or `null`, and `fixed: null` is
-the same rule as `null: {}`. A text column stores the value as its text, so
-`fixed: true` stores `true` and `fixed: 8080` stores `8080`. An integer
-column takes only an integer. Other kinds of column, such as dates or
-booleans, take an expression instead.
+the same rule as `null: {}`. What else it can be depends on the kind of
+column, as the catalog records it:
+
+| Column | Takes | Example |
+| --- | --- | --- |
+| text | any value, stored as its text, so `true` stores `true` | `fixed: "US"` |
+| integer | an integer within 64 bits | `fixed: 0` |
+| decimal, float | a number, or a string holding one | `fixed: 9.99`, `fixed: "9.99"` |
+| boolean | `true` or `false` | `fixed: false` |
+| date | an ISO date, as a string | `fixed: "2001-02-03"` |
+| timestamp | an ISO date and time without a time zone, as a string | `fixed: "2001-02-03 04:05:06"` |
+
+A timestamp column also takes a date, which means its midnight, and a
+`T` between the date and the time works as well as a space. The copy's
+server reads a time without a zone in its session's time zone, and MongoDB
+stores it as UTC. Other kinds of column, such as times of
+day, UUIDs, binary or JSON, take no fixed value: use an
+[expression](#expressions), or a `paths` rule inside a JSON column.
+
+Datadouble hands every engine the value in one form per kind: a decimal
+written out in full, a boolean as `1` or `0`, a timestamp as
+`2001-02-03 04:05:06`. Each engine converts that form to the column's type,
+as it converts any replacement. On MongoDB, Elasticsearch and OpenSearch,
+a boolean, number or date field gets the value as a BSON or JSON value of
+its own type, not as text, so a date field still holds a date. Elasticsearch
+and OpenSearch dates are written as `2001-02-03T04:05:06`, which a date
+field's default format reads; a field mapped with a narrower format of its
+own may refuse it, and the build then fails naming the index.
 
 The plan refuses a value the column can't store, before anything is copied:
 
+- a value of the wrong kind for the column, such as `"tomorrow"` in a date
+  column or `1` in a boolean column;
 - a value longer than the column holds, measured as
   [the engine measures it](#column-limits);
+- a number with more decimal places or more digits before the point than a
+  decimal column's precision and scale allow, such as `1.234` in a
+  `numeric(10,2)` column, since the engine would round it or refuse it;
+- a time with a fraction of a second in an Oracle `DATE` column, which holds
+  whole seconds;
 - a value with characters the column's character set can't store, such as
   `€` in a PostgreSQL database encoded `LATIN1` or a MySQL column in
   `latin1`;
