@@ -2523,7 +2523,7 @@ async function estimateSize(form, sizes) {
   };
   const one = async (table, condition) => {
     if (/[*?]/.test(table) || !state.tree.nodes.has(table)) {
-      lines.push(`${table}: not a table the survey knows by name, so it isn't counted.`);
+      lines.push(/[*?]/.test(table) ? `${table}: a pattern over many tables, not one, so its rows aren't counted here.` : `${table}: not a table the survey knows by name, so it isn't counted.`);
       settle();
       return;
     }

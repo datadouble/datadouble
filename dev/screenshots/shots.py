@@ -348,6 +348,23 @@ SHOTS: list[Shot] = [
         ],
     },
     {
+        "name": "column-why.png",
+        "steps": [
+            ("open", f"s={NOTES}"),
+            ("click", ".card.ai button:has-text('Propose a handling')"),
+            ("wait", f"{DETAIL} .why"),
+        ],
+        "crop": [f"{DETAIL} .card:has(h3:text-is('Handling'))"],
+        "marks": [
+            {
+                "box": f"{DETAIL} .why",
+                "label": "The judge's reason",
+                "side": "right",
+                "gutter": True,
+            }
+        ],
+    },
+    {
         "name": "sizes-tab.png",
         "steps": [
             ("open", "tab=sizes"),
