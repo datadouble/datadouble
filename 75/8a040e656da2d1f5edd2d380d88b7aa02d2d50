@@ -1,0 +1,29 @@
+SECURITY.md
+  s_41bda92defa539::t_869592bfbe1981 1-62
+docs/project/security.md
+  s_41bda92defa539::t_e8876c0d6d29a5 1
+images/span-model/Dockerfile
+  s_41bda92defa539::t_4746aeaf2484f8 23,25-27
+images/span-model/requirements.in
+  s_41bda92defa539::t_bac8af20262e6f 1-8
+images/span-model/requirements.txt
+  s_41bda92defa539::t_7bb3da70593fc8 1-864
+zensical.toml
+  s_41bda92defa539::t_f3385b4de625b8 66
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.3",
+  "base_commit_sha": "758a040e656da2d1f5edd2d380d88b7aa02d2d50",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
