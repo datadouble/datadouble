@@ -1075,6 +1075,10 @@ proves.
 
 ## The web view {#web-view}
 
+This section is the reference for the page.
+[What you're looking at](survey-and-refine.md#web-view), in the
+walk-through, shows each region in a screenshot.
+
 A session serves a web page at its own address, `/`, for the people who
 decide. The page and the few files it loads are part of the session itself,
 so it works on a machine with no internet access: it loads nothing from
@@ -1599,15 +1603,6 @@ yet:
   channel.
 - A row preview shows at most the 50 rows the session samples at once, five
   at a time. Asking again takes a new sample.
-- The web view doesn't show the row preview yet. The session serves it at
-  [`GET /preview/{table}`](refine-api.md#get-preview), and the page's grid
-  for it comes next.
-- The web view reads, accepts, rejects and confirms. Changing and undoing
-  decisions, editing sizes and table patterns, proposing, amending, asking
-  and running inquiries from it come later; people and agents do those
-  through the API or the [MCP server](#mcp-server). It doesn't show claims,
-  budgets, grants or locks yet, and shows its buttons to the owner's role
-  only.
 - Sources are not decisions, and a rescan isn't a change: moving a code
   base to a new revision can't be undone, though adding or removing one can.
 - An inquiry's whole answer is kept in memory only. After a restart, its facts

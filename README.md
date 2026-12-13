@@ -112,6 +112,8 @@ the reviewed survey and specs into your repository.
 [Writing a spec with survey and refine](docs/using/survey-and-refine.md)
 walks through it from nothing to a built image.
 
+![The refine web view on an invented online shop, its regions numbered: header, tabs, toolbar, the tree of tables and columns with a status on each row, the detail pane and the assistant](docs/assets/refine/regions.png)
+
 ## AI-assisted surveys
 
 Every column that holds personal data needs an anonymization rule before a

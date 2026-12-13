@@ -8,7 +8,7 @@ Start with the concepts page, then the survey-and-refine walk-through. Agents th
 
 - [Home](https://datadouble.tightlinesoftware.com/): the problem, a simple complete spec, and the ideas in a paragraph each
 - [Concepts](https://datadouble.tightlinesoftware.com/concepts/): sources, sizes and subsets, anonymization rules, verify and the PII scan, the privacy boundary, the build, surveys, refine sessions and rendering
-- [Writing a spec with survey and refine](https://datadouble.tightlinesoftware.com/using/survey-and-refine/): from nothing to a built image, with every region of the refine web view named and explained
+- [Writing a spec with survey and refine](https://datadouble.tightlinesoftware.com/using/survey-and-refine/): from nothing to a built image, with screenshots; its section "What you're looking at" names every region of the refine web view (header, tabs, toolbar and statuses, tree, row buttons, detail pane, assistant, Changes drawer)
 - [Quickstart](https://datadouble.tightlinesoftware.com/using/quickstart/): a hand-written spec for a two-table database, built, promoted, fetched and copied on one machine
 
 ## Guides
@@ -17,7 +17,7 @@ Start with the concepts page, then the survey-and-refine walk-through. Agents th
 - [Surveying a pipeline's source](https://datadouble.tightlinesoftware.com/using/survey/): what `datadouble survey` reads, records and renders
 - [AI-assisted surveys](https://datadouble.tightlinesoftware.com/using/ai-assisted-survey/): a judge model inside the boundary finds personal data
 - [Choosing the models](https://datadouble.tightlinesoftware.com/using/choosing-models/): the machine's model list, and how a spec picks from it
-- [Running a refine session](https://datadouble.tightlinesoftware.com/using/refine/): serving, tokens and roles, TLS, inquiries, the web view, agents and MCP, pull
+- [Running a refine session](https://datadouble.tightlinesoftware.com/using/refine/): serving, tokens, roles and sign-in, TLS, the judge pass, hooks, locks, claims, budgets, changing and undoing, code bases, policies, the web view in full, agents and MCP, pull
 - [Spec sizes](https://datadouble.tightlinesoftware.com/using/spec-sizes/): several sizes of copy from one pipeline with `extends`
 - [CI/CD libraries](https://datadouble.tightlinesoftware.com/using/ci-cd-libraries/): jobs for GitHub Actions, GitLab CI, Jenkins and Argo CD
 - [Agent skills](https://datadouble.tightlinesoftware.com/using/agent-skills/): the Claude Code plugin that sets a pipeline up
@@ -35,6 +35,8 @@ Start with the concepts page, then the survey-and-refine walk-through. Agents th
 - [Excludes and strict mode](https://datadouble.tightlinesoftware.com/excludes-and-strict-mode/): leaving tables out, and the catalog lock
 
 ## Optional
+
+- [Screenshots](https://datadouble.tightlinesoftware.com/project/screenshots/): how the web view screenshots are generated, and how to change one
 
 - [Architecture](https://datadouble.tightlinesoftware.com/architecture/): stages, images, adapters and design principles
 - [CI/CD integration](https://datadouble.tightlinesoftware.com/ci-cd/): jobs on both sides of the privacy boundary
