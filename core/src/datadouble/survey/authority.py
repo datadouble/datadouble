@@ -32,6 +32,7 @@ from datadouble.survey.model import (
     LockPlaced,
     Role,
     RoleGranted,
+    when,
 )
 
 if TYPE_CHECKING:
@@ -79,6 +80,11 @@ class RoleRecord:
     revoked: int | None = None
     """The ``grant.revoked`` event that ended it."""
 
+    @property
+    def named(self) -> str:
+        """The grant in words, for messages: what it gives whom, who gave it, and when."""
+        return f"the {self.role} role {self.by.id} granted {self.holder} at {when(self.at)}"
+
 
 @dataclass(slots=True)
 class AgentRecord:
@@ -92,6 +98,11 @@ class AgentRecord:
     by: Actor
     at: dt.datetime
     revoked: int | None = None
+
+    @property
+    def named(self) -> str:
+        """The grant in words, for messages: which agent, who gave it, and when."""
+        return f"the grant {self.by.id} gave agent {self.agent} at {when(self.at)}"
 
 
 @dataclass(slots=True)
@@ -108,6 +119,18 @@ class LockRecord:
     at: dt.datetime
     lifted: int | None = None
     """The ``lock.lifted`` event that ended it."""
+
+    @property
+    def named(self) -> str:
+        """The lock in words, for messages: what it holds, who placed it, and when."""
+        what = (
+            f"policy {self.policy}"
+            if self.policy is not None
+            else "the survey as a whole"
+            if self.subject is None
+            else str(self.subject)
+        )
+        return f"the lock {self.by.id} placed on {what} at {when(self.at)}"
 
     @property
     def agents(self) -> bool:
@@ -217,12 +240,11 @@ class Authority:
     def _grant(self, event: RoleGranted | AgentGranted | GrantRevoked) -> _Change:
         if event.actor.kind is not ActorKind.HUMAN:
             message = (
-                f"event {event.seq}: only a person grants and revokes roles and agents' rights,"
-                f" not {event.actor.id}"
+                f"only a person grants and revokes roles and agents' rights, not {event.actor.id}"
             )
             raise AuthorityError(message)
         if event.subject is not None:
-            message = f"event {event.seq}: a grant is about the survey as a whole, not a subject"
+            message = "a grant is about the survey as a whole, not a subject"
             raise AuthorityError(message)
         if isinstance(event, GrantRevoked):
             return self._revoked(event)
@@ -239,10 +261,10 @@ class Authority:
     def _revoked(self, event: GrantRevoked) -> _Change:
         granted = self.roles.get(event.grant) or self.agents.get(event.grant)
         if granted is None:
-            message = f"event {event.seq}: {event.grant} is not a grant"
+            message = "the survey has no such grant"
             raise AuthorityError(message)
         if granted.revoked is not None:
-            message = f"event {event.seq}: grant {event.grant} was revoked by {granted.revoked}"
+            message = f"{granted.named} was already revoked"
             raise AuthorityError(message)
 
         def change() -> None:
@@ -254,31 +276,31 @@ class Authority:
         actor = event.actor
         subject = None if event.subject is None else state.resolve(event.subject)
         if actor.kind not in {ActorKind.HUMAN, ActorKind.AGENT}:
-            message = f"event {event.seq}: a person or an agent places a lock, not {actor.id}"
+            message = f"a person or an agent places a lock, not {actor.id}"
             raise AuthorityError(message)
         if actor.kind is ActorKind.AGENT and self.locking(actor.id, subject) is None:
             where = "the survey as a whole" if subject is None else str(subject)
-            message = f"event {event.seq}: no grant lets agent {actor.id} lock {where}"
+            message = f"no grant lets agent {actor.id} lock {where}"
             raise AuthorityError(message)
         if event.decision is not None:
             decision = state.decisions.get(event.decision)
             if decision is None or decision.status is not DecisionStatus.ACCEPTED:
-                message = (
-                    f"event {event.seq}: {event.decision} is not an accepted decision; a lock"
-                    " settles a decision that is accepted"
+                said = (
+                    "the survey has no such decision"
+                    if decision is None
+                    else f"{decision.named} is {decision.status}"
                 )
+                message = f"a lock settles an accepted decision, and {said}"
                 raise AuthorityError(message)
             if decision.subject != subject:
                 message = (
-                    f"event {event.seq} names subject {subject} but decision {decision.id} is"
-                    f" filed under {decision.subject}"
+                    f"the lock names {subject}, but {decision.named} is filed under"
+                    f" {decision.subject}"
                 )
                 raise AuthorityError(message)
-            held = [lock.id for lock in self.live_locks() if lock.decision == event.decision]
+            held = [lock for lock in self.live_locks() if lock.decision == event.decision]
             if held:
-                message = (
-                    f"event {event.seq}: decision {event.decision} is already locked by {held[0]}"
-                )
+                message = f"{held[0].named} already holds {decision.named}"
                 raise AuthorityError(message)
         record = LockRecord(
             event.seq,
@@ -294,22 +316,22 @@ class Authority:
     def _lifted(self, event: LockLifted, state: "State") -> _Change:
         record = self.locks.get(event.lock)
         if record is None:
-            message = f"event {event.seq}: {event.lock} is not a lock"
+            message = "the survey has no such lock"
             raise AuthorityError(message)
         if record.lifted is not None:
-            message = f"event {event.seq}: lock {record.id} was lifted by {record.lifted}"
+            message = f"{record.named} was already lifted"
             raise AuthorityError(message)
         given = None if event.subject is None else state.resolve(event.subject)
         held = None if record.subject is None else state.resolve(record.subject)
         if given != held:
-            message = f"event {event.seq} names subject {given} but lock {record.id} is on {held}"
+            message = f"the lift names {given}, but {record.named} holds {held}"
             raise AuthorityError(message)
         actor = event.actor
         if actor.kind not in {ActorKind.HUMAN, ActorKind.AGENT}:
-            message = f"event {event.seq}: a person or an agent lifts a lock, not {actor.id}"
+            message = f"a person or an agent lifts a lock, not {actor.id}"
             raise AuthorityError(message)
         if actor.kind is ActorKind.AGENT and actor.id != record.by.id:
-            message = f"event {event.seq}: agent {actor.id} lifts only its own locks"
+            message = f"agent {actor.id} lifts only its own locks"
             raise AuthorityError(message)
 
         def change() -> None:

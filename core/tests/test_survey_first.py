@@ -8,6 +8,7 @@ import getpass
 import io
 import json
 import os
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -685,9 +686,10 @@ def test_a_finding_that_disagrees_is_proposed_and_asked_about(
     assert asked.question.startswith(
         'The survey gives crm.accounts.api_token {"method":"hash","rule":{"hash":{}}}:'
     )
-    assert (
-        'from the pipeline\'s spec files, gives crm.accounts.api_token {"method":"null"'
-        in asked.question
+    assert re.search(
+        r"The decision proposed from the pipeline's spec files at [-\d]+ [:\d]+ UTC gives"
+        r' crm\.accounts\.api_token \{"method":"null"',
+        asked.question,
     )
     assert asked.question.endswith("Which should it be?")
     (path,) = [r for r in current.proposed() if r.subject == PathKey(ip, "$.v4")]

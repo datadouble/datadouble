@@ -804,15 +804,14 @@ def test_generated_columns_point_at_their_sources(spec_file: Path, registry: Reg
     bundle = run(spec_file, registry).bundle
     gaps: dict[str, profiling.Gap] = {g.column: g for g in bundle.gaps if g.table == "crm.notes"}
     assert gaps["email_lower"].recommendation == (
-        "a generated column takes no rule (decision 153): add a faker `email` rule to its"
-        " source `email`"
+        "a generated column takes no rule: add a faker `email` rule to its source `email`"
     )
     assert gaps["full_name"].recommendation == (
-        "a generated column takes no rule (decision 153): anonymize `body`, `memo` instead"
+        "a generated column takes no rule: anonymize `body`, `memo` instead"
     )
     assert "reads no other column" in gaps["owner_email"].recommendation
     assert gaps["contact_email"].recommendation == (
-        "a generated column takes no rule (decision 153): anonymize `id` instead"
+        "a generated column takes no rule: anonymize `id` instead"
     )
     assert gaps["body"].recommendation == "add a scrub `email, phone_number` rule"
     assert gaps["memo"].recommendation == "add a scrub `credit_card` rule"

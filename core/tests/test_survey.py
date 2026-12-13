@@ -80,6 +80,7 @@ from datadouble.survey.model import (
     SubjectRenamed,
     VerdictFact,
     VolumeFact,
+    when,
 )
 from datadouble.survey.profiling import Signal
 from datadouble.survey.state import QuestionStatus, RefusedError, State, SurveyError
@@ -152,16 +153,16 @@ def test_inquiries_are_asked_and_ended_once(survey: Survey) -> None:
     record = survey.state.inquiries[asked]
     assert (record.kind, record.outcome) == (InquiryKind.SHAPE, None)
     assert survey.state.running() == [record]
-    with pytest.raises(RefusedError, match=f"inquiry {asked} is still running"):
+    with pytest.raises(RefusedError, match=r"inquiry on .* is still running"):
         survey.append(SessionClosed(actor=ANA))
-    with pytest.raises(RefusedError, match="99 is not an inquiry"):
+    with pytest.raises(RefusedError, match="the survey has no such inquiry"):
         survey.append(
             InquiryEnded(
                 actor=REFINE, subject=EMAIL, inquiry=99, outcome=InquiryOutcome.INTERRUPTED
             )
         )
     fact = observe(survey, EMAIL)
-    with pytest.raises(RefusedError, match=f"fact {early} came before inquiry {asked}"):
+    with pytest.raises(RefusedError, match=r"fact on .* came before the .* inquiry on"):
         survey.append(
             InquiryEnded(
                 actor=REFINE,
@@ -181,7 +182,7 @@ def test_inquiries_are_asked_and_ended_once(survey: Survey) -> None:
         )
     )
     assert (record.outcome, record.facts) == (InquiryOutcome.ANSWERED, (fact,))
-    with pytest.raises(RefusedError, match=f"inquiry {asked} already ended, answered"):
+    with pytest.raises(RefusedError, match="already ended, answered"):
         survey.append(
             InquiryEnded(
                 actor=REFINE, subject=EMAIL, inquiry=asked, outcome=InquiryOutcome.FAILED, error="x"
@@ -276,7 +277,7 @@ def test_the_log_stamps_sequence_time_and_hash(survey: Survey) -> None:
 
 def test_a_refused_event_writes_nothing(survey: Survey, path: Path) -> None:
     size = path.stat().st_size
-    with pytest.raises(RefusedError, match="9 is not a decision"):
+    with pytest.raises(RefusedError, match="the survey has no such decision"):
         survey.append(DecisionAccepted(actor=ANA, subject=EMAIL, decision=9, reasoning="x"))
     assert path.stat().st_size == size
     assert survey.state.seq == 1
@@ -513,7 +514,7 @@ def test_an_event_the_rules_refuse_refuses_the_log(path: Path) -> None:
             DecisionAccepted(actor=ANA, subject=EMAIL, decision=1, reasoning="x"),
         ],
     )
-    with pytest.raises(BrokenLogError, match="broken at event 2: event 2: 1 is not a decision"):
+    with pytest.raises(BrokenLogError, match="broken at event 2: the survey has no such decision"):
         replay(path)
 
 
@@ -562,7 +563,7 @@ def test_the_state_takes_events_in_order_only() -> None:
 
 def test_events_need_an_open_session(path: Path) -> None:
     with Survey.create(path, SpecName("crm"), 2) as survey:
-        with pytest.raises(RefusedError, match=r"\(fact.observed\) comes while no session"):
+        with pytest.raises(RefusedError, match=r"a fact.observed event comes while no session"):
             observe(survey, EMAIL)
         with pytest.raises(RefusedError, match="no session is open to close"):
             survey.append(SessionClosed(actor=ANA))
@@ -571,7 +572,7 @@ def test_events_need_an_open_session(path: Path) -> None:
 
 
 def test_only_one_session_is_open_at_once(survey: Survey) -> None:
-    opened = survey.events[0].at.isoformat()
+    opened = when(survey.events[0].at)
     with pytest.raises(RefusedError, match=re.escape(f"opened by ana@example.com at {opened}")):
         survey.append(SessionOpened(actor=SURVEYOR, mode=SessionMode.SURVEY, owner=BEN.id))
 
@@ -632,11 +633,11 @@ def test_a_contradicted_fact_stays_in_the_history(survey: Survey) -> None:
     assert record is not None
     assert record.facts == [old, new]
     assert record.version == 4
-    with pytest.raises(RefusedError, match=f"fact {old} was contradicted by event 4"):
+    with pytest.raises(RefusedError, match=r"fact on .* was already contradicted"):
         survey.append(FactContradicted(actor=REFINE, subject=EMAIL, fact=old))
-    with pytest.raises(RefusedError, match="1 is not a fact"):
+    with pytest.raises(RefusedError, match="the survey has no such fact"):
         survey.append(FactContradicted(actor=REFINE, subject=EMAIL, fact=new, by=1))
-    with pytest.raises(RefusedError, match=r"names subject crm.contacts but fact 3"):
+    with pytest.raises(RefusedError, match=r"names crm.contacts, but the .* fact on"):
         survey.append(FactContradicted(actor=REFINE, subject=CONTACTS, fact=new))
     survey.append(FactContradicted(actor=ANA, subject=EMAIL, fact=new, reasoning="stale data"))
     assert survey.state.facts[new].contradicted == 5
@@ -802,7 +803,9 @@ def test_a_decision_goes_from_proposed_to_accepted_to_superseded(survey: Survey)
     assert state.decisions[first].reviewed
     assert state.unresolved().unreviewed == 0
     second = propose(survey, EMAIL, HASHED, rests_on=(first,))
-    with pytest.raises(RefusedError, match=f"decision {first} is accepted .* supersede it first"):
+    with pytest.raises(
+        RefusedError, match=r"on crm.contacts.email that .* is accepted .* supersede it first"
+    ):
         accept(survey, EMAIL, second)
     survey.append(
         DecisionSuperseded(
@@ -844,7 +847,7 @@ def test_stale_flags_follow_what_a_decision_rests_on(survey: Survey) -> None:
                 actor=REFINE, subject=EMAIL, decision=decision, cause=fact, reasoning="again"
             )
         )
-    with pytest.raises(RefusedError, match=f"doesn't rest on {newer}"):
+    with pytest.raises(RefusedError, match="doesn't rest on what changed"):
         survey.append(
             DecisionFlaggedStale(
                 actor=REFINE, subject=EMAIL, decision=decision, cause=newer, reasoning="no"
@@ -957,7 +960,7 @@ def test_every_channel_takes_a_decision(survey: Survey) -> None:
 
 def test_decisions_rest_on_facts_and_decisions_only(survey: Survey) -> None:
     question = survey.append(QuestionAsked(actor=ANA, question="Anything?")).seq
-    with pytest.raises(RefusedError, match=f"rests on {question}, which is not a fact"):
+    with pytest.raises(RefusedError, match="rests on something that is neither a fact nor"):
         propose(survey, EMAIL, FAKE_EMAIL, rests_on=(question,))
 
 
@@ -969,7 +972,7 @@ def test_amendments_stay_on_their_channel_and_subject(survey: Survey) -> None:
                 actor=ANA, subject=EMAIL, decision=decision, choice=RelationsChoice(), reasoning="x"
             )
         )
-    with pytest.raises(RefusedError, match=f"names subject crm.leads but decision {decision}"):
+    with pytest.raises(RefusedError, match=r"names crm.leads, but the .* decision on"):
         survey.append(DecisionAccepted(actor=ANA, subject=LEADS, decision=decision, reasoning="x"))
 
 
@@ -978,9 +981,7 @@ def test_a_decision_is_superseded_only_by_a_live_rival(survey: Survey) -> None:
     accept(survey, EMAIL, first)
     other = propose(survey, EMAIL, RelationsChoice())
     for by in (first, other, 99):
-        with pytest.raises(
-            RefusedError, match=f"{by} is not a live decision on crm.contacts.email"
-        ):
+        with pytest.raises(RefusedError, match=r"is not a live decision on crm.contacts.email"):
             survey.append(
                 DecisionSuperseded(actor=ANA, subject=EMAIL, decision=first, by=by, reasoning="x")
             )
@@ -1004,11 +1005,11 @@ def test_questions_are_answered_or_withdrawn(survey: Survey) -> None:
     assert record.status is QuestionStatus.ANSWERED
     assert record.answer == "Fake."
     assert survey.state.questions[other].status is QuestionStatus.WITHDRAWN
-    with pytest.raises(RefusedError, match=f"question {other} is withdrawn, not open"):
+    with pytest.raises(RefusedError, match=r"question .* is withdrawn, not open"):
         survey.append(QuestionAnswered(actor=ANA, question=other, answer="x"))
-    with pytest.raises(RefusedError, match="7 is not a question"):
+    with pytest.raises(RefusedError, match="the survey has no such question"):
         survey.append(QuestionWithdrawn(actor=ANA, question=7))
-    with pytest.raises(RefusedError, match="asks about 70, which is not a fact"):
+    with pytest.raises(RefusedError, match="asks about something that is not a fact"):
         survey.append(QuestionAsked(actor=ANA, question="?", about=(70,)))
 
 
@@ -1046,7 +1047,7 @@ def test_evidence_points_at_what_the_survey_knows(survey: Survey) -> None:
         )
     )
     assert len(survey.state.decisions[survey.state.seq].evidence) == 3
-    with pytest.raises(RefusedError, match="cites event 90, which isn't in the log"):
+    with pytest.raises(RefusedError, match="cites an event that isn't in the log yet"):
         survey.append(QuestionAsked(actor=ANA, question="?", evidence=(EventEvidence(event=90),)))
     with pytest.raises(RefusedError, match="cites code/other@1"):
         survey.append(

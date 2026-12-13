@@ -574,7 +574,7 @@ def test_a_code_base_change_the_survey_moved_past_cant_be_undone(refine: Refine)
     removed = refine.survey.append(CodeRemoved(actor=ANA.actor, subject=key, reasoning="r"))
     refine.record(CodeAdded(actor=ACTOR, subject=key, reasoning="and back again"))
     assert _changed(refine, removed.seq)[1] == "code base jobs is in the survey again, at 1a2b"
-    with pytest.raises(RefusedError, match="which isn't before it in the log"):
+    with pytest.raises(RefusedError, match="undoes a change that isn't before it in the log"):
         refine.survey.append(CodeRemoved(actor=ANA.actor, subject=key, undoes=99, reasoning="r"))
     # Only an owner undoes a code base's change, as only an owner makes one:
     # its maker, once no longer an owner, can't.

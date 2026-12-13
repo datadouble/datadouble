@@ -5,6 +5,7 @@
 
 import dataclasses
 import json
+import re
 import threading
 import time
 from collections.abc import Generator, Iterator
@@ -382,9 +383,9 @@ def test_a_decision_is_proposed_amended_accepted_and_superseded(refine: Refine) 
 
 
 def test_unknown_decisions_and_questions_are_not_found(refine: Refine) -> None:
-    with pytest.raises(NotFoundError, match="99 is not a decision"):
+    with pytest.raises(NotFoundError, match="the survey has no such decision"):
         refine.accept(ANA, 99, note(refine, None))
-    with pytest.raises(NotFoundError, match="99 is not a question"):
+    with pytest.raises(NotFoundError, match="the survey has no such question"):
         refine.answer(ANA, 99, Reply(answer="yes", reasoning="r", if_version=0))
 
 
@@ -434,10 +435,12 @@ def test_superseding_a_decision_flags_what_rests_on_it(refine: Refine) -> None:
         ("mapper", (kept, sized), ACTOR),
         ("ben", (accepted, sized), ACTOR),
     ]
-    assert questions[0].question == (
-        f"Decision {kept} rests on decision {sized}, which is no longer current (decision"
-        f" {rival} replaces it). Does it still hold? Accept it again to keep it, or propose"
-        " another and supersede it."
+    stamp = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d UTC")
+    assert stamp.sub("T", questions[0].question) == (
+        "The disposition decision on crm.contacts that mapper proposed at T rests on the sizes"
+        " decision on size/qa that ana@example.com proposed at T, which is no longer current"
+        " (the sizes decision on size/qa that ana@example.com proposed at T replaces it). Does"
+        " it still hold? Accept it again to keep it, or propose another and supersede it."
     )
     assert refine.state.decisions[kept].stale == (sized,)
     assert refine.state.decisions[kept].choice == KEEP
@@ -447,15 +450,22 @@ def test_a_decision_cant_rest_on_what_no_longer_holds(refine: Refine) -> None:
     fact = observe(refine, EMAIL)
     newer = observe(refine, EMAIL, nulls=3)
     refine.survey.append(FactContradicted(actor=ACTOR, subject=EMAIL, fact=fact, by=newer))
-    with pytest.raises(RefusedError, match=f"fact {fact} no longer holds"):
+    with pytest.raises(
+        RefusedError,
+        match=r"fact on crm\.contacts\.email that .* contradicted at .*, so it no longer holds",
+    ):
         propose(refine, EMAIL, FAKE_EMAIL, rests_on=(fact,))
     seq = propose(refine, EMAIL, FAKE_EMAIL, rests_on=(newer,))
     accept(refine, seq)
     refine.supersede(ANA, seq, Supersede(reasoning="not needed", if_version=version(refine, EMAIL)))
-    with pytest.raises(RefusedError, match=f"decision {seq} was superseded"):
+    with pytest.raises(
+        RefusedError, match=r"the handling decision on crm\.contacts\.email that .* was superseded"
+    ):
         propose(refine, NAME, NULLED, rests_on=(seq,))
     other = propose(refine, NAME, NULLED)
-    with pytest.raises(RefusedError, match=f"decision {seq} was superseded"):
+    with pytest.raises(
+        RefusedError, match=r"the handling decision on crm\.contacts\.email that .* was superseded"
+    ):
         refine.amend(
             MAPPER,
             other,

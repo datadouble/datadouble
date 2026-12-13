@@ -624,8 +624,13 @@ superseded, the decision itself doesn't change. The session instead flags it
 stale and asks its decider about it:
 
 ```text
-Decision 57 rests on decision 41, which is no longer current (decision 63 replaces it). Does it still hold? Accept it again to keep it, or propose another and supersede it.
+The handling decision on crm.contacts.email that ana proposed at 2026-03-02 14:05 UTC rests on the sizes decision on size/qa that ben proposed at 2026-03-01 09:30 UTC, which is no longer current (the sizes decision on size/qa that ben proposed at 2026-03-04 16:10 UTC replaces it). Does it still hold? Accept it again to keep it, or propose another and supersede it.
 ```
+
+The session's refusals and questions name a decision, fact, question or
+lock this way, by what it is about, who made it and when, never by its
+number in the log, so a person reading them in the web view knows which one
+is meant.
 
 The question goes to whoever accepted the decision, or for a proposal, to
 whoever proposed it. When that was the session or the `unknown` actor, it

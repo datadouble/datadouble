@@ -91,6 +91,7 @@ from datadouble.survey.model import (
     SpecAdopted,
     SpecRendered,
     SubjectRenamed,
+    when,
 )
 
 if TYPE_CHECKING:
@@ -137,6 +138,14 @@ class FactRecord:
     contradicted: int | None = None
     """The ``fact.contradicted`` event that says it no longer holds."""
 
+    @property
+    def named(self) -> str:
+        """The fact in words, for messages: what it is about, who observed it, and when."""
+        return (
+            f"the {self.fact.fact} fact on {self.subject} that {self.actor.id} observed at"
+            f" {when(self.at)}"
+        )
+
 
 class Review(StrEnum):
     """Whether a person has looked at an accepted decision.
@@ -167,6 +176,8 @@ class DecisionRecord:
     evidence: tuple[Evidence, ...]
     version: int
     """The sequence number of the last event about the decision."""
+    at: dt.datetime
+    """When it was proposed."""
     status: DecisionStatus = DecisionStatus.PROPOSED
     decided_by: Actor | None = None
     """Who accepted or rejected it."""
@@ -184,6 +195,14 @@ class DecisionRecord:
     def channel(self) -> Channel:
         """The channel the decision is on."""
         return Channel(self.choice.channel)
+
+    @property
+    def named(self) -> str:
+        """The decision in words, for messages: subject, channel, who proposed it, and when."""
+        return (
+            f"the {self.channel} decision on {self.subject} that {self.proposed_by.id} proposed"
+            f" at {when(self.at)}"
+        )
 
     @property
     def review(self) -> Review | None:
@@ -238,8 +257,15 @@ class QuestionRecord:
     asked_by: Actor
     to: str | None
     about: tuple[int, ...]
+    at: dt.datetime
     status: QuestionStatus = QuestionStatus.OPEN
     answer: str | None = None
+
+    @property
+    def named(self) -> str:
+        """The question in words, for messages: who asked it, about what, and when."""
+        about = "" if self.subject is None else f" about {self.subject}"
+        return f"the question {self.asked_by.id} asked{about} at {when(self.at)}"
 
 
 @dataclass(slots=True)
@@ -260,6 +286,14 @@ class InquiryRecord:
     def kind(self) -> InquiryKind:
         """The kind of inquiry."""
         return self.asked.inquiry
+
+    @property
+    def named(self) -> str:
+        """The inquiry in words, for messages: its kind, subject, who asked it, and when."""
+        return (
+            f"the {self.kind} inquiry on {self.subject} that {self.asked.actor.id} asked at"
+            f" {when(self.asked.at)}"
+        )
 
 
 @dataclass(slots=True)
@@ -574,10 +608,7 @@ class State:
         if not isinstance(event, SessionOpened | SessionClosed):
             self._require_session(event)
         if event.actor.kind is ActorKind.POLICY and not isinstance(event, _POLICY_EVENTS):
-            message = (
-                f"event {event.seq}: a policy only proposes, accepts and supersedes decisions,"
-                f" not {event.type}"
-            )
+            message = f"a policy only proposes, accepts and supersedes decisions, not {event.type}"
             raise RefusedError(message)
         self._check_evidence(event)
         undoes = (
@@ -594,7 +625,7 @@ class State:
             else None
         )
         if undoes is not None and undoes >= event.seq:
-            message = f"event {event.seq} undoes {undoes}, which isn't before it in the log"
+            message = "it undoes a change that isn't before it in the log"
             raise RefusedError(message)
         change = self._dispatch(event)
         subject = None if event.subject is None else self.resolve(event.subject)
@@ -643,7 +674,7 @@ class State:
 
     def _budget(self, event: BudgetSet) -> _Change:
         if event.actor.kind is not ActorKind.HUMAN:
-            message = f"event {event.seq}: only a person sets a budget, not {event.actor.id}"
+            message = f"only a person sets a budget, not {event.actor.id}"
             raise RefusedError(message)
         holder, budget = event.holder, event.budget
 
@@ -679,10 +710,10 @@ class State:
     @staticmethod
     def _viewed(event: PreviewViewed) -> _Change:
         if not isinstance(event.subject, TableKey):
-            message = f"event {event.seq}: only a table is previewed, not {event.subject}"
+            message = f"only a table is previewed, not {event.subject}"
             raise RefusedError(message)
         if event.actor.kind is not ActorKind.HUMAN:
-            message = f"event {event.seq}: only a person views real rows, not {event.actor.id}"
+            message = f"only a person views real rows, not {event.actor.id}"
             raise RefusedError(message)
         return _unchanged
 
@@ -704,7 +735,7 @@ class State:
 
             return change
         if event.actor.kind is not ActorKind.HUMAN:
-            message = f"event {event.seq}: only a person adopts a spec, not {event.actor.id}"
+            message = f"only a person adopts a spec, not {event.actor.id}"
             raise RefusedError(message)
         adopted = event
 
@@ -758,36 +789,34 @@ class State:
 
     def _require_session(self, event: Event) -> None:
         if self.session is None:
-            message = f"event {event.seq} ({event.type}) comes while no session is open"
+            message = f"a {event.type} event comes while no session is open"
             raise RefusedError(message)
 
     def _check_evidence(self, event: Event) -> None:
         for item in event.evidence:
             if isinstance(item, EventEvidence) and item.event > self.seq:
-                message = f"event {event.seq} cites event {item.event}, which isn't in the log"
+                message = "the evidence cites an event that isn't in the log yet"
                 raise RefusedError(message)
             if isinstance(item, CodeEvidence):
-                self._check_code(event.seq, item.code)
+                self._check_code(item.code)
 
-    def _check_code(self, seq: int, code: CodeKey) -> None:
+    def _check_code(self, code: CodeKey) -> None:
         if code not in self.revisions:
-            message = f"event {seq} cites {code}, a code base revision the survey doesn't know"
+            message = f"it cites {code}, a code base revision the survey doesn't know"
             raise RefusedError(message)
 
     def _subject_of(self, event: Event, expected: SubjectKey | None, what: str) -> None:
         given = None if event.subject is None else self.resolve(event.subject)
         if given != expected:
-            message = (
-                f"event {event.seq} names subject {given} but {what} is filed under {expected}"
-            )
+            message = f"it names {given}, but {what} is filed under {expected}"
             raise RefusedError(message)
 
     # Facts
 
-    def _fact(self, event: Event, seq: int) -> FactRecord:
+    def _fact(self, seq: int) -> FactRecord:
         record = self.facts.get(seq)
         if record is None:
-            message = f"event {event.seq}: {seq} is not a fact"
+            message = "the survey has no such fact"
             raise RefusedError(message)
         return record
 
@@ -795,12 +824,10 @@ class State:
         subject = self.resolve(event.subject)
         allowed = _FACT_SUBJECTS[event.fact.fact]
         if not isinstance(subject, allowed):
-            message = (
-                f"event {event.seq}: a {event.fact.fact} fact can't be about a {_noun(subject)}"
-            )
+            message = f"a {event.fact.fact} fact can't be about a {_noun(subject)}"
             raise RefusedError(message)
         if isinstance(event.fact, CodeUseFact):
-            self._check_code(event.seq, event.fact.code)
+            self._check_code(event.fact.code)
 
         def change() -> None:
             self.facts[event.seq] = FactRecord(
@@ -811,16 +838,13 @@ class State:
         return change
 
     def _fact_contradicted(self, event: FactContradicted) -> _Change:
-        record = self._fact(event, event.fact)
-        self._subject_of(event, record.subject, f"fact {record.id}")
+        record = self._fact(event.fact)
+        self._subject_of(event, record.subject, record.named)
         if record.contradicted is not None:
-            message = (
-                f"event {event.seq}: fact {record.id} was contradicted by event "
-                f"{record.contradicted}"
-            )
+            message = f"{record.named} was already contradicted"
             raise RefusedError(message)
         if event.by is not None:
-            self._fact(event, event.by)
+            self._fact(event.by)
 
         def change() -> None:
             record.contradicted = event.seq
@@ -828,15 +852,13 @@ class State:
         return change
 
     def _fact_remapped(self, event: FactRemapped) -> _Change:
-        record = self._fact(event, event.fact)
+        record = self._fact(event.fact)
         target = self.resolve(event.subject)
         if target == record.subject:
-            message = f"event {event.seq}: fact {record.id} is already filed under {target}"
+            message = f"{record.named} is already filed under {target}"
             raise RefusedError(message)
         if not isinstance(target, _FACT_SUBJECTS[record.fact.fact]):
-            message = (
-                f"event {event.seq}: a {record.fact.fact} fact can't be about a {_noun(target)}"
-            )
+            message = f"a {record.fact.fact} fact can't be about a {_noun(target)}"
             raise RefusedError(message)
 
         def change() -> None:
@@ -856,19 +878,17 @@ class State:
         old, new = event.old, event.subject
         if type(old) is not type(new) or isinstance(old, CodeKey):
             message = (
-                f"event {event.seq}: {old} can't be renamed {new}; a rename keeps a subject's"
+                f"{old} can't be renamed {new}; a rename keeps a subject's"
                 " kind, and a code base moves to a new revision with code.updated"
             )
             raise RefusedError(message)
         if self.resolve(old) != old:
-            message = f"event {event.seq}: {old} was renamed {self.resolve(old)}; rename that"
+            message = f"{old} was renamed {self.resolve(old)}; rename that"
             raise RefusedError(message)
         # An old name at or under the new one stops being an alias: the name is reused.
         kept = {key: value for key, value in self._aliases.items() if not within(key, new)}
         if resolve_key(new, kept) != new or any(within(key, new) for key in self.subjects):
-            message = (
-                f"event {event.seq}: {new} already has history, so nothing can be renamed to it"
-            )
+            message = f"{new} already has history, so nothing can be renamed to it"
             raise RefusedError(message)
 
         def change() -> None:
@@ -908,28 +928,30 @@ class State:
     def _decision(self, event: Event, seq: int) -> DecisionRecord:
         record = self.decisions.get(seq)
         if record is None:
-            message = f"event {event.seq}: {seq} is not a decision"
+            message = "the survey has no such decision"
             raise RefusedError(message)
-        self._subject_of(event, record.subject, f"decision {seq}")
+        self._subject_of(event, record.subject, record.named)
         return record
 
-    def _check_choice(self, event: Event, subject: SubjectKey, choice: Choice) -> None:
+    def _check_choice(self, subject: SubjectKey, choice: Choice) -> None:
         channel = Channel(choice.channel)
         if not isinstance(subject, _SUBJECTS[channel]):
-            message = f"event {event.seq}: a {channel} decision can't be about a {_noun(subject)}"
+            message = f"a {channel} decision can't be about a {_noun(subject)}"
             raise RefusedError(message)
         if isinstance(choice, HandlingChoice) and isinstance(subject, PathKey):
             if isinstance(choice.rule, ExpressionRule):
-                message = f"event {event.seq}: an expression rewrites a column, not a JSON path"
+                message = "an expression rewrites a column, not a JSON path"
                 raise RefusedError(message)
             if isinstance(choice.rule, FakerRule) and choice.rule.unique:
-                message = f"event {event.seq}: unique applies to whole columns, not JSON paths"
+                message = "unique applies to whole columns, not JSON paths"
                 raise RefusedError(message)
 
-    def _check_rests_on(self, event: Event, rests_on: tuple[int, ...]) -> None:
+    def _check_rests_on(self, rests_on: tuple[int, ...]) -> None:
         for seq in rests_on:
             if seq not in self.facts and seq not in self.decisions:
-                message = f"event {event.seq} rests on {seq}, which is not a fact or a decision"
+                message = (
+                    "it rests on something that is neither a fact nor a decision in the survey"
+                )
                 raise RefusedError(message)
 
     def _check_decider(self, event: Event, verb: str, record: DecisionRecord | None = None) -> None:
@@ -942,7 +964,7 @@ class State:
             return
         if actor.kind in {ActorKind.AGENT, ActorKind.UNKNOWN}:
             message = (
-                f"event {event.seq}: {actor.kind} {actor.id} can't {verb} a decision;"
+                f"{actor.kind} {actor.id} can't {verb} a decision;"
                 " agents and unknown actors propose, and people decide, unless an owner"
                 " lets an agent accept the decision's kind"
             )
@@ -950,8 +972,8 @@ class State:
 
     def _proposed(self, event: DecisionProposed) -> _Change:
         subject = self.resolve(event.subject)
-        self._check_choice(event, subject, event.choice)
-        self._check_rests_on(event, event.rests_on)
+        self._check_choice(subject, event.choice)
+        self._check_rests_on(event.rests_on)
         if event.actor.kind is ActorKind.POLICY:
             self._check_policy(event, event.choice, event.rests_on)
 
@@ -965,6 +987,7 @@ class State:
                 rests_on=event.rests_on,
                 evidence=event.evidence,
                 version=event.seq,
+                at=event.at,
             )
             self._touch(subject, event.seq).decisions.append(event.seq)
 
@@ -974,12 +997,11 @@ class State:
         record = self._decision(event, event.decision)
         if record.status is not DecisionStatus.PROPOSED:
             message = (
-                f"event {event.seq}: decision {record.id} is {record.status}; only a proposed "
-                "decision can be supported"
+                f"{record.named} is {record.status}; only a proposed decision can be supported"
             )
             raise RefusedError(message)
         if event.actor == record.proposed_by or event.actor in record.supporters:
-            message = f"event {event.seq}: {event.actor.id} already proposes decision {record.id}"
+            message = f"{event.actor.id} already proposes {record.named}"
             raise RefusedError(message)
 
         def change() -> None:
@@ -991,19 +1013,13 @@ class State:
     def _amended(self, event: DecisionAmended) -> _Change:
         record = self._decision(event, event.decision)
         if record.status is not DecisionStatus.PROPOSED:
-            message = (
-                f"event {event.seq}: decision {record.id} is {record.status}; only a proposed "
-                "decision can be amended"
-            )
+            message = f"{record.named} is {record.status}; only a proposed decision can be amended"
             raise RefusedError(message)
         if event.choice.channel != record.choice.channel:
-            message = (
-                f"event {event.seq}: decision {record.id} is on {record.channel}, not "
-                f"{event.choice.channel}"
-            )
+            message = f"{record.named} is on {record.channel}, not {event.choice.channel}"
             raise RefusedError(message)
-        self._check_choice(event, record.subject, event.choice)
-        self._check_rests_on(event, event.rests_on)
+        self._check_choice(record.subject, event.choice)
+        self._check_rests_on(event.rests_on)
 
         def change() -> None:
             record.choice = event.choice
@@ -1024,7 +1040,7 @@ class State:
             current in rests_on and isinstance(policy, PolicyChoice) and policy.decides == choice
         ):
             message = (
-                f"event {event.seq}: {event.actor.id} decides only what its accepted policy"
+                f"{event.actor.id} decides only what its accepted policy"
                 " decides, resting on that policy"
             )
             raise RefusedError(message)
@@ -1032,11 +1048,11 @@ class State:
     def _check_accepter(self, event: DecisionAccepted, record: DecisionRecord) -> None:
         """Refuse a policy's acceptance by anyone but a person, and a policy's of anything else."""
         if event.actor.kind is not ActorKind.HUMAN and record.channel is Channel.POLICY:
-            message = f"event {event.seq}: only a person accepts a policy"
+            message = "only a person accepts a policy"
             raise RefusedError(message)
         if event.actor.kind is ActorKind.POLICY:
             if record.proposed_by != event.actor or record.status is not DecisionStatus.PROPOSED:
-                message = f"event {event.seq}: a policy accepts only what it proposed"
+                message = "a policy accepts only what it proposed"
                 raise RefusedError(message)
             self._check_policy(event, record.choice, record.rests_on)
 
@@ -1048,15 +1064,15 @@ class State:
         reinstated = record.status is DecisionStatus.SUPERSEDED
         if reinstated != (event.undoes is not None):
             message = (
-                f"event {event.seq}: only an undo accepts a superseded decision, and an undo"
-                f" accepts nothing else; decision {record.id} is {record.status}"
+                f"only an undo accepts a superseded decision, and an undo"
+                f" accepts nothing else; {record.named} is {record.status}"
             )
             raise RefusedError(message)
         if record.status in {DecisionStatus.PROPOSED, DecisionStatus.SUPERSEDED}:
             holder = self.current.get(slot)
             if holder is not None:
                 message = (
-                    f"event {event.seq}: decision {holder} is accepted for {record.subject}"
+                    f"{self.decisions[holder].named} is accepted for {record.subject}"
                     f" {record.channel}; supersede it first"
                 )
                 raise RefusedError(message)
@@ -1065,12 +1081,11 @@ class State:
             or (event.actor.kind is ActorKind.HUMAN and record.review is Review.UNREVIEWED)
         ):
             message = (
-                f"event {event.seq}: decision {record.id} is already accepted; accepting it"
+                f"{record.named} is already accepted; accepting it"
                 " again needs it stale, or a person reviewing a session's acceptance (a"
                 " person confirms an adopted decision instead)"
                 if record.status is DecisionStatus.ACCEPTED
-                else f"event {event.seq}: decision {record.id} is {record.status};"
-                " it can't be accepted"
+                else f"{record.named} is {record.status}; it can't be accepted"
             )
             raise RefusedError(message)
         adopted = any(
@@ -1097,10 +1112,7 @@ class State:
         record = self._decision(event, event.decision)
         self._check_decider(event, "reject")
         if record.status is not DecisionStatus.PROPOSED:
-            message = (
-                f"event {event.seq}: decision {record.id} is {record.status}; only a proposed "
-                "decision can be rejected"
-            )
+            message = f"{record.named} is {record.status}; only a proposed decision can be rejected"
             raise RefusedError(message)
 
         def change() -> None:
@@ -1115,14 +1127,11 @@ class State:
         record = self._decision(event, event.decision)
         self._check_decider(event, "supersede")
         if event.actor.kind is ActorKind.POLICY and record.binding:
-            message = (
-                f"event {event.seq}: decision {record.id} is a person's; a policy never replaces it"
-            )
+            message = f"{record.named} is a person's; a policy never replaces it"
             raise RefusedError(message)
         if record.status is not DecisionStatus.ACCEPTED:
             message = (
-                f"event {event.seq}: decision {record.id} is {record.status}; only an accepted "
-                "decision can be superseded"
+                f"{record.named} is {record.status}; only an accepted decision can be superseded"
             )
             raise RefusedError(message)
         if event.by is not None:
@@ -1135,8 +1144,8 @@ class State:
                 or successor.status not in _LIVE
             ):
                 message = (
-                    f"event {event.seq}: {event.by} is not a live decision on"
-                    f" {record.subject} {record.channel} that could replace decision {record.id}"
+                    f"the decision meant to replace {record.named} is not a live decision on"
+                    f" {record.subject} {record.channel}"
                 )
                 raise RefusedError(message)
 
@@ -1151,9 +1160,7 @@ class State:
 
     def _check_person(self, event: Event, verb: str) -> None:
         if event.actor.kind is not ActorKind.HUMAN:
-            message = (
-                f"event {event.seq}: only a person can {verb} a decision, not {event.actor.id}"
-            )
+            message = f"only a person can {verb} a decision, not {event.actor.id}"
             raise RefusedError(message)
 
     def _confirmed(self, event: DecisionConfirmed | DecisionUnconfirmed) -> _Change:
@@ -1162,13 +1169,13 @@ class State:
         self._check_person(event, "confirm" if confirming else "unconfirm")
         if record.status is not DecisionStatus.ACCEPTED or not record.adopted:
             message = (
-                f"event {event.seq}: decision {record.id} is not an accepted decision adopted"
+                f"{record.named} is not an accepted decision adopted"
                 " from a starting spec, so it has no confirmation"
             )
             raise RefusedError(message)
         if record.confirmed == confirming:
             said = "already confirmed" if confirming else "not confirmed"
-            message = f"event {event.seq}: decision {record.id} is {said}"
+            message = f"{record.named} is {said}"
             raise RefusedError(message)
 
         def change() -> None:
@@ -1181,10 +1188,7 @@ class State:
         record = self._decision(event, event.decision)
         self._check_person(event, "reopen")
         if record.status is not DecisionStatus.REJECTED:
-            message = (
-                f"event {event.seq}: decision {record.id} is {record.status}; only a rejected"
-                " decision can be reopened"
-            )
+            message = f"{record.named} is {record.status}; only a rejected decision can be reopened"
             raise RefusedError(message)
 
         def change() -> None:
@@ -1197,15 +1201,11 @@ class State:
     def _flagged(self, event: DecisionFlaggedStale) -> _Change:
         record = self._decision(event, event.decision)
         if record.status not in _LIVE:
-            message = (
-                f"event {event.seq}: decision {record.id} is {record.status}; only a live decision "
-                "can be stale"
-            )
+            message = f"{record.named} is {record.status}; only a live decision can be stale"
             raise RefusedError(message)
         if event.cause not in record.rests_on or event.cause in record.stale:
             message = (
-                f"event {event.seq}: decision {record.id} doesn't rest on {event.cause}, or is "
-                "already stale because of it"
+                f"{record.named} doesn't rest on what changed, or is already stale because of it"
             )
             raise RefusedError(message)
 
@@ -1222,15 +1222,15 @@ class State:
             for seq in event.about:
                 if not (seq in self.facts or seq in self.decisions or seq in self.questions):
                     message = (
-                        f"event {event.seq} asks about {seq}, which is not a fact, decision or "
-                        "question"
+                        "the question asks about something that is not a fact, decision or"
+                        " question in the survey"
                     )
                     raise RefusedError(message)
             subject = None if event.subject is None else self.resolve(event.subject)
 
             def asked() -> None:
                 self.questions[event.seq] = QuestionRecord(
-                    event.seq, subject, event.question, event.actor, event.to, event.about
+                    event.seq, subject, event.question, event.actor, event.to, event.about, event.at
                 )
                 if subject is not None:
                     self._touch(subject, event.seq).questions.append(event.seq)
@@ -1238,11 +1238,11 @@ class State:
             return asked
         record = self.questions.get(event.question)
         if record is None:
-            message = f"event {event.seq}: {event.question} is not a question"
+            message = "the survey has no such question"
             raise RefusedError(message)
-        self._subject_of(event, record.subject, f"question {record.id}")
+        self._subject_of(event, record.subject, record.named)
         if record.status is not QuestionStatus.OPEN:
-            message = f"event {event.seq}: question {record.id} is {record.status}, not open"
+            message = f"{record.named} is {record.status}, not open"
             raise RefusedError(message)
 
         def closed() -> None:
@@ -1260,10 +1260,7 @@ class State:
         if isinstance(event, InquiryAsked):
             subject = self.resolve(event.subject)
             if not isinstance(subject, _INQUIRY_SUBJECTS[event.inquiry]):
-                message = (
-                    f"event {event.seq}: a {event.inquiry} inquiry can't be about a"
-                    f" {_noun(subject)}"
-                )
+                message = f"a {event.inquiry} inquiry can't be about a {_noun(subject)}"
                 raise RefusedError(message)
 
             def asked() -> None:
@@ -1273,16 +1270,16 @@ class State:
             return asked
         record = self.inquiries.get(event.inquiry)
         if record is None:
-            message = f"event {event.seq}: {event.inquiry} is not an inquiry"
+            message = "the survey has no such inquiry"
             raise RefusedError(message)
-        self._subject_of(event, record.subject, f"inquiry {record.id}")
+        self._subject_of(event, record.subject, record.named)
         if record.outcome is not None:
-            message = f"event {event.seq}: inquiry {record.id} already ended, {record.outcome}"
+            message = f"{record.named} already ended, {record.outcome}"
             raise RefusedError(message)
         for seq in event.facts:
-            fact = self._fact(event, seq)
+            fact = self._fact(seq)
             if seq < record.id:
-                message = f"event {event.seq}: fact {fact.id} came before inquiry {record.id}"
+                message = f"{fact.named} came before {record.named}"
                 raise RefusedError(message)
 
         def ended() -> None:
@@ -1298,24 +1295,22 @@ class State:
     def _code(self, event: CodeAdded | CodeUpdated | CodeRemoved) -> _Change:
         key = event.subject
         if not isinstance(key, CodeKey):
-            message = f"event {event.seq}: {event.type} is about a code base, not {key}"
+            message = f"{event.type} is about a code base, not {key}"
             raise RefusedError(message)
         known = self.code.get(key.name)
         if isinstance(event, CodeAdded) and known is not None:
-            message = (
-                f"event {event.seq}: code base {key.name} is already in the survey, at {known}"
-            )
+            message = f"code base {key.name} is already in the survey, at {known}"
             raise RefusedError(message)
         if isinstance(event, CodeUpdated) and (known != event.previous or key.revision == known):
             message = (
-                f"event {event.seq}: code base {key.name} is at {known}, so it can't move from "
+                f"code base {key.name} is at {known}, so it can't move from "
                 f"{event.previous} to {key.revision}"
             )
             raise RefusedError(message)
         if isinstance(event, CodeRemoved):
             if known != key.revision:
                 at = "not in the survey" if known is None else f"at {known}"
-                message = f"event {event.seq}: code base {key.name} is {at}, not at {key.revision}"
+                message = f"code base {key.name} is {at}, not at {key.revision}"
                 raise RefusedError(message)
 
             def removed() -> None:
@@ -1342,34 +1337,29 @@ class State:
         if isinstance(event, SessionOpened):
             if self.session is not None:
                 message = (
-                    f"event {event.seq}: a session is already open, opened by"
-                    f" {self.session.owner} at {self.session.at.isoformat()}"
+                    f"a session is already open, opened by"
+                    f" {self.session.owner} at {when(self.session.at)}"
                 )
                 raise RefusedError(message)
             if event.actor.kind is not ActorKind.SESSION:
-                message = (
-                    f"event {event.seq}: a session opens itself; {event.actor.id} is not a session"
-                )
+                message = f"a session opens itself; {event.actor.id} is not a session"
                 raise RefusedError(message)
             record = SessionRecord(event.seq, event.actor, event.mode, event.owner, event.at)
             return lambda: setattr(self, "session", record)
         session = self.session
         if session is None:
-            message = f"event {event.seq}: no session is open to close"
+            message = "no session is open to close"
             raise RefusedError(message)
         if not (
             event.actor.kind is ActorKind.HUMAN
             or (session.mode is SessionMode.SURVEY and event.actor == session.actor)
         ):
-            message = (
-                f"event {event.seq}: only a person closes a session, or a survey session itself"
-            )
+            message = "only a person closes a session, or a survey session itself"
             raise RefusedError(message)
         running = self.running()
         if running:
             message = (
-                f"event {event.seq}: inquiry {running[0].id} is still running; end every"
-                " inquiry before the session closes"
+                f"{running[0].named} is still running; end every inquiry before the session closes"
             )
             raise RefusedError(message)
         return lambda: setattr(self, "session", None)

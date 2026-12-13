@@ -168,6 +168,7 @@ from datadouble.survey.model import (
     TriedRule,
     VerdictFact,
     public_reason,
+    when,
 )
 from datadouble.survey.render import render, spec_file
 from datadouble.survey.state import (
@@ -578,6 +579,11 @@ REASONED: frozenset[Method] = frozenset({Method.PUBLIC_DATA})
 """Handling methods a person gives a reason for, whatever the request: the reason is part of
 what makes the method safe to choose. A public data decision's reasoning is why its values
 are public, which rendering writes into the spec."""
+
+
+def _upper(words: str) -> str:
+    """``words`` with its first letter a capital, to start a sentence."""
+    return words[:1].upper() + words[1:]
 
 
 def _check_reason(choice: Choice, reasoning: str | None) -> None:
@@ -1354,7 +1360,7 @@ class Refine:
     def _support(self, caller: Caller, record: DecisionRecord, request: Propose) -> Written:
         if caller.actor == record.proposed_by or caller.actor in record.supporters:
             message = (
-                f"decision {record.id} already proposes this, as {caller.actor.id} proposed it;"
+                f"{record.named} already proposes this, and {caller.actor.id} proposed it too;"
                 " amend it to change it"
             )
             raise RefusedError(message)
@@ -1480,8 +1486,8 @@ class Refine:
         current = self.state.decision(subject, channel)
         if current is not None and _same_choice(current, choice, request.reasoning):
             message = (
-                f"decision {current.id} already gives {self.state.resolve(subject)} that"
-                f" {channel}; accept it again instead if it is stale"
+                f"{current.named} already gives {self.state.resolve(subject)} that {channel};"
+                " accept it again instead if it is stale"
             )
             raise RefusedError(message)
         given = request if isinstance(request, Choose) else None
@@ -1634,7 +1640,7 @@ class Refine:
             found = changes(self.state, self.survey.events)
             change = next((each for each in found if each.id == seq), None)
             if change is None:
-                message = f"{seq} is not a change a person made in this session"
+                message = "that is not a change a person made in this session"
                 raise NotFoundError(message)
             if caller.actor.id not in {change.actor.id, self.owner.id}:
                 message = (
@@ -1684,7 +1690,11 @@ class Refine:
                         actor=caller.actor, subject=current, undoes=change.id, reasoning=reasoning
                     )
                 )
-                self._retire(code.name, [], f"undoing change {change.id} took code base out")
+                self._retire(
+                    code.name,
+                    [],
+                    f"undoing {change.actor.id}'s change at {when(change.at)} took code base out",
+                )
                 coding.forget(self._cache(code.name))
             else:
                 self._append(self._readded(caller, change, code, reasoning))
@@ -2119,7 +2129,7 @@ class Refine:
             rights.require(self.state, caller, None, Role.OWNER, "revoke grants")
             authority = self.state.authority
             if grant not in authority.roles and grant not in authority.agents:
-                message = f"{grant} is not a grant"
+                message = "the survey has no such grant"
                 raise NotFoundError(message)
             event = GrantRevoked(actor=caller.actor, grant=grant, reasoning=request.reasoning)
             return self._write(None, request.if_version, event)
@@ -2135,7 +2145,7 @@ class Refine:
             if request.decision is not None:
                 record = self._decision(request.decision)
                 if subject is not None and self.state.resolve(subject) != record.subject:
-                    message = f"decision {record.id} is about {record.subject}, not {subject}"
+                    message = f"{record.named} is about {record.subject}, not {subject}"
                     raise RefusedError(message)
                 subject = record.subject
             rights.place(self.state, caller, subject)
@@ -2153,7 +2163,7 @@ class Refine:
         with self._mutex:
             record = self.state.authority.locks.get(lock)
             if record is None:
-                message = f"{lock} is not a lock"
+                message = "the survey has no such lock"
                 raise NotFoundError(message)
             rights.lift(self.state, caller, record)
             event = LockLifted(
@@ -2333,16 +2343,24 @@ class Refine:
     def _decision(self, seq: int) -> DecisionRecord:
         record = self.state.decisions.get(seq)
         if record is None:
-            message = f"{seq} is not a decision"
+            message = "the survey has no such decision"
             raise NotFoundError(message)
         return record
 
     def _question(self, seq: int) -> SubjectKey | None:
         record = self.state.questions.get(seq)
         if record is None:
-            message = f"{seq} is not a question"
+            message = "the survey has no such question"
             raise NotFoundError(message)
         return record.subject
+
+    def _contradicted(self, fact: FactRecord, seq: int) -> str:
+        """A fact that no longer holds, in words: the fact, and who contradicted it when.
+
+        ``seq`` is the ``fact.contradicted`` event.
+        """
+        by = self.survey.events[seq - 1]
+        return f"{fact.named}, which {by.actor.id} contradicted at {when(by.at)}"
 
     def _check_ground(self, rests_on: tuple[int, ...]) -> None:
         """Refuse to rest a decision on a fact that no longer holds, or a decision gone."""
@@ -2350,13 +2368,13 @@ class Refine:
             fact = self.state.facts.get(seq)
             if fact is not None and fact.contradicted is not None:
                 message = (
-                    f"fact {seq} no longer holds (event {fact.contradicted} contradicts it);"
-                    " rest the decision on what replaced it"
+                    f"{self._contradicted(fact, fact.contradicted)}, so it no longer holds; rest"
+                    " the decision on what replaced it"
                 )
                 raise RefusedError(message)
             decision = self.state.decisions.get(seq)
             if decision is not None and decision.status is DecisionStatus.SUPERSEDED:
-                message = f"decision {seq} was superseded; rest the decision on what replaced it"
+                message = f"{decision.named} was superseded; rest the decision on what replaced it"
                 raise RefusedError(message)
 
     def _unlocked(self, caller: Caller, record: DecisionRecord, doing: str) -> None:
@@ -2374,7 +2392,8 @@ class Refine:
             to=lock.by.id,
             about=(*(() if current is None else (current,)), *request.rests_on),
             question=(
-                f"Lock {lock.id} holds {subject}'s {channel} as it is ({lock.reasoning})."
+                f"{_upper(lock.named)} holds {subject}'s {channel} as it is"
+                f" ({lock.reasoning})."
                 f" {caller.actor.id} proposes this instead: {choice}. Change it?"
             ),
             reasoning=request.reasoning,
@@ -2398,12 +2417,13 @@ class Refine:
         """
         fact = self.state.facts.get(cause)
         record = self.state.decisions.get(cause)
-        if fact is not None:
-            how = f"fact {cause}, which event {fact.contradicted} contradicts"
+        if fact is not None and fact.contradicted is not None:
+            how = self._contradicted(fact, fact.contradicted)
         else:
-            how = f"decision {cause}, which is no longer current"
-            if record is not None and record.superseded_by is not None:
-                how += f" (decision {record.superseded_by} replaces it)"
+            gone = self.state.decisions[cause]
+            how = f"{gone.named}, which is no longer current"
+            if gone.superseded_by is not None:
+                how += f" ({self.state.decisions[gone.superseded_by].named} replaces it)"
         dependents = self.state.dependents(cause)
         for dependent in dependents:
             pair = (dependent.id, cause)
@@ -2433,8 +2453,8 @@ class Refine:
                         to=self._decider(dependent),
                         about=pair,
                         question=(
-                            f"Decision {dependent.id} rests on {how}. Does it still hold? Accept"
-                            " it again to keep it, or propose another and supersede it."
+                            f"{_upper(dependent.named)} rests on {how}. Does it still hold?"
+                            " Accept it again to keep it, or propose another and supersede it."
                         ),
                         reasoning="a decision's ground changed, so its decider should look again",
                     )
@@ -2484,7 +2504,7 @@ class Refine:
             held = self.state.decision(table, Channel.DISPOSITION)
             covered = self.state.covering(table, case_sensitive=self.case_sensitive)
             if held is not None:
-                answer = f"decision {held.id} decides its disposition"
+                answer = f"{held.named} decides its disposition"
             elif covered is not None:
                 answer = f"table pattern {covered.pattern} covers it, with {covered.disposition}"
             else:
@@ -2605,8 +2625,7 @@ class Refine:
                 subject=key,
                 decision=proposed,
                 reasoning=(
-                    f"{rule} selects {key}, and {accepted_by} accepted the policy"
-                    f" (decision {policy.id})"
+                    f"{rule} selects {key}, and {accepted_by} accepted the policy ({policy.named})"
                 ),
             )
         )
@@ -2717,7 +2736,9 @@ class Refine:
                         subject=older.subject,
                         fact=seq,
                         by=newer,
-                        reasoning=f"fact {newer} answers the same question differently",
+                        reasoning=(
+                            f"{self.state.facts[newer].named} answers the same question differently"
+                        ),
                     )
                 )
                 self._flag(seq)

@@ -321,7 +321,8 @@ difference, and the survey's current decision, if it has one:
 
 ```
 crm-qa.yml sets crm.contacts.email to {"method":"hash","rule":{"hash":{}}};
-the survey's decision 4 says {"method":"fake","rule":{"faker":"email"}}
+the handling decision on crm.contacts.email that ana proposed at
+2026-03-02 14:05 UTC says {"method":"fake","rule":{"faker":"email"}}
 ```
 
 Drift reads each difference this way:

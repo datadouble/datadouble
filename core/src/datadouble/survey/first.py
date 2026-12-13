@@ -96,6 +96,7 @@ from datadouble.survey.model import (
     SpecRendered,
     VerdictFact,
     VolumeFact,
+    when,
 )
 from datadouble.survey.state import DecisionRecord, SurveyError
 
@@ -481,15 +482,21 @@ class Recorder:
     ) -> None:
         """Ask the owner to decide between the survey's proposal ``ours`` and the others."""
         choice, reasoning, rests_on = finding
-        others = " ".join(
-            f"Decision {record.id}, {_by(record)}, gives {record.subject}"
-            f" {_said(record.choice)}: {_reason(record.reasoning, record.rests_on)}."
-            for record in against
-        )
+        with self.refine.reading() as state:
+
+            def grounds(seqs: tuple[int, ...]) -> list[str]:
+                return [state.facts[seq].named for seq in seqs]
+
+            others = " ".join(
+                f"The decision {_by(record)} at {when(record.at)} gives {record.subject}"
+                f" {_said(record.choice)}: {_reason(record.reasoning, grounds(record.rests_on))}."
+                for record in against
+            )
+            ours_said = _reason(reasoning, grounds(rests_on))
         self._ask(
             subject,
-            f"The survey gives {subject} {_said(choice)}: {_reason(reasoning, rests_on)}"
-            f" (decision {ours}, which it doesn't accept). {others} Which should it be?",
+            f"The survey gives {subject} {_said(choice)}: {ours_said}"
+            f" (it proposes this and doesn't accept it). {others} Which should it be?",
             "the survey's finding disagrees with a decision already made or proposed, so it"
             " accepts neither and a person decides",
             to=self.owner,
@@ -801,11 +808,11 @@ def _by(record: DecisionRecord) -> str:
     return f"{record.status.value} {who}"
 
 
-def _reason(reasoning: str | None, rests_on: tuple[int, ...]) -> str:
-    """Reasoning on one line, with the facts it rests on."""
+def _reason(reasoning: str | None, grounds: list[str]) -> str:
+    """Reasoning on one line, with the facts it rests on, in words."""
     said = " ".join((reasoning or "no reason given").split())
-    if rests_on:
-        said += f", resting on facts {', '.join(str(seq) for seq in rests_on)}"
+    if grounds:
+        said += f", resting on {'; '.join(grounds)}"
     return said
 
 
