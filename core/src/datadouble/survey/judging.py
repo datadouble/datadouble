@@ -17,11 +17,20 @@ would choose, resting on the facts, without accepting it. The column is then
 unresolved until a person decides. Where it finds nothing, it writes the
 facts and proposes nothing.
 
-The pass is the session's own work, so a restarted session carries it on by
-itself: a table whose ``survey`` inquiry was answered is done, and every
-other kept table is judged again. Once every table is done, the pass does
-nothing. A table that fails ends its inquiry as failed and the pass moves on;
-the next start tries it again.
+Each inquiry names the columns it judges. The pass is the session's own
+work, so a restarted session carries it on by itself: a column an answered
+``survey`` inquiry judged is done, and every other column of a kept table
+that keeps real values, or has no handling at all, is judged. Once every
+such column is done, the pass does nothing. A table that fails ends its
+inquiry as failed and the pass moves on; the next start tries it again.
+
+The survey can change under a finished pass. A person keeps a table a
+removed pattern had excluded, or a column's handling goes back to keeping
+real values. So once the pass is done, every event written makes it look
+again, and it judges the columns that now need it, and only those. It
+reads the sources' catalogs once, as a session's sources don't change while
+it runs; a restart reads them again, and the hooks with them, so a column a
+changed hook no longer rewrites is judged then.
 
 A pass can run all night, so a judge model that goes away for a while
 doesn't end it. A table whose call fails goes to the back of the line and
@@ -133,31 +142,41 @@ def wanted(state: State) -> bool:
     return bool(state.adopted)
 
 
-def _done(state: State, key: TableKey) -> bool:
+def _judged(state: State, key: TableKey, table: Table) -> frozenset[ColumnName]:
+    """The columns of a table that an answered ``survey`` inquiry judged.
+
+    An inquiry that names no columns judged the whole table.
+    """
     record = state.subject(key)
-    return record is not None and any(
-        state.inquiries[seq].kind is InquiryKind.SURVEY
-        and state.inquiries[seq].outcome is InquiryOutcome.ANSWERED
-        for seq in record.inquiries
-    )
+    found: set[ColumnName] = set()
+    for seq in () if record is None else record.inquiries:
+        inquiry = state.inquiries[seq]
+        if inquiry.kind is InquiryKind.SURVEY and inquiry.outcome is InquiryOutcome.ANSWERED:
+            named = inquiry.asked.columns
+            found.update(
+                (ref.column for ref in named) if named else (c.name for c in table.columns)
+            )
+    return frozenset(found)
 
 
 def _defaults(
     state: State, key: TableKey, table: Table, rewritten: Collection[ColumnKey]
 ) -> frozenset[ColumnName]:
-    """The columns of a kept table that keep real values, as the spec's silence says.
+    """The columns of a kept table that keep real values, or have no handling yet.
 
-    A column a hook declares it rewrites is handled by the hook, so it isn't one.
+    A column keeps real values when the spec says nothing of it. A column a
+    hook declares it rewrites is handled by the hook, so it isn't one.
     """
     found: set[ColumnName] = set()
     for column in table.columns:
         subject = ColumnKey(key, column.name)
         current = state.decision(subject, Channel.HANDLING)
-        if (
-            subject not in rewritten
-            and current is not None
-            and isinstance(current.choice, HandlingChoice)
-            and current.choice.method is Method.KEEP_REAL
+        if subject not in rewritten and (
+            current is None
+            or (
+                isinstance(current.choice, HandlingChoice)
+                and current.choice.method is Method.KEEP_REAL
+            )
         ):
             found.add(column.name)
     return frozenset(found)
@@ -215,12 +234,38 @@ class JudgePass:
         self._keys: dict[TableName, TableKey] = {}
         self._charge = charging(refine.ledger, SURVEY_ACTOR.id)
         self._over_budget = False
+        self._tried: dict[TableKey, frozenset[ColumnName]] = {}
+        """The columns of each table this process has judged, or tried to."""
+        self._found: Sequence[SourceCatalog] | None = None
+        """The sources' catalogs, read once by the first run."""
+        self._profiler: profiling.TableProfiler | None = None
+        self._again = False
+        """Whether an event came since the pass last looked for columns to judge."""
+        self._looking = False
+        """Whether a run is under way, which looks again before it ends."""
 
     def start(self) -> threading.Thread:
-        """Start the pass in the background; the thread it runs in, which ends with the pass."""
+        """Start the pass in the background; the thread it runs in, which ends with the pass.
+
+        Once it is done, every event the session writes starts another run
+        in a thread of its own, which judges the columns that need it now.
+        """
+        with self._lock:
+            self._looking = True
         thread = threading.Thread(target=self._main, name="judge-pass", daemon=True)
         thread.start()
         return thread
+
+    def _woken(self) -> None:
+        """Look again, in a new run, or in the one under way once it is done."""
+        if self._stopping():
+            return
+        with self._lock:
+            self._again = True
+            if self._looking:
+                return
+            self._looking = True
+        threading.Thread(target=self._main, name="judge-pass", daemon=True).start()
 
     def report(self) -> JsonValue:
         """How far the pass has got: its state, tables and columns judged, and its errors.
@@ -252,36 +297,42 @@ class JudgePass:
     # Planning
 
     def _main(self) -> None:
-        # The pool holds whatever the pass raises, so an unexpected failure ends it here.
-        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="judge-pass") as one:
-            error = one.submit(self._plan).exception()
-        if error is not None:
-            trace = "".join(traceback.format_exception(error))
-            self.log(f"the judge pass failed:\n{trace}")
-            self._error(BROKEN)
-            self._finish("failed")
+        first = subscribe = self._found is None
+        while True:
+            # The pool holds whatever the pass raises, so an unexpected failure ends it here.
+            with ThreadPoolExecutor(max_workers=1, thread_name_prefix="judge-pass") as one:
+                error = one.submit(self._plan, first=first).exception()
+            if error is not None:
+                trace = "".join(traceback.format_exception(error))
+                self.log(f"the judge pass failed:\n{trace}")
+                self._error(BROKEN)
+                self._finish("failed")
+            with self._lock:
+                again = self._again and self._state == "done"
+                self._again = False
+                self._looking = again
+            if not again:
+                break
+            first = False
+        if subscribe and self._state == "done":
+            self.refine.subscribe(self._woken)
 
-    def _plan(self) -> None:
-        try:
-            found = sourcing.sources(self.spec, self.registry)
-        except (EngineError, RegistryError, SurveyError) as error:
-            self.log(f"the judge pass couldn't read the catalog: {error}")
-            self._error(NO_CATALOG)
-            self._finish("failed")
-            return
-        targets = self._targets(found)
+    def _plan(self, *, first: bool) -> None:
+        found = self._found
+        if found is None:
+            try:
+                found = self._found = sourcing.sources(self.spec, self.registry)
+            except (EngineError, RegistryError, SurveyError) as error:
+                self.log(f"the judge pass couldn't read the catalog: {error}")
+                self._error(NO_CATALOG)
+                self._finish("failed")
+                return
+        targets = self._targets(found, first=first)
         if not targets:
-            self._finish("done")
+            if first:
+                self._finish("done")
             return
-        json_text = self.registry.engine(self.spec.engine).capabilities().json_text
-        model = (
-            None
-            if self.model is None
-            else (metered_judge(self.model[0], self._charge), self.model[1])
-        )
-        profiler = profiling.TableProfiler(
-            self.spec, found, self.options, json_text=json_text, model=model
-        )
+        profiler = self._profiler_for(found)
         # A slot of the model is left for the verdicts and examples people ask for.
         concurrency = 1 if self.model is None else self.model[1].concurrency
         width = min(max(concurrency - 1, 1), len(targets))
@@ -292,7 +343,8 @@ class JudgePass:
         )
         with self._lock:
             self._state = "running"
-        self.log(f"the judge pass judges {len(targets)} tables, {width} at a time, {judge}")
+        more = "" if first else " more"
+        self.log(f"the judge pass judges {len(targets)}{more} tables, {width} at a time, {judge}")
         with ThreadPoolExecutor(max_workers=width, thread_name_prefix="judge-pass") as pool:
             running: dict[Future[bool], _Target] = {
                 pool.submit(self._one, profiler, target): target for target in targets
@@ -312,7 +364,26 @@ class JudgePass:
                         running[pool.submit(self._one, profiler, target)] = target
         self._finish("stopped" if self._stopping() else "done")
 
-    def _targets(self, found: Sequence[SourceCatalog]) -> list[_Target]:
+    def _profiler_for(self, found: Sequence[SourceCatalog]) -> profiling.TableProfiler:
+        """The profiler every run uses, made by the first that judges a table."""
+        if self._profiler is None:
+            json_text = self.registry.engine(self.spec.engine).capabilities().json_text
+            model = (
+                None
+                if self.model is None
+                else (metered_judge(self.model[0], self._charge), self.model[1])
+            )
+            self._profiler = profiling.TableProfiler(
+                self.spec, found, self.options, json_text=json_text, model=model
+            )
+        return self._profiler
+
+    def _targets(self, found: Sequence[SourceCatalog], *, first: bool) -> list[_Target]:
+        """The kept tables with columns to judge, each with only those columns.
+
+        The first run counts the tables already judged as done; a later one
+        counts only what it adds.
+        """
         catalog = merge(found)
         rewritten = self.refine.rewritten()
         with self.refine.reading() as state:
@@ -324,18 +395,19 @@ class JudgePass:
                 current = None if key is None else state.decision(key, Channel.DISPOSITION)
                 if key is None or current is None or current.choice != _KEEP:
                     continue
-                if _done(state, key):
+                judged = _judged(state, key, table) | self._tried.get(key, frozenset())
+                columns = _defaults(state, key, table, rewritten) - judged
+                if columns:
+                    targets.append(_Target(key, table, columns))
+                    self._tried[key] = judged | columns
+                elif first and judged:
                     done += 1
                     with self._lock:
                         self._columns += len(table.columns)
                         self._columns_judged += len(table.columns)
-                    continue
-                columns = _defaults(state, key, table, rewritten)
-                if columns:
-                    targets.append(_Target(key, table, columns))
         with self._lock:
-            self._tables = done + len(targets)
-            self._judged = done
+            self._tables += done + len(targets)
+            self._judged += done
             self._columns += sum(len(target.table.columns) for target in targets)
         return targets
 
@@ -364,6 +436,9 @@ class JudgePass:
                         actor=SURVEY_ACTOR,
                         subject=target.key,
                         inquiry=InquiryKind.SURVEY,
+                        columns=tuple(
+                            ColumnKey(target.key, column) for column in sorted(target.columns)
+                        ),
                         reasoning=ASKED,
                     )
                 ).seq
