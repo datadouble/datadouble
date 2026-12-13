@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Self
 
 import pytest
+from pydantic import JsonValue
 
 from datadouble import progress
 from datadouble.classify import (
@@ -33,6 +34,7 @@ from datadouble.classify import (
 )
 from datadouble.classify_openai import OpenAIJudge, openai_judge
 from datadouble.spec import EnvSecret, FileSecret
+from datadouble.survey.assistant import Planner
 
 URL = "https://llm.example.internal/v1"
 MODEL = "example/instruct-70b"
@@ -469,3 +471,42 @@ def test_the_judge_says_which_columns_a_hook_rewrites() -> None:
 )
 def test_a_hook_answer_that_cant_be_read_is_none(llm: Llm) -> None:
     assert _judge(llm).hook_writes("CALL scrub()", ["crm.contacts.email"]) is None
+
+
+# Plans
+
+
+PLAN_SCHEMA: dict[str, JsonValue] = {"type": "object", "properties": {"reply": {"type": "string"}}}
+
+
+def test_the_judge_plans_under_the_prompt_and_schema_it_is_given() -> None:
+    llm = Llm(answer=lambda question: {"reply": f"read {question}", "steps": []})
+    judge = _judge(llm)
+    assert isinstance(judge, Planner)
+    answer = judge.plan("You plan.", '{"request": "fake the names"}', PLAN_SCHEMA)
+    assert answer == {"reply": 'read {"request": "fake the names"}', "steps": []}
+    (sent,) = llm.bodies
+    body = json.loads(sent)
+    assert (body["model"], body["temperature"], body["max_completion_tokens"]) == (MODEL, 0, 8192)
+    assert body["messages"] == [
+        {"role": "system", "content": "You plan."},
+        {"role": "user", "content": '{"request": "fake the names"}'},
+    ]
+    assert body["response_format"] == {
+        "type": "json_schema",
+        "json_schema": {"name": "plan", "strict": False, "schema": PLAN_SCHEMA},
+    }
+
+
+def test_a_plan_that_isnt_json_is_none_and_a_reasoning_model_gets_no_cap() -> None:
+    llm = Llm(answer=lambda _: "not json")
+    judge = OpenAIJudge(url=URL, model=MODEL, opener=llm, cap_answers=False)
+    assert judge.plan("You plan.", "{}", PLAN_SCHEMA) is None
+    assert "max_completion_tokens" not in json.loads(llm.bodies[0])
+
+
+def test_a_failed_plan_never_repeats_the_request() -> None:
+    llm = Llm(fail=OSError("refused: fake Pat Lee"))
+    with pytest.raises(ClassifyError, match=r"failed: OSError$") as caught:
+        _judge(llm).plan("You plan.", "fake Pat Lee", PLAN_SCHEMA)
+    assert "Pat" not in str(caught.value)

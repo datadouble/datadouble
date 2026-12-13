@@ -62,6 +62,7 @@ from datadouble.survey.access import (
     Tokens,
     cookie_name,
 )
+from datadouble.survey.assistant import Assist, NoPlannerError, PlanFailedError, assist
 from datadouble.survey.authority import AgentRecord, LockRecord, RoleRecord
 from datadouble.survey.budgets import WINDOW, OverBudgetError, Spend
 from datadouble.survey.changes import Change
@@ -801,6 +802,8 @@ _FAILURES: tuple[tuple[type[Exception], int, str], ...] = (
     (NotFoundError, 404, "not_found"),
     (ClosedError, 410, "closed"),
     (NoSourceError, 503, "no_source"),
+    (NoPlannerError, 503, "no_model"),
+    (PlanFailedError, 502, "model"),
     (QueueFullError, 429, "too_many_inquiries"),
     (RefusedError, 422, "refused"),
     (SubjectKeyError, 422, "refused"),
@@ -1457,6 +1460,10 @@ class _Api:
         texts = await run_in_threadpool(self.refine.render, given.files)
         return JSONResponse({"specs": [{"file": f, "text": t} for f, t in texts.items()]})
 
+    async def assistant(self, request: Request, caller: Caller) -> Response:
+        asked = await self._body(request, Assist)
+        return JSONResponse(await run_in_threadpool(assist, self.refine, caller, asked))
+
     # Writes
 
     async def _wrote(self, write: Callable[[], Written], status: int = 200) -> Response:
@@ -1767,6 +1774,7 @@ def application(
         route("/code/{name}/rescan", api.rescan, post),
         route("/code/{name}/remove", api.remove_code, post, owner),
         route("/render", api.render, post),
+        route("/assistant", api.assistant, post),
         route("/preview/{key:path}", api.preview, get),
         route("/access", api.access, get),
         route("/grants/roles", api.grant_role, post, owner),

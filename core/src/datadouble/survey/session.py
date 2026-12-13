@@ -47,7 +47,7 @@ from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Annotated, Protocol, Self
+from typing import IO, TYPE_CHECKING, Annotated, Protocol, Self
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
 
@@ -158,6 +158,9 @@ from datadouble.survey.state import (
     State,
     SurveyError,
 )
+
+if TYPE_CHECKING:
+    from datadouble.survey.assistant import Planner
 
 LOCK = "session.lock"
 """The lock file in a state directory, naming the session that holds it."""
@@ -813,6 +816,10 @@ class Refine:
         self.hooks: tuple[HookEntry, ...] = ()
         """The hooks of the pipeline's spec files, checked when the session started."""
         self._readings: dict[ReadingKey, Reading] = {}
+        self.planner: Planner | None = None
+        """The judge model that plans the assistant's requests, if it can (``POST /assistant``)."""
+        self.planner_model: str | None = None
+        """The name of the model :attr:`planner` runs."""
         for event in self.survey.events:
             self._remember(event)
 
