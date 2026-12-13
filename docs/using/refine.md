@@ -1122,28 +1122,38 @@ and a word, so color is never the only sign of it. They are, most urgent
 first:
 
 - **Proposed** (◐): a proposal waits for a person.
-- **Unresolved** (⨯): a decision nobody has made or proposed yet. A table
-  is unresolved with no disposition, so nobody has decided whether to keep
-  it, keep only its structure (`structure_only`) or exclude it. A column or
-  JSON path of a kept table is unresolved with no handling. A table that a
-  table pattern's accepted `exclude` or `structure_only` matches has a
-  disposition through it, and its details name the pattern; where its own
-  disposition and a pattern's disagree, the one that copies less applies,
-  as in a build. The columns of a table that is excluded or copied without
-  rows need no handling. A JSON column whose paths are in the tree is
-  answered through its paths, and a path with no handling of its own by its
-  column's. A column a hook rewrites is handled by the hook.
+- **Unresolved** (⨯): the session counts the subject unresolved, as
+  `GET /subjects?unresolved=true` does, for a reason none of the other
+  statuses names. The page never decides this for itself.
 - **Question** (?): an open question.
 - **Stale** (⟳): an accepted decision rests on something that has changed.
 - **Unreviewed** (◇): only an agent or the session accepted the current
-  decision.
+  decision, or nobody decided and the row says what a build does instead.
 - **Accepted** (✓): a person decided it.
 - **From spec** (≡): the decision was adopted from a starting spec and
   nobody has confirmed it yet.
 - **Excluded** (⊘): the column's table is excluded.
 
-A column that needs no rule still needs a decision saying so, `keep_real`,
-`public_data` or `false_alarm`, before it stops being unresolved. A
+The Unresolved toggle shows every subject the session counts unresolved,
+so it also shows those whose own status is Proposed, Question or Stale.
+
+A subject nobody decided blocks nothing, because a build already does
+something with it: it copies a table with no disposition (**Kept: no
+disposition yet**), and copies the real values of a column or JSON path of
+a kept table with no handling. The row says which, with what the judge made
+of it: **Kept real: the judge found nothing personal**, **Kept real: nobody
+has judged it yet**, or the kind the judge read it as. Its card offers
+**Confirm** where that is the likely answer, on a table and on a column the
+judge found nothing personal in, which records a decider's `keep` or
+`keep_real` as their own decision, and **Change** for the usual choices.
+
+A table that a table pattern's accepted `exclude` or `structure_only`
+matches has a disposition through it, and its details name the pattern;
+where its own disposition and a pattern's disagree, the one that copies
+less applies, as in a build. The columns of a table that is excluded or
+copied without rows need no handling. A JSON column whose paths are in the
+tree is answered through its paths, and a path with no handling of its own
+by its column's. A column a hook rewrites is handled by the hook. A
 database or schema has no status of its own: a closed one shows how many of
 each status are below it.
 
@@ -1195,8 +1205,11 @@ What the details offer depends on your role at the subject. Someone who
   rule's settings for the one picked, and an optional reason, except for
   `public_data`, which needs one: it says why the values are public, and the
   spec keeps it beside the column. Saving changes the subject in one step.
-  When the subject has no handling yet, the form is open from the start,
-  with the method a verdict suggests outlined.
+  When the subject has no handling yet and the judge read it as something
+  personal or nobody has judged it, the form is open from the start, with
+  the method a verdict suggests outlined.
+- **Confirm** on a column the judge found nothing personal in and nobody
+  decided, which records your `keep_real` as a decision of yours.
 - **Lock**, which settles a decision, and **Lift the lock** on a lock you
   may lift.
 

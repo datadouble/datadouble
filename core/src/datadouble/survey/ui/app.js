@@ -841,7 +841,7 @@ function nodeRow(row) {
     el(
       "span",
       { class: "acts" },
-      actions.map((action) => iconButton(action.icon, action.label, () => rowAction(node, action.action), { accept: "ok", reject: "no", ask: "ai" }[action.action] ?? "")),
+      actions.map((action) => iconButton(action.icon, action.label, () => rowAction(node, action.action), { accept: "ok", confirm: "ok", reject: "no", ask: "ai" }[action.action] ?? "")),
     ),
   );
 }
@@ -889,6 +889,9 @@ function rowAction(node, action) {
       go({ subject: node.key });
       proposeHandling(node);
       break;
+    case "confirm":
+      confirmKept(node);
+      break;
     case "answer":
       go({ subject: node.key });
       focusLater(`answer:${node.summary.questions[0]}`);
@@ -905,6 +908,32 @@ function rowAction(node, action) {
     default:
       go({ subject: node.key });
   }
+}
+
+/**
+ * A person's word that what a build does with an undecided node is right:
+ * keep for a table, keep_real for a column or path, as a decision of theirs.
+ */
+function confirmKept(node) {
+  const table = node.level === "table";
+  const choice = table ? { channel: "disposition", disposition: "keep" } : { channel: "handling", method: "keep_real" };
+  return write("changes", { subject: node.key, choice, reasoning: `Confirmed. ${node.kept}.` }, node.key, `Confirmed ${node.key}: ${table ? "keep" : "keep real"}`);
+}
+
+function keptActions(node, key) {
+  if (!model.confirmable(node) || state.editing.has(key)) {
+    return null;
+  }
+  return el(
+    "div",
+    { class: "actions" },
+    decides(key) ? button("✓ Confirm", () => confirmKept(node), { class: "btn primary", title: node.level === "table" ? "Decide to keep it" : "Decide to keep its real values" }) : null,
+    button("✎ Change", () => {
+      state.editing.add(key);
+      renderMain();
+      focusLater(`method:${key}`);
+    }),
+  );
 }
 
 function focusLater(name) {
@@ -1145,8 +1174,10 @@ function handlingCard(node, detail) {
     ? el("div", { class: "current" }, pill(live.review === "adopted" ? "adopted" : live.stale ? "stale" : live.reviewed ? "accepted" : "unreviewed"), el("span", { class: "what" }, model.describeChoice(live.choice)), el("span", { class: "hint" }, `by ${model.describeActor(live.by)}`))
     : hooks.length > 0
       ? el("div", { class: "current" }, pill("accepted", "↻ Hook"), el("span", { class: "what" }, hooks.map((hook) => hook.label).join("; ")))
-      : el("div", { class: "current" }, pill("unresolved", "⨯ No handling yet"), el("span", { class: "hint" }, "Pick one. A suggestion is outlined."));
-  const showForm = state.editing.has(key) || (live === null && hooks.length === 0 && proposal === null);
+      : node.kept
+        ? el("div", { class: "current" }, pill("unreviewed"), el("span", { class: "what" }, node.kept))
+        : el("div", { class: "current" }, el("span", { class: "hint" }, "Pick one. A suggestion is outlined."));
+  const showForm = state.editing.has(key) || (live === null && hooks.length === 0 && proposal === null && !model.confirmable(node));
   return el(
     "section",
     { class: "card", "aria-label": "Handling" },
@@ -1154,6 +1185,7 @@ function handlingCard(node, detail) {
     current,
     proposalBlock(node, proposal, key),
     reviewActions(node, live, key),
+    live === null && hooks.length === 0 && proposal === null ? keptActions(node, key) : null,
     showForm ? handlingForm(node, detail, live, proposal) : null,
   );
 }
@@ -1347,7 +1379,7 @@ function dispositionCard(node, detail) {
   const covered = model.describeCoverage(node.covered);
   const form = state.forms.get(key) ?? { disposition: live?.choice.disposition ?? "keep" };
   state.forms.set(key, form);
-  const editing = state.editing.has(key) || (live === null && node.covered === null && proposal === null);
+  const editing = state.editing.has(key) || (live === null && node.covered === null && proposal === null && !node.kept);
   const draftKey = `why:${key}`;
   const decidesHere = decides(key);
   const save = async () => {
@@ -1375,9 +1407,10 @@ function dispositionCard(node, detail) {
       ? el("div", { class: "current" }, pill(live.review === "adopted" ? "adopted" : live.reviewed ? "accepted" : "unreviewed"), el("span", { class: "what" }, model.describeChoice(live.choice)))
       : covered
         ? el("div", { class: "current" }, el("span", {}, covered), " ", button("Go to the pattern", () => go({ tab: "patterns" }), { class: "link" }))
-        : el("div", { class: "current" }, pill("unresolved", "⨯ No disposition yet")),
+        : el("div", { class: "current" }, pill("unreviewed"), el("span", { class: "what" }, node.kept ?? "")),
     proposalBlock(node, proposal, key),
     reviewActions(node, live, key),
+    live === null && proposal === null ? keptActions(node, key) : null,
     editing
       ? el(
           "div",

@@ -215,6 +215,7 @@ function makeNode(id, level, name, fullName) {
     covered: null,
     unresolved: false,
     reasons: [],
+    kept: null,
     below: 0,
     status: null,
     worst: null,
@@ -298,29 +299,14 @@ function needsHandling(node) {
 }
 
 /**
- * Why a node is unresolved: each question about it that has no answer yet.
- *
- * - A table needs an accepted disposition: keep, structure_only or exclude,
- *   its own or a table pattern's that covers it.
- * - A column or JSON path of a kept table needs an accepted handling. A
- *   column whose JSON paths are in the tree is answered through them, and a
- *   JSON path is answered by its column's handling when it has none of its
- *   own. The columns of an excluded or structure-only table copy no values,
- *   so they need none, and a column a hook rewrites is handled by the hook.
- * - Any node with a proposed decision, a stale decision or an open question.
- *
- * A database or schema has no decisions of its own; it is unresolved only
- * through what is below it.
+ * Why the session counts a node unresolved: a proposed decision, a stale one
+ * or an open question about it. The session decides this (its summary's
+ * `unresolved`); the page only names the reasons, and never counts anything
+ * else as unresolved.
  */
 export function reasonsOf(node) {
   const summary = node.summary;
   const reasons = [];
-  if (node.level === "table" && !hasCurrent(summary, "disposition") && node.covered === null) {
-    reasons.push("no disposition");
-  }
-  if (needsHandling(node) && !hasCurrent(summary, "handling")) {
-    reasons.push("no handling");
-  }
   if (summary !== null) {
     if (summary.proposed.length > 0) {
       reasons.push("proposed");
@@ -336,16 +322,50 @@ export function reasonsOf(node) {
 }
 
 /**
+ * What a build does with a node nobody has decided, in words, or null when a
+ * decision, a table pattern or a hook covers it. A build keeps a table with
+ * no disposition, and copies the real values of a column or JSON path of a
+ * kept table with no handling. Such a node waits for a person to look, as an
+ * unreviewed decision does, but blocks nothing.
+ */
+export function keptOf(node) {
+  if (node.level === "table") {
+    return !hasCurrent(node.summary, "disposition") && node.covered === null ? "Kept: no disposition yet" : null;
+  }
+  if (!needsHandling(node) || hasCurrent(node.summary, "handling")) {
+    return null;
+  }
+  const judged = node.summary?.judged ?? null;
+  if (judged === "none") {
+    return "Kept real: the judge found nothing personal";
+  }
+  if (judged === null) {
+    return "Kept real: nobody has judged it yet";
+  }
+  return `Kept real: no handling yet, though the judge read it as ${judged.replaceAll("_", " ")}`;
+}
+
+/**
+ * Whether a person may confirm what a build does with an undecided node in
+ * one step: keep a table, or keep the real values of a column the judge
+ * found nothing personal in. A column the judge read as personal, or nobody
+ * judged, needs a handling chosen.
+ */
+export function confirmable(node) {
+  return Boolean(node.kept) && (node.level === "table" || node.summary?.judged === "none");
+}
+
+/**
  * The statuses a subject can have, most urgent first. Each has a color in
  * the page's style sheet, and an icon and a word so that color is never the
  * only sign of it.
  */
 export const STATUSES = [
-  { id: "unresolved", icon: "⨯", label: "Unresolved", help: "Needs a decision nobody has made yet" },
+  { id: "unresolved", icon: "⨯", label: "Unresolved", help: "The session counts it unresolved: a proposal, a stale decision or an open question waits for a person" },
   { id: "proposed", icon: "◐", label: "Proposed", help: "Has a proposal waiting for a person" },
   { id: "question", icon: "?", label: "Question", help: "Has an open question" },
   { id: "stale", icon: "⟳", label: "Stale", help: "Rests on something that changed" },
-  { id: "unreviewed", icon: "◇", label: "Unreviewed", help: "Accepted by the session or an agent, and no person has looked" },
+  { id: "unreviewed", icon: "◇", label: "Unreviewed", help: "Accepted by the session or an agent, or kept because nobody decided, and no person has looked" },
   { id: "accepted", icon: "✓", label: "Accepted", help: "A person accepted it" },
   { id: "adopted", icon: "≡", label: "From spec", help: "Adopted from the spec the survey started from, not yet confirmed" },
   { id: "excluded", icon: "⊘", label: "Excluded", help: "The table is left out of the copy" },
@@ -377,24 +397,26 @@ function moreUrgent(a, b) {
  * waits for a person. A database or schema has no status of its own.
  */
 export function statusOf(node) {
-  // A proposal outranks a missing decision: what the person does next is read it.
   const summary = node.summary;
-  if (summary !== null && summary.proposed.length > 0) {
-    return "proposed";
-  }
-  if (node.reasons.includes("no disposition") || node.reasons.includes("no handling")) {
-    return "unresolved";
-  }
   if (summary !== null) {
+    if (summary.proposed.length > 0) {
+      return "proposed";
+    }
     if (summary.questions.length > 0) {
       return "question";
     }
     if (summary.stale.length > 0) {
       return "stale";
     }
+    if (summary.unresolved) {
+      return "unresolved";
+    }
     if (summary.unreviewed.length > 0) {
       return "unreviewed";
     }
+  }
+  if (node.kept !== null && node.kept !== undefined) {
+    return "unreviewed";
   }
   const table = tableOf(node);
   if (table !== null && dispositionOf(table) === "exclude") {
@@ -421,8 +443,9 @@ export function statusOf(node) {
  * something under it has history. Sizes, table patterns, code bases and
  * policies are not in the tree: `others` holds their summaries by kind, for
  * their own tabs. Each node knows its reasons, its status, the most urgent
- * status at or below it (`worst`), and how many nodes below it have each
- * status (`tally`). `covered` is GET /subjects' map from a table's key to
+ * status at or below it (`worst`), how many nodes below it have each
+ * status (`tally`), how many below it the session counts unresolved
+ * (`below`), and what a build does with it when nobody decided (`kept`). `covered` is GET /subjects' map from a table's key to
  * the table pattern it takes its disposition from.
  */
 export function buildTree(summaries, tableParts, covered = {}) {
@@ -516,7 +539,8 @@ function count(node) {
   node.below = below;
   node.tally = tally;
   node.reasons = node.level === "root" ? [] : reasonsOf(node);
-  node.unresolved = node.reasons.length > 0;
+  node.unresolved = node.summary?.unresolved === true;
+  node.kept = ["table", "column", "path"].includes(node.level) ? keptOf(node) : null;
   node.status = node.level === "root" || node.level === "database" || node.level === "schema" ? null : statusOf(node);
   node.worst = moreUrgent(node.status, worst);
 }
@@ -589,12 +613,14 @@ export function formatHash(view) {
 
 /**
  * Whether a node passes the view on its own, without what is below it: its
- * status is one the view shows, its key matches the name filter, and it
+ * status is one the view shows, or the view shows Unresolved and the session
+ * counts it unresolved, its key matches the name filter, and it
  * changed when the view asks. `marks` holds the survey's `session` (the
  * session.opened event) and `pulled` (the last pull's event, or 0 before any).
  */
 export function passes(node, view, marks) {
-  if (node.status === null || !view.show.includes(node.status)) {
+  const shown = (node.status !== null && view.show.includes(node.status)) || (node.unresolved && view.show.includes("unresolved"));
+  if (!shown) {
     return false;
   }
   if (!nameMatches(view.q, node.key ?? node.fullName)) {
@@ -662,9 +688,13 @@ export function visibleRows(tree, view, marks, open, shown) {
   return rows;
 }
 
-/** How many subjects in the schema tree have each status. */
+/**
+ * How many subjects in the schema tree have each status. Unresolved counts
+ * every subject the session counts unresolved, whatever its own status says
+ * (proposed, question or stale), so the toggle shows all that waits.
+ */
 export function statusCounts(tree) {
-  return Object.fromEntries(ORDER.map((id) => [id, tree.root.tally[id] ?? 0]));
+  return Object.fromEntries(ORDER.map((id) => [id, id === "unresolved" ? tree.root.below : (tree.root.tally[id] ?? 0)]));
 }
 
 /** Whether a summary of a size, pattern, code base or policy waits for a person. */
@@ -732,6 +762,14 @@ export function describeChoice(choice) {
   }
 }
 
+/** What a build does with an undecided node, in a row: the short form beside a proposal. */
+function keptWords(node, proposed) {
+  if (!node.kept) {
+    return "";
+  }
+  return proposed === null ? node.kept : node.kept.split(":")[0];
+}
+
 /** What a row says about its subject: its current decision, and a proposal as `old → new`. */
 export function rowSummary(node) {
   const summary = node.summary;
@@ -742,7 +780,7 @@ export function rowSummary(node) {
     if (own === null && node.covered) {
       return { text: `${node.covered.disposition.replaceAll("_", " ")} by ${node.covered.glob}`, proposed, pattern: node.covered.glob };
     }
-    return { text: own === null ? "no disposition" : describeChoice(own), proposed, pattern: null };
+    return { text: own === null ? keptWords(node, proposed) : describeChoice(own), proposed, pattern: null };
   }
   if (node.level === "column" || node.level === "path") {
     const hook = node.summary?.rewritten_by?.[0];
@@ -753,10 +791,7 @@ export function rowSummary(node) {
     if (hook !== undefined) {
       return { text: hook.label, proposed, pattern: null };
     }
-    if (node.reasons.includes("no handling")) {
-      return { text: "no handling", proposed, pattern: null };
-    }
-    return { text: "", proposed, pattern: null };
+    return { text: keptWords(node, proposed), proposed, pattern: null };
   }
   return { text: "", proposed: null, pattern: null };
 }
@@ -782,7 +817,11 @@ export function rowActions(node, role) {
   if ((summary?.questions ?? []).length > 0) {
     actions.push({ action: "answer", icon: "↳", label: "Answer the question" });
   }
-  if ((node.level === "column" || node.level === "path") && proposal === null && node.reasons.includes("no handling")) {
+  if (confirmable(node) && proposal === null && decides) {
+    const what = node.level === "table" ? "keep" : "keep real";
+    actions.push({ action: "confirm", icon: "✓", label: `Confirm: ${what}` });
+  }
+  if ((node.level === "column" || node.level === "path") && proposal === null && node.kept) {
     actions.push({ action: "ask", icon: "✦", label: "Ask the judge to propose a handling" });
   }
   if (node.level === "table" && node.covered && currentChoice(node, "disposition") === null) {

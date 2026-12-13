@@ -87,6 +87,7 @@ from datadouble.survey.model import (
     HookEvidence,
     KeyContext,
     Role,
+    VerdictFact,
 )
 from datadouble.survey.oidc import Oidc, OidcError, Settings
 from datadouble.survey.patterns import Matched, preview
@@ -461,6 +462,16 @@ def _unresolved(state: State, record: SubjectRecord) -> bool:
     return any(state.questions[seq].status is QuestionStatus.OPEN for seq in record.questions)
 
 
+def _judged(state: State, record: SubjectRecord) -> JsonValue:
+    """The kind the subject's newest verdict that still holds gives it; None without one."""
+    kinds = [
+        found.fact.kind
+        for found in (state.facts[seq] for seq in sorted(record.facts))
+        if found.contradicted is None and isinstance(found.fact, VerdictFact)
+    ]
+    return str(kinds[-1]) if kinds else None
+
+
 def _brief(record: DecisionRecord, at: str) -> JsonValue:
     """A live decision in brief: what it chooses, who last acted on it and when."""
     by = record.decided_by or record.proposed_by
@@ -528,6 +539,7 @@ def _summary(
         ],
         "inquiries": [seq for seq in record.inquiries if state.inquiries[seq].outcome is None],
         "unresolved": _unresolved(state, record),
+        "judged": _judged(state, record),
         "live": [_brief(d, when(d.version)) for d in decisions if d.status in _LIVE],
         "locks": [lock.id for lock in state.authority.locks_at(state, record.key)],
         "rewritten_by": _rewritten_by(record.key, rewritten),
@@ -587,6 +599,7 @@ def _unrecorded(key: SubjectKey, rewritten: _Rewritten) -> JsonValue:
         "questions": [],
         "inquiries": [],
         "unresolved": False,
+        "judged": None,
         "live": [],
         "locks": [],
         "rewritten_by": _rewritten_by(key, rewritten),

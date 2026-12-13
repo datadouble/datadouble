@@ -143,7 +143,9 @@ Each summary has the subject's `key`, its `kind` (`table`, `column`, `path`,
 `size`, `code`, `pattern` or `policy`), its `parent`, `version` and `aliases`, its `fact_count`,
 its `current` decision on each channel, the ids of its `proposed`, `stale`,
 `unreviewed` and `adopted` decisions, its open `questions`, its running `inquiries`,
-whether it is `unresolved`, the hooks that rewrite it as `rewritten_by`,
+whether it is `unresolved`, the kind the newest verdict that still holds
+gives it as `judged` (such as `email`, or `none` when the judge found
+nothing personal; `null` before any verdict), the hooks that rewrite it as `rewritten_by`,
 for a table the `source` that holds it, and its `live` decisions, the
 proposed and accepted ones, in brief:
 
