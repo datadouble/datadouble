@@ -75,6 +75,7 @@ names that thing in a form a person can read and type.
 | size | `size/` and the size's name | `size/qa` |
 | code base | `code/`, a name, `@` and a revision | `code/web-app@4f2a1c` |
 | table pattern | `pattern/` and the glob | `pattern/tmp_*` |
+| policy | `policy/` and the policy's name | `policy/staff-names` |
 
 A size is one of the specs the survey renders, such as the `qa` size of the
 `crm` pipeline. A code base is a repository whose code uses the source, at
@@ -82,7 +83,10 @@ one revision. A table pattern is a glob a spec's `exclude` or
 `structure_only` lists, such as `"tmp_*"` or `"TABLE *"`, written after the
 prefix exactly as the spec writes it, spaces and all. It matches tables as a
 build matches them, part by part from the right, and with the spec's
-`case_sensitive` setting.
+`case_sensitive` setting. A policy is a rule stated once that decides many
+subjects, such as "staff names stay real"; [policies](#policies) describes
+it. Its name follows the same rule as a size's: lowercase letters, digits,
+`-` and `_`.
 
 Every table key in one survey has the same number of parts, so the key
 `crm.contacts.email` is a column in a survey that names tables in two parts
@@ -177,11 +181,15 @@ An **actor** is who wrote an event. It has an `id` and a `kind`:
   hand. [Drift](survey-rendering.md#drift) proposes the differences it finds
   in the specs as the actor `unknown`. Like a person, it names no model and
   no sponsor.
+- `policy`: a [policy](#policies) a person accepted, deciding the subjects
+  it selects. Its id is the policy's key, such as `policy/staff-names`, and
+  only a policy's id starts with `policy/`. The session writes its events.
 
 Agents propose; people decide. An agent or an unknown actor can propose and
 amend decisions, and ask questions, but can't reject or supersede a decision,
 and accepts one only where an owner's grant lets an agent accept its kind
-([access](#access)).
+([access](#access)). A policy only proposes, accepts and supersedes
+decisions, and only the ones its policy makes.
 
 ### Event types {#event-types}
 
@@ -311,6 +319,7 @@ current decision.
 | `disposition` | table, table pattern | `keep`, `structure_only` or `exclude`. A pattern's `keep` means no spec lists it. |
 | `handling` | column, JSON path | A `method`, its `rule`, and an optional `where` condition. |
 | `relations` | column | The column it references, and an optional `when` condition; or none. |
+| `policy` | policy | A `statement` in plain words, a `selector`, and the handling or disposition it `decides`. |
 
 A handling decision's `method` is one of `fake`, `hash`, `scrub`, `null`,
 `format_preserving`, `fixed` and `expression`, each with the spec's
@@ -352,7 +361,8 @@ A decision has one of four statuses:
 A session can accept decisions as its own actor, such as `session/survey`,
 and an agent can accept the kinds an owner's grant names. A decision a
 session or an agent accepted is **unreviewed** until a person accepts it
-again, which marks it reviewed.
+again, which marks it reviewed. A decision a policy accepted counts as
+reviewed, since a person accepted the policy.
 
 A decision its owner accepted from the spec a survey started from cites a
 `spec.adopted` event as evidence, and reads as **adopted**: a person accepted
@@ -380,6 +390,75 @@ naming the one that changed. The flag is state built from events; the
 decision's choice and status don't change. A stale accepted decision stays
 current until its decider looks again. Accepting it again clears the flag,
 and so does amending, rejecting or superseding it.
+
+### Policies {#policies}
+
+Many decisions follow one rule. "Staff names stay real, because the company
+publishes them" settles a `full_name` column in a dozen tables, and the
+next table that appears with one. A **policy** states such a rule once, and
+the session makes the decisions it implies.
+
+A policy is a subject, `policy/<name>`, and its decision is on the `policy`
+channel:
+
+```json
+{"channel": "policy", "statement": "Staff names stay real: the company publishes them.", "selector": {"subjects": ["crm.staff*.*"], "columns": ["*_name"], "verdicts": ["person"]}, "decides": {"channel": "handling", "method": "keep_real"}}
+```
+
+The `selector` says which subjects the policy decides, and every condition
+it gives must hold:
+
+- `subjects`, globs over subject keys, such as `crm.*.email`;
+- `columns`, globs over column names, which for a JSON path is the name of
+  the column that holds it;
+- `verdicts`, kinds a judge model gives, which a subject's latest verdict
+  that still holds must be one of.
+
+Within a list, any one glob or kind is enough. Globs are the shell's, `*`,
+`?` and `[...]`, matched with the spec's `case_sensitive` setting. To match
+a literal `[`, as in a JSON path's `[*]`, write `[[]`. A selector names at
+least one condition.
+
+`decides` is a `handling` or a `disposition` choice. A handling policy
+selects columns and JSON paths, but never a JSON path its rule can't
+decide, such as an `expression` or a `unique` fake. A disposition policy
+selects tables, by key only. A policy's handling takes no `where`.
+
+Anyone may propose a policy, but only a person accepts one; a session or
+an agent can't, whatever its grant. When a person accepts it, the session decides every subject the
+policy selects that no person decided. For each, the policy's own actor,
+`policy/<name>`, proposes the policy's choice and accepts it, with the
+policy's statement as its reasoning. The decision rests on the policy's
+decision, and on the verdict a `verdicts` condition matched. If the subject
+has a current decision that a session made, or that a policy made which is
+no longer current, the policy supersedes it first.
+
+A policy leaves some subjects alone:
+
+- one with a live decision on the channel that a person proposed or
+  accepted, so a person's word always wins over a rule. The exception is a
+  `keep_real` handling or a `keep` disposition that the `unknown` actor
+  proposed: drift and adoption write those for what a spec's silence says,
+  and a policy may decide what nobody wrote a rule for;
+- one another policy decided while that policy is still current, so two
+  policies that overlap don't take a subject from each other. The first to
+  decide keeps it.
+
+A policy keeps working after it is accepted. When a new fact arrives about
+a subject, such as the catalog's structure of a new column or a verdict from
+the judge, every current policy that now selects the subject decides it. A
+decision a policy made stands until something it rests on changes. When
+its verdict is contradicted, the policy decides again if the subject still
+fits; if it doesn't, the decision is flagged stale and the owner is asked.
+
+A policy that is accepted can't be amended. To change one, propose its
+replacement on the same subject and supersede the old one. Superseding a
+policy flags every decision resting on it stale, and the session asks one
+question about them, on the policy, rather than one for each. Accepting the
+replacement decides again what it selects; anything the old one decided
+that the new one doesn't select stays stale until a person accepts or
+supersedes it. A person who accepts a decision a policy made makes it their
+own, and the policy never touches it again.
 
 ## Questions {#questions}
 
@@ -514,7 +593,8 @@ The format has a few fields of free text, and each has a known author:
 
 - reasoning, questions and answers, which actors write in their own words;
 - conditions and expressions in decisions, count facts and rule trials,
-  which drivers write, without seeing values;
+  and policies' statements and selectors' globs, which drivers write,
+  without seeing values;
 - examples in `example` facts, which a judge model writes to be synthetic;
 - type and character set names, file paths in code bases, and model,
   actor, size and spec names;

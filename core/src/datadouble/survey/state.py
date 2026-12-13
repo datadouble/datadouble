@@ -26,6 +26,7 @@ from datadouble.survey.keys import (
     ColumnKey,
     PathKey,
     PatternKey,
+    PolicyKey,
     SizeKey,
     SubjectKey,
     TableKey,
@@ -34,6 +35,7 @@ from datadouble.survey.keys import (
     with_parent,
 )
 from datadouble.survey.model import (
+    POLICY_PREFIX,
     Actor,
     ActorId,
     ActorKind,
@@ -75,6 +77,8 @@ from datadouble.survey.model import (
     InquiryOutcome,
     LockLifted,
     LockPlaced,
+    Method,
+    PolicyChoice,
     PreviewViewed,
     QuestionAnswered,
     QuestionAsked,
@@ -136,7 +140,8 @@ class FactRecord:
 class Review(StrEnum):
     """Whether a person has looked at an accepted decision.
 
-    - ``reviewed``: a person accepted it in a session, or confirmed it.
+    - ``reviewed``: a person accepted it in a session, or confirmed it, or a
+      policy a person accepted made it.
     - ``adopted``: its owner accepted it from a starting spec, and nobody has
       confirmed it in a session.
     - ``unreviewed``: a session, or an agent an owner's grant lets accept it, accepted
@@ -182,6 +187,8 @@ class DecisionRecord:
         """Whether a person has looked at it, for an accepted decision; None for any other."""
         if self.status is not DecisionStatus.ACCEPTED or self.decided_by is None:
             return None
+        if self.decided_by.kind is ActorKind.POLICY:
+            return Review.REVIEWED
         if self.decided_by.kind is not ActorKind.HUMAN:
             return Review.UNREVIEWED
         if self.adopted and not self.confirmed:
@@ -190,8 +197,32 @@ class DecisionRecord:
 
     @property
     def reviewed(self) -> bool:
-        """Whether a person accepted it in a session, or confirmed it adopted."""
+        """Whether a person accepted it in a session, or confirmed it adopted.
+
+        A decision a policy made counts as reviewed, since a person accepted the policy.
+        """
         return self.review is Review.REVIEWED
+
+    @property
+    def policy(self) -> PolicyKey | None:
+        """The policy that decided it, if one did."""
+        return policy_of(self.decided_by)
+
+    @property
+    def binding(self) -> bool:
+        """Whether a policy must leave it alone: a person proposed or decided it.
+
+        A keep that drift or adoption proposed for what a spec's silence says,
+        ``keep_real`` or ``keep``, is not binding even when a person accepted
+        it: a policy may decide what nobody wrote a rule for.
+        """
+        personal = ActorKind.HUMAN in {
+            self.proposed_by.kind,
+            None if self.decided_by is None else self.decided_by.kind,
+        }
+        return personal and not (
+            self.proposed_by.kind is ActorKind.UNKNOWN and self.choice in _SILENCE
+        )
 
 
 @dataclass(slots=True)
@@ -279,6 +310,7 @@ _SUBJECTS: dict[Channel, tuple[type, ...]] = {
     Channel.DISPOSITION: (TableKey, PatternKey),
     Channel.HANDLING: (ColumnKey, PathKey),
     Channel.RELATIONS: (ColumnKey,),
+    Channel.POLICY: (PolicyKey,),
 }
 
 _FACT_SUBJECTS: dict[str, tuple[type, ...]] = {
@@ -308,11 +340,33 @@ _INQUIRY_SUBJECTS: dict[InquiryKind, tuple[type, ...]] = {
 
 _LIVE = frozenset({DecisionStatus.PROPOSED, DecisionStatus.ACCEPTED})
 
+_SILENCE: tuple[Choice, ...] = (
+    HandlingChoice(method=Method.KEEP_REAL),
+    DispositionChoice(disposition=Disposition.KEEP),
+)
+"""What a spec says about a column or table it doesn't name."""
+
 type _Change = Callable[[], None]
 
 
 def _unchanged() -> None:
     """The change an event that records only that it happened makes: none."""
+
+
+def policy_of(actor: Actor | None) -> PolicyKey | None:
+    """The policy an actor is, if it is one."""
+    if actor is None or actor.kind is not ActorKind.POLICY:
+        return None
+    return PolicyKey(actor.id.removeprefix(POLICY_PREFIX))
+
+
+def policy_actor(key: PolicyKey) -> Actor:
+    """The actor a policy decides as, ``policy/<name>``."""
+    return Actor(id=str(key), kind=ActorKind.POLICY)
+
+
+_POLICY_EVENTS = (DecisionProposed, DecisionAccepted, DecisionSuperseded)
+"""What a policy's actor may write: its decisions, and the ones they replace."""
 
 
 def _noun(key: SubjectKey) -> str:
@@ -516,6 +570,12 @@ class State:
             raise RefusedError(message)
         if not isinstance(event, SessionOpened | SessionClosed):
             self._require_session(event)
+        if event.actor.kind is ActorKind.POLICY and not isinstance(event, _POLICY_EVENTS):
+            message = (
+                f"event {event.seq}: a policy only proposes, accepts and supersedes decisions,"
+                f" not {event.type}"
+            )
+            raise RefusedError(message)
         self._check_evidence(event)
         undoes = (
             event.undoes
@@ -881,6 +941,8 @@ class State:
         subject = self.resolve(event.subject)
         self._check_choice(event, subject, event.choice)
         self._check_rests_on(event, event.rests_on)
+        if event.actor.kind is ActorKind.POLICY:
+            self._check_policy(event, event.choice, event.rests_on)
 
         def change() -> None:
             self.decisions[event.seq] = DecisionRecord(
@@ -924,9 +986,35 @@ class State:
 
         return change
 
+    def _check_policy(self, event: Event, choice: Choice, rests_on: tuple[int, ...]) -> None:
+        """A policy's decision rests on the policy's current decision, and makes its choice."""
+        key = policy_of(event.actor)
+        current = None if key is None else self.current.get((key, Channel.POLICY))
+        policy = None if current is None else self.decisions[current].choice
+        if not (
+            current in rests_on and isinstance(policy, PolicyChoice) and policy.decides == choice
+        ):
+            message = (
+                f"event {event.seq}: {event.actor.id} decides only what its accepted policy"
+                " decides, resting on that policy"
+            )
+            raise RefusedError(message)
+
+    def _check_accepter(self, event: DecisionAccepted, record: DecisionRecord) -> None:
+        """Refuse a policy's acceptance by anyone but a person, and a policy's of anything else."""
+        if event.actor.kind is not ActorKind.HUMAN and record.channel is Channel.POLICY:
+            message = f"event {event.seq}: only a person accepts a policy"
+            raise RefusedError(message)
+        if event.actor.kind is ActorKind.POLICY:
+            if record.proposed_by != event.actor or record.status is not DecisionStatus.PROPOSED:
+                message = f"event {event.seq}: a policy accepts only what it proposed"
+                raise RefusedError(message)
+            self._check_policy(event, record.choice, record.rests_on)
+
     def _accepted(self, event: DecisionAccepted) -> _Change:
         record = self._decision(event, event.decision)
         self._check_decider(event, "accept", record)
+        self._check_accepter(event, record)
         slot = (record.subject, record.channel)
         reinstated = record.status is DecisionStatus.SUPERSEDED
         if reinstated != (event.undoes is not None):
@@ -997,6 +1085,11 @@ class State:
     def _superseded(self, event: DecisionSuperseded) -> _Change:
         record = self._decision(event, event.decision)
         self._check_decider(event, "supersede")
+        if event.actor.kind is ActorKind.POLICY and record.binding:
+            message = (
+                f"event {event.seq}: decision {record.id} is a person's; a policy never replaces it"
+            )
+            raise RefusedError(message)
         if record.status is not DecisionStatus.ACCEPTED:
             message = (
                 f"event {event.seq}: decision {record.id} is {record.status}; only an accepted "

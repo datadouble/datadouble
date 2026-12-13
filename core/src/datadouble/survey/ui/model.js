@@ -55,8 +55,11 @@ export const RESHAPING = new Set(["subject.renamed", "fact.remapped", "session.o
 /** Events that change who may do what: the page reads `GET /me` and `GET /access` again. */
 export const ACCESS_EVENTS = new Set(["role.granted", "agent.granted", "grant.revoked", "lock.placed", "lock.lifted", "budget.set"]);
 
-/** The actor kinds whose acceptances no person has looked at. */
-const UNREVIEWED_KINDS = new Set(["session", "unknown", "agent", "policy"]);
+/**
+ * The actor kinds whose acceptances no person has looked at. A policy's are
+ * reviewed: a person accepted the policy.
+ */
+const UNREVIEWED_KINDS = new Set(["session", "unknown", "agent"]);
 
 // Subject keys
 
@@ -1036,9 +1039,6 @@ export function describeEvidence(item) {
   }
   if (item.code !== undefined) {
     return `${item.code} ${item.path}${item.line ? `:${item.line}` : ""}`;
-  }
-  if (item.survey !== undefined) {
-    return `decision ${item.decision ?? "?"} in the survey ${item.survey}`;
   }
   return `scan ${item.scan}${item.found === undefined ? "" : `, ${item.found} found`}`;
 }

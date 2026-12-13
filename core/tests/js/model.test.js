@@ -581,6 +581,8 @@ test("the newest proposal and the current decision are found among the live ones
   assert.equal(model.currentLive(null, "handling"), null);
   assert.equal(model.unreviewedBy(found), false);
   assert.equal(model.unreviewedBy(summary("crm.a", "table", null, { decided: { disposition: { id: "?", kind: "unknown" } } })), true);
+  // A policy's acceptance is reviewed: a person accepted the policy.
+  assert.equal(model.unreviewedBy(summary("crm.a", "table", null, { decided: { disposition: { id: "policy/staff", kind: "policy" } } })), false);
 });
 
 // Words
@@ -695,7 +697,6 @@ test("evidence, actors and times read as words", () => {
   assert.equal(model.describeEvidence({ event: 4 }), "event 4");
   assert.equal(model.describeEvidence({ code: "code/web@abc", path: "a.rb", line: 2 }), "code/web@abc a.rb:2");
   assert.equal(model.describeEvidence({ code: "code/web@abc", path: "a.rb" }), "code/web@abc a.rb");
-  assert.equal(model.describeEvidence({ survey: "shop", decision: 9 }), "decision 9 in the survey shop");
   assert.equal(model.describeEvidence({ scan: "email", found: 3 }), "scan email, 3 found");
   assert.equal(model.describeEvidence({ scan: "email" }), "scan email");
   assert.equal(model.describeActor(HUMAN), "ana@example.com");

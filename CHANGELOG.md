@@ -384,6 +384,17 @@ entry here says how to move to it.
   page describes it.
 ### Changed
 
+- **Policies in a survey**
+  ([#302](https://github.com/datadouble/datadouble/issues/302), decision 260).
+  A policy, `policy/<name>`, states a rule once, such as "staff names stay
+  real", with a selector over subject keys, column names and judge verdicts,
+  and the handling or disposition it decides. Only a person accepts one.
+  Accepting it decides every subject it selects that no person decided, as
+  the policy's own actor, and it goes on deciding subjects that come to
+  match it as facts arrive. Its decisions rest on it, so superseding it
+  flags them all stale with one question, and rendered specs name the
+  policy beside each one. `GET /policies` and the MCP tool `list_policies`
+  show what a policy selects before anyone accepts it.
 - **`datadouble survey` replaces `datadouble discover`**
   ([#292](https://github.com/datadouble/datadouble/issues/292), decision 200).
   A survey profiles the source as discover did, then starts the pipeline's

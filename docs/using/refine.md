@@ -26,13 +26,14 @@ every change in the log as it happens. This page covers:
 5. inquiries, and what happens to decisions when the ground under them moves;
 6. working side by side: claims on subjects, and budgets on inquiries;
 7. changing, confirming and undoing decisions, sizes and table patterns;
-8. previewing the specs;
-9. moving a survey in and out: `refine open` and `refine pull`;
-10. the web view, where a person reads the survey and decides;
-11. agents, what an owner may let them accept, and the MCP server that lets
+8. policies, which decide many subjects by one rule;
+9. previewing the specs;
+10. moving a survey in and out: `refine open` and `refine pull`;
+11. the web view, where a person reads the survey and decides;
+12. agents, what an owner may let them accept, and the MCP server that lets
     them drive a session;
-12. stopping, crashing and carrying on;
-13. what a session doesn't do yet.
+13. stopping, crashing and carrying on;
+14. what a session doesn't do yet.
 
 The [refine session API](refine-api.md) page documents every endpoint.
 
@@ -793,6 +794,63 @@ or `files`), its location, ref, paths, the name of its credentials
 variable, when it was last scanned and its live uses. Its `coverage` lists
 the kept tables no code base uses, which may not be needed, and the
 excluded tables some code base uses, which the application may need.
+## Policies {#policies}
+
+Stale flags keep one decision honest when its ground moves. Many decisions
+share one reason, though. If staff names stay real because the company
+publishes them, that one reason settles every `full_name`, `first_name` and
+`last_name` in the staff tables, and should settle the next one that
+appears. A **policy** states the reason once, as a decision on a subject
+such as `policy/staff-names`, and the session makes the decisions it
+implies. The [survey format](../survey-format.md#policies) gives a policy's
+fields and rules.
+
+An agent or a person proposes a policy with `POST /decisions`:
+
+```json
+{"subject": "policy/staff-names", "choice": {"channel": "policy", "statement": "Staff names stay real: the company publishes them.", "selector": {"subjects": ["crm.staff*.*"], "columns": ["*_name"]}, "decides": {"channel": "handling", "method": "keep_real"}}, "reasoning": "The staff directory is public.", "if_version": 0}
+```
+
+Before anyone accepts it, `GET /policies` shows what it would do: the
+subjects it selects and would decide, and those it selects that a person
+already decided, which it leaves alone. Only a person accepts a policy.
+Accepting it writes, in the same response's `also`, a proposal and an
+acceptance by the actor `policy/staff-names` for each subject it decides.
+Those decisions count as reviewed, rest on the policy, and render with a
+comment that names it.
+
+From then on, the session applies the policy as facts arrive. A column that
+appears in the catalog, or a verdict from the judge pass or an inquiry,
+makes every current policy that now selects the subject decide it. A
+policy with a `verdicts` condition rests each decision on the verdict too,
+so a newer verdict that no longer fits flags the decision stale and asks
+the owner, and one that still fits lets the policy decide again.
+
+A few things about policies aren't obvious:
+
+- **A person's word wins.** A subject with a live decision on the channel
+  that a person proposed or accepted is never touched. Accepting a
+  decision a policy made makes it the person's, and the policy leaves it
+  from then on.
+- **A spec's silence doesn't count as a word.** A survey started from its
+  spec files holds a `keep_real` for every column no spec names, and a
+  `keep` for every table, accepted by the owner. A policy decides over
+  those, since nobody wrote a rule for them. What a spec does say, such as
+  a fake for `email`, the owner accepted as a rule, and it stays.
+- **The first policy keeps a subject.** When two current policies select
+  the same subject, the one that decided it first keeps it, so they don't
+  undo each other. When that policy is superseded, the next fact about the
+  subject lets the other one decide it.
+- **A policy changes by replacement.** An accepted policy can't be
+  amended. Propose its replacement, supersede the old one with
+  `by` naming the replacement, then accept the replacement. Superseding
+  flags every decision the old policy made stale, and the session asks one
+  question about them, on the policy. Accepting the replacement decides
+  again whatever it selects. What it doesn't select stays stale for a
+  person.
+- **A session's decisions give way.** A decision a session accepted, such
+  as one `datadouble survey` made that no person has reviewed, is
+  superseded by a policy that selects its subject.
 
 ## Previewing the specs {#render}
 
@@ -1084,6 +1142,9 @@ What the details offer depends on your role at the subject. Someone who
 A contributor sees the same form with **Propose** instead of Save: what
 they pick goes to a decider as a proposal.
 
+A decision a policy made counts as reviewed, and its details name the policy
+as the actor that accepted it.
+
 Every write sends the version of the subject the page showed. If someone
 changed the subject in the meantime, the session refuses, and the page
 reads the subject again, shows what changed and keeps what you typed. Read
@@ -1222,10 +1283,13 @@ as handled by the hook in the Schema tab. Edit hooks in the spec.
 The **Access** drawer shows who you are and your role, the open
 [claims](#claims), every actor's [budget](#budgets) and how much of it they
 used this hour, the [roles](#roles) granted within parts of the survey,
-[agents' grants](#agent-grants), the [locks](#locks) and, when the session
-has them, its policies. An owner grants and revokes roles and agents'
-grants, sets budgets and releases any claim there; anyone may release their
-own claim and lift a lock they may lift.
+[agents' grants](#agent-grants), the [locks](#locks) and the
+[policies](#policies). Each policy shows its statement, whether it is
+proposed or accepted, how many subjects it decides and how many it leaves
+alone. Someone who decides at the policy's subject accepts or rejects a
+proposed one there. An owner grants and revokes roles and agents' grants,
+sets budgets and releases any claim there; anyone may release their own
+claim and lift a lock they may lift.
 
 ## Agents and MCP {#mcp}
 
@@ -1322,6 +1386,7 @@ The server has one tool per thing a contributor may do:
 | `get_survey` | `GET /survey` |
 | `list_subjects` | `GET /subjects`, the unresolved ones unless told otherwise |
 | `get_subject` | `GET /subjects/{key}` |
+| `list_policies` | `GET /policies` |
 | `events_since` | `GET /events?since=N` |
 | `start_inquiry`, `get_inquiry` | `POST /inquiries`, `GET /inquiries/{id}` |
 | `propose_decision`, `amend_decision` | `POST /decisions`, `POST /decisions/{id}/amend` |

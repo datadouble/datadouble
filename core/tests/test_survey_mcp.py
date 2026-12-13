@@ -263,6 +263,7 @@ def test_the_server_has_no_tools_for_what_only_people_do() -> None:
         "list_claims",
         "list_code_bases",
         "list_hooks",
+        "list_policies",
         "list_subjects",
         "preview_pattern",
     ]
@@ -284,6 +285,7 @@ def test_the_server_has_no_tools_for_what_only_people_do() -> None:
         "list_claims",
         "list_code_bases",
         "list_hooks",
+        "list_policies",
         "list_subjects",
         "place_lock",
         "preview_pattern",
@@ -396,6 +398,7 @@ def test_questions_code_and_refusals_through_the_tools(tmp_path: Path) -> None:
         missing = await call("get_inquiry", {"inquiry": 999})
         assert missing.is_error
         assert "not_found: 999 is not an inquiry" in _text(missing)
+        assert tool_object(await call("list_policies", {})) == {"policies": []}
 
     with served(application(refine, AsOwner(refine))) as client:
         drive(Session(str(client.base_url).rstrip("/")), steps)

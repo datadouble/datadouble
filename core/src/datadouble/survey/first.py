@@ -447,11 +447,15 @@ class Recorder:
         return True
 
     def _suggest(self, subject: SubjectKey, finding: "_Finding") -> None:
-        """Propose ``finding`` without accepting it, unless something live makes its choice."""
+        """Propose ``finding`` without accepting it, unless something live makes its choice.
+
+        Nor against a policy's decision: a person stated that rule for such a subject.
+        """
         choice, reasoning, rests_on = finding
         with self.refine.reading() as state:
             resolved = state.resolve(subject)
-            known = any(
+            ruled = state.decision(resolved, Channel(choice.channel))
+            known = (ruled is not None and ruled.policy is not None) or any(
                 record.subject == resolved and record.choice == choice
                 for record in state.decisions.values()
                 if record.status in _LIVE

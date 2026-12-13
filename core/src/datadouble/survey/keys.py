@@ -16,7 +16,9 @@ and type:
 - a code base at a revision, ``code/web-app@4f2a1c``;
 - a table pattern, ``pattern/temp_*``, a glob a spec's ``exclude`` or
   ``structure_only`` names, written after the prefix exactly as the spec
-  writes it.
+  writes it;
+- a policy, ``policy/staff-names``, a rule stated once that decides many
+  subjects.
 
 Every table of a survey has the same number of parts, the number its
 pipeline's specs name tables with, so ``crm.contacts.email`` is a column in a
@@ -46,6 +48,7 @@ _CODE = re.compile(r"^code/(?P<name>[a-z0-9][a-z0-9._-]{0,62})@(?P<revision>[A-Z
 _SOURCE = "source/"
 _SIZE = "size/"
 _PATTERN = "pattern/"
+_POLICY = "policy/"
 GLOB: frozenset[str] = frozenset("*?[")
 """The characters that make a spec's table name a pattern."""
 _LINE = re.compile(r"^[^\x00-\x1f\x7f]{1,500}$")
@@ -168,10 +171,23 @@ class PatternKey:
         return f"{_PATTERN}{self.glob}"
 
 
+@dataclass(frozen=True, order=True, slots=True)
+class PolicyKey:
+    """A policy, such as ``policy/staff-names``: a rule that decides many subjects at once."""
+
+    name: str
+
+    def __str__(self) -> str:
+        """The key as written."""
+        return f"{_POLICY}{self.name}"
+
+
 type DataKey = TableKey | ColumnKey | PathKey
 """A key for something in the source's data."""
 
-type SubjectKey = SourceKey | TableKey | ColumnKey | PathKey | SizeKey | CodeKey | PatternKey
+type SubjectKey = (
+    SourceKey | TableKey | ColumnKey | PathKey | SizeKey | CodeKey | PatternKey | PolicyKey
+)
 """Any subject a survey can hold events about."""
 
 
@@ -279,6 +295,8 @@ def _prefixed(text: str) -> SubjectKey | None:
         return SizeKey(_named("size", text[len(_SIZE) :]))
     if text.startswith(_PATTERN):
         return PatternKey(text[len(_PATTERN) :])
+    if text.startswith(_POLICY):
+        return PolicyKey(_named("policy", text[len(_POLICY) :]))
     if text.startswith("code/"):
         found = _CODE.match(text)
         if found is None:
