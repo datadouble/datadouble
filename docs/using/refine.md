@@ -113,6 +113,12 @@ $ datadouble refine serve --state surveys/crm
 error: another refine session is running on surveys/crm: ana@example.com's, started 2026-12-11T09:00:00+00:00 on http://127.0.0.1:8750 (process 41234); stop it first, or use another state directory
 ```
 
+The first session writes its owner, start time, address and process into
+`session.lock` right after taking the lock. A second session that comes in
+that moment, or finds the file damaged, names the survey's open session
+from its log instead, with its owner and when it opened, and says no more
+only when the log has none.
+
 The lock is an operating-system file lock, which the system releases when the
 process ends, however it ends. A session that crashed never leaves a lock
 behind.
