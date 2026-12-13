@@ -1060,7 +1060,7 @@ function tableDetail(node, detail) {
   const columns = node.children.filter((child) => child.level === "column");
   const tally = {};
   for (const column of columns) {
-    const what = model.rowSummary(column).text || "no history";
+    const what = column.kept ? column.kept.split(":")[0].toLowerCase() : model.rowSummary(column).text || "no history";
     tally[what] = (tally[what] ?? 0) + 1;
   }
   const facts = heading(node, detail);
@@ -1153,7 +1153,7 @@ function reviewActions(node, live, key) {
     "div",
     { class: "actions" },
     actions.includes("confirm") ? button("✓ Looks right", () => decide(live, "confirm", key, ""), { class: "btn primary" }) : null,
-    actions.includes("accept") ? button("✓ Accept again", () => decide(live, "accept", key, ""), { class: "btn primary" }) : null,
+    actions.includes("accept") ? button(live.stale ? "✓ Accept again" : "✓ Confirm", () => decide(live, "accept", key, ""), { class: "btn primary" }) : null,
     editing ? null : button("✎ Change", () => {
       state.editing.add(key);
       renderMain();
@@ -1171,7 +1171,7 @@ function handlingCard(node, detail) {
   const proposal = (summary?.live ?? []).filter((brief) => brief.status === "proposed" && brief.channel === "handling").at(-1) ?? null;
   const hooks = summary?.rewritten_by ?? [];
   const current = live
-    ? el("div", { class: "current" }, pill(live.review === "adopted" ? "adopted" : live.stale ? "stale" : live.reviewed ? "accepted" : "unreviewed"), el("span", { class: "what" }, model.describeChoice(live.choice)), el("span", { class: "hint" }, `by ${model.describeActor(live.by)}`))
+    ? el("div", { class: "current" }, pill(live.review === "adopted" ? "adopted" : live.stale ? "stale" : live.reviewed ? "accepted" : "unreviewed"), el("span", { class: "what" }, model.describeChoice(live.choice)), el("span", { class: "hint" }, live.review === "adopted" ? "From the starting spec" : `Accepted by ${model.describeActor(live.by)}`))
     : hooks.length > 0
       ? el("div", { class: "current" }, pill("accepted", "↻ Hook"), el("span", { class: "what" }, hooks.map((hook) => hook.label).join("; ")))
       : node.kept

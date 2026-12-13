@@ -751,8 +751,12 @@ test("evidence, actors and times read as words", () => {
   assert.equal(model.describeEvidence({ scan: "email", found: 3 }), "scan email, 3 found");
   assert.equal(model.describeEvidence({ scan: "email" }), "scan email");
   assert.equal(model.describeActor(HUMAN), "ana@example.com");
-  assert.equal(model.describeActor(SESSION), "session/survey (session)");
-  assert.equal(model.describeActor(AGENT), "helper (agent of ana@example.com)");
+  assert.equal(model.describeActor(SESSION), "the survey");
+  assert.equal(model.describeActor({ ...SESSION, model: "judge" }), "the survey's judge");
+  assert.equal(model.describeActor({ id: "session/refine", kind: "session" }), "the refine session");
+  assert.equal(model.describeActor({ id: "session/nightly", kind: "session" }), "the nightly session");
+  assert.equal(model.describeActor(AGENT), "the agent helper, acting for ana@example.com");
+  assert.equal(model.describeActor({ id: "unknown", kind: "unknown" }), "someone the survey can't name, such as a hand edit to the spec");
   assert.equal(model.shortTime("2026-12-11T10:05:30+00:00"), "2026-12-11 10:05");
   assert.equal(model.shortTime("2026-12-11T10:05:30-02:00"), "2026-12-11 12:05");
   assert.equal(model.shortTime("not a time"), "not a time");
