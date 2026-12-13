@@ -199,15 +199,15 @@ decisions, and only the ones its policy makes.
 | `fact.contradicted` | `fact`, `by` | A fact that no longer holds, perhaps because a newer fact `by` says otherwise. |
 | `fact.remapped` | `fact` | A fact that belongs to another subject: the event's `subject`. |
 | `subject.renamed` | `old` | The subject's previous key, now an alias. |
-| `decision.proposed` | `choice`, `rests_on` | A proposed decision on one of the subject's channels. |
+| `decision.proposed` | `choice`, `rests_on`, `batch` | A proposed decision on one of the subject's channels. |
 | `decision.supported` | `decision` | Another actor proposed the same choice while the decision was open, and supports it. |
 | `decision.amended` | `decision`, `choice`, `rests_on` | A proposed decision's new choice. |
-| `decision.accepted` | `decision`, `undoes` | A decision accepted, or a stale one reaffirmed. With `undoes`, a superseded decision made current again by an undo. |
+| `decision.accepted` | `decision`, `undoes`, `batch` | A decision accepted, or a stale one reaffirmed. With `undoes`, a superseded decision made current again by an undo. |
 | `decision.rejected` | `decision` | A proposed decision turned down. |
 | `decision.superseded` | `decision`, `by`, `undoes` | An accepted decision that stops being current, perhaps for decision `by`, or because an undo wrote it. |
 | `decision.flagged_stale` | `decision`, `cause` | A decision whose ground changed: `cause` is a fact or decision it rests on. |
-| `decision.confirmed` | `decision` | A person says a decision adopted from a starting spec looks right. |
-| `decision.unconfirmed` | `decision`, `undoes` | An undo takes a confirmation back: the decision reads as adopted again. |
+| `decision.confirmed` | `decision`, `batch` | A person says a decision adopted from a starting spec, or one a session or an agent accepted, looks right. |
+| `decision.unconfirmed` | `decision`, `undoes` | An undo takes a confirmation back: the decision reads as adopted, or unreviewed, again. |
 | `decision.reopened` | `decision`, `undoes` | An undo takes a rejection back: the decision is a proposal again. |
 | `question.asked` | `question`, `to`, `about` | A question, perhaps for one actor, perhaps about facts and decisions. |
 | `question.answered` | `question`, `answer` | An open question's answer. |
@@ -369,8 +369,19 @@ A decision has one of four statuses:
 A session can accept decisions as its own actor, such as `session/survey`,
 and an agent can accept the kinds an owner's grant names. A decision a
 session or an agent accepted is **unreviewed** until a person accepts it
-again, which marks it reviewed. A decision a policy accepted counts as
-reviewed, since a person accepted the policy.
+again, which makes it theirs, or confirms it with `decision.confirmed`,
+which keeps its decider. Either marks it reviewed, and a confirmed decision
+counts as a person's, so no policy replaces it; `decision.unconfirmed`
+makes it unreviewed again. A decision a policy accepted counts as reviewed,
+since a person accepted the policy.
+
+A person can accept what waits inside a table, schema or database at once
+(a [batch](using/refine.md#batch)). Each subject still gets its own event,
+and each names the batch in an optional `batch` field: `first`, the
+sequence number of the batch's first event, which names it, `scope`, the
+key or glob the person gave, and `filter`, the name filter that narrowed
+it, if any. A proposal and acceptance that keep an undecided table or
+column both name it. A log without the field reads as it always did.
 
 A decision its owner accepted from the spec a survey started from cites a
 `spec.adopted` event as evidence, and reads as **adopted**: a person accepted

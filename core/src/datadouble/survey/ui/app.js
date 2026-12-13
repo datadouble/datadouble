@@ -501,7 +501,12 @@ async function undoChange(id) {
   try {
     await post(`changes/${id}/undo`, { if_version: versionOf(change?.subject ?? null) });
     $("toast").hidden = true;
-    await refreshSubjects(change ? [change.subject] : []);
+    if (change?.kind === "batch") {
+      // A batch is about many subjects: read them all again.
+      await loadAll();
+    } else {
+      await refreshSubjects(change ? [change.subject] : []);
+    }
     await loadChanges();
     toast(change ? `Undid: ${model.describeChange(change).text}` : "Undone.");
     render();
@@ -829,6 +834,10 @@ function nodeRow(row) {
     summary.proposed ? [summary.text ? `${summary.text} → ` : "→ ", el("b", {}, summary.proposed)] : [summary.text, summary.by ? el("span", { class: summary.warn ? "by warn" : "by" }, ` · ${summary.by}`) : null],
   ];
   const actions = node.key === null ? [] : model.rowActions(node, model.roleAt(state.me, node.key));
+  const scope = model.batchScope(node);
+  const batch = model.offersBatch(node, state.me?.actor.kind === "human" ? model.roleAt(state.me, scope) : null)
+    ? iconButton("✓…", `Accept… what waits in ${row.label}`, () => openBatch(scope).catch(shown("Couldn't preview the batch")), "ok")
+    : null;
   return el(
     "div",
     {
@@ -845,9 +854,97 @@ function nodeRow(row) {
     el(
       "span",
       { class: "acts" },
+      batch,
       actions.map((action) => iconButton(action.icon, action.label, () => rowAction(node, action.action), { accept: "ok", confirm: "ok", reject: "no", ask: "ai" }[action.action] ?? "")),
     ),
   );
+}
+
+/**
+ * Accept… over a database, schema or table: preview what it would accept and
+ * confirm, with the name filter narrowing it, then let the person tick
+ * either side, give a reason and, for a whole database, type its name.
+ */
+async function openBatch(scope) {
+  const filter = state.view.q.trim() === "" ? undefined : state.view.q.trim();
+  const preview = await post("accept", { scope, filter, dry_run: true });
+  const plan = preview.plan;
+  const ticks = { proposals: plan.proposals.count > 0, unreviewed: plan.unreviewed.count > 0 };
+  const form = { reason: "", typed: "" };
+  const modal = $("modal");
+  const before = document.activeElement;
+  const close = () => {
+    modal.hidden = true;
+    fill(modal);
+    before?.focus();
+  };
+  const accept = button("Accept", () => sendBatch(plan, ticks, form, close), { class: "btn primary" });
+  const cancel = button("Cancel", close);
+  const tally = el("p", { role: "status" });
+  const update = () => {
+    const chosen = model.batchChoice(plan, ticks, form.typed);
+    accept.disabled = !chosen.ready;
+    fill(tally, `${chosen.count} ${chosen.count === 1 ? "decision" : "decisions"} become yours`, chosen.keepsReal ? `; ${chosen.keepsReal} of them ${chosen.keepsReal === 1 ? "keeps" : "keep"} real values` : "", ".");
+  };
+  const side = (name, label, part) =>
+    el(
+      "label",
+      { class: "batch-side" },
+      el("input", { type: "checkbox", checked: ticks[name], disabled: part.count === 0, onchange: (event) => { ticks[name] = event.target.checked; update(); } }),
+      ` ${label}`,
+      part.count > 0 ? el("span", { class: "hint" }, ` (${model.describeKinds(part.kinds)})`) : null,
+    );
+  const skipped = model.describeSkipped(plan.skipped);
+  fill(
+    modal,
+    el(
+      "div",
+      { class: "modal", role: "dialog", "aria-modal": "true", "aria-labelledby": "batch-title", onkeydown: (event) => event.key === "Escape" && close() },
+      el("h3", { id: "batch-title" }, `Accept what waits in ${scope}`),
+      plan.filter ? el("p", { class: "hint" }, `Only what the name filter ${plan.filter} shows.`) : null,
+      side("proposals", `Accept ${plan.proposals.count} ${plan.proposals.count === 1 ? "proposal" : "proposals"}`, plan.proposals),
+      side("unreviewed", `Confirm ${plan.unreviewed.count} unreviewed ${plan.unreviewed.count === 1 ? "decision" : "decisions"}`, plan.unreviewed),
+      tally,
+      skipped
+        ? el("details", {}, el("summary", {}, `Skips ${plan.skipped.length}: ${skipped}`), el("ul", { class: "matches" }, plan.skipped.map((skip) => el("li", {}, el("b", {}, skip.subject), `: ${skip.reason}`))))
+        : null,
+      el("input", { type: "text", placeholder: "Reason (optional, kept on every decision)", "aria-label": "Reason for the batch", oninput: (event) => (form.reason = event.target.value) }),
+      plan.confirm === null
+        ? null
+        : el(
+            "label",
+            { class: "batch-name" },
+            `This accepts across the whole database ${plan.confirm}. Type its name to go on: `,
+            el("input", { type: "text", autocomplete: "off", "aria-label": "The database's name", oninput: (event) => { form.typed = event.target.value; update(); } }),
+          ),
+      el("div", { class: "actions", style: "justify-content:flex-end" }, cancel, accept),
+    ),
+  );
+  update();
+  modal.hidden = false;
+  cancel.focus();
+}
+
+async function sendBatch(plan, ticks, form, close) {
+  try {
+    const answer = await post("accept", {
+      scope: plan.scope,
+      filter: plan.filter ?? undefined,
+      proposals: ticks.proposals,
+      unreviewed: ticks.unreviewed,
+      reasoning: form.reason.trim() === "" ? undefined : form.reason.trim(),
+      confirm: plan.confirm === null ? undefined : form.typed.trim(),
+      seen: plan.seq,
+    });
+    close();
+    await loadAll();
+    await loadChanges();
+    const change = state.changes.find((each) => each.id === answer.change);
+    toast(change ? model.describeChange(change).text : `Accepted in ${plan.scope}`, change?.can_undo ? change.id : null);
+    render();
+  } catch (error) {
+    failed(error, "Couldn't accept the batch");
+  }
 }
 
 function treeKeys(event) {
@@ -1069,8 +1166,12 @@ function tableDetail(node, detail) {
   }
   const facts = heading(node, detail);
   facts.at(-1).append(el("span", { class: "fact" }, `${columns.length} columns: ${Object.entries(tally).map(([what, n]) => `${n} ${what}`).join(", ") || "none read yet"}`));
+  const batch = model.offersBatch(node, state.me?.actor.kind === "human" ? model.roleAt(state.me, node.key) : null)
+    ? el("div", { class: "actions" }, button("✓ Accept…", () => openBatch(node.key).catch(shown("Couldn't preview the batch")), { title: "Accept the proposals and confirm the unreviewed decisions in this table and its columns" }))
+    : null;
   return [
     ...facts,
+    batch,
     previewCard(node),
     el(
       "div",

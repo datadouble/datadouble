@@ -14,10 +14,10 @@ reads the events since a sequence number stands in for the event stream.
 Agents propose, and people decide: there is no tool to reject, supersede,
 change or confirm a decision, to undo a change, or to close the session. An
 agent accepts a decision, or places a lock, only where an owner's grant lets
-it, and the session checks that. An agent can still read people's changes and
-preview a table pattern, to propose one. The server holds one token and acts
-with that token's role only. No tool's output, error or description quotes
-the token.
+it, and the session checks that. An agent can still read people's changes,
+preview a table pattern, to propose one, and preview a batch a person may
+accept. The server holds one token and acts with that token's role only. No
+tool's output, error or description quotes the token.
 
 The server needs the ``mcp`` package, the ``datadouble[mcp]`` extra. Only
 this module imports it, and only ``refine mcp`` imports this module.
@@ -406,6 +406,30 @@ class Tools:
         query = urllib.parse.urlencode({"glob": glob})
         return self._call(f"/patterns/preview?{query}")
 
+    def preview_batch(
+        self,
+        scope: Annotated[
+            str,
+            Field(
+                min_length=1,
+                max_length=500,
+                description="A database (crm), schema (crm.public) or table key"
+                " (crm.public.contacts), or a glob of keys such as crm.public.order*",
+            ),
+        ],
+    ) -> dict[str, JsonValue]:
+        """What a person's Accept… over a scope would do: a dry run that writes nothing.
+
+        "proposals" are the open proposals it would accept, whoever made them, and
+        "unreviewed" the decisions the session or an agent accepted that it would confirm,
+        with the undecided tables and columns it would keep as a build keeps them. Each
+        side has its count by kind and how many keep real values. "skipped" names what it
+        leaves alone and why: open questions, stale decisions, proposals that would
+        replace a decision, columns that need a handling chosen. Only a person accepts a
+        batch; tell them what the preview shows instead of accepting it yourself.
+        """
+        return self._call("/accept", {"scope": scope, "dry_run": True})
+
     def list_hooks(self) -> dict[str, JsonValue]:
         """The hooks of the pipeline's spec files, in the order they run, each checked.
 
@@ -763,6 +787,7 @@ def server(session: Session) -> MCPServer:
         tools.events_since,
         tools.list_changes,
         tools.preview_pattern,
+        tools.preview_batch,
         tools.list_hooks,
         tools.list_core_tables,
         tools.list_code_bases,

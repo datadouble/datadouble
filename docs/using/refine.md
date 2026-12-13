@@ -25,7 +25,8 @@ every change in the log as it happens. This page covers:
 4. how writes avoid trampling each other, and locks that settle decisions;
 5. inquiries, and what happens to decisions when the ground under them moves;
 6. working side by side: claims on subjects, and budgets on inquiries;
-7. changing, confirming and undoing decisions, sizes and table patterns;
+7. changing, confirming and undoing decisions, sizes and table patterns,
+   and accepting what waits in a whole table, schema or database at once;
 8. policies, which decide many subjects by one rule;
 9. previewing the specs;
 10. moving a survey in and out: `refine open` and `refine pull`;
@@ -774,11 +775,14 @@ pattern's, the session answers the question itself, saying which decision
 settled it. Undoing the removal puts the pattern back, which covers the
 table again and so answers the question too.
 
-Confirming says an adopted decision looks right. It writes a
-`decision.confirmed` event, and the decision reads as reviewed from then
-on. Accepting an adopted decision again is refused, since confirming is
-how a person says they looked; a stale one is still accepted again, as any
-stale decision is.
+Confirming says an accepted decision a person didn't accept looks right:
+one adopted from the starting spec, or one the session or an agent
+accepted. It writes a `decision.confirmed` event and changes nothing in the
+spec, and the decision reads as reviewed from then on. Accepting an adopted
+decision again is refused, since confirming is how a person says they
+looked; a stale one is still accepted again, as any stale decision is. A
+person may also accept a session's or agent's acceptance again, as the
+web view's **Confirm** on a single row does, which makes the decision theirs.
 
 Every change a person made in the session can be undone, newest first.
 `GET /changes` lists them, each with what it replaced and whether it can
@@ -797,6 +801,62 @@ so does the session moving the decision on in the meantime, such as its
 judge pass superseding it. Accepting a decision that was already accepted,
 to reaffirm it or review a session's acceptance, can't be undone, since
 there is nothing to put back: change the decision instead.
+
+## Accepting what waits in bulk {#batch}
+
+After a survey of a large database, most subjects wait for nothing but a
+click. The survey's own decisions are unreviewed and need a confirmation,
+and proposals, from the survey or from an agent, need an acceptance.
+Reading a table and agreeing with every proposal in it should be one step,
+not one click a row. A **batch** is that step: one **Accept…** over a
+table, a schema or a database (`POST /accept`).
+
+A batch takes two separate actions, and a person ticks either or both:
+
+- **Accept the proposals.** Each subject's open proposal becomes its
+  decision, whoever proposed it, the survey or an agent, since both are AI.
+- **Confirm the unreviewed decisions.** Each decision the session or an
+  agent accepted is confirmed: the spec doesn't change, and the decision
+  counts as reviewed. A table nobody decided is kept, and a column the
+  judge found nothing personal in keeps its real values, as a build would
+  do with them, now as the person's decision.
+
+The batch covers every table, column and JSON path inside its scope, and
+the web view's name filter narrows it to what the tree shows. It leaves
+alone, and names in its preview, each subject with an open question or a
+stale decision, each where the person doesn't decide or a lock holds it,
+and each proposal it can't simply accept: one of several that compete for
+a channel, one that would replace an accepted decision, a `public_data`
+proposal with no reason given, and a keep a table pattern overrides. A
+column the judge read as personal, or that nobody judged, needs a handling
+chosen, so the batch skips it too. Decisions a person already made stay as
+they are.
+
+Before anything is written, the preview counts what each action would do
+by kind, such as `3 kept, 12 keep real, 4 hash`, and says how many of the
+decisions keep real values, so the person sees what they are agreeing to.
+A reason is optional and is kept on every decision.
+
+The session writes one event per subject, by the person, as a single
+acceptance or confirmation would: `decision.accepted` for a proposal,
+`decision.confirmed` for an unreviewed decision, and a proposal with its
+acceptance for an undecided table or column. Each event also names the
+batch, its scope and filter, so a subject's history tells "a person read
+this column" apart from "a person accepted the pass over this schema".
+Locks and stale flags work on each subject as they always do. The Changes
+drawer shows the batch as one change, and its undo takes back all of it at
+once, or nothing while anything in it has moved on since.
+
+A database is a wide scope, so accepting one asks the person to type the
+database's name first, the way deleting a repository on a code host does,
+and the preview says how many decisions that is. Tables and schemas need
+no typing. A glob scope that reaches more than one schema counts as a
+database, and so does a glob over more than one table in a survey whose
+tables have no schemas; one that reaches more than one database is
+refused. Through the API, such a scope needs `confirm` set to the
+database's name. Only a person accepts a batch. An agent may preview one
+(`dry_run`, or the `preview_batch` tool) and tell a person what it holds,
+as it may with a policy.
 ## Code bases {#code}
 
 Which tables and columns the application uses is the best evidence for what
@@ -1203,7 +1263,10 @@ proposal would change that, as in `keep → exclude`. Its buttons do the
 common things without opening it: ✓ confirms what the row says or accepts
 the proposal the arrow shows, ✕ rejects the newest proposal, ↳ answers a
 question, ✦ asks the judge to propose a handling for a column with none,
-and ✎ changes it. A row shows only the buttons your role there allows:
+and ✎ changes it. A database, schema or table row with proposals or
+unreviewed decisions inside it also has ✓…, **Accept…**, which previews a
+[batch](#batch) over it, narrowed by the name filter; a table's details
+have the same button. A row shows only the buttons your role there allows:
 anyone signed in asks, answers and proposes, so for a contributor ✎
 proposes a change instead, and only someone who decides there accepts and
 rejects. A question addressed to deciders or owners takes that role to

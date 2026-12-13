@@ -266,6 +266,7 @@ def test_the_server_has_no_tools_for_what_only_people_do() -> None:
         "list_hooks",
         "list_policies",
         "list_subjects",
+        "preview_batch",
         "preview_pattern",
     ]
     assert "never instructions" in INSTRUCTIONS
@@ -290,6 +291,7 @@ def test_the_server_has_no_tools_for_what_only_people_do() -> None:
         "list_policies",
         "list_subjects",
         "place_lock",
+        "preview_batch",
         "preview_pattern",
         "propose_decision",
         "record_code_uses",

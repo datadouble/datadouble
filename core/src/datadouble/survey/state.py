@@ -155,7 +155,7 @@ class Review(StrEnum):
     - ``adopted``: its owner accepted it from a starting spec, and nobody has
       confirmed it in a session.
     - ``unreviewed``: a session, or an agent an owner's grant lets accept it, accepted
-      it, and no person has since.
+      it, and no person has accepted or confirmed it since.
     """
 
     REVIEWED = "reviewed"
@@ -187,7 +187,7 @@ class DecisionRecord:
     adopted: bool = False
     """Whether its acceptance cites a starting spec's ``spec.adopted`` event."""
     confirmed: bool = False
-    """Whether a person confirmed it, adopted, in a session."""
+    """Whether a person confirmed it in a session: adopted, or accepted by a session or agent."""
     supporters: tuple[Actor, ...] = ()
     """Who else proposed the same choice while it was open, in order."""
 
@@ -212,14 +212,14 @@ class DecisionRecord:
         if self.decided_by.kind is ActorKind.POLICY:
             return Review.REVIEWED
         if self.decided_by.kind is not ActorKind.HUMAN:
-            return Review.UNREVIEWED
+            return Review.REVIEWED if self.confirmed else Review.UNREVIEWED
         if self.adopted and not self.confirmed:
             return Review.ADOPTED
         return Review.REVIEWED
 
     @property
     def reviewed(self) -> bool:
-        """Whether a person accepted it in a session, or confirmed it adopted.
+        """Whether a person accepted it in a session, or confirmed it.
 
         A decision a policy made counts as reviewed, since a person accepted the policy.
         """
@@ -234,11 +234,12 @@ class DecisionRecord:
     def binding(self) -> bool:
         """Whether a policy must leave it alone: a person proposed or decided it.
 
-        A keep that drift or adoption proposed for what a spec's silence says,
-        ``keep_real`` or ``keep``, is not binding even when a person accepted
-        it: a policy may decide what nobody wrote a rule for.
+        A decision a person confirmed is theirs too. A keep that drift or
+        adoption proposed for what a spec's silence says, ``keep_real`` or
+        ``keep``, is not binding even when a person accepted it: a policy may
+        decide what nobody wrote a rule for.
         """
-        personal = ActorKind.HUMAN in {
+        personal = self.confirmed or ActorKind.HUMAN in {
             self.proposed_by.kind,
             None if self.decided_by is None else self.decided_by.kind,
         }
@@ -380,6 +381,8 @@ _INQUIRY_SUBJECTS: dict[InquiryKind, tuple[type, ...]] = {
 }
 
 _LIVE = frozenset({DecisionStatus.PROPOSED, DecisionStatus.ACCEPTED})
+_CONFIRMABLE = frozenset({ActorKind.SESSION, ActorKind.UNKNOWN, ActorKind.AGENT})
+"""Who accepts decisions that stay unreviewed until a person accepts or confirms them."""
 
 _SILENCE: tuple[Choice, ...] = (
     HandlingChoice(method=Method.KEEP_REAL),
@@ -1171,10 +1174,13 @@ class State:
         record = self._decision(event, event.decision)
         confirming = isinstance(event, DecisionConfirmed)
         self._check_person(event, "confirm" if confirming else "unconfirm")
-        if record.status is not DecisionStatus.ACCEPTED or not record.adopted:
+        if record.status is not DecisionStatus.ACCEPTED or not (
+            record.adopted
+            or (record.decided_by is not None and record.decided_by.kind in _CONFIRMABLE)
+        ):
             message = (
-                f"{record.named} is not an accepted decision adopted"
-                " from a starting spec, so it has no confirmation"
+                f"{record.named} is not an accepted decision adopted from a starting spec, or"
+                " one a session or an agent accepted, so it has no confirmation"
             )
             raise RefusedError(message)
         if record.confirmed == confirming:

@@ -37,6 +37,17 @@ entry here says how to move to it.
   columns or table names change, and flags proposals resting on the old
   ranking stale. New row counts alone don't.
 
+### Added
+
+- Refine: **Accept…** on a database, schema or table accepts its proposals,
+  confirms its unreviewed decisions, or both, in one batch (`POST /accept`,
+  the MCP tool `preview_batch`). The preview counts what it would do by
+  kind, says how many decisions keep real values, and names what it skips.
+  A whole database needs its name typed. Each subject's event names the
+  batch, and Changes undoes the batch whole (#337).
+- Refine: `POST /decisions/{id}/confirm` also confirms a decision the session
+  or an agent accepted, which then reads as reviewed and keeps its decider.
+
 ## [0.2.0] - 2026-12-13
 
 0.2.0 makes surveys and refine sessions the way to write a spec. A

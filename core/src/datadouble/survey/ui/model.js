@@ -1203,14 +1203,14 @@ export function describeEvent(event, context = null) {
     "fact.contradicted": () => `${who} marked an older fact as no longer holding`,
     "fact.remapped": () => `${who} moved a fact to this name`,
     "subject.renamed": () => `${who} renamed it from ${event.old}`,
-    "decision.proposed": () => `${who} proposed ${describeChoice(event.choice)}`,
+    "decision.proposed": () => (event.batch ? `${who} chose ${describeChoice(event.choice)}${inBatch(event)}` : `${who} proposed ${describeChoice(event.choice)}`),
     "decision.supported": () => `${who} supported ${choiceOf(event.decision, context)}`,
     "decision.amended": () => `${who} amended a proposal to ${describeChoice(event.choice)}`,
-    "decision.accepted": () => `${who} accepted ${choiceOf(event.decision, context)}`,
+    "decision.accepted": () => `${who} accepted ${choiceOf(event.decision, context)}${inBatch(event)}`,
     "decision.rejected": () => `${who} rejected ${choiceOf(event.decision, context)}`,
     "decision.superseded": () => `${who} removed ${choiceOf(event.decision, context)}`,
     "decision.flagged_stale": () => `${who} marked ${choiceOf(event.decision, context)} stale`,
-    "decision.confirmed": () => `${who} confirmed ${choiceOf(event.decision, context)}`,
+    "decision.confirmed": () => `${who} confirmed ${choiceOf(event.decision, context)}${inBatch(event)}`,
     "decision.unconfirmed": () => `${who} took back confirming ${choiceOf(event.decision, context)}`,
     "decision.reopened": () => `${who} reopened ${choiceOf(event.decision, context)}`,
     "question.asked": () => `${who} asked: ${event.question}`,
@@ -1286,6 +1286,9 @@ export function describeChange(change) {
   if (code !== undefined) {
     return code;
   }
+  if (change.kind === "batch") {
+    return describeBatchChange(change);
+  }
   const what = describeChoice(change.choice);
   const verbs = {
     change: change.before === "unresolved" ? `Set ${subject} to` : `Changed ${subject} to`,
@@ -1297,7 +1300,7 @@ export function describeChange(change) {
   const was = change.replaced === null ? null : `was ${describeChoice(change.replaced.choice)}`;
   const after = {
     reject: "undo puts it back as proposed",
-    confirm: "undo makes it read as from spec again",
+    confirm: change.before === "unreviewed" ? "undo makes it unreviewed again" : "undo makes it read as from spec again",
   }[change.kind];
   return { text: `${verbs[change.kind] ?? `${change.kind} on ${subject}:`} ${what}`, note: [was, after].filter(Boolean).join(" · ") };
 }
@@ -2048,4 +2051,98 @@ export function describeTime(fact, decision) {
     return column ? `${column}, as ${decision.by?.id ?? "a person"} decided.` : `None: ${decision.by?.id ?? "a person"} decided no column says when a row was made.`;
   }
   return `${fact.column}, which the survey picked: ${timeReasons(fact)}.`;
+}
+
+// Accepting what waits inside a table, schema or database at once: a batch
+
+/**
+ * The scope a row's Accept… covers: a database's or schema's name, or a
+ * table's key. Columns and JSON paths have none; their table's covers them.
+ */
+export function batchScope(node) {
+  if (node.level === "database" || node.level === "schema") {
+    return node.fullName;
+  }
+  return node.level === "table" ? node.key : null;
+}
+
+/**
+ * Whether a row offers Accept…: a database, schema or table with something
+ * at or below it that waits as a proposal or an unreviewed decision. The
+ * preview says what the person may accept of it.
+ */
+export function offersBatch(node, role) {
+  if (batchScope(node) === null || role === null || role === undefined) {
+    return false;
+  }
+  const own = node.status === "proposed" || node.status === "unreviewed" ? 1 : 0;
+  return own + (node.tally.proposed ?? 0) + (node.tally.unreviewed ?? 0) > 0;
+}
+
+/** A decision kind in words, as the preview counts them: `handling/keep_real` is "keep real". */
+export function describeKind(kind) {
+  const [channel, variant] = kind.split("/");
+  if (variant === undefined) {
+    return channel.replaceAll("_", " ");
+  }
+  return channel === "disposition" ? dispositionDone(variant) : variant.replaceAll("_", " ");
+}
+
+/** A side of a batch's preview, counted by kind: "2 kept, 1 null". */
+export function describeKinds(kinds) {
+  return Object.entries(kinds)
+    .map(([kind, count]) => `${count} ${describeKind(kind)}`)
+    .join(", ");
+}
+
+const SKIPPED = {
+  question: "with an open question",
+  stale: "stale",
+  no_grant: "where you don't decide",
+  locked: "that a lock holds",
+  decided: "where a proposal would replace a decision",
+  competing: "with competing proposals",
+  needs_reason: "that need a reason to accept",
+  refused: "that the session would refuse",
+  needs_handling: "that need a handling chosen",
+};
+
+/** What a batch skips, counted by why: "2 with an open question, 1 stale". */
+export function describeSkipped(skipped) {
+  const counts = new Map();
+  for (const skip of skipped) {
+    counts.set(skip.why, (counts.get(skip.why) ?? 0) + 1);
+  }
+  return [...counts].map(([why, count]) => `${count} ${SKIPPED[why] ?? why.replaceAll("_", " ")}`).join(", ");
+}
+
+/**
+ * What a batch would write with the boxes ticked: how many decisions, how
+ * many of them keep real values, and whether the Accept button works. A
+ * database scope works only once the person typed its name.
+ */
+export function batchChoice(plan, ticks, typed = "") {
+  const sides = [ticks.proposals ? plan.proposals : null, ticks.unreviewed ? plan.unreviewed : null].filter(Boolean);
+  const count = sides.reduce((total, side) => total + side.count, 0);
+  const keepsReal = sides.reduce((total, side) => total + side.keeps_real, 0);
+  const named = plan.confirm === null || typed.trim() === plan.confirm;
+  return { count, keepsReal, ready: count > 0 && named };
+}
+
+/** A batch's change in the Changes drawer: one entry, which undo takes back whole. */
+function describeBatchChange(change) {
+  const batch = change.batch;
+  const parts = [
+    batch.accepted ? `accepted ${batch.accepted} ${batch.accepted === 1 ? "proposal" : "proposals"}` : null,
+    batch.confirmed ? `confirmed ${batch.confirmed}` : null,
+    batch.kept ? `kept ${batch.kept} as a build does` : null,
+  ].filter(Boolean);
+  const done = parts.join(", ");
+  const where = batch.filter ? `${change.subject} (filter ${batch.filter})` : change.subject;
+  return { text: `${done.charAt(0).toUpperCase()}${done.slice(1)} in ${where}`, note: "undo takes back all of it" };
+}
+
+/** The words a subject's history adds to an event a batch wrote. */
+function inBatch(event) {
+  return event.batch ? ` in a batch over ${event.batch.scope}${event.batch.filter ? ` (filter ${event.batch.filter})` : ""}` : "";
 }

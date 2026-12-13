@@ -494,7 +494,49 @@ can't be removed until that one is removed or changed.
 survey [started from](refine.md#start-from-specs). Its owner accepted it when
 the survey started, without anyone looking at it in a session, so it reads
 as `adopted` until a person confirms it. Accepting it again is refused: a
-person confirms it instead. Once confirmed it reads as `reviewed`.
+person confirms it instead. Once confirmed it reads as `reviewed`. The same
+request confirms a decision the session or an agent accepted, which reads
+as `unreviewed` until then: the confirmation changes nothing in the spec,
+and the decision keeps its decider. A decision a person accepted has
+nothing to confirm, and the request is refused with `422`.
+
+### `POST /accept` {#post-accept}
+
+Accepts what waits inside a table, schema or database at once, as one
+[batch](refine.md#batch), or with `dry_run` says what that would do.
+
+| Field | Holds |
+| --- | --- |
+| `scope` | A database (`crm`), schema (`crm.public`) or table key, or a glob of keys such as `crm.public.order*`. It holds every subject it names and everything inside them. |
+| `filter` | Optional: the web view's name filter, which narrows the batch to the keys it matches, as the Schema tree matches them. |
+| `proposals` | Accept each open proposal. Default false. |
+| `unreviewed` | Confirm each decision the session or an agent accepted, and keep each undecided table, and each column the judge found nothing personal in, as a build would. Default false. |
+| `reasoning` | Optional; kept on every event the batch writes. |
+| `dry_run` | Only say what the batch would do. Default false. |
+| `confirm` | For a database scope, the database's name, which must match. |
+| `seen` | Optional: the `seq` of the preview the caller saw. The batch is refused with `422` if a subject it would write changed after it. |
+
+A scope is a database scope when it names a database, or is a glob that
+reaches more than one schema, or more than one table in a survey with no
+schemas. Without `confirm` set to the database's name, such a batch is
+refused with `422`; a glob that reaches more than one database is always
+refused. Anyone may preview a batch, but only a person accepts one: an
+agent's request without `dry_run` gets `403`. A batch with nothing to do
+is refused with `422`.
+
+The answer holds `plan`, what the batch would do, and `dry_run`. `plan` has
+the `scope`, `filter`, `level` (`database`, `schema` or `table`), `confirm`
+(the name a database scope needs typed, or null), `seq` (the event it was
+planned at), `skipped` (each subject left alone, with `why` and `reason`),
+and two sides, `proposals` and `unreviewed`, each with its `count`, `kinds`
+(the count of each decision kind, such as `handling/keep_real`),
+`keeps_real` (how many keep real values) and `items` (each subject, its
+`action`: `accept`, `confirm` or `keep`, and its decision and choice). A
+batch that writes adds `event`, `also` and `version`, as other writes do,
+and `change`, its number in [`GET /changes`](#get-changes).
+
+Each event the batch writes is the person's, and names the batch in a
+`batch` field: `first`, the batch's first event, `scope` and `filter`.
 
 ### `GET /changes` {#get-changes}
 
@@ -502,7 +544,8 @@ The changes the caller made in the open session, newest first. With
 `everyone=true`, every person's. A change is one request in which a person
 decided something: `change` (a `POST /changes`, size or pattern added),
 `accept`, `reject`, `supersede` (or a size or pattern removed), `confirm`,
-and `add_code` and `remove_code`, a code base added or removed. The session
+`add_code` and `remove_code`, a code base added or removed, and `batch`, a
+[`POST /accept`](#post-accept). The session
 reads them from the log, so a restart keeps them.
 
 | Field | Holds |
@@ -510,10 +553,11 @@ reads them from the log, so a restart keeps them.
 | `id` | The change's number: the sequence number of its first event. |
 | `kind`, `actor`, `at` | What the change did, who made it and when. |
 | `subject`, `channel`, `decision`, `choice` | The decision it acted on, and that decision's choice. For a change, the new decision. A code base's change has the code base at the revision it added or removed as its `subject`, and null for the rest. |
-| `before` | What there was before: `unresolved`, `proposed`, `accepted` or `adopted`; for a code base, `absent` or `present`. |
+| `before` | What there was before: `unresolved`, `proposed`, `accepted`, `adopted` or `unreviewed`; for a code base, `absent` or `present`; for a batch, `waiting`. |
 | `replaced` | For a change that replaced a decision, that decision's id and choice; otherwise null. |
 | `events` | The sequence numbers of the events it wrote. |
 | `undone_by` | The first event of its undo, once it is undone; otherwise null. |
+| `batch` | For a batch, its `scope` and `filter`, how many it `accepted`, `confirmed` and `kept`, and its `items`, each with its `kind`, subject, channel, decision and choice; otherwise null. A batch's `subject` is its scope. |
 | `can_undo`, `why_not` | Whether the caller can undo it now, and if not, why, in plain words that name who and when rather than event or decision numbers, such as "a later change on crm.contacts.email handling, by ana@example.com at 2026-12-11 10:05 UTC, came after it; undo that first". |
 
 ### `POST /changes/{id}/undo` {#post-undo}
@@ -527,7 +571,8 @@ carrying `undoes`, the change's number, that put back what was there:
 | an acceptance of a proposal | `decision.superseded`, leaving the subject unresolved |
 | a rejection | `decision.reopened`, which makes the decision a proposal again |
 | a supersession | `decision.accepted`, which makes the decision current again |
-| a confirmation | `decision.unconfirmed`, so the decision reads as `adopted` again |
+| a confirmation | `decision.unconfirmed`, so the decision reads as `adopted`, or `unreviewed`, again |
+| a batch | the undo of each acceptance, confirmation and keep in it, all at once |
 | a code base added | `code.removed`, with its uses contradicted and its clone deleted, as `POST /code/{name}/remove` does |
 | a code base removed | `code.added` at the revision it left, read from where it was before, and each use the removal contradicted observed again |
 
@@ -541,7 +586,9 @@ change, not yet undone, also touched is refused with `422`, naming the later
 one. So is a change already undone, one whose decision the session itself
 has moved on since, a size another size now extends, and an acceptance of a
 decision that was already accepted, a reaffirmation or a review, which has
-nothing to put back.
+nothing to put back. A batch is undone whole: its undo checks no
+`if_version`, since it is about many subjects, and is refused instead while
+anything in it has moved on.
 
 A code base's change is undone by an owner only, as only an owner makes
 one; locks don't bind it. A later change to the same code base blocks it,

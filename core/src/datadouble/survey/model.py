@@ -1047,6 +1047,24 @@ class SubjectRenamed(_About):
     old: Subject
 
 
+class Batch(_Model):
+    """The batch a person's acceptance, confirmation or keep was part of.
+
+    A person accepts, or confirms, everything waiting inside a table, a
+    schema or a database at once (``POST /accept``). The session writes one
+    event per subject, as a single acceptance would, and each names the batch,
+    so a subject's history says a person accepted the pass over its scope
+    rather than read the subject on its own.
+    """
+
+    first: Seq
+    """The sequence number of the batch's first event, which names the batch."""
+    scope: Annotated[str, Field(min_length=1, max_length=500)]
+    """The scope as the person gave it: a database, schema or table key, or a glob of keys."""
+    filter: Annotated[str, Field(min_length=1, max_length=500)] | None = None
+    """The web view's name filter that narrowed the batch, if one did."""
+
+
 class DecisionProposed(_About):
     """An actor proposes a decision on a subject's channel.
 
@@ -1058,6 +1076,8 @@ class DecisionProposed(_About):
     choice: Choice
     rests_on: tuple[Seq, ...] = ()
     """The facts and decisions the choice depends on."""
+    batch: Batch | None = None
+    """The batch that kept an undecided subject as a build keeps it, if one did."""
 
     @model_validator(mode="after")
     def _public_data_says_why(self) -> Self:
@@ -1102,6 +1122,8 @@ class DecisionAccepted(_About):
     decision: Seq
     undoes: Seq | None = None
     """The change this acceptance undoes, if an undo wrote it."""
+    batch: Batch | None = None
+    """The batch this acceptance was part of, if it was."""
 
 
 class DecisionRejected(_Reasoned):
@@ -1122,14 +1144,21 @@ class DecisionSuperseded(_About):
 
 
 class DecisionConfirmed(_About):
-    """A person confirms a decision adopted from a starting spec: it looks right."""
+    """A person confirms an accepted decision they didn't accept: it looks right.
+
+    The decision is one adopted from a starting spec, or one a session or an
+    agent accepted. A confirmation changes nothing in the spec, only who has
+    looked: the decision counts as reviewed.
+    """
 
     type: Literal["decision.confirmed"] = "decision.confirmed"
     decision: Seq
+    batch: Batch | None = None
+    """The batch this confirmation was part of, if it was."""
 
 
 class DecisionUnconfirmed(_About):
-    """An undo takes back a confirmation: the decision reads as adopted again."""
+    """An undo takes back a confirmation: the decision reads as adopted, or unreviewed, again."""
 
     type: Literal["decision.unconfirmed"] = "decision.unconfirmed"
     decision: Seq
