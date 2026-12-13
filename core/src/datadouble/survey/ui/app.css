@@ -110,6 +110,7 @@ main:focus { outline: none; }
 .row.st-excluded .name { color: var(--excluded); }
 .row .sum { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
 .row .sum .by { opacity: 0.75; }
+.row .sum .by.warn { opacity: 1; color: var(--stale); font-weight: 600; }
 .row .acts { display: flex; gap: 2px; }
 .more { padding: 6px 12px; border-bottom: 1px solid var(--line); }
 .empty { padding: 18px; color: var(--muted); }

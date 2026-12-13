@@ -246,8 +246,10 @@ test("a fresh survey reads mostly unreviewed, and only what the session counts u
   const id = tree.nodes.get("shop.orders.id");
   assert.equal(id.status, "unreviewed");
   assert.equal(id.kept, "Kept real: the judge found nothing personal");
-  assert.deepEqual(model.rowSummary(id), { text: "keep real", by: "judge", proposed: null, pattern: null });
-  assert.deepEqual(model.rowSummary(tree.nodes.get("shop.orders")), { text: "keep", by: "default", proposed: null, pattern: null });
+  assert.deepEqual(model.rowSummary(id), { text: "keep real", by: "judge", warn: false, proposed: null, pattern: null });
+  assert.deepEqual(model.rowSummary(tree.nodes.get("shop.orders")), { text: "keep", by: "default", warn: false, proposed: null, pattern: null });
+  // A column the judge read as personal, that nobody decided, never looks settled.
+  assert.deepEqual(model.rowSummary(tree.nodes.get("shop.reviews.body")), { text: "keep real", by: "judge read free text", warn: true, proposed: null, pattern: null });
   assert.deepEqual(model.rowActions(id, "owner").map((each) => each.action), ["confirm", "ask", "change"]);
   assert.deepEqual(model.rowActions(id, "owner")[0], { action: "confirm", icon: "✓", label: "Confirm: keep real" });
   assert.deepEqual(model.rowActions(id, "contributor").map((each) => each.action), ["ask", "change"]);
@@ -387,7 +389,7 @@ test("a column a hook rewrites needs no handling, and its paths none either", ()
   assert.deepEqual(nodes.get("crm.contacts.extra:$.city").reasons, []);
   assert.equal(nodes.get("crm.contacts.name").kept, "Kept real: nobody has judged it yet");
   assert.equal(nodes.get("crm.contacts.email").kept, null);
-  assert.deepEqual(model.rowSummary(nodes.get("crm.contacts.email")), { text: "rewritten by mask.sql", by: null, proposed: null, pattern: null });
+  assert.deepEqual(model.rowSummary(nodes.get("crm.contacts.email")), { text: "rewritten by mask.sql", by: null, warn: false, proposed: null, pattern: null });
 });
 
 test("a table a pattern covers takes the pattern's disposition, the stronger of the two winning", () => {
@@ -419,7 +421,7 @@ test("a table a pattern covers takes the pattern's disposition, the stronger of 
   assert.equal(nodes.get("crm.temp_1").kept, null);
   assert.equal(model.dispositionOf(nodes.get("crm.plain")), undefined);
   assert.equal(nodes.has("crm.gone"), false);
-  assert.deepEqual(model.rowSummary(nodes.get("crm.log_plain")), { text: "structure only", by: "pattern log_*", proposed: null, pattern: "log_*" });
+  assert.deepEqual(model.rowSummary(nodes.get("crm.log_plain")), { text: "structure only", by: "pattern log_*", warn: false, proposed: null, pattern: "log_*" });
   assert.equal(model.describeCoverage(exclude), "Excluded by the table pattern temp_* (pattern/temp_*, decision 4)");
   assert.equal(model.describeCoverage(structure), "Copied without rows (structure_only) by the table pattern log_* (pattern/log_*, decision 5)");
   assert.equal(model.describeCoverage(null), null);
@@ -638,18 +640,18 @@ test("a table a pattern decides links to the pattern, until it has a disposition
 
 test("a row says its current decision, and a proposal beside it", () => {
   const { nodes } = small();
-  assert.deepEqual(model.rowSummary(nodes.get("crm.contacts")), { text: "keep", by: "ana@example.com", proposed: null, pattern: null });
-  assert.deepEqual(model.rowSummary(nodes.get("crm.contacts.email")), { text: "keep real", by: "ana@example.com", proposed: null, pattern: null });
+  assert.deepEqual(model.rowSummary(nodes.get("crm.contacts")), { text: "keep", by: "ana@example.com", warn: false, proposed: null, pattern: null });
+  assert.deepEqual(model.rowSummary(nodes.get("crm.contacts.email")), { text: "keep real", by: "ana@example.com", warn: false, proposed: null, pattern: null });
   // A proposal that would change what happens shows as an arrow.
-  assert.deepEqual(model.rowSummary(nodes.get("crm.contacts.name")), { text: "keep real", by: null, proposed: "fake: name", pattern: null });
-  assert.deepEqual(model.rowSummary(nodes.get("crm.leads")), { text: "keep", by: "default", proposed: null, pattern: null });
-  assert.deepEqual(model.rowSummary(nodes.get("crm.leads.payload:$.phone")), { text: "keep real", by: "survey", proposed: null, pattern: null });
-  assert.deepEqual(model.rowSummary(nodes.get("shop.customers")), { text: "keep", by: "spec", proposed: null, pattern: null });
-  assert.deepEqual(model.rowSummary(nodes.get("shop.audit.who")), { text: "", by: null, proposed: null, pattern: null });
-  assert.deepEqual(model.rowSummary(nodes.get("database:crm")), { text: "", by: null, proposed: null, pattern: null });
+  assert.deepEqual(model.rowSummary(nodes.get("crm.contacts.name")), { text: "keep real", by: null, warn: false, proposed: "fake: name", pattern: null });
+  assert.deepEqual(model.rowSummary(nodes.get("crm.leads")), { text: "keep", by: "default", warn: false, proposed: null, pattern: null });
+  assert.deepEqual(model.rowSummary(nodes.get("crm.leads.payload:$.phone")), { text: "keep real", by: "survey", warn: false, proposed: null, pattern: null });
+  assert.deepEqual(model.rowSummary(nodes.get("shop.customers")), { text: "keep", by: "spec", warn: false, proposed: null, pattern: null });
+  assert.deepEqual(model.rowSummary(nodes.get("shop.audit.who")), { text: "", by: null, warn: false, proposed: null, pattern: null });
+  assert.deepEqual(model.rowSummary(nodes.get("database:crm")), { text: "", by: null, warn: false, proposed: null, pattern: null });
   // One that would leave it as it is only names who proposed it, and ✓ confirms it.
   const same = model.buildTree([summary("crm.t", "table", null, { proposals: [{ channel: "disposition", disposition: "keep" }] })], 2).nodes.get("crm.t");
-  assert.deepEqual(model.rowSummary(same), { text: "keep", by: "survey", proposed: null, pattern: null });
+  assert.deepEqual(model.rowSummary(same), { text: "keep", by: "survey", warn: false, proposed: null, pattern: null });
   assert.equal(model.rowActions(same, "owner")[0].label, "Confirm keep");
   assert.equal(model.shortActor({ ...SESSION, model: "judge" }), "judge");
   assert.equal(model.shortActor({ id: "unknown", kind: "unknown" }), "hand edit");
