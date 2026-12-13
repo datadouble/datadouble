@@ -600,7 +600,7 @@ function renderTabs() {
           onkeydown: (event) => tabKeys(event, tabs, tab),
         },
         tab.label,
-        el("span", { class: `n${n === 0 ? " zero" : ""}`, "aria-label": `${n} waiting for a person` }, String(n)),
+        el("span", { class: `n${n === 0 ? " zero" : ""}`, title: model.TAB_COUNT_HELP[tab.id] ?? "", "aria-label": `${n} waiting for a person` }, String(n)),
       );
     }),
   );
@@ -1318,8 +1318,8 @@ function handlingForm(node, detail, live, proposal) {
       break;
   }
   const draftKey = `why:${key}`;
-  const reason = el("input", {
-    type: "text",
+  const reason = el("textarea", {
+    rows: 3,
     focus: draftKey,
     value: state.drafts.get(draftKey) ?? "",
     placeholder: form.method === "public_data" ? "Why the values are public: the spec keeps it beside the column" : "Optional",
@@ -1359,7 +1359,7 @@ function handlingForm(node, detail, live, proposal) {
     { class: "change-form" },
     methods,
     fields,
-    field("Reason", reason),
+    field(form.method === "public_data" ? "Reason (required)" : "Reason", reason),
     el(
       "div",
       { class: "actions" },
@@ -1955,7 +1955,7 @@ function previewCard(node) {
       preview.next !== null ? button("↻ 5 more", () => morePreview(), { class: "btn", focus: "pv-more" }) : el("span", { class: "hint" }, `${preview.rows.length} of ${preview.sampled} sampled rows`),
     ),
     real ? el("div", { class: "realbar", role: "note" }, "● Real data · keep your screen private") : null,
-    el("p", { class: "hint" }, model.previewNote(preview.values, preview.rules), preview.disposition ? ` The table is ${preview.disposition.replaceAll("_", " ")} under these rules.` : ""),
+    el("p", { class: "hint" }, model.previewNote(preview.values, preview.rules), preview.disposition ? ` The table is ${model.dispositionDone(preview.disposition)} under these rules.` : ""),
     preview.loading ? el("p", { class: "hint", role: "status" }, "Reading rows…") : null,
     el(
       "div",

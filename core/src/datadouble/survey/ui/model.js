@@ -696,6 +696,16 @@ function waiting(summary) {
   return summary.proposed.length + summary.stale.length + summary.questions.length + summary.unreviewed.length > 0;
 }
 
+/** What each tab's count counts, for its tooltip. */
+export const TAB_COUNT_HELP = {
+  schema: "Tables, columns and paths waiting for a person: the Question, Stale, Proposed, Unresolved and Unreviewed counts added up",
+  sources: "Sources with a connection variable that isn't set where the session runs",
+  sizes: "Sizes with a proposal, a stale decision, an open question or an acceptance no person has reviewed",
+  patterns: "Table patterns with a proposal, a stale decision, an open question or an acceptance no person has reviewed",
+  code: "Code bases waiting for a person, and excluded tables that some code uses",
+  hooks: "Hooks that write columns they don't declare, or whose statements could be rules",
+};
+
 /**
  * Each tab's count of the items waiting for a person: subjects in the tree
  * with a status that waits; sources whose connection variables aren't set;
@@ -720,6 +730,11 @@ export function tabCounts(tree, survey, extra = {}) {
 }
 
 // Words
+
+/** What a disposition does to a table, as a sentence says it: kept, kept without its rows, excluded. */
+export function dispositionDone(disposition) {
+  return { keep: "kept", structure_only: "kept without its rows", exclude: "excluded" }[disposition] ?? disposition.replaceAll("_", " ");
+}
 
 /** A decision's choice in a few words. */
 export function describeChoice(choice) {

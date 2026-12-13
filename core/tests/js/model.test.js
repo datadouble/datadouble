@@ -259,6 +259,17 @@ test("a fresh survey reads mostly unreviewed, and only what the session counts u
   assert.equal(tree.nodes.get("shop.reviews.body").status, "question");
 });
 
+test("the Schema tab counts what the toggles that wait for a person count", () => {
+  const tree = small();
+  const counts = model.statusCounts(tree);
+  assert.equal(model.tabCounts(tree, null).schema, model.ATTENTION.reduce((total, id) => total + counts[id], 0));
+  assert.deepEqual(Object.keys(model.TAB_COUNT_HELP), model.TABS.map((tab) => tab.id));
+  assert.equal(model.dispositionDone("keep"), "kept");
+  assert.equal(model.dispositionDone("structure_only"), "kept without its rows");
+  assert.equal(model.dispositionDone("exclude"), "excluded");
+  assert.equal(model.dispositionDone("other_thing"), "other thing");
+});
+
 test("the status counts add up to the subjects, each counted once", () => {
   for (const tree of [small(), model.buildTree(bigSurvey({ tables: 5 }), 3)]) {
     const subjects = [...tree.nodes.values()].filter((node) => node.status !== null).length;
