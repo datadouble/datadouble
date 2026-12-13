@@ -156,6 +156,7 @@ textarea { width: 100%; min-height: 60px; }
 .current { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .current .what { font-weight: 600; }
 .reason { background: var(--ai-bg); border-radius: 6px; padding: 8px 10px; font-size: 13px; margin: 8px 0; }
+.reason .actions > input[type=text] { flex: 1 1 100%; }
 .banner { border-left: 3px solid var(--question); background: var(--question-bg); padding: 8px 12px; border-radius: 0 6px 6px 0; margin: 0 0 14px; font-size: 13px; }
 .banner.lock { border-left-color: var(--excluded); background: var(--excluded-bg); }
 details summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }

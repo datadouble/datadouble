@@ -85,6 +85,7 @@ of 1280 pixels, in the light color scheme.
 | `preview-synthetic.png` | The row preview of `customers`, Values: Synthetic, Rules: With proposals accepted | The grid with its header and row numbers, each header showing its column's rule, stand-ins in italic and faked values in plain text |
 | `preview-inspector.png` | The row preview of `events`, with the inspector open on a `payload` cell | The JSON document as a tree, before and after the proposed rule on `$.user.email` |
 | `preview-real-consent.gif` | The row preview of `customers`, switching Values to Real | The dialog asking the owner to affirm that the browser is inside the privacy boundary, then the real rows under their red bar |
+| `column-why.png` | Schema, `customers.notes`, after **Propose a handling** | The proposal in Handling, with its Why quoting the judge's one-sentence reason for reading the column as free text |
 | `sizes-tab.png` | Sizes, with `7d` picked, after **Estimate this size** | The sizes with what they extend, their windows and seeds, and the estimate's rows per seed table |
 | `sources-tab.png` | Sources | The source `app` and its connection variable `SHOP_DSN` by name, marked set, never its value, beside the note that sources come from the spec the session started with |
 | `hooks-tab.png` | Hooks | The hook's stage and SQL, its check naming the undeclared column, and the proposal to turn its constant update into a `fixed` rule |

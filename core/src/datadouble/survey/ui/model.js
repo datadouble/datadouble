@@ -967,7 +967,7 @@ export function describeActor(actor) {
     case "human":
       return actor.id;
     case "agent":
-      return `the agent ${actor.id}, acting for ${actor.sponsor}`;
+      return `the agent ${actor.id} acting for ${actor.sponsor}`;
     case "session": {
       const name = actor.id.replace(/^session\//, "");
       const what = { survey: "the survey", refine: "the refine session" }[name] ?? `the ${name} session`;

@@ -19,20 +19,26 @@ from pydantic import BaseModel
 
 MODEL = "demo/judge"
 
-VERDICTS: Mapping[str, tuple[str, float]] = {
-    "customers.name": ("person", 0.97),
-    "customers.email": ("email", 0.99),
-    "customers.phone": ("phone_number", 0.95),
-    "customers.notes": ("free_text", 0.62),
-    "orders.shipping_address": ("address", 0.93),
-    "orders_backup_2023.shipping_address": ("address", 0.93),
-    "reviews.body": ("free_text", 0.55),
-    "vendors.contact_phone": ("phone_number", 0.71),
-    "events.ip_address": ("ip_address", 0.98),
-    "events.payload": ("none", 0.6),
-    "events.payload$.user.ip": ("ip_address", 0.94),
+VERDICTS: Mapping[str, tuple[str, float, str]] = {
+    "customers.name": ("person", 0.97, "Values are given and family names of individuals"),
+    "customers.email": ("email", 0.99, "Values are addresses at many different domains"),
+    "customers.phone": ("phone_number", 0.95, "Values are dialable numbers with country codes"),
+    "customers.notes": ("free_text", 0.62, "Staff notes that sometimes name people and contacts"),
+    "orders.shipping_address": ("address", 0.93, "Values are street addresses with postcodes"),
+    "orders_backup_2023.shipping_address": (
+        "address",
+        0.93,
+        "Values are street addresses with postcodes",
+    ),
+    "reviews.body": ("free_text", 0.55, "Customers' own words, which may mention themselves"),
+    "vendors.contact_phone": ("phone_number", 0.71, "Numbers that look like business lines"),
+    "events.ip_address": ("ip_address", 0.98, "Values are IPv4 addresses"),
+    "events.payload": ("none", 0.6, "A JSON document whose personal parts are its paths"),
+    "events.payload$.user.ip": ("ip_address", 0.94, "Values are IPv4 addresses"),
 }
-"""What the judge says, by ``table.column`` and JSON path; anything else is ``none``."""
+"""What the judge says, with its reason, by ``table.column`` and JSON path."""
+NOTHING = ("none", 0.9, "Codes, counts and labels that say nothing about a person")
+"""What the judge says about anything else."""
 
 EXAMPLES: Mapping[str, tuple[str, ...]] = {
     "free_text": (
@@ -96,10 +102,16 @@ class _Script(BaseModel):
 def _verdicts(question: _Table) -> dict[str, object]:
     table = question.table.rsplit(".", 1)[-1]
     answers = [
-        {"column": column.name, "path": path, "kind": kind, "confidence": confidence}
+        {
+            "column": column.name,
+            "path": path,
+            "kind": kind,
+            "confidence": confidence,
+            "reason": reason,
+        }
         for column in question.columns
         for path in ["", *column.json_paths]
-        for kind, confidence in [VERDICTS.get(f"{table}.{column.name}{path}", ("none", 0.9))]
+        for kind, confidence, reason in [VERDICTS.get(f"{table}.{column.name}{path}", NOTHING)]
     ]
     return {"columns": answers}
 

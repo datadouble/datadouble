@@ -810,7 +810,7 @@ test("evidence, actors and times read as words", () => {
   assert.equal(model.describeActor({ ...SESSION, model: "judge" }), "the survey's judge");
   assert.equal(model.describeActor({ id: "session/refine", kind: "session" }), "the refine session");
   assert.equal(model.describeActor({ id: "session/nightly", kind: "session" }), "the nightly session");
-  assert.equal(model.describeActor(AGENT), "the agent helper, acting for ana@example.com");
+  assert.equal(model.describeActor(AGENT), "the agent helper acting for ana@example.com");
   assert.equal(model.describeActor({ id: "unknown", kind: "unknown" }), "someone the survey can't name, such as a hand edit to the spec");
   assert.equal(model.shortTime("2026-12-11T10:05:30+00:00"), "2026-12-11 10:05");
   assert.equal(model.shortTime("2026-12-11T10:05:30-02:00"), "2026-12-11 12:05");
@@ -1472,5 +1472,5 @@ test("a proposal's supporters are named after its proposer", () => {
   assert.equal(model.describeSupporters([]), null);
   assert.equal(model.describeSupporters(undefined), null);
   assert.equal(model.describeSupporters([ben]), "Also proposed by ben@example.com.");
-  assert.equal(model.describeSupporters([ben, bot, ben]), "Also proposed by ben@example.com, mapper (agent of ana@example.com) and ben@example.com.");
+  assert.equal(model.describeSupporters([ben, bot, ben]), "Also proposed by ben@example.com, the agent mapper acting for ana@example.com and ben@example.com.");
 });
