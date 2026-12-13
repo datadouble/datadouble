@@ -92,14 +92,17 @@ class MongoRestored:
         return int(str(found[0]["orphans"])) if found else 0
 
     def text_values(self, column: ColumnRef) -> Iterator[str]:
-        """Distinct string values at a field path, streamed."""
+        """Distinct values at a field path as text, streamed: strings, numbers, booleans, dates.
+
+        A boolean reads ``true`` or ``false``, and a date as ISO 8601 in UTC.
+        """
         pipeline: list[Document] = [
-            {"$match": {column.column: {"$type": "string"}}},
+            {"$match": {column.column: {"$type": list(_SCALARS)}}},
             {"$group": {"_id": f"${column.column}"}},
         ]
         try:
             for document in self.database[column.table.name].aggregate(pipeline, allowDiskUse=True):
-                yield str(document["_id"])
+                yield bson_text(document["_id"])
         except PyMongoError as error:
             raise failure(error, f"scanning {column}") from None
 
@@ -313,6 +316,19 @@ class MongoWorking:
             if image_format is ImageFormat.LOGICAL:
                 server.tool("mongorestore", [f"--archive={image / _ARCHIVE}", "--gzip"])
             yield MongoRestored(client[info.database])
+
+
+_SCALARS = ("string", "bool", "int", "long", "double", "decimal", "date")
+"""The BSON types whose values ``text_values`` reads."""
+
+
+def bson_text(value: object) -> str:
+    """A BSON value as text: a boolean as ``true`` or ``false``, a date in ISO 8601."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, dt.datetime):
+        return value.isoformat(sep=" ")
+    return str(value)
 
 
 _TYPED: dict[ColumnKind, str] = {

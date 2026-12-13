@@ -50,7 +50,13 @@ from datadouble_elasticsearch.server import (
     start_command,
 )
 from datadouble_elasticsearch.source import is_open, keys, mapped, table_columns
-from datadouble_elasticsearch.working import changer, check_snapshot, serve_command, typed_fixed
+from datadouble_elasticsearch.working import (
+    changer,
+    check_snapshot,
+    scalar_text,
+    serve_command,
+    typed_fixed,
+)
 
 AS_OF = dt.datetime(2026, 1, 2, tzinfo=dt.UTC)
 CITY = ColumnName("address.city")
@@ -352,3 +358,15 @@ def test_fixed_values_keep_a_field_s_json_type() -> None:
     when = changer(rule(ColumnKind.TIMESTAMP, "2001-02-03 04:05:06"), {})
     assert when(981173106000) == "2001-02-03T04:05:06"
     assert typed_fixed(rule(ColumnKind.TEXT, "x")) is None
+
+
+def test_restored_values_read_strings_numbers_and_booleans_as_text() -> None:
+    assert [scalar_text(v) for v in ("a", 3, 1.5, True, False)] == [
+        "a",
+        "3",
+        "1.5",
+        "true",
+        "false",
+    ]
+    assert scalar_text({"a": 1}) is None
+    assert scalar_text(None) is None
