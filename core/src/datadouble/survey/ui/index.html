@@ -11,29 +11,32 @@
     <script type="module" src="ui/app.js"></script>
   </head>
   <body>
+    <a class="skip" href="#content">Skip to the survey</a>
     <header>
-      <h1>Survey <span id="pipeline"></span></h1>
-      <p><span id="connection" class="connection">Connecting…</span> <span id="whoami"></span> <button type="button" id="sign-out" hidden>Sign out</button></p>
-      <p id="session"></p>
-      <p id="counts"></p>
-      <p id="judging" role="status" aria-live="polite" hidden></p>
+      <div class="top">
+        <h1><span class="muted">Pipeline</span> <span id="pipeline"></span></h1>
+        <span id="connection" class="connection" role="status">Connecting…</span>
+        <span id="session" class="meta"></span>
+        <span class="spacer"></span>
+        <span id="judging" class="progress" role="status" aria-live="polite" hidden></span>
+        <button type="button" class="ghost" id="open-access" hidden>Access</button>
+        <button type="button" class="ghost" id="open-changes" aria-haspopup="dialog" hidden>↶ Changes <span id="changes-count" class="pill accepted">0</span></button>
+        <span id="whoami" class="who"></span>
+        <button type="button" class="ghost" id="sign-out" hidden>Sign out</button>
+      </div>
+      <nav class="tabs" role="tablist" aria-label="Survey parts" id="tabs"></nav>
     </header>
     <div id="signin" class="signin" hidden>
       <h2>Sign in</h2>
       <p id="signin-why"></p>
       <p>This page needs a token. To sign in again, open the owner URL the session printed when it started, or a new URL with <code>?token=</code> that the session's owner gives you. The session then keeps the token in a cookie and takes it off the address bar.</p>
+      <p id="signin-oidc" hidden><a href="oidc/sign-in">Sign in with your organization's account</a></p>
     </div>
-    <div id="main">
-      <nav class="toolbar" aria-label="View">
-        <label><input type="checkbox" id="show-databases"> Show databases</label>
-        <label><input type="checkbox" id="show-schemas"> Show schemas</label>
-        <label><input type="checkbox" id="show-tables"> Show tables</label>
-        <label><input type="checkbox" id="show-columns"> Show columns</label>
-        <label><input type="checkbox" id="show-unresolved"> Unresolved only</label>
-        <label>Filter <select id="filter"></select></label>
-      </nav>
-      <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
-      <div id="tree" class="tree" role="tree" aria-label="Survey subjects"></div>
-    </div>
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+    <main id="content" tabindex="-1"></main>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+    <aside id="changes" class="drawer" role="dialog" aria-modal="false" aria-labelledby="changes-title" hidden></aside>
+    <aside id="access" class="drawer wide-drawer" role="dialog" aria-modal="false" aria-labelledby="access-title" hidden></aside>
+    <div id="modal" class="modal-back" hidden></div>
   </body>
 </html>

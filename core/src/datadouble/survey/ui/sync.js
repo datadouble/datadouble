@@ -7,6 +7,7 @@
 // test runner can check the order of requests without a browser.
 
 import { ApiError, subjectPath } from "./api.js";
+import { stepRequest } from "./model.js";
 
 /**
  * The survey and every subject's summary, read in that order.
@@ -53,4 +54,49 @@ export function decisionRequest(detail, decision, action, reasoning) {
     path: `decisions/${decision.id}/${action}`,
     body: { reasoning, if_version: detail.version },
   };
+}
+
+/**
+ * What `path` answers, or null when the session doesn't serve it (404, or 405 where it only takes writes). The
+ * page reads the endpoints that later versions of the session add this
+ * way, and leaves out the tab or panel that shows them when they are missing.
+ */
+export async function optional(get, path) {
+  try {
+    return await get(path);
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 405)) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Run an assistant's plan, one step after another, as the signed-in person.
+ * Each step is sent with the version of its subject: as `versions` has it at
+ * first, then as each write leaves it, so a step after another on the same
+ * subject isn't refused as stale. `onStep(index, outcome)` hears each step's
+ * outcome, `{ok: true, answer}` or `{ok: false, error}`; the first failure
+ * stops the plan, since later steps may rest on it.
+ */
+export async function runSteps(post, steps, versions, surveyVersion, onStep) {
+  const known = new Map(versions);
+  let survey = surveyVersion;
+  for (const [index, step] of steps.entries()) {
+    const request = stepRequest(step, known, survey);
+    try {
+      const answer = await post(request.path, request.body);
+      if (step.version_of === null || step.version_of === undefined) {
+        survey = answer?.version ?? survey;
+      } else if (typeof answer?.version === "number") {
+        known.set(step.version_of, answer.version);
+      }
+      onStep(index, { ok: true, answer });
+    } catch (error) {
+      onStep(index, { ok: false, error });
+      return false;
+    }
+  }
+  return true;
 }

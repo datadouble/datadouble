@@ -40,6 +40,25 @@ export async function get(path, fetcher = fetch) {
   return answered(response);
 }
 
+/** GET a path relative to the page as text, such as the restart help's Markdown. */
+export async function getText(path, fetcher = fetch) {
+  const response = await fetcher(path, {
+    credentials: "same-origin",
+    headers: { Accept: "text/markdown, text/plain" },
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    let body = null;
+    try {
+      body = await response.json();
+    } catch {
+      body = null;
+    }
+    throw new ApiError(response.status, body);
+  }
+  return response.text();
+}
+
 /** POST a JSON body; the session refuses a POST of any other type. */
 export async function post(path, body, fetcher = fetch) {
   const response = await fetcher(path, {
