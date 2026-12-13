@@ -300,6 +300,7 @@ def _decision(record: DecisionRecord) -> JsonValue:
         "status": str(record.status),
         "choice": _dump(record.choice),
         "proposed_by": _dump(record.proposed_by),
+        "supporters": [_dump(actor) for actor in record.supporters],
         "decided_by": None if record.decided_by is None else _dump(record.decided_by),
         "reviewed": record.reviewed,
         "review": None if record.review is None else str(record.review),

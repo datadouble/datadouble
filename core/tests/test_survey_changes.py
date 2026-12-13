@@ -37,7 +37,9 @@ from datadouble.survey.model import (
     DecisionReopened,
     DecisionStatus,
     DecisionSuperseded,
+    DecisionSupported,
     DecisionUnconfirmed,
+    EventEvidence,
     FactObserved,
     HandlingChoice,
     KeyContext,
@@ -778,3 +780,52 @@ def test_a_pattern_covering_an_asked_table_again_answers_the_question(
     call(client, f"/questions/{question.id}/withdraw", "crm.tmp_old", reasoning="not needed")
     call(client, "/patterns", "pattern/tmp_ol*", glob="tmp_ol*", disposition="exclude")
     assert refine.state.open_questions() == []
+
+
+def test_the_same_proposal_again_supports_the_open_one(
+    client: httpx.Client, refine: Refine
+) -> None:
+    first = propose(client, "crm.contacts.email", FAKE)
+    request = Propose(
+        subject=column("crm.contacts.email"),
+        choice=HandlingChoice.model_validate_json(json.dumps(FAKE)),
+        reasoning="the code mails it",
+        evidence=(EventEvidence(event=first),),
+        if_version=refine.version(column("crm.contacts.email")),
+    )
+    supported = refine.propose(MAPPER, request)
+    assert isinstance(supported.event, DecisionSupported)
+    assert supported.event.decision == first
+    record = refine.state.decisions[first]
+    assert record.supporters == (MAPPER.actor,)
+    assert len(refine.state.proposed()) == 1
+    shown = read(client, f"/subjects/{EMAIL}")
+    (decision,) = [d for d in shown["decisions"] if d["id"] == first]
+    assert decision["supporters"] == [MAPPER.actor.model_dump(mode="json", exclude_none=True)]
+    # Neither its proposer nor a supporter supports it twice.
+    again = request.model_copy(update={"if_version": refine.version(column("crm.contacts.email"))})
+    for caller in (MAPPER, Caller(refine.owner)):
+        with pytest.raises(RefusedError, match=f"decision {first} already proposes this"):
+            refine.propose(caller, again)
+    # A different choice is a proposal of its own.
+    other = propose(client, "crm.contacts.email", NULL)
+    assert other != first
+    assert len(refine.state.proposed()) == 2
+    same_on_replay(refine)
+
+
+def test_the_rules_for_supporting_a_decision(refine: Refine) -> None:
+    email = column("crm.contacts.email")
+    request = Propose(
+        subject=email, choice=HandlingChoice(method=Method.KEEP_REAL), reasoning="r", if_version=0
+    )
+    decision = refine.propose(MAPPER, request).event.seq
+    append = refine.survey.append
+    with pytest.raises(RefusedError, match="mapper already proposes decision"):
+        append(DecisionSupported(actor=MAPPER.actor, subject=email, decision=decision))
+    append(DecisionSupported(actor=BEN.actor, subject=email, decision=decision))
+    with pytest.raises(RefusedError, match="ben already proposes decision"):
+        append(DecisionSupported(actor=BEN.actor, subject=email, decision=decision))
+    append(DecisionAccepted(actor=ANA.actor, subject=email, decision=decision))
+    with pytest.raises(RefusedError, match="only a proposed decision can be supported"):
+        append(DecisionSupported(actor=ANA.actor, subject=email, decision=decision))

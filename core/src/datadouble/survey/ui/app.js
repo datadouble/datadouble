@@ -1062,6 +1062,7 @@ function proposalBlock(node, proposal, key) {
     { class: "reason" },
     el("b", {}, `Proposed: ${model.describeChoice(proposal.choice)}`),
     ` by ${model.describeActor(proposal.by)}, ${model.shortTime(proposal.at)} UTC.`,
+    model.describeSupporters(full?.supporters) ? el("div", { class: "hint" }, model.describeSupporters(full.supporters)) : null,
     full?.reasoning ? el("div", { class: "why" }, el("b", {}, "Why: "), full.reasoning) : null,
     decidesHere
       ? el(
@@ -1490,6 +1491,7 @@ function decisionsCard(node, detail) {
           "div",
           { class: "hint" },
           `proposed by ${model.describeActor(decision.proposed_by)}`,
+          decision.supporters?.length > 0 ? `, supported by ${decision.supporters.map(model.describeActor).join(", ")}` : "",
           decision.decided_by ? `; ${decision.status === "rejected" ? "rejected" : "accepted"} by ${model.describeActor(decision.decided_by)}${decision.decided_by.kind === "agent" ? " under an owner's grant, so unreviewed until a person accepts it again" : ""}` : "",
         ),
         decision.reasoning ? el("div", {}, decision.reasoning) : null,

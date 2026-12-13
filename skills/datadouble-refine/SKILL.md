@@ -123,7 +123,10 @@ a self-signed certificate, the fingerprint.
 6. **Propose a decision.** `propose_decision` with a `choice`, `rests_on`
    naming the facts and decisions it relies on, and `reasoning` that says
    what you relied on and why. Fix a proposal of your own with
-   `amend_decision` while nobody has decided it.
+   `amend_decision` while nobody has decided it. Proposing exactly what an
+   open proposal already proposes makes you its supporter, written as
+   `decision.supported`, instead of a second proposal; that's the way to
+   back another driver's proposal with your own evidence.
 7. **Answer questions addressed to you** with `answer_question`, and ask your
    own with `ask_question` when only a person, or the application's code,
    can settle something. Withdraw a question you no longer need answered.

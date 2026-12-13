@@ -12,6 +12,9 @@ entry here says how to move to it.
 
 ### Added
 
+- **Supporting a proposal**: a proposal identical to an open one on the
+  same subject and channel is written as `decision.supported`, naming its
+  author as a supporter, and the web view shows who supports each proposal.
 - **A removed pattern asks about its tables**: removing a table pattern in
   a refine session asks a question on each table it covered that has no
   disposition of its own, and the session answers it once the table has one.

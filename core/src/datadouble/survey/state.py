@@ -58,6 +58,7 @@ from datadouble.survey.model import (
     DecisionReopened,
     DecisionStatus,
     DecisionSuperseded,
+    DecisionSupported,
     DecisionUnconfirmed,
     Disposition,
     DispositionChoice,
@@ -176,6 +177,8 @@ class DecisionRecord:
     """Whether its acceptance cites a starting spec's ``spec.adopted`` event."""
     confirmed: bool = False
     """Whether a person confirmed it, adopted, in a session."""
+    supporters: tuple[Actor, ...] = ()
+    """Who else proposed the same choice while it was open, in order."""
 
     @property
     def channel(self) -> Channel:
@@ -714,6 +717,7 @@ class State:
     def _decide(
         self,
         event: DecisionProposed
+        | DecisionSupported
         | DecisionAmended
         | DecisionAccepted
         | DecisionRejected
@@ -726,6 +730,8 @@ class State:
         match event:
             case DecisionProposed():
                 change = self._proposed(event)
+            case DecisionSupported():
+                change = self._supported(event)
             case DecisionAmended():
                 change = self._amended(event)
             case DecisionAccepted():
@@ -961,6 +967,24 @@ class State:
                 version=event.seq,
             )
             self._touch(subject, event.seq).decisions.append(event.seq)
+
+        return change
+
+    def _supported(self, event: DecisionSupported) -> _Change:
+        record = self._decision(event, event.decision)
+        if record.status is not DecisionStatus.PROPOSED:
+            message = (
+                f"event {event.seq}: decision {record.id} is {record.status}; only a proposed "
+                "decision can be supported"
+            )
+            raise RefusedError(message)
+        if event.actor == record.proposed_by or event.actor in record.supporters:
+            message = f"event {event.seq}: {event.actor.id} already proposes decision {record.id}"
+            raise RefusedError(message)
+
+        def change() -> None:
+            record.supporters = (*record.supporters, event.actor)
+            record.version = event.seq
 
         return change
 

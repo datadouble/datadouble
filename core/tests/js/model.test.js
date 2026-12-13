@@ -1355,3 +1355,12 @@ test("a survey of 5,000 columns builds and shows fast", () => {
   }
   console.log(`5,000 columns: ${JSON.stringify(Object.fromEntries(Object.entries(times).map(([k, v]) => [k, Math.round(v * 10) / 10])))} ms`);
 });
+
+test("a proposal's supporters are named after its proposer", () => {
+  const ben = { id: "ben@example.com", kind: "human" };
+  const bot = { id: "mapper", kind: "agent", sponsor: "ana@example.com" };
+  assert.equal(model.describeSupporters([]), null);
+  assert.equal(model.describeSupporters(undefined), null);
+  assert.equal(model.describeSupporters([ben]), "Also proposed by ben@example.com.");
+  assert.equal(model.describeSupporters([ben, bot, ben]), "Also proposed by ben@example.com, mapper (agent of ana@example.com) and ben@example.com.");
+});

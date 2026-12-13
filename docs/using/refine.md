@@ -633,6 +633,15 @@ an hour on the same table and propose the same rules. And every inquiry
 reads production data, so a driver stuck in a loop can read far more of it
 than anyone meant. A session has two tools for this, claims and budgets.
 
+When two drivers do reach the same answer, the second doesn't add a
+proposal of its own. A proposal that makes exactly the choice an open
+proposal on the same subject and channel makes is written as
+`decision.supported`: its author joins that proposal's supporters, with
+their reasoning and evidence kept on the event, and the subject still has
+one proposal to decide. Its proposer, or someone already supporting it,
+proposing it again is refused; amend it instead. The proposal's own
+`rests_on` stays as its proposer gave it.
+
 ### Work claims {#claims}
 
 A driver about to work through a subject **claims** it with
@@ -1157,8 +1166,9 @@ reasoning and evidence, and its history. A banner says when someone has
 What the details offer depends on your role at the subject. Someone who
 [decides there](#roles), a decider or an owner, sees:
 
-- **Accept** and **Reject** on a proposal. Rejecting needs a reason, which
-  the proposer reads; accepting doesn't.
+- **Accept** and **Reject** on a proposal, which names its proposer and
+  anyone who proposed the same choice since, as its supporters. Rejecting
+  needs a reason, which the proposer reads; accepting doesn't.
 - **Looks right** on a decision adopted from a starting spec, which
   [confirms](#change) it, and **Accept again** on one that is stale or that
   only an agent or the session accepted.
