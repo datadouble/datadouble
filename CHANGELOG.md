@@ -12,6 +12,11 @@ entry here says how to move to it.
 
 ### Added
 
+- **The judge pass keeps watching**: once done, a refine session's judge
+  pass judges the columns the survey comes to need judged while it runs,
+  such as those of a table a person keeps after its pattern is removed.
+  Each `survey` inquiry names the columns it judges, so a restart judges
+  only the columns no answered inquiry covered.
 - **Undo a code base's change**: adding or removing a code base in a
   refine session is a change in `GET /changes`, and an owner undoes it as
   any other: an addition is removed again, and a removal puts the code base

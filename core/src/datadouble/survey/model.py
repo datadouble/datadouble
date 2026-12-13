@@ -1117,7 +1117,7 @@ _INQUIRY_PARAMETERS: dict[InquiryKind, frozenset[str]] = {
     InquiryKind.EXAMPLE: frozenset({"judged"}),
     InquiryKind.TRY_RULE: frozenset({"rule", "where"}),
     InquiryKind.REFERENCES: frozenset({"parents"}),
-    InquiryKind.SURVEY: frozenset(),
+    InquiryKind.SURVEY: frozenset({"columns"}),
 }
 _REQUIRED_PARAMETERS: dict[InquiryKind, frozenset[str]] = {
     InquiryKind.EXAMPLE: frozenset({"judged"}),
@@ -1130,8 +1130,9 @@ class InquiryAsked(_Reasoned):
 
     The parameters a kind takes: ``condition`` for ``count``; ``judged``, the
     kind of value to invent, for ``example``; ``rule`` and perhaps ``where``
-    for ``try_rule``; and perhaps ``parents``, the columns to check, for
-    ``references``.
+    for ``try_rule``; perhaps ``parents``, the columns to check, for
+    ``references``; and perhaps ``columns``, those a judge pass judges, for
+    ``survey``, which otherwise covers the whole table.
     """
 
     type: Literal["inquiry.asked"] = "inquiry.asked"
@@ -1141,12 +1142,13 @@ class InquiryAsked(_Reasoned):
     rule: TriedRule | None = None
     where: Condition | None = None
     parents: tuple[ColumnRef, ...] = ()
+    columns: tuple[ColumnRef, ...] = ()
 
     @model_validator(mode="after")
     def _parameters_fit_the_kind(self) -> Self:
         given = {
             name
-            for name in ("condition", "judged", "rule", "where", "parents")
+            for name in ("condition", "judged", "rule", "where", "parents", "columns")
             if getattr(self, name) not in (None, ())
         }
         extra = given - _INQUIRY_PARAMETERS[self.inquiry]

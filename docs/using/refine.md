@@ -391,14 +391,15 @@ A survey started from its specs keeps real values in every column the
 specs give no rule, and nobody has looked at those columns yet. So right
 after it starts serving, the session runs a **judge pass** in the
 background, as the `session/survey` actor. For each table the survey keeps
-that has such columns, it does what [`datadouble survey`](survey.md) does:
+that has such columns, or columns with no handling at all, it does what [`datadouble survey`](survey.md) does:
 it profiles the table, runs the PII detectors over its sample, and has the
 judge model that `survey.model` names, or the first model in
 `DATADOUBLE_MODELS`, read it.
 
-Each table is one `survey` inquiry, asked and ended by the session. Its
-facts cite the inquiry, and they cover only the columns that keep real
-values by default. A column an `after_transform` hook declares in its
+Each table is one `survey` inquiry, asked and ended by the session. The
+inquiry names the columns it judges, and its facts cite the inquiry and
+cover only those columns: the ones that keep real values by default, and
+the ones with no handling yet. A column an `after_transform` hook declares in its
 `rewrites` isn't one of them: the hook handles it, so the pass neither
 judges it nor proposes a rule for it, and the subject shows the hook as
 `rewritten by hook N` (see [hooks](#hooks)). Where the evidence shows something keeping real values
@@ -446,11 +447,23 @@ turn while it waits.
 A table that fails for any other reason ends its inquiry as `failed`, and
 the pass moves on. Its error quotes nothing from the source; the session's
 own output, inside the boundary, says what went wrong. A restarted session
-carries the pass on by itself: a table whose `survey` inquiry was answered
-is done, and every other table is judged again. A table cut off partway
-through writing its answer writes no fact twice when it is judged again: a
-fact the survey already holds is reused. Once every table is done, the pass
-does nothing.
+carries the pass on by itself: a column an answered `survey` inquiry judged
+is done, and every other column it would judge is judged again. A table cut
+off partway through writing its answer writes no fact twice when it is
+judged again: a fact the survey already holds is reused.
+
+A done pass keeps watching. When the survey changes so that a column needs
+judging, the pass judges that column's table again, for the new columns
+only, and `judge_pass` counts it among the tables. That happens when a
+person keeps a table a removed [table pattern](#change) excluded, keeps a
+table the specs copied without rows, or a column's handling goes back to
+keeping real values. A column already judged isn't judged again, and a
+table that failed waits for the next start, as before. The pass reads the
+sources' catalogs and the spec files' hooks once, when the session starts,
+since neither changes while it runs; a restart reads both again, so a
+column a changed hook no longer rewrites is judged then. A [code
+base](#code) is evidence for people and agents, not for the pass, so adding
+or removing one doesn't make it look again.
 
 ### Hand edits between sessions {#hand-edits}
 

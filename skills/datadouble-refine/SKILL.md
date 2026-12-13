@@ -99,7 +99,10 @@ a self-signed certificate, the fingerprint.
    saying the survey is done. Its state `waiting for the judge` means the
    model seems down and the pass waits for it; `waiting for its budget`
    means the owner's budget for `session/survey` is used up; `failed` means
-   a restart of the session is needed to try again.
+   a restart of the session is needed to try again. A `done` pass starts
+   again by itself when a person keeps a table it never judged, so after
+   such a change, wait for `judge_pass` to be `done` again before
+   proposing for that table's columns.
 3. **Claim the subject.** `claim_subject` tells others, people and agents,
    that you are working on it, so nobody does it twice. It covers the
    subject and everything inside it: claim a table to work through its

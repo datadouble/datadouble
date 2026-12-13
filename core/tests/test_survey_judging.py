@@ -27,8 +27,12 @@ from datadouble.survey import source as sourcing
 from datadouble.survey.first import Recorder
 from datadouble.survey.keys import ColumnKey, TableKey
 from datadouble.survey.model import (
+    Actor,
+    ActorKind,
     Channel,
     DecisionStatus,
+    Disposition,
+    DispositionChoice,
     EventEvidence,
     FactObserved,
     HandlingChoice,
@@ -43,7 +47,14 @@ from datadouble.survey.model import (
 )
 from datadouble.survey.profiling import Gap, Suggestions
 from datadouble.survey.serve import AsOwner, application
-from datadouble.survey.session import SURVEY_ACTOR, ClosedError, Options, Refine
+from datadouble.survey.session import (
+    SURVEY_ACTOR,
+    Caller,
+    Choose,
+    ClosedError,
+    Options,
+    Refine,
+)
 from fake_engine import FakeEngine
 from fakes import FakeSource
 
@@ -409,7 +420,7 @@ def test_a_catalog_that_cant_be_read_stops_the_pass(
 def test_a_pass_that_breaks_before_judging_says_it_failed(
     tmp_path: Path, specs: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def broken(*_: object) -> list[object]:
+    def broken(*_: object, **__: object) -> list[object]:
         message = "a bug"
         raise RuntimeError(message)
 
@@ -668,3 +679,59 @@ def test_a_column_a_hook_rewrites_is_handled_by_it_and_not_judged(tmp_path: Path
             assert by_key["crm.contacts"] == []
     finally:
         setup.refine.stop()
+
+
+def _until(judge_pass: judging.JudgePass, judged: int) -> Report:
+    """The pass's report once it has judged ``judged`` tables and is done, waiting for it."""
+    deadline = time.monotonic() + 60
+    while True:
+        report = REPORT.validate_python(judge_pass.report())
+        if (report["judged"] >= judged and report["state"] == "done") or (
+            time.monotonic() > deadline
+        ):
+            return report
+        time.sleep(0.01)
+
+
+def test_a_finished_pass_judges_what_the_survey_comes_to_keep(setup: Setup) -> None:
+    judge_pass = setup.judge_pass(FakeJudge(answers=ANSWERS))
+    first = run(judge_pass)
+    assert first["state"] == "done"
+    sessions = TableKey(("crm", "sessions"))
+    assert "crm.sessions" not in ended(setup.refine)
+    # A person keeps the table the spec copied without rows: its columns, which
+    # have no handling yet, are judged, and nothing judged before is again.
+    ana = Caller(Actor(id="ana", kind=ActorKind.HUMAN))
+    setup.refine.choose(
+        ana,
+        Choose(
+            subject=sessions,
+            choice=DispositionChoice(disposition=Disposition.KEEP),
+            reasoning="tests need its rows",
+            if_version=setup.refine.version(sessions),
+        ),
+    )
+    report = _until(judge_pass, first["judged"] + 1)
+    assert report["judged"] == report["tables"] == first["tables"] + 1
+    outcomes = ended(setup.refine)
+    assert outcomes["crm.sessions"] is InquiryOutcome.ANSWERED
+    asked = [
+        e
+        for e in setup.refine.survey.events
+        if isinstance(e, InquiryAsked) and e.inquiry is InquiryKind.SURVEY
+    ]
+    assert [str(e.subject) for e in asked].count("crm.contacts") == 1
+    (again,) = [e for e in asked if e.subject == sessions]
+    assert [str(column) for column in again.columns] == ["crm.sessions.id", "crm.sessions.token"]
+    assert any(note.startswith("the judge pass judges 1 more tables") for note in setup.notes)
+    # More events with nothing new to judge start nothing.
+    setup.refine.choose(
+        ana,
+        Choose(
+            subject=sessions,
+            choice=DispositionChoice(disposition=Disposition.STRUCTURE_ONLY),
+            reasoning="rows after all are not needed",
+            if_version=setup.refine.version(sessions),
+        ),
+    )
+    assert _until(judge_pass, report["judged"])["tables"] == report["tables"]
