@@ -340,7 +340,7 @@ real values. [What you're looking at](using/survey-and-refine.md#web-view)
 names every part of the page.
 
 The web view's **assistant** answers questions about the subject in view:
-it proposes a handling for a column with the judge's reason, shows
+it proposes a handling for a column with the judge's one-sentence reason, shows
 synthetic values, tries a rule on the sample, or says how the code uses a
 column. A person can also ask it in plain words, and it answers with a plan
 of the same calls, which runs only when they say so. Each question runs as
