@@ -1,0 +1,23 @@
+core/src/datadouble/survey/ui/app.js
+  s_41bda92defa539::t_fb88b427da6b03 1664,1673
+core/src/datadouble/survey/ui/model.js
+  s_41bda92defa539::t_ec22d75b5b29b1 1492-1495,1497,1501,1503-1504,1506
+core/tests/js/model.test.js
+  s_41bda92defa539::t_3d8ebebd36af95 1013-1015,1018,1022-1024,1026-1030,1034
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.3",
+  "base_commit_sha": "3edeb8f7df866ad8155937c92a69cdc77ed064b0",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
