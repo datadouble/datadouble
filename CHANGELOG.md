@@ -10,6 +10,8 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-13
+
 ### Sizes start from the core table
 
 - **A survey writes only `<pipeline>-all.yml`.** It no longer writes a size
