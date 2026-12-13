@@ -31,7 +31,7 @@ from datadouble_mongodb import MongoEngine
 from datadouble_mongodb.filters import as_document, as_list, keys, lookup, parse, query
 from datadouble_mongodb.server import MongoServer, Tools, default_image, upsert_user
 from datadouble_mongodb.source import sampled_columns, schema_columns
-from datadouble_mongodb.working import DatabaseInfo, typed_fixed
+from datadouble_mongodb.working import DatabaseInfo, bson_text, typed_fixed
 
 AS_OF = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
 C = ColumnName
@@ -194,3 +194,15 @@ def test_fixed_values_keep_a_field_s_bson_type() -> None:
     assert typed_fixed(FixedRule(fixed="2001-02-03 04:05:06"), ColumnKind.TIMESTAMP) == (
         dt.datetime(2001, 2, 3, 4, 5, 6, tzinfo=dt.UTC)
     )
+
+
+def test_restored_values_read_as_text() -> None:
+    when = dt.datetime(2001, 2, 3, 4, 5, 6, tzinfo=dt.UTC)
+    assert [bson_text(v) for v in ("a", 3, True, False, when, Decimal128("1.50"))] == [
+        "a",
+        "3",
+        "true",
+        "false",
+        "2001-02-03 04:05:06+00:00",
+        "1.50",
+    ]

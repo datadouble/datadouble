@@ -120,7 +120,11 @@ class ElasticRestored:
             )
 
     def text_values(self, column: ColumnRef) -> Iterator[str]:
-        """Distinct string values of a field, streamed."""
+        """Distinct values of a field as text, streamed: strings, numbers and booleans.
+
+        A boolean reads as JSON writes it, ``true`` or ``false``; objects are
+        not values.
+        """
         seen: set[str] = set()
         parts = column.column.split(".")
         with PointInTime.opened(self.client, [column.table.name]) as pit:
@@ -131,9 +135,10 @@ class ElasticRestored:
                     else values(as_document(hit.get("_source")) or {}, parts)
                 )
                 for found in held:
-                    if isinstance(found, str) and found not in seen:
-                        seen.add(found)
-                        yield found
+                    text = scalar_text(found)
+                    if text is not None and text not in seen:
+                        seen.add(text)
+                        yield text
 
     def failing_rows(self, query: str) -> int:
         """Documents an assertion matches: ``{"index": ..., "query": {...}}``."""
@@ -206,6 +211,13 @@ def _typed(original: object, replacement: str) -> object:
 
 def _replaceable(value: object) -> bool:
     return isinstance(value, str | int) and not isinstance(value, bool)
+
+
+def scalar_text(value: object) -> str | None:
+    """A JSON string, number or boolean as text; None for an object or a null."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value) if isinstance(value, str | int | float) else None
 
 
 _TYPED = frozenset({ColumnKind.BOOLEAN, ColumnKind.FLOAT, ColumnKind.DECIMAL, ColumnKind.TIMESTAMP})
