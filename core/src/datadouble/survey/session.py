@@ -434,6 +434,11 @@ class SessionLock:
 
 
 def _busy(directory: Path, text: str) -> str:
+    """Which session holds ``directory``, from its lock file, or else from the survey's log.
+
+    The lock file is empty for a moment after its holder takes the lock, and
+    may be damaged; the log's open session then says whose it is.
+    """
     try:
         found = json.loads(text)
         held = Holder(
@@ -443,13 +448,44 @@ def _busy(directory: Path, text: str) -> str:
             listen=str(found.get("listen") or ""),
         )
     except (ValueError, KeyError, TypeError):
-        return f"another refine session is running on {directory}"
+        opened = _open_session(directory / EVENTS)
+        if opened is None:
+            return f"another refine session is running on {directory}"
+        owner, at = opened
+        return (
+            f"another refine session is running on {directory}: the survey's open session"
+            f" is {owner}'s, opened {at}; stop it first, or use another state directory"
+        )
     where = f" on {held.listen}" if held.listen else ""
     return (
         f"another refine session is running on {directory}: {held.owner}'s, started"
         f" {held.started}{where} (process {held.pid}); stop it first, or use another"
         " state directory"
     )
+
+
+def _open_session(path: Path) -> tuple[str, str] | None:
+    """The owner and opening time of the session a survey's log holds open, if one is.
+
+    It reads the lines as they are, without checking the chain, to name a
+    holder; the session that opens the survey checks it.
+    """
+    opened: tuple[str, str] | None = None
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError):
+        return None
+    for line in lines:
+        try:
+            event = json.loads(line)
+            kind = event["type"]
+            if kind == "session.opened":
+                opened = (str(event["owner"]), str(event["at"]))
+            elif kind == "session.closed":
+                opened = None
+        except (ValueError, KeyError, TypeError):
+            continue
+    return opened
 
 
 type _Question = tuple[str, object, object]

@@ -208,11 +208,28 @@ def test_a_session_starts_a_survey_and_holds_its_directory(state: Path, refine: 
     assert f"(process {held['pid']})" in message
 
 
-@pytest.mark.usefixtures("refine")
-def test_a_lock_that_cant_be_read_still_refuses(state: Path) -> None:
+def test_a_lock_that_cant_be_read_names_the_logs_open_session(state: Path, refine: Refine) -> None:
     (state / LOCK).write_text("not json")
+    (opened,) = refine.survey.events
+    with pytest.raises(BusyError) as busy:
+        Refine.start(state, NEW)
+    assert str(busy.value) == (
+        f"another refine session is running on {state}: the survey's open session is"
+        f" ana@example.com's, opened {opened.at.isoformat().replace('+00:00', 'Z')}; stop it"
+        " first, or use another state directory"
+    )
+    # A log it can't read, or with no open session, leaves only the refusal.
+    events = state / EVENTS
+    kept = events.read_bytes()
+    events.write_bytes(
+        kept + b"not json\n" + b'{"type": "fact.observed"}\n' + b'{"type": "session.closed"}\n'
+    )
     with pytest.raises(BusyError, match=r"another refine session is running on .*state$"):
         Refine.start(state, NEW)
+    events.write_bytes(b"\xff\xfe")
+    with pytest.raises(BusyError, match=r"another refine session is running on .*state$"):
+        Refine.start(state, NEW)
+    events.write_bytes(kept)
 
 
 def test_a_restart_carries_the_open_session_on(state: Path, notes: list[str]) -> None:

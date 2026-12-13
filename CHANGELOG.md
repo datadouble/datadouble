@@ -12,6 +12,9 @@ entry here says how to move to it.
 
 ### Added
 
+- **A busy state directory names its session**: when the lock file can't
+  be read yet, a refused second refine session names the survey's open
+  session from its log, with its owner and when it opened.
 - **Supporting a proposal**: a proposal identical to an open one on the
   same subject and channel is written as `decision.supported`, naming its
   author as a supporter, and the web view shows who supports each proposal.
