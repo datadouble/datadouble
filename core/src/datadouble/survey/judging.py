@@ -395,6 +395,9 @@ class JudgePass:
                 current = None if key is None else state.decision(key, Channel.DISPOSITION)
                 if key is None or current is None or current.choice != _KEEP:
                     continue
+                # A table pattern's exclude or structure_only takes it out all the same.
+                if state.covering(key, case_sensitive=self.refine.case_sensitive) is not None:
+                    continue
                 judged = _judged(state, key, table) | self._tried.get(key, frozenset())
                 columns = _defaults(state, key, table, rewritten) - judged
                 if columns:
@@ -428,6 +431,8 @@ class JudgePass:
         except ClosedError:
             return False
         asked = self._asked.get(target.key)
+        if asked is None and not self._still_kept(target):
+            return False
         if asked is None:
             self._charge(Spend.INQUIRIES, 1)
             try:
@@ -456,6 +461,22 @@ class JudgePass:
             if not ended:
                 self._end(asked, target, FAILED)
         return again
+
+    def _still_kept(self, target: _Target) -> bool:
+        """Whether a table is still kept as its turn comes; if not, it drops out of the count.
+
+        A pattern added while the pass runs can take out a table it planned
+        to judge, and the pass spends nothing on it.
+        """
+        with self.refine.reading() as state:
+            current = state.decision(target.key, Channel.DISPOSITION)
+            covered = state.covering(target.key, case_sensitive=self.refine.case_sensitive)
+        if current is not None and current.choice == _KEEP and covered is None:
+            return True
+        with self._lock:
+            self._tables -= 1
+            self._columns -= len(target.table.columns)
+        return False
 
     def _turn(self, profiler: profiling.TableProfiler, target: _Target, asked: int) -> bool:
         self._wait_for_judge()

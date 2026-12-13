@@ -12,6 +12,9 @@ entry here says how to move to it.
 
 ### Added
 
+- **A removed pattern asks about its tables**: removing a table pattern in
+  a refine session asks a question on each table it covered that has no
+  disposition of its own, and the session answers it once the table has one.
 - **The judge pass keeps watching**: once done, a refine session's judge
   pass judges the columns the survey comes to need judged while it runs,
   such as those of a table a person keeps after its pattern is removed.

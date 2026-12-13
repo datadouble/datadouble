@@ -49,7 +49,7 @@ import sys
 import threading
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 from typing import IO, TYPE_CHECKING, Annotated, Protocol, Self
@@ -60,8 +60,8 @@ from datadouble.catalog import Catalog
 from datadouble.classify import ClassifyError, HookReader, Judged
 from datadouble.names import ColumnName, SpecName
 from datadouble.survey import code as coding
+from datadouble.survey import patterns, rights, sql
 from datadouble.survey import policy as policing
-from datadouble.survey import rights, sql
 from datadouble.survey.adopt import Start, adopt, catalog_facts, table_keys
 from datadouble.survey.authority import LockRecord
 from datadouble.survey.budgets import Ledger, Spend, charging, metered
@@ -175,6 +175,7 @@ from datadouble.survey.state import (
     RefusedError,
     State,
     SurveyError,
+    matches,
     policy_actor,
 )
 
@@ -799,6 +800,16 @@ def spec_files(directory: Path, survey: Survey) -> dict[str, str]:
     return found
 
 
+@dataclass(slots=True)
+class _Disposing:
+    """The session's questions about tables a removed table pattern left with no disposition."""
+
+    asked: set[tuple[TableKey, int]] = field(default_factory=set[tuple[TableKey, int]])
+    """Each table asked about, with the pattern decision whose removal left it."""
+    open: dict[int, TableKey] = field(default_factory=dict[int, TableKey])
+    """Each such question still open, by its number."""
+
+
 def _no_policies() -> tuple[tuple[int, ...], set[int]]:
     """A new session's current policies, and the policies it asked about: none."""
     return (), set()
@@ -869,6 +880,7 @@ class Refine:
         """The name of the model :attr:`planner` runs."""
         # The current decision of each policy, and the superseded policies the session asked about.
         self._policies, self._asked_policies = _no_policies()
+        self._disposing = _Disposing()
         for event in self.survey.events:
             self._remember(event)
 
@@ -1517,10 +1529,14 @@ class Refine:
                 return self._undo_code(caller, change, change.code, request.reasoning)
             before = len(self.survey.events)
             with self.batched():
-                for event in undoing(self.state, change, caller.actor, request.reasoning):
-                    written = self._append(event)
-                    if isinstance(written, DecisionSuperseded):
-                        self._flag(written.decision)
+                written = [
+                    self._append(event)
+                    for event in undoing(self.state, change, caller.actor, request.reasoning)
+                ]
+                # Once all are written, so a decision accepted again counts as current.
+                for event in written:
+                    if isinstance(event, DecisionSuperseded):
+                        self._flag(event.decision)
             return Written(self.survey.events[before], tuple(self.survey.events[before + 1 :]))
 
     def _undo_code(
@@ -2153,6 +2169,8 @@ class Refine:
         self._notify()
         if isinstance(written, FactObserved):
             self._police(written.subject)
+        if isinstance(written, DecisionAccepted) and self._disposing.open:
+            self._disposed()
         return written
 
     def _remember(self, event: Event) -> None:
@@ -2167,6 +2185,13 @@ class Refine:
                 event.actor.kind is ActorKind.SESSION
             ):
                 self._asked_policies.add(cause)
+            case QuestionAsked(about=(cause,), subject=TableKey() as table) if (
+                event.actor.kind is ActorKind.SESSION
+            ):
+                self._disposing.asked.add((table, cause))
+                self._disposing.open[event.seq] = table
+            case QuestionAnswered() | QuestionWithdrawn():
+                self._disposing.open.pop(event.question, None)
             case DecisionAccepted(subject=PolicyKey()) | DecisionSuperseded(subject=PolicyKey()):
                 current = self.state.current.items()
                 self._policies = tuple(seq for (_, on), seq in current if on is Channel.POLICY)
@@ -2289,6 +2314,62 @@ class Refine:
         made = [d for d in dependents if d.policy is not None]
         if made and record is not None and cause not in self._asked_policies:
             self._ask_policy(record, how, len(made))
+        self._ask_disposition(record)
+
+    def _ask_disposition(self, record: DecisionRecord | None) -> None:
+        """Ask about each table a removed table pattern leaves with no disposition at all.
+
+        Such a table was covered only through the pattern, so without one
+        a build would copy it whole, which nobody chose.
+        """
+        if record is None or record.status is not DecisionStatus.SUPERSEDED:
+            return
+        pattern = record.subject
+        if not isinstance(pattern, PatternKey):
+            return
+        for table in patterns.tables(self.state):
+            if (
+                (table, record.id) in self._disposing.asked
+                or not matches(pattern, table, case_sensitive=self.case_sensitive)
+                or self.state.decision(table, Channel.DISPOSITION) is not None
+                or self.state.covering(table, case_sensitive=self.case_sensitive) is not None
+            ):
+                continue
+            self._append(
+                QuestionAsked(
+                    actor=self.actor,
+                    subject=table,
+                    to=self._decider(record),
+                    about=(record.id,),
+                    question=(
+                        f"Table pattern {pattern} no longer covers {table}, which has no"
+                        " disposition of its own. Keep it, exclude it, or copy it without"
+                        " rows? Accept a disposition for it."
+                    ),
+                    reasoning="a table pattern was removed, so a table it covered is undecided",
+                )
+            )
+
+    def _disposed(self) -> None:
+        """Answer each question about an undecided table that has a disposition now."""
+        for question, table in list(self._disposing.open.items()):
+            held = self.state.decision(table, Channel.DISPOSITION)
+            covered = self.state.covering(table, case_sensitive=self.case_sensitive)
+            if held is not None:
+                answer = f"decision {held.id} decides its disposition"
+            elif covered is not None:
+                answer = f"table pattern {covered.pattern} covers it, with {covered.disposition}"
+            else:
+                continue
+            self._append(
+                QuestionAnswered(
+                    actor=self.actor,
+                    subject=table,
+                    question=question,
+                    answer=answer,
+                    reasoning="the table has a disposition now",
+                )
+            )
 
     def _ask_policy(self, record: DecisionRecord, how: str, count: int) -> None:
         """Ask once about the decisions a policy made, when the policy they rest on changed."""

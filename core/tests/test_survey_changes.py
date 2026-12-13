@@ -724,3 +724,57 @@ def test_a_code_base_change_is_listed_and_undone_through_the_api(
     assert types(undone) == ["code.removed"]
     assert refine.state.code == {}
     same_on_replay(refine)
+
+
+def test_a_removed_pattern_asks_about_the_tables_it_left_undecided(
+    client: httpx.Client, refine: Refine
+) -> None:
+    written = dt.datetime(2026, 12, 1, tzinfo=dt.UTC)
+    old, kept, other = (TableKey(("crm", name)) for name in ("tmp_old", "tmp_keep", "tmp_both"))
+    for table in (old, kept, other):
+        refine.record(FactObserved(actor=ACTOR, subject=table, fact=VolumeFact(written=written)))
+    choose(client, "crm.tmp_keep", KEEP)
+    call(client, "/patterns", "pattern/tmp_*", glob="tmp_*", disposition="exclude")
+    call(client, "/patterns", "pattern/*_both", glob="*_both", disposition="structure_only")
+    removed = call(client, "/patterns/remove", "pattern/tmp_*", glob="tmp_*")
+    # Only the table no other pattern covers and with no disposition of its own is asked about.
+    (asked,) = [e for e in removed["also"] if e["type"] == "question.asked"]
+    assert v(asked["subject"], asked["to"], asked["about"]) == (
+        "crm.tmp_old",
+        "ana@example.com",
+        [removed["event"]["decision"].n],
+    )
+    assert "no longer covers crm.tmp_old" in asked["question"]
+    (open_question,) = refine.state.open_questions()
+    assert open_question.subject == old
+    # Deciding the table answers the question.
+    disposed = choose(client, "crm.tmp_old", KEEP)
+    (answered,) = [e for e in disposed["also"] if e["type"] == "question.answered"]
+    assert answered["question"] == asked["seq"]
+    assert answered["answer"] == f"decision {disposed['event']['seq'].n} decides its disposition"
+    assert refine.state.open_questions() == []
+    # Undoing the removal puts the pattern back, and asks nothing more.
+    undone = undo(client, removed["event"]["seq"].n, "pattern/tmp_*")
+    assert not [e for e in undone["also"] if e["type"] == "question.asked"]
+    same_on_replay(refine)
+
+
+def test_a_pattern_covering_an_asked_table_again_answers_the_question(
+    client: httpx.Client, refine: Refine
+) -> None:
+    old = TableKey(("crm", "tmp_old"))
+    refine.record(FactObserved(actor=ACTOR, subject=old, fact=VolumeFact()))
+    call(client, "/patterns", "pattern/tmp_*", glob="tmp_*", disposition="exclude")
+    removed = call(client, "/patterns/remove", "pattern/tmp_*", glob="tmp_*")
+    assert [e["type"] for e in removed["also"]] == ["question.asked"]
+    added = call(client, "/patterns", "pattern/tmp_o*", glob="tmp_o*", disposition="exclude")
+    (answered,) = [e for e in added["also"] if e["type"] == "question.answered"]
+    assert answered["answer"] == "table pattern pattern/tmp_o* covers it, with exclude"
+    # A question someone else withdrew is not answered again.
+    call(client, "/patterns/remove", "pattern/tmp_o*", glob="tmp_o*")
+    # A decision on another table leaves the question open.
+    choose(client, "crm.contacts", KEEP)
+    (question,) = refine.state.open_questions()
+    call(client, f"/questions/{question.id}/withdraw", "crm.tmp_old", reasoning="not needed")
+    call(client, "/patterns", "pattern/tmp_ol*", glob="tmp_ol*", disposition="exclude")
+    assert refine.state.open_questions() == []

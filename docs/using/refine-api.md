@@ -397,7 +397,7 @@ optional where the body column says so; everywhere else it is required.
 | `POST /sizes` | `name`, optional `extends`, `seeds` and `reasoning` | as `POST /changes`, for `size/NAME` | the size |
 | `POST /sizes/remove` | `name`, optional `reasoning` | `decision.superseded` | the size |
 | `POST /patterns` | `glob`, `disposition` (`exclude` or `structure_only`), optional `reasoning` | as `POST /changes`, for `pattern/GLOB` | the pattern |
-| `POST /patterns/remove` | `glob`, optional `reasoning` | `decision.superseded` | the pattern |
+| `POST /patterns/remove` | `glob`, optional `reasoning` | `decision.superseded`, and a `question.asked` on each table the pattern leaves with no disposition | the pattern |
 
 A contributor may propose, amend, ask, answer, withdraw, inquire, claim and
 release subjects, rescan code bases, record code uses, render and ask the assistant. Accepting, rejecting, superseding,
