@@ -12,6 +12,10 @@ entry here says how to move to it.
 
 ### Added
 
+- **A judge says why**: each verdict carries the judge's one-sentence
+  reason, which the survey stores on the `verdict` fact and the web view
+  shows beside a proposal it made. A reason that contains any value the
+  judge read is dropped before it leaves the session.
 - **A `fixed` anonymization rule**
   ([#313](https://github.com/datadouble/datadouble/issues/313), decision 210).
   `fixed: "0.0.0.0"` sets every value of a column, or of a JSON path, to one

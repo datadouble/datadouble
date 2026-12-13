@@ -291,7 +291,7 @@ which kind it is:
 | `structure` | column | The column's kind, its type as the catalog spells it, and whether it takes null. |
 | `shape` | column, JSON path | Values read, nulls, counts per value class and per PII detector, shortest and longest length, and how many read as prose. |
 | `distinct` | column, JSON path | Distinct values, and how often the most common occur, never which they are. |
-| `verdict` | column, JSON path | A judge model's kind, confidence, and how many calls agreed. |
+| `verdict` | column, JSON path | A judge model's kind, confidence, how many calls agreed, and its `reason`, one sentence on why, when it gave one. |
 | `label` | column, JSON path | What a span model found: kind, values checked, hits and scores. |
 | `example` | column, JSON path | A synthetic example a judge model wrote to explain a verdict, how many sampled values it was `checked` against, and how many examples were `rejected` first as too close to one. |
 | `reference` | column | Another column, and how many sampled values matched it. |
@@ -596,7 +596,9 @@ The format has a few fields of free text, and each has a known author:
 - conditions and expressions in decisions, count facts and rule trials,
   and policies' statements and selectors' globs, which drivers write,
   without seeing values;
-- examples in `example` facts, which a judge model writes to be synthetic;
+- examples in `example` facts, which a judge model writes to be synthetic,
+  and reasons in `verdict` facts, which it writes in its own words. The
+  session drops a reason that contains any value the judge read;
 - type and character set names, file paths in code bases, and model,
   actor, size and spec names;
 - a code base's location, ref, paths and the name of its credentials

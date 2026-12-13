@@ -394,8 +394,8 @@ memory.
 The survey records what a model found as facts on each column, or JSON path,
 it read. A span model's labels are `label` facts, one per kind, with the
 values it `checked`, its `hits`, and its best and mean scores. A generative
-model's verdicts are `verdict` facts, with the kind, the confidence and how
-many calls agreed. Each names the model that made it, as the server lists
+model's verdicts are `verdict` facts, with the kind, the confidence, how
+many calls agreed and the judge's one-sentence reason. Each names the model that made it, as the server lists
 it, so a refine session shows which model said what. A column with neither
 is one no model read: free text too short to label, a table the model
 failed on, or a survey run with no model at all.

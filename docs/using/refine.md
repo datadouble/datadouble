@@ -1167,8 +1167,9 @@ a real value. Each request spends your [budget](#budgets).
 - **Propose a handling** asks for a verdict on the column, then proposes
   the handling that verdict suggests, resting on it, for a person to accept
   or reject. The proposal's reasoning says why, beside it: which model read
-  the column as what kind, how sure it was and how many of its calls
-  agreed, and why that kind gets that handling. When the verdict suggests
+  the column as what kind and the judge's own one-sentence reason, or, for
+  a verdict with no reason, how sure it was and how many of its calls
+  agreed; and why that kind gets that handling. When the verdict suggests
   the current handling, it says so and proposes nothing.
 - **Show synthetic values** asks the judge for a few examples of what the
   column holds, checked against the sampled values' shape, and shows them

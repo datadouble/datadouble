@@ -903,6 +903,16 @@ test("a proposed handling says why: the judge's verdict and why that kind gets i
   );
   const none = { id: 7, fact: { fact: "verdict", kind: "none", confidence: 1, agreed: 3, calls: 3, model: "judge-small" } };
   assert.match(model.whySuggested(none, { channel: "handling", method: "keep_real" }), /holds nothing personal, so its real values can be kept\. Proposed: keep real\.$/);
+  // The judge's own reason, when it gave one, says why in place of the numbers.
+  const reasoned = { id: 42, fact: { ...verdict.fact, reason: "Long notes written by staff" } };
+  assert.equal(
+    model.whySuggested(reasoned, choice),
+    "The judge model judge-small reads the column as free text: Long notes written by staff. (fact 42)" +
+      " Free text can mention anyone, so a scrub replaces the emails, phone numbers, names and addresses it finds and keeps the rest." +
+      ` Proposed: ${model.describeChoice(choice)}.`,
+  );
+  assert.match(model.whySuggested({ id: 1, fact: { ...reasoned.fact, reason: "Addresses at many domains." } }, choice), /domains\. \(fact 1\)/);
+  assert.match(model.describeFact(reasoned.fact), /: Long notes written by staff$/);
   for (const kind of ["person", "email", "phone_number", "address", "national_id", "payment_card", "date_of_birth", "ip_address", "credential"]) {
     const each = { id: 1, fact: { ...verdict.fact, kind } };
     assert.doesNotMatch(model.whySuggested(each, model.suggestHandling(kind)), /holds nothing personal/);

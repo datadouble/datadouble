@@ -57,6 +57,7 @@ from datadouble.classify import (
     Judged,
     Judgement,
     Row,
+    unquoted,
 )
 from datadouble.engine import EngineError, Inquiring, ProfileTimeoutError, SampleRow, Selection
 from datadouble.locales import Detector, packs
@@ -553,7 +554,7 @@ def verdict(inside: Inside, subject: ColumnKey | PathKey) -> VerdictAnswer:
     chunks = slices(rows, inside.judge_call_characters, inside.judge_calls) if rows else []
     for chunk in chunks:
         try:
-            answer = judge.judge(brief, chunk, {})
+            answer = unquoted(judge.judge(brief, chunk, {}), chunk, {})
         except ClassifyError as error:
             message = f"judging {subject} failed: {error}"
             raise InquiryError(message) from None
@@ -576,6 +577,7 @@ def verdict(inside: Inside, subject: ColumnKey | PathKey) -> VerdictAnswer:
             agreed=merged_verdict.agreed,
             calls=merged_verdict.calls,
             model=model,
+            reason=merged_verdict.reason,
         )
         found.append(Judgment(subject=key, fact=fact))
     return VerdictAnswer(

@@ -616,6 +616,7 @@ class Recorder:
                     agreed=verdict.agreed,
                     calls=verdict.calls,
                     model=self.model,
+                    reason=verdict.reason,
                 ),
             )
             for verdict in column.verdicts

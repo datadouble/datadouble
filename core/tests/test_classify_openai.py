@@ -20,6 +20,7 @@ from pydantic import JsonValue
 
 from datadouble import progress
 from datadouble.classify import (
+    REASON_LENGTH,
     Brief,
     BriefColumn,
     ClassifyError,
@@ -127,7 +128,7 @@ def test_the_judge_sends_the_schema_and_rows_and_keeps_kinds() -> None:
     (sent,) = llm.bodies
     body = json.loads(sent)
     assert (body["model"], body["temperature"]) == (MODEL, 0)
-    assert body["max_completion_tokens"] == 512 + 64 * 4  # three columns and one JSON path
+    assert body["max_completion_tokens"] == 512 + 128 * 4  # three columns and one JSON path
     question = json.loads(body["messages"][1]["content"])
     assert question["table"] == "crm.contacts"
     assert question["primary_key"] == ["id"]
@@ -144,6 +145,10 @@ def test_the_judge_sends_the_schema_and_rows_and_keeps_kinds() -> None:
     assert item["properties"]["column"]["enum"] == ["id", "name", "profile"]
     assert item["properties"]["kind"]["enum"] == [k.value for k in Judged]
     assert item["additionalProperties"] is False
+    # Each verdict gives one sentence of reason, which the prompt forbids from quoting the rows.
+    assert "reason" in item["required"]
+    assert item["properties"]["reason"]["maxLength"] == REASON_LENGTH
+    assert "never quote a value from the rows" in body["messages"][0]["content"]
     assert llm.keys == ["Bearer sk-test"]
 
 

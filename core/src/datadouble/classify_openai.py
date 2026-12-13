@@ -43,6 +43,7 @@ from pathlib import Path
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from datadouble.classify import (
+    REASON_LENGTH,
     Brief,
     ClassifyError,
     Judge,
@@ -85,6 +86,12 @@ kind:
 A business named after people, such as a law firm named for its partners,
 is person. Judge by what the column holds in general, not by one odd value.
 Give a confidence from 0 to 1. Use an empty path for the column itself.
+
+Give a reason: one short sentence, in your own words, on what in the
+column's name, type or values shows its kind, such as "Values are addresses
+at many domains" or "Codes from a short fixed list". People read it beside
+the verdict without seeing the data, so never quote a value from the rows,
+or any part of one.
 """
 
 
@@ -133,8 +140,9 @@ def _schema(brief: Brief) -> dict[str, object]:
             "path": {"type": "string"},
             "kind": {"type": "string", "enum": [k.value for k in Judged]},
             "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+            "reason": {"type": "string", "maxLength": REASON_LENGTH},
         },
-        "required": ["column", "path", "kind", "confidence"],
+        "required": ["column", "path", "kind", "confidence", "reason"],
         "additionalProperties": False,
     }
     return {
@@ -146,14 +154,17 @@ def _schema(brief: Brief) -> dict[str, object]:
 
 
 _TOKENS_PER_ENTRY = 64
-"""Room for one verdict, about twice what one takes, so a long answer is never cut short."""
+"""Room for one entry, such as a column a hook rewrites, about twice what one takes, so a long
+answer is never cut short."""
+_TOKENS_PER_VERDICT = 128
+"""Room for one verdict and its reason, about twice what one takes."""
 _TOKENS_SPARE = 512
 
 
 def _max_tokens(brief: Brief) -> int:
     """The longest answer the brief needs, so a model that runs on stops (#279)."""
     entries = sum(1 + len(c.paths) for c in brief.columns)
-    return _TOKENS_SPARE + _TOKENS_PER_ENTRY * entries
+    return _TOKENS_SPARE + _TOKENS_PER_VERDICT * entries
 
 
 def _question(brief: Brief, rows: Sequence[Row], more: Mapping[str, Sequence[str]]) -> str:

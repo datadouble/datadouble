@@ -18,6 +18,7 @@ from test_survey_profiling import SPEC, ProfilingEngine, crm, name, script
 
 from datadouble import progress
 from datadouble.classify import (
+    REASON_LENGTH,
     Brief,
     BriefColumn,
     Classifier,
@@ -30,6 +31,7 @@ from datadouble.classify import (
     Row,
     Verdict,
     judged,
+    unquoted,
 )
 from datadouble.engine import SampleMethod
 from datadouble.names import ColumnName, TableName
@@ -102,6 +104,54 @@ def test_rows_are_dealt_into_calls_that_fit() -> None:
     # Rows that fit in no call are left out; a call takes one row whatever its size.
     assert [len(group) for group in slices(_rows(9, 100), 120, 3)] == [1, 1, 1]
     assert slices([], 100, 3) == []
+
+
+def test_a_reason_is_one_sentence_kept_short() -> None:
+    long = "Values look like addresses " * 30
+    answer = judged(
+        BRIEF,
+        [
+            {**verdict("name", "person", 0.9), "reason": "  Names of\n people  "},
+            {**verdict("profile", "email", 1, "$.email"), "reason": long},
+            {**verdict("profile", "none", 0.5), "reason": "   "},
+        ],
+    )
+    first, second, third = answer.verdicts
+    assert first.reason == "Names of people"
+    assert second.reason is not None
+    assert len(second.reason) <= REASON_LENGTH
+    assert second.reason.endswith("...")
+    assert third.reason is None
+
+
+def test_a_reason_that_quotes_a_sampled_value_is_dropped() -> None:
+    answer = Judgement(
+        verdicts=[
+            Verdict("name", None, Judged.PERSON, 0.9, "Names such as pat  LEE"),
+            Verdict("note", None, Judged.FREE_TEXT, 0.8, "Notes that mention Robin Hood"),
+            Verdict("code", None, Judged.NONE, 0.9, "Short codes like ab"),
+            Verdict("city", None, Judged.LOCATION, 0.7),
+        ],
+        dropped=2,
+    )
+    rows: list[Row] = [{"name": "Pat Lee", "code": "ab", "note": None}]
+    found = unquoted(answer, rows, {"note": ["Robin Hood"]})
+    assert [v.reason for v in found.verdicts] == [None, None, "Short codes like ab", None]
+    assert [v.kind for v in found.verdicts] == [v.kind for v in answer.verdicts]
+    assert found.dropped == 2
+
+
+def test_the_surest_reason_for_the_merged_kind_is_kept() -> None:
+    found = merged(
+        [
+            Judgement(verdicts=[Verdict("name", None, Judged.PERSON, 0.6, "Short names")]),
+            Judgement(verdicts=[Verdict("name", None, Judged.PERSON, 0.8, "Full names")]),
+            Judgement(verdicts=[Verdict("name", None, Judged.NONE, 0.99, "Codes")]),
+            Judgement(verdicts=[Verdict("note", None, Judged.NONE, 0.5)]),
+        ]
+    )
+    assert found[("name", None)].reason == "Full names"
+    assert found[("note", None)].reason is None
 
 
 def test_calls_are_merged_so_any_personal_verdict_counts() -> None:
