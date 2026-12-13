@@ -1,0 +1,25 @@
+adapters/elasticsearch/src/datadouble_elasticsearch/working.py
+  s_41bda92defa539::t_74188ca7979947 123-127,138-141,216-222
+adapters/elasticsearch/tests/test_elasticsearch_units.py
+  s_41bda92defa539::t_500553aa0165b7 53-59,361-372
+adapters/mongodb/src/datadouble_mongodb/working.py
+  s_41bda92defa539::t_5ba79493c141b7 95-98,100,105,321-333
+adapters/mongodb/tests/test_filters.py
+  s_41bda92defa539::t_2e3dc4d3b5cd0f 34,197-208
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.3",
+  "base_commit_sha": "8c19f03a718e0810298812bb2370f72334e01e47",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
