@@ -227,8 +227,8 @@ A choice is one of:
   fixed: {{"fixed": VALUE}}, one invented value for every row.
   expression: {{"expression": SQL}}, and perhaps "where" on the choice.
   scrub: {{"scrub": [KIND, ...]}}, KIND from {_names([k.value for k in ScrubKind])}.
-  keep_real and false_alarm: no rule. public_data: no rule, and a "reason"
-  on the choice saying why the values are public.
+  keep_real, public_data and false_alarm: no rule. For public_data, the
+  "reasoning" says why the values are public, since the spec keeps it.
 - {{"channel": "disposition", "disposition": one of
   {_names([d.value for d in Disposition])}}} for a table.
 - {{"channel": "relations", "parent": COLUMN_KEY or null}} for a column that

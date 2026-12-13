@@ -230,8 +230,9 @@ Go through it with the person in this order, and wait for answers:
    numbers"), the rule, and what it does with a made-up example ("an email
    such as `ann@example.com` becomes a fake one"). The person accepts it,
    replaces it with another rule, keeps the value real on purpose
-   (`keep_real`), keeps it because it is public (`public_data`, with a
-   `reason`, for the names or office numbers of businesses a product lists),
+   (`keep_real`), keeps it because it is public (`public_data`, whose
+   reasoning says why, for the names or office numbers of businesses a
+   product lists),
    or calls it a false alarm (`false_alarm`). `keep_real` leaves the PII
    scan flagging the column, so a public column the scan flags needs
    `public_data`. A column that can hold one value in every row, such as an

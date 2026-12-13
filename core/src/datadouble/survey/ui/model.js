@@ -715,9 +715,6 @@ export function describeChoice(choice) {
       if (choice.rule && typeof choice.rule.expression === "string") {
         return `${method}: ${choice.rule.expression}${choice.where ? ` where ${choice.where}` : ""}`;
       }
-      if (typeof choice.reason === "string") {
-        return `${method}: ${choice.reason}`;
-      }
       return method;
     }
     case "relations":
@@ -1191,7 +1188,6 @@ export function formFromChoice(choice, method = "keep_real") {
     fixed: "",
     expression: "",
     where: "",
-    reason: "",
   };
   const rule = choice?.rule ?? null;
   if (rule !== null) {
@@ -1214,7 +1210,6 @@ export function formFromChoice(choice, method = "keep_real") {
       form.where = choice.where ?? rule.where ?? "";
     }
   }
-  form.reason = choice?.reason ?? "";
   return form;
 }
 
@@ -1283,13 +1278,6 @@ export function choiceFromForm(form) {
   }
   if (form.method === "expression" && form.where.trim() !== "") {
     choice.where = form.where.trim();
-  }
-  if (form.method === "public_data") {
-    const reason = form.reason.trim();
-    if (reason === "") {
-      return { error: "Say why the values are public: the spec keeps the reason beside the column." };
-    }
-    choice.reason = reason;
   }
   return { choice };
 }

@@ -25,8 +25,9 @@ entry here says how to move to it.
 - **Public data in a survey**
   ([#314](https://github.com/datadouble/datadouble/issues/314), decision 210).
   The handling method `public_data` keeps real values that are public, such
-  as the names of the businesses a product lists, and needs a reason. It
-  renders the reason as a comment and, for each scan finding in its
+  as the names of the businesses a product lists. Its reasoning says why
+  they are public, and the survey refuses it without one. It renders the
+  reasoning as a comment and, for each scan finding in its
   evidence, a `verify.pii_scan.allow` entry whose comment starts `public
   data:`, which drift reads back. Scan evidence can now name any kind the
   PII scan reports, such as `personal-name`.

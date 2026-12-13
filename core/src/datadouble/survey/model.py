@@ -581,8 +581,8 @@ class Method(StrEnum):
 
     The first seven are anonymization strategies, each with the spec's rule
     for it. ``keep_real`` keeps real values on purpose; ``public_data`` keeps
-    real values that are public, such as the names a product lists, and says
-    why in its ``reason``; ``false_alarm`` says a finding was wrong and there
+    real values that are public, such as the names a product lists, and its
+    decision's reasoning says why; ``false_alarm`` says a finding was wrong and there
     is nothing to anonymize.
     """
 
@@ -624,22 +624,6 @@ class DispositionChoice(_Model):
     disposition: Disposition
 
 
-def _one_line(text: str) -> str:
-    """``text`` with its runs of whitespace, line breaks included, as single spaces.
-
-    Text that is only whitespace is refused: a reason must say something.
-    """
-    line = " ".join(text.split())
-    if not line:
-        message = "a reason must say why, not be empty"
-        raise ValueError(message)
-    return line
-
-
-PublicReason = Annotated[str, Field(min_length=1, max_length=500), AfterValidator(_one_line)]
-"""Why a column's real values are public, on one line, as a spec's comment holds it."""
-
-
 class HandlingChoice(_Model):
     """How a column or JSON path is anonymized, or why it is not."""
 
@@ -659,19 +643,9 @@ class HandlingChoice(_Model):
     """The spec's rule for the strategy; none for the methods that keep real values."""
     where: Condition | None = None
     """Only rows that match this condition are handled so; for ``expression`` only."""
-    reason: PublicReason | None = None
-    """Why the values are public, on one line; ``public_data`` needs one, and no other
-    method takes one. Rendering writes it into the spec as a comment."""
 
     @model_validator(mode="after")
     def _rule_fits_method(self) -> Self:
-        if (self.reason is None) is (self.method is Method.PUBLIC_DATA):
-            message = (
-                "public_data needs a reason: why the values are public"
-                if self.reason is None
-                else f"{self.method} takes no reason; only public_data does"
-            )
-            raise ValueError(message)
         if self.where is not None and self.method is not Method.EXPRESSION:
             message = (
                 f"{self.method} takes no where: a spec can limit only an expression to some rows"
@@ -691,6 +665,29 @@ class HandlingChoice(_Model):
             message = "write an expression's condition once, in the handling's where"
             raise ValueError(message)
         return self
+
+
+def public_reason(choice: object, reasoning: str | None) -> str | None:
+    """Why a ``public_data`` handling's values are public: its reasoning, on one line.
+
+    None for any other choice, and for public data whose reasoning is missing
+    or only whitespace, which no event may carry.
+    """
+    if not isinstance(choice, HandlingChoice) or choice.method is not Method.PUBLIC_DATA:
+        return None
+    return " ".join((reasoning or "").split()) or None
+
+
+PUBLIC_DATA_NEEDS_REASONING = (
+    "public_data keeps real values because they are public, so its reasoning must say why they are"
+)
+
+
+def _explained(choice: object, reasoning: str | None) -> None:
+    """Refuse public data whose reasoning doesn't say why its values are public."""
+    public = isinstance(choice, HandlingChoice) and choice.method is Method.PUBLIC_DATA
+    if public and public_reason(choice, reasoning) is None:
+        raise ValueError(PUBLIC_DATA_NEEDS_REASONING)
 
 
 class RelationsChoice(_Model):
@@ -945,6 +942,11 @@ class DecisionProposed(_About):
     rests_on: tuple[Seq, ...] = ()
     """The facts and decisions the choice depends on."""
 
+    @model_validator(mode="after")
+    def _public_data_says_why(self) -> Self:
+        _explained(self.choice, self.reasoning)
+        return self
+
 
 class DecisionAmended(_Reasoned):
     """A proposed decision's choice changes before anyone accepts or rejects it."""
@@ -953,6 +955,11 @@ class DecisionAmended(_Reasoned):
     decision: Seq
     choice: Choice
     rests_on: tuple[Seq, ...] = ()
+
+    @model_validator(mode="after")
+    def _public_data_says_why(self) -> Self:
+        _explained(self.choice, self.reasoning)
+        return self
 
 
 class DecisionAccepted(_About):

@@ -141,8 +141,9 @@ _Choice = Annotated[
         ' "rule": {"faker": "email"}}; methods are fake, hash, scrub, null,'
         " format_preserving, fixed and expression, each with the spec's anonymization rule"
         ' for it, such as {"fixed": "0.0.0.0"}, or keep_real, public_data and false_alarm'
-        ' with no rule. public_data needs a "reason", why the values are public, such as'
-        ' "names of the listed businesses"; only expression takes a where. A column'
+        " with no rule. public_data's reasoning must say why the values are public, such as"
+        ' "names of the listed businesses", since the spec keeps it beside the column; only'
+        " expression takes a where. A column"
         ' that references another: {"channel": "relations", "parent": "crm.accounts.id"},'
         ' optionally with "when"; no parent says it references nothing. A size:'
         ' {"channel": "sizes", "seeds": {"crm.contacts": "created_at >= :as_of - INTERVAL'

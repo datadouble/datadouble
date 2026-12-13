@@ -39,10 +39,13 @@ from datadouble.survey.model import (
     Actor,
     ActorKind,
     CodeEvidence,
+    DecisionAmended,
+    DecisionProposed,
     HandlingChoice,
     KeyContext,
     Method,
     ReferenceFact,
+    public_reason,
 )
 
 CONTACTS = TableKey(("crm", "contacts"))
@@ -199,20 +202,30 @@ def test_handling_rules_fit_their_method() -> None:
             HandlingChoice(method=method, rule=rule)
 
 
-def test_public_data_needs_a_reason_and_only_it_takes_one() -> None:
-    kept = HandlingChoice.model_validate_json(
-        '{"method": "public_data", "reason": "  the firms we list,\\n by name "}'
-    )
-    assert kept.reason == "the firms we list, by name"
-    for given, error in (
-        ('{"method": "public_data"}', "public_data needs a reason"),
-        ('{"method": "public_data", "reason": " \\n "}', "a reason must say why"),
-        ('{"method": "public_data", "reason": ""}', "at least 1 character"),
-        (f'{{"method": "public_data", "reason": "{"x" * 501}"}}', "at most 500 characters"),
-        ('{"method": "keep_real", "reason": "public"}', "keep_real takes no reason"),
+ACTOR = '{"id": "ana", "kind": "human"}'
+
+
+def test_public_data_s_reasoning_says_why_and_no_choice_holds_a_reason() -> None:
+    subject = '"subject": "crm.firms.name"'
+    public = '"choice": {"channel": "handling", "method": "public_data"}'
+
+    def event(kind: type[BaseModel], fields: str) -> BaseModel:
+        line = f'{{"actor": {ACTOR}, {subject}, {public}{fields}}}'
+        return kind.model_validate_json(line, context=KeyContext(2))
+
+    kept = event(DecisionProposed, ', "reasoning": "the firms we list"')
+    assert isinstance(kept, DecisionProposed)
+    assert public_reason(kept.choice, kept.reasoning) == "the firms we list"
+    assert public_reason(kept.choice, " the firms\n  we list ") == "the firms we list"
+    for kind, fields in (
+        (DecisionProposed, ""),
+        (DecisionProposed, ', "reasoning": " \\n "'),
+        (DecisionAmended, ', "decision": 3, "reasoning": " "'),
     ):
-        with pytest.raises(ValidationError, match=error):
-            HandlingChoice.model_validate_json(given)
+        with pytest.raises(ValidationError, match="its reasoning must say why"):
+            event(kind, fields)
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        HandlingChoice.model_validate_json('{"method": "public_data", "reason": "listed"}')
 
 
 def test_key_fields_read_strings_and_refuse_anything_else() -> None:
@@ -287,7 +300,6 @@ TEXT_FIELDS = {
     "SizesChoice.seeds": "table names and conditions a driver wrote",
     "SizesChoice.extends": "a size's name",
     "HandlingChoice.where": "a condition a driver wrote",
-    "HandlingChoice.reason": "an actor's own words, why a column's values are public",
     "FixedRule.fixed": "the value a driver chose for every row",
     "ExpressionRule.expression": "an expression a driver wrote",
     "ExpressionRule.where": "a condition a driver wrote",

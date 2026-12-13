@@ -1133,7 +1133,8 @@ What the details offer depends on your role at the subject. Someone who
   only an agent or the session accepted.
 - **Change**, which opens the handling form: the ten methods as cards, the
   rule's settings for the one picked, and an optional reason, except for
-  `public_data`, which needs one. Saving changes the subject in one step.
+  `public_data`, which needs one: it says why the values are public, and the
+  spec keeps it beside the column. Saving changes the subject in one step.
   When the subject has no handling yet, the form is open from the start,
   with the method a verdict suggests outlined.
 - **Lock**, which settles a decision, and **Lift the lock** on a lock you

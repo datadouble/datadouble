@@ -336,14 +336,15 @@ takes a `where`: a spec can limit no other rule to some rows, and the methods
 that keep real values render no rule at all, so the survey refuses a `where`
 on any other method.
 
-A `public_data` decision needs a `reason`, which says why the values are
-public, in the actor's own words. The reason is one line of at most 500
-characters: runs of spaces and line breaks become single spaces. The survey
-refuses a `public_data` decision without one, or with one that is only
-whitespace, whoever proposes it, and it refuses a `reason` on any other
-method. The reason is what rendering writes into the spec, while the
-decision's reasoning stays in the survey, so the reason should make sense
-to a reader of the spec who never sees the survey.
+A `public_data` decision's reasoning says why the values are public, in
+the actor's own words. Rendering writes it into the spec on one line, with
+runs of spaces and line breaks as single spaces, so it should make sense to
+a reader of the spec who never sees the survey. The survey refuses a
+`public_data` proposal, change or amendment whose reasoning is missing or
+only whitespace, whoever writes it, and a log holding one doesn't replay.
+Two `public_data` decisions with different reasoning are different
+decisions: a person can change only the reason, and drift proposes again
+when a spec's comment gives another one.
 
 ### A decision's life {#decision-status}
 

@@ -80,6 +80,7 @@ from datadouble.survey.model import (
     RelationsChoice,
     ScanEvidence,
     SizesChoice,
+    public_reason,
 )
 from datadouble.survey.state import (
     DecisionRecord,
@@ -520,7 +521,8 @@ def emit(item: Item, indent: int) -> list[str]:
 def _line(record: DecisionRecord) -> str:
     """A decision's reasoning on one line, with its id, and who accepted it.
 
-    Public data says its reason instead, whole, so drift can read it back.
+    Public data says its reasoning whole, since it is why the values are public and
+    drift reads it back.
     """
     reason = _reason(record)
     if reason is not None:
@@ -543,9 +545,8 @@ def _cited(record: DecisionRecord) -> str:
 
 
 def _reason(record: DecisionRecord) -> str | None:
-    """Why a public data decision's values are public; None for other decisions."""
-    choice = record.choice
-    return choice.reason if isinstance(choice, HandlingChoice) else None
+    """Why a public data decision's values are public: its reasoning; None for other decisions."""
+    return public_reason(record.choice, record.reasoning)
 
 
 PUBLIC_DATA = "public data: "

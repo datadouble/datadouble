@@ -58,6 +58,7 @@ from datadouble.survey.model import (
     RelationsChoice,
     ScanEvidence,
     SizesChoice,
+    public_reason,
 )
 from datadouble.survey.profiling import Signal
 from datadouble.survey.render import (
@@ -117,6 +118,9 @@ class _Found:
     file: str
     what: str
     """What the file does, as reasoning says it."""
+    reason: str | None = None
+    """For public data, why the values are public, as the file's comment says it: the
+    reasoning drift proposes it with."""
 
 
 def handling_of(rule: Rule) -> HandlingChoice:
@@ -157,8 +161,15 @@ def _detector(kind: str) -> Signal | Detector:
 _TURNED_DOWN = frozenset({DecisionStatus.REJECTED, DecisionStatus.SUPERSEDED})
 
 
-def _same(record: DecisionRecord, choice: Choice, evidence: tuple[Evidence, ...]) -> bool:
-    return record.choice == choice and _scans(record) == scan_kinds(evidence)
+def _same(
+    record: DecisionRecord, choice: Choice, evidence: tuple[Evidence, ...], reasoning: str
+) -> bool:
+    """Whether ``record`` says what a file says; public data must give the same reason too."""
+    return (
+        record.choice == choice
+        and _scans(record) == scan_kinds(evidence)
+        and public_reason(record.choice, record.reasoning) == public_reason(choice, reasoning)
+    )
 
 
 @dataclass(slots=True)
@@ -199,7 +210,7 @@ class _Drift:
             if record.subject == resolved and record.channel is channel
         ]
         if any(
-            record.status is DecisionStatus.PROPOSED and _same(record, choice, evidence)
+            record.status is DecisionStatus.PROPOSED and _same(record, choice, evidence, reasoning)
             for record in history
         ):
             return
@@ -208,7 +219,8 @@ class _Drift:
         # it, after a person turned it down, has not changed.
         said = drifted[-1:] or history
         if any(
-            record.status in _TURNED_DOWN and _same(record, choice, evidence) for record in said
+            record.status in _TURNED_DOWN and _same(record, choice, evidence, reasoning)
+            for record in said
         ):
             return
         self.proposals.append(
@@ -429,12 +441,10 @@ class _Drift:
             evidence = tuple(ScanEvidence(scan=_detector(kind)) for kind in kinds)
             what = f"{file} allows every {', '.join(kinds)} finding the PII scan makes in {key}"
             reason = self.reasons.get(file, {}).get(name)
-            if reason is None:
-                choice = HandlingChoice(method=Method.FALSE_ALARM)
-            else:
-                choice = HandlingChoice(method=Method.PUBLIC_DATA, reason=reason)
+            method = Method.FALSE_ALARM if reason is None else Method.PUBLIC_DATA
+            if reason is not None:
                 what += ", as public data"
-            found[key] = _Found(choice, evidence, file, what)
+            found[key] = _Found(HandlingChoice(method=method), evidence, file, what, reason)
 
     def handling(self, roots: Iterable[tuple[str, Mapping[str, JsonValue]]]) -> None:
         found: dict[SubjectKey, _Found] = {}
@@ -443,7 +453,11 @@ class _Drift:
             self.allowed(file, document, given)
             for key, handling in given.items():
                 earlier = found.setdefault(key, handling)
-                if earlier.choice != handling.choice or earlier.evidence != handling.evidence:
+                if (earlier.choice, earlier.evidence, earlier.reason) != (
+                    handling.choice,
+                    handling.evidence,
+                    handling.reason,
+                ):
                     self.ask(
                         key,
                         f"{earlier.what}, and {handling.what}; a survey keeps one handling for"
@@ -451,8 +465,8 @@ class _Drift:
                     )
         for key, handling in sorted(found.items(), key=lambda entry: str(entry[0])):
             current = self.state.decision(key, Channel.HANDLING)
-            if current is None or not _same(current, handling.choice, handling.evidence):
-                reasoning = handling.what + _against(current)
+            reasoning = handling.reason or handling.what + _against(current)
+            if current is None or not _same(current, handling.choice, handling.evidence, reasoning):
                 self.propose(key, handling.choice, reasoning, handling.evidence)
         for record in self.state.accepted(Channel.HANDLING):
             choice = record.choice

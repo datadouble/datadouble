@@ -109,8 +109,8 @@ both fails to render.
 `keep_real`, `public_data` and `false_alarm` decisions keep the column's
 real values, so they render no rule. Each renders a comment instead, where
 the rule would be, so a reader of the spec sees that the column was looked
-at. A `public_data` comment gives the decision's reason, whole, rather than
-its reasoning:
+at. A `public_data` comment gives the decision's reasoning whole, since it
+is why the values are public:
 
 ```yaml
 anonymize:
@@ -134,8 +134,8 @@ A `keep_real` decision renders no allow entry, so the scan still flags every
 value it finds in the column. That is why a column of public names or phone
 numbers needs `public_data` rather than `keep_real`: without the entry, the
 build fails verification. A `public_data` allow entry carries a comment that
-starts `public data:` and gives the reason, which is how drift tells it from
-a false alarm when it reads the spec back:
+starts `public data:` and gives the reasoning, which is how drift tells it
+from a false alarm when it reads the spec back:
 
 ```yaml
 verify:
@@ -171,8 +171,8 @@ A decision that a column refers to nothing renders no entry.
 
 A rendered rule, table entry, seed list or allow entry can have a comment
 above it: the decision's reasoning on one line, cut to 100 characters, and
-the decision's id. A `public_data` decision's comments give its reason
-instead, never cut, since drift reads it back. A decision only a session
+the decision's id. A `public_data` decision's reasoning is never cut,
+since drift reads it back. A decision only a session
 accepted says so, as in
 `(decision 12, unreviewed)`, until a person accepts it too. A person who
 changes a decision without giving a reason gets "no reason given" in its
@@ -340,8 +340,9 @@ Drift reads each difference this way:
   proposes a `false_alarm` whose evidence is a scan finding of each kind. Its
   count of matched values is unknown, so the finding has none. When a comment
   line above the entry starts `public data:`, the entry proposes
-  `public_data` instead, with the rest of the line as its reason, less the
-  decision a rendering cites. So a comment written by hand,
+  `public_data` instead, with the rest of the line as its reasoning, less
+  the decision a rendering cites. A decision that says the same but gives
+  another reason is proposed again. So a comment written by hand,
   `# public data: listed firms`, reads back as `public_data` too.
 - A `fixed: null` rule proposes `null`, since the two are the same rule.
 - A column the survey anonymizes, or allows findings in, that no spec does,

@@ -601,7 +601,7 @@ test("choices read as a few words", () => {
     [{ channel: "handling", method: "expression", rule: { expression: "'x'" }, where: "id > 3" }, "expression: 'x' where id > 3"],
     [{ channel: "handling", method: "hash", rule: { hash: {} } }, "hash"],
     [{ channel: "handling", method: "format_preserving", rule: { format_preserving: {} } }, "format preserving"],
-    [{ channel: "handling", method: "public_data", reason: "names of listed shops" }, "public data: names of listed shops"],
+    [{ channel: "handling", method: "public_data" }, "public data"],
     [{ channel: "relations", parent: "crm.a.id" }, "references crm.a.id"],
     [{ channel: "relations" }, "references nothing"],
     [{ channel: "sizes", seeds: { "crm.a": "id < 10" }, extends: "qa" }, "1 seed, extends qa"],
@@ -811,7 +811,7 @@ test("every handling choice survives the form and comes back the same", () => {
     { channel: "handling", method: "format_preserving", rule: { format_preserving: { luhn: true } } },
     { channel: "handling", method: "expression", rule: { expression: "upper(name)" } },
     { channel: "handling", method: "expression", rule: { expression: "'x'" }, where: "id > 3" },
-    { channel: "handling", method: "public_data", reason: "names of listed shops" },
+    { channel: "handling", method: "public_data" },
     { channel: "handling", method: "false_alarm" },
   ];
   for (const choice of choices) {
@@ -845,10 +845,10 @@ test("a form that is missing something says what", () => {
   assert.match(blank("fixed", { fixedType: "number", fixed: "" }).error, /must be a number/);
   assert.match(blank("fixed", { fixedType: "number", fixed: "ten" }).error, /must be a number/);
   assert.match(blank("expression", { expression: "  " }).error, /Write the expression/);
-  assert.match(blank("public_data", { reason: "  " }).error, /Say why the values are public/);
-  // Text around an expression, a where clause or a reason is trimmed.
+  // Text around an expression or a where clause is trimmed.
   assert.deepEqual(blank("expression", { expression: " upper(x) ", where: "  " }), { choice: { channel: "handling", method: "expression", rule: { expression: "upper(x)" } } });
-  assert.deepEqual(blank("public_data", { reason: " listed " }), { choice: { channel: "handling", method: "public_data", reason: "listed" } });
+  // Public data's reason is the decision's reasoning, which the form doesn't hold.
+  assert.deepEqual(blank("public_data"), { choice: { channel: "handling", method: "public_data" } });
   assert.deepEqual(model.ruleFromForm({ method: "keep_real" }), { rule: null });
 });
 
