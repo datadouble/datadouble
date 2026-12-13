@@ -12,6 +12,9 @@ entry here says how to move to it.
 
 ### Added
 
+- **Kept tables and patterns can't conflict**: a refine session refuses an
+  `exclude` or `structure_only` pattern over a table a person kept with
+  rows, and a keep for a table such a pattern covers, naming the other.
 - **A busy state directory names its session**: when the lock file can't
   be read yet, a refused second refine session names the survey's open
   session from its log, with its owner and when it opened.

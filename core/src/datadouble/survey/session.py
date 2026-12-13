@@ -837,6 +837,27 @@ def spec_files(directory: Path, survey: Survey) -> dict[str, str]:
     return found
 
 
+_TAKES = {
+    Disposition.EXCLUDE: "exclude",
+    Disposition.STRUCTURE_ONLY: "copy without rows",
+}
+"""What a table pattern's disposition does to the tables it matches, as a verb."""
+
+
+def _kept_by_choice(record: DecisionRecord | None) -> bool:
+    """Whether a person, or an agent they granted it, decided to keep a table with rows.
+
+    A keep adopted from a spec, or one the session itself accepted, isn't one.
+    """
+    return (
+        record is not None
+        and not record.adopted
+        and record.decided_by is not None
+        and record.decided_by.kind in {ActorKind.HUMAN, ActorKind.AGENT}
+        and record.choice == DispositionChoice(disposition=Disposition.KEEP)
+    )
+
+
 @dataclass(slots=True)
 class _Disposing:
     """The session's questions about tables a removed table pattern left with no disposition."""
@@ -1373,6 +1394,7 @@ class Refine:
             rights.decide(self.state, caller, record, "accept")
             if record.status is DecisionStatus.PROPOSED:
                 self._unlocked(caller, record, "accept a decision")
+            self._check_disposition(record.subject, record.choice)
             event = DecisionAccepted(
                 actor=caller.actor,
                 subject=record.subject,
@@ -1380,6 +1402,40 @@ class Refine:
                 reasoning=request.reasoning,
             )
             return self._write(record.subject, request.if_version, event)
+
+    def _check_disposition(self, subject: SubjectKey, choice: Choice) -> None:
+        """Refuse a disposition that puts a table kept with rows under a pattern that takes it out.
+
+        A build excludes every table an ``exclude`` or ``structure_only``
+        pattern matches, whatever its own decision says, so a table a person
+        decided to keep with rows and such a pattern can't both stand. Either
+        way round, the newer one is refused, naming the other.
+        """
+        if not isinstance(choice, DispositionChoice):
+            return
+        if isinstance(subject, PatternKey) and choice.disposition is not Disposition.KEEP:
+            kept = [
+                str(table)
+                for table in patterns.tables(self.state)
+                if matches(subject, table, case_sensitive=self.case_sensitive)
+                and _kept_by_choice(self.state.decision(table, Channel.DISPOSITION))
+            ]
+            if kept:
+                message = (
+                    f"{subject} would {_TAKES[choice.disposition]} tables a person decided to"
+                    f" keep with rows: {', '.join(kept)}; narrow the pattern, or change those"
+                    " decisions first"
+                )
+                raise RefusedError(message)
+        if isinstance(subject, TableKey) and choice.disposition is Disposition.KEEP:
+            covered = self.state.covering(subject, case_sensitive=self.case_sensitive)
+            if covered is not None:
+                message = (
+                    f"table pattern {covered.pattern} would {_TAKES[covered.disposition]}"
+                    f" {subject}, so it can't be kept with rows; narrow or remove the pattern"
+                    " first"
+                )
+                raise RefusedError(message)
 
     def confirm(self, caller: Caller, decision: int, request: Decide) -> Written:
         """Confirm a decision adopted from a starting spec: a person says it looks right."""
@@ -1420,6 +1476,7 @@ class Refine:
         key = self.state.resolve(subject)
         rights.require(self.state, caller, key, Role.DECIDER, "change a decision")
         rights.unlocked(self.state, caller, key, channel, "change a decision")
+        self._check_disposition(key, choice)
         current = self.state.decision(subject, channel)
         if current is not None and _same_choice(current, choice, request.reasoning):
             message = (
@@ -1594,6 +1651,10 @@ class Refine:
                 raise RefusedError(message)
             if change.code is not None:
                 return self._undo_code(caller, change, change.code, request.reasoning)
+            for back in undoing(self.state, change, caller.actor, request.reasoning):
+                if isinstance(back, DecisionAccepted):
+                    record = self.state.decisions[back.decision]
+                    self._check_disposition(record.subject, record.choice)
             before = len(self.survey.events)
             with self.batched():
                 written = [
