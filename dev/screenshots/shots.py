@@ -330,6 +330,7 @@ SHOTS: list[Shot] = [
         ],
         "crop": ["#content"],
         "height": 600,
+        "rows": ".card.pv",
         "frames": [
             {"steps": [], "hold": 1500, "marks": [{"box": ".seg button.real"}]},
             {

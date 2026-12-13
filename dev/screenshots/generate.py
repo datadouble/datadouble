@@ -477,25 +477,40 @@ def label(
     draw.text((lx + 8, ly + 5), text, font=LABEL_FONT, fill=LABEL_TEXT)
 
 
-def frame(page: Page, shot: shots.Shot, marks: list[shots.Mark]) -> Image.Image:
-    """One annotated picture of the page as it is now."""
+def cut(page: Page, shot: shots.Shot, *, snap: bool = True) -> Box:
+    """The part of the page a shot keeps, as it is now; with ``snap``, ending on a whole row."""
     crop = union([box_of(page, selector) for selector in shot["crop"]])
     viewport = page.viewport_size or {"width": WIDTH, "height": HEIGHT}
     height = shot.get("height")
     bottom = min(crop[3] if height is None else crop[1] + height, viewport["height"])
     rows = shot.get("rows")
-    if height is not None and rows is not None:
+    if snap and height is not None and rows is not None:
         ends = [b[3] for b in boxes_of(page, rows) if crop[1] < b[3] <= bottom]
         bottom = max(ends, default=bottom)
-    clip = (max(crop[0], 0), max(crop[1], 0), min(crop[2], viewport["width"]), bottom)
+    return (max(crop[0], 0), max(crop[1], 0), min(crop[2], viewport["width"]), bottom)
+
+
+def grab(page: Page, clip: Box) -> Image.Image:
+    """A screenshot of one part of the page."""
     raw = page.screenshot(
         clip={"x": clip[0], "y": clip[1], "width": clip[2] - clip[0], "height": clip[3] - clip[1]}
     )
-    return annotate(Image.open(io.BytesIO(raw)).convert("RGB"), clip, measure(page, marks))
+    return Image.open(io.BytesIO(raw)).convert("RGB")
+
+
+def frame(page: Page, shot: shots.Shot, marks: list[shots.Mark]) -> Image.Image:
+    """One annotated picture of the page as it is now."""
+    clip = cut(page, shot)
+    return annotate(grab(page, clip), clip, measure(page, marks))
 
 
 def take(page: Page, shot: shots.Shot, base: str, out: Path) -> None:
-    """Drive the page to a shot's state and write its image."""
+    """Drive the page to a shot's state and write its image.
+
+    A GIF's frames all end at the same place: the lowest whole-row cut of any
+    frame, so a frame whose rows end higher shows what is below them rather
+    than a band of padding.
+    """
     page.set_viewport_size({"width": WIDTH, "height": shot.get("viewport", HEIGHT)})
     for step in shot["steps"]:
         act(page, step, base)
@@ -503,15 +518,25 @@ def take(page: Page, shot: shots.Shot, base: str, out: Path) -> None:
     if "frames" not in shot:
         frame(page, shot, shot.get("marks", [])).save(out / shot["name"], optimize=True)
         return
-    pictures: list[Image.Image] = []
+    taken: list[tuple[Image.Image, Box, float, list[Placed]]] = []
     holds: list[int] = []
     for each in shot["frames"]:
         for step in each["steps"]:
             act(page, step, base)
         page.mouse.move(0, 0)
         page.wait_for_timeout(300)
-        pictures.append(frame(page, shot, each.get("marks", [])))
+        full = cut(page, shot, snap=False)
+        taken.append(
+            (grab(page, full), full, cut(page, shot)[3], measure(page, each.get("marks", [])))
+        )
         holds.append(each["hold"])
+    bottom = max(snapped for _, _, snapped, _ in taken)
+    pictures: list[Image.Image] = []
+    for raw, full, _, measured in taken:
+        clip = (full[0], full[1], full[2], min(bottom, full[3]))
+        pictures.append(
+            annotate(raw.crop((0, 0, raw.width, int(clip[3] - clip[1]))), clip, measured)
+        )
     size = (max(p.width for p in pictures), max(p.height for p in pictures))
     padded = []
     for picture in pictures:
