@@ -457,8 +457,14 @@ judging, the pass judges that column's table again, for the new columns
 only, and `judge_pass` counts it among the tables. That happens when a
 person keeps a table a removed [table pattern](#change) excluded, keeps a
 table the specs copied without rows, or a column's handling goes back to
-keeping real values. A column already judged isn't judged again, and a
-table that failed waits for the next start, as before. The pass reads the
+keeping real values. A column already judged isn't judged again, so
+adding a table pattern judges nothing; and a table a pattern excludes or
+copies without rows isn't judged, even one a person kept by name, since the
+pattern takes it out all the same. That holds for a pattern added while the
+pass runs, too: a table it takes out is dropped before its turn, with no
+call to the judge, and leaves the count. Removing that pattern lets it be
+judged.
+A table that failed waits for the next start, as before. The pass reads the
 sources' catalogs and the spec files' hooks once, when the session starts,
 since neither changes while it runs; a restart reads both again, so a
 column a changed hook no longer rewrites is judged then. A [code
@@ -724,6 +730,16 @@ which of the survey's tables it would match, exactly as a build would, and
 which of them a spec keeps by name: one a size seeds, one with a column a
 rule anonymizes, or one a person decided to keep. A pattern that excludes
 such a table takes it out of the copy all the same.
+
+A table a pattern covered may have no disposition of its own, since the
+pattern decided it. Removing the pattern would leave such a table to be
+copied whole, which nobody chose, so the session asks about each one: a
+question on the table, to whoever removed the pattern, to keep it, exclude
+it, or copy it without rows. A table another pattern still covers isn't
+asked about. Once the table has a disposition, its own or another
+pattern's, the session answers the question itself, saying which decision
+settled it. Undoing the removal puts the pattern back, which covers the
+table again and so answers the question too.
 
 Confirming says an adopted decision looks right. It writes a
 `decision.confirmed` event, and the decision reads as reviewed from then

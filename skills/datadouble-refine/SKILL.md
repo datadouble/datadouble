@@ -127,6 +127,9 @@ a self-signed certificate, the fingerprint.
 7. **Answer questions addressed to you** with `answer_question`, and ask your
    own with `ask_question` when only a person, or the application's code,
    can settle something. Withdraw a question you no longer need answered.
+   When a person removes a table pattern, the session asks them about each
+   table it left with no disposition; propose one for such a table, with
+   evidence, and the session answers its question once a person accepts it.
 8. **Use the code and the hooks.** `list_code_bases` lists the code bases a
    person added, the uses the session's scan found in them, and their
    `coverage`: kept tables no code uses, and excluded tables some code

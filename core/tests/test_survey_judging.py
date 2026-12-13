@@ -25,7 +25,7 @@ from datadouble.spec import ImageFormat, Spec, load_spec
 from datadouble.survey import judging, profiling
 from datadouble.survey import source as sourcing
 from datadouble.survey.first import Recorder
-from datadouble.survey.keys import ColumnKey, TableKey
+from datadouble.survey.keys import ColumnKey, PatternKey, TableKey
 from datadouble.survey.model import (
     Actor,
     ActorKind,
@@ -49,11 +49,13 @@ from datadouble.survey.profiling import Gap, Suggestions
 from datadouble.survey.serve import AsOwner, application
 from datadouble.survey.session import (
     SURVEY_ACTOR,
+    AddPattern,
     Caller,
     Choose,
     ClosedError,
     Options,
     Refine,
+    RemovePattern,
 )
 from fake_engine import FakeEngine
 from fakes import FakeSource
@@ -735,3 +737,81 @@ def test_a_finished_pass_judges_what_the_survey_comes_to_keep(setup: Setup) -> N
         ),
     )
     assert _until(judge_pass, report["judged"])["tables"] == report["tables"]
+
+
+def test_a_pattern_added_judges_nothing_and_one_removed_lets_its_tables_be_judged(
+    setup: Setup,
+) -> None:
+    judge_pass = setup.judge_pass(FakeJudge(answers=ANSWERS))
+    first = run(judge_pass)
+    refine = setup.refine
+    ana = Caller(Actor(id="ana", kind=ActorKind.HUMAN))
+    pattern = PatternKey("crm.sess*")
+    refine.add_pattern(
+        ana,
+        AddPattern(
+            glob="crm.sess*",
+            disposition=Disposition.EXCLUDE,
+            reasoning="not needed",
+            if_version=refine.version(pattern),
+        ),
+    )
+    sessions = TableKey(("crm", "sessions"))
+    # Kept by name, but the pattern takes it out all the same, so it isn't judged.
+    refine.choose(
+        ana,
+        Choose(
+            subject=sessions,
+            choice=DispositionChoice(disposition=Disposition.KEEP),
+            reasoning="tests need its rows",
+            if_version=refine.version(sessions),
+        ),
+    )
+    settled = _until(judge_pass, first["judged"])
+    assert settled["tables"] == first["tables"]
+    assert "crm.sessions" not in ended(refine)
+    refine.remove_pattern(
+        ana,
+        RemovePattern(glob="crm.sess*", reasoning="after all", if_version=refine.version(pattern)),
+    )
+    assert _until(judge_pass, first["judged"] + 1)["tables"] == first["tables"] + 1
+    assert ended(refine)["crm.sessions"] is InquiryOutcome.ANSWERED
+
+
+@dataclass
+class ExcludingJudge(FakeJudge):
+    """A judge that, on its first call, has a person exclude every other table by pattern."""
+
+    refine: Refine | None = None
+
+    def judge(
+        self, brief: Brief, rows: Sequence[Row], more: Mapping[str, Sequence[str]]
+    ) -> Judgement:
+        refine = self.refine
+        if refine is not None:
+            self.refine = None
+            pattern = PatternKey("crm.*")
+            refine.add_pattern(
+                Caller(Actor(id="ana", kind=ActorKind.HUMAN)),
+                AddPattern(
+                    glob="crm.*",
+                    disposition=Disposition.EXCLUDE,
+                    reasoning="none of it is needed",
+                    if_version=refine.version(pattern),
+                ),
+            )
+        return super().judge(brief, rows, more)
+
+
+def test_a_pattern_added_while_the_pass_runs_spares_the_tables_it_takes_out(
+    setup: Setup,
+) -> None:
+    judge = ExcludingJudge(answers=ANSWERS, refine=setup.refine)
+    one_at_a_time = ModelEntry(name="llm", kind="judge", model="example/llm", concurrency=1)
+    report = run(setup.judge_pass(judge, one_at_a_time))
+    # Only the table under way when the pattern came is judged; the rest cost nothing.
+    assert len({brief.table for brief in judge.briefs}) == 1
+    assert len(ended(setup.refine)) == 1
+    assert report["state"] == "done"
+    assert report["tables"] == report["judged"] == 1
+    assert report["columns"] == report["columns_judged"]
