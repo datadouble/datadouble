@@ -1109,7 +1109,15 @@ opens the claims, budgets, grants and locks.
 
 Below it are the tabs: **Schema**, **Sources**, **Sizes**, **Table
 patterns**, and, when the session has them, **Code** and **Hooks**. Each
-tab's count is how many of its subjects wait for a person. The address's
+tab's count is how many of its items wait for a person, and its tooltip
+says what that means there. On Schema it is the tables, columns and paths
+whose status is Question, Stale, Proposed, Unresolved or Unreviewed: the
+five toggles on by default, added up. On Sources it is the sources with a
+connection variable that isn't set; on Sizes and Table patterns, those with
+a proposal, a stale decision, an open question or an acceptance no person
+has reviewed; on Code, those code bases plus the excluded tables some code
+uses; on Hooks, the hooks that write columns they don't declare or whose
+statements could be rules. The address's
 fragment keeps the tab, the subject in view and the filters, such as
 `#tab=schema&show=unresolved,proposed&s=crm.contacts.email`, so sending
 someone the address sends them the same view. The fragment never reaches
@@ -1134,8 +1142,11 @@ one applies, the first in this list wins:
   nobody has confirmed it yet.
 - **Excluded** (⊘): the column's table is excluded.
 
-The status toggles count rows by that one status, so their counts add up
-to the tables, columns and paths in the survey.
+Each status toggle counts the rows with that status. A row has one status,
+so all eight counts add up to the tables, columns and paths in the survey,
+and the five that wait for a person add up to the Schema tab's count.
+Accepted, From spec and Excluded rows need nobody, so the tab leaves them
+out.
 
 A subject nobody decided blocks nothing, because a build already does
 something with it: it keeps a table with no disposition, and copies the

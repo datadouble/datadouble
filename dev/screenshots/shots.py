@@ -75,7 +75,7 @@ VENDORS = "shop.public.vendors"
 
 ROW = ".pane.list .row"
 DETAIL = ".pane.detail"
-REASON = f"{DETAIL} input[placeholder='Optional']"
+REASON = f"{DETAIL} textarea[placeholder='Optional']"
 
 
 def row(name: str) -> str:
@@ -202,7 +202,7 @@ SHOTS: list[Shot] = [
             ("click", cell("Public data")),
             (
                 "type",
-                field("Reason"),
+                field("Reason (required)"),
                 "Office numbers of the businesses we list, shown on every product page.",
             ),
         ],
@@ -211,7 +211,11 @@ SHOTS: list[Shot] = [
         "height": 860,
         "marks": [
             {"box": cell("Public data"), "label": "Chosen", "side": "right"},
-            {"box": field("Reason"), "label": "Required: why it is public", "side": "right"},
+            {
+                "box": field("Reason (required)"),
+                "label": "Why it is public",
+                "side": "right",
+            },
         ],
     },
     {
