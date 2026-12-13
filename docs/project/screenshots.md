@@ -126,8 +126,9 @@ holds for `hold` milliseconds, with marks of its own. The steps are:
 | `("press", SELECTOR, KEY)` | Presses a key in the element |
 | `("wait", SELECTOR)`, `("gone", SELECTOR)` | Waits until the element shows, or until it doesn't |
 
-`height` keeps only that many pixels of the crop from its top, and
-`viewport` makes the window taller than its usual 800 pixels for a shot
+`height` keeps only that many pixels of the crop from its top. With `rows`,
+a selector such as the tree's rows, the cut moves up to where the last of
+those that fits ends, so no row is cut in half. `viewport` makes the window taller than its usual 800 pixels for a shot
 that needs more of the page.
 
 To change an image, edit its shot and run `make screenshots SHOTS=<name>`.

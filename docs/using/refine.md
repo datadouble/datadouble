@@ -1142,11 +1142,13 @@ one applies, the first in this list wins:
   nobody has confirmed it yet.
 - **Excluded** (⊘): the column's table is excluded.
 
-Each status toggle counts the rows with that status. A row has one status,
-so all eight counts add up to the tables, columns and paths in the survey,
-and the five that wait for a person add up to the Schema tab's count.
-Accepted, From spec and Excluded rows need nobody, so the tab leaves them
-out.
+Each status toggle counts the rows with that status that the name filter
+and **Changed since** let through, so the counts describe what the tree
+would show with that toggle on. A row has one status, so with no filter
+all eight counts add up to the tables, columns and paths in the survey,
+and the five that wait for a person add up to the Schema tab's count, which
+ignores the filters. Accepted, From spec and Excluded rows need nobody, so
+the tab leaves them out.
 
 A subject nobody decided blocks nothing, because a build already does
 something with it: it keeps a table with no disposition, and copies the

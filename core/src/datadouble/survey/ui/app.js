@@ -697,7 +697,7 @@ function renderMain() {
 // The Schema tab
 
 function schemaTab() {
-  const counts = model.statusCounts(state.tree);
+  const counts = model.statusCounts(state.tree, state.view, marks());
   const search = el("input", {
     type: "search",
     class: "search",
@@ -720,7 +720,7 @@ function schemaTab() {
         class: `chip st-${status.id}`,
         "aria-pressed": String(on),
         focus: `chip:${status.id}`,
-        title: status.help,
+        title: `${status.help}. The count is of the rows the name filter and "Changed since" let through.`,
         onclick: () => go({ show: on ? state.view.show.filter((id) => id !== status.id) : [...state.view.show, status.id] }),
       },
       `${status.icon} ${status.label}`,

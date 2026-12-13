@@ -272,6 +272,22 @@ test("the Schema tab counts what the toggles that wait for a person count", () =
   assert.equal(model.dispositionDone("other_thing"), "other thing");
 });
 
+test("the status toggles count only what the name and changed filters let through", () => {
+  const tree = small();
+  const marks = { session: 0, pulled: 0 };
+  const all = model.statusCounts(tree);
+  assert.deepEqual(model.statusCounts(tree, model.DEFAULT_VIEW, marks), all);
+  const crm = model.statusCounts(tree, { ...model.DEFAULT_VIEW, q: "crm.contacts.*" }, marks);
+  assert.deepEqual(Object.entries(crm).filter(([, n]) => n > 0), [["proposed", 1], ["unreviewed", 1], ["accepted", 1]]);
+  // The counts match the rows the tree shows with every status on.
+  const view = { ...model.DEFAULT_VIEW, q: "crm.contacts.*", show: model.STATUSES.map((status) => status.id) };
+  const shown = model.visibleRows(tree, view, marks, new Set(["database:crm", "crm.contacts"]), new Map()).filter((row) => row.node.status !== null && model.passes(row.node, view, marks));
+  assert.equal(shown.length, Object.values(crm).reduce((a, b) => a + b, 0));
+  // Nothing changed since a mark past every version.
+  const none = model.statusCounts(tree, { ...model.DEFAULT_VIEW, changed: "session" }, { session: 1000, pulled: 0 });
+  assert.equal(Object.values(none).reduce((a, b) => a + b, 0), 0);
+});
+
 test("the status counts add up to the subjects, each counted once", () => {
   for (const tree of [small(), model.buildTree(bigSurvey({ tables: 5 }), 3)]) {
     const subjects = [...tree.nodes.values()].filter((node) => node.status !== null).length;
