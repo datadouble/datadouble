@@ -1661,7 +1661,7 @@ function proposeHandling(node) {
     }
     const choice = model.suggestHandling(verdict.fact.kind, node.name) ?? { channel: "handling", method: "keep_real" };
     // The proposal carries why, so whoever decides reads it beside the proposal.
-    const read = model.whySuggested(verdict, choice);
+    const read = model.whySuggested(verdict);
     const live = model.currentLive(state.summaries.get(key), "handling");
     if (live !== null && model.sameChoice(live.choice, choice)) {
       finishAnswer(entry, "done", [read, "That is the current handling, so nothing new is proposed."]);
@@ -1670,7 +1670,7 @@ function proposeHandling(node) {
     try {
       await post("decisions", { subject: key, choice, rests_on: [verdict.id], reasoning: read, if_version: versionOf(key) });
       await refreshSubjects([key]);
-      finishAnswer(entry, "done", [read, "Accept or reject it in Handling, where its reasoning shows beside it."]);
+      finishAnswer(entry, "done", [read, `Proposed ${model.describeChoice(choice)}. Accept or reject it in Handling, where this reasoning shows beside it.`]);
     } catch (error) {
       finishAnswer(entry, "failed", [read, `The proposal was refused: ${error.message}`]);
     }
