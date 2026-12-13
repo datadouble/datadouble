@@ -110,9 +110,10 @@ method:
 
 Fakes are deterministic: the same email becomes the same fake email in every
 table, so joins on it still match. A `fixed` value works on every engine
-that has column rules, and inside JSON paths. The plan checks that the value
-fits its column, and refuses it on a unique column of a table with more than
-one row. Datadouble refuses a rule on a primary key or on a column a
+that has column rules, and inside JSON paths, on text, number, boolean,
+date and timestamp columns. The plan checks that the value fits its
+column's type, length and character set, and refuses it on a column in a
+unique index, since two rows would then share it. Datadouble refuses a rule on a primary key or on a column a
 reference uses, since changing it would break the reference.
 
 Some changes don't fit one column. A **hook** is a native script the spec
@@ -279,8 +280,8 @@ decision is its channel's current one until another **supersedes** it. When
 a fact or decision it rests on changes, it is flagged **stale**, and its
 decider is asked to look again. Agents propose, and people decide. A
 decision the session accepted itself is **unreviewed** until a person
-accepts it, and a decision taken from a hand-written spec is **adopted**
-until a person confirms it.
+accepts it, and a decision taken from a hand-written spec is **adopted**,
+shown as From spec, until a person confirms it.
 
 `datadouble survey` starts a pipeline's survey. It profiles the source
 with small, read-only queries, has a judge model inside the boundary say
@@ -329,18 +330,22 @@ person.
 
 The **web view** is the page a session serves for people. It has a tab for
 each kind of thing a survey decides: the schema, sources, sizes, table
-patterns, code bases and hooks. Each row has a status, such as unresolved,
-proposed or unreviewed, in its own color. A person accepts, rejects or
-changes a decision, confirms an adopted one, and can undo their own changes.
-A table's **row preview** shows sampled rows with the rules applied, with
-every real value replaced by a synthetic one in the same shape.
+patterns, code bases and hooks. Each table and column has one status, such
+as Question, Proposed or Unreviewed, and its row says what a build will do
+with it and who said so. A person who decides there accepts, rejects,
+changes or confirms a decision, and can undo their own changes. A table's
+**row preview** shows sampled rows with the rules applied, with every real
+value replaced by a made-up one in the same shape unless the owner turns on
+real values. [What you're looking at](using/survey-and-refine.md#web-view)
+names every part of the page.
 
 The web view's **assistant** answers questions about the subject in view:
-it proposes a handling for a column, shows synthetic values, tries a rule on
-the sample, or says how the code uses a column. A person can also ask it in
-plain words. Each question runs as an inquiry or a judge call inside the
-boundary, for the signed-in person, and its answer arrives as facts and
-proposals in the log, like an agent's.
+it proposes a handling for a column with the judge's reason, shows
+synthetic values, tries a rule on the sample, or says how the code uses a
+column. A person can also ask it in plain words, and it answers with a plan
+of the same calls, which runs only when they say so. Each question runs as
+an inquiry inside the boundary, for the signed-in person, and its answer
+arrives as facts and proposals in the log, like an agent's.
 
 Several people and agents work on one survey at once, so a session keeps
 them out of each other's way:
@@ -353,15 +358,12 @@ them out of each other's way:
   locked it or an owner, and a proposal against it becomes a question to
   them.
 - A **policy** is a rule stated once that decides many subjects, such as
-  "professionals' names stay real". Only a person accepts one, and changing
-  it flags every decision that rests on it for review.
+  "staff names stay real". Only a person accepts one. It decides every
+  subject it selects that no person decided, and new ones as they appear,
+  and replacing it flags every decision it made for review.
 - A **budget** limits how much each actor may read from the source: scan
   inquiries an hour, rows read and judge calls. An inquiry over budget is
   refused.
-
-A session can also read another pipeline's survey. A decision there never
-decides anything here. It can only explain a suggestion, such as faking an
-email the same way, which a person confirms.
 
 [Running a refine session](using/refine.md) explains sessions in full,
 [inquiries](inquiries.md) every kind of inquiry, and the

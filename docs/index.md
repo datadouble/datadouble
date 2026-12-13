@@ -159,11 +159,34 @@ about the data comes back as counts, kinds and synthetic examples.
 ## Writing a spec for your own database {#your-own-database}
 
 A spec for a two-table database is easy to write by hand. A spec for a
-production database with hundreds of tables is not. [Writing a spec with
-survey and refine](using/survey-and-refine.md) walks through it from
-nothing to a built image: `datadouble survey` makes the first pass, a
-refine session's web view lets you review it, and `datadouble refine pull`
-writes the reviewed specs into your repository.
+production database with hundreds of tables is not. Datadouble writes the
+first draft for you and helps you review it:
+
+1. `datadouble survey` reads the source inside your privacy boundary, has a
+   judge model say which columns hold personal data, and makes a first,
+   unreviewed pass at every decision.
+2. `datadouble refine serve` shows that pass in a web view. Each table and
+   column says what a build will do with it and who said so, and the ones
+   that wait for a person are marked.
+3. You confirm what is right, change what isn't, and answer what the
+   survey couldn't decide, with an assistant that proposes rules and a
+   preview of the rows that shows no real values.
+4. `datadouble refine pull` writes the reviewed specs, and the survey
+   behind them, into your repository.
+
+<figure markdown="span">
+  ![The refine web view on an invented online shop: the tabs along the top, the tree of tables and columns on the left with a status on each row, and a column's handling and the assistant on the right](assets/refine/regions.png)
+  <figcaption>The refine web view, its regions numbered. The tree on the left says what a build does with each table and column; the pane on the right is where you decide.</figcaption>
+</figure>
+
+<figure markdown="span">
+  ![The handling form for customers.email: facts as chips, the survey's fake email rule with a Confirm button, and the ten handling methods as cards with Fake outlined as the judge's suggestion](assets/refine/column-detail.png)
+  <figcaption>Deciding one column: the facts the survey found, its first-pass rule with Confirm, and the judge's suggestion outlined among the choices.</figcaption>
+</figure>
+
+[Writing a spec with survey and refine](using/survey-and-refine.md) walks
+through it from nothing to a built image, and names every part of the web
+view.
 
 ## Where to go next {#next}
 
@@ -173,6 +196,12 @@ writes the reviewed specs into your repository.
   For the detail behind each step, read
   [surveying a pipeline's source](using/survey.md) and
   [AI-assisted surveys](using/ai-assisted-survey.md).
+- To look something up, use the [spec reference](using/spec-reference.md),
+  the [CLI reference](using/cli-reference.md), and the reference pages on
+  [the survey format](survey-format.md), [inquiries](inquiries.md),
+  [rendering](survey-rendering.md), the
+  [refine session API](using/refine-api.md),
+  [anonymization](anonymization.md) and [subsetting](subsetting.md).
 - To understand the design, read the [requirements](requirements.md), then
   the [architecture](architecture.md).
 - To see why things are the way they are, read the
