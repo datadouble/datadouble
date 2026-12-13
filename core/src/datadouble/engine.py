@@ -457,6 +457,20 @@ class Profile(Protocol):
         """
         ...
 
+    def parents_since(
+        self,
+        table: TableName,
+        column: ColumnName,
+        reference: ColumnName,
+        cutoffs: tuple[dt.datetime, ...],
+    ) -> tuple[int, ...]:
+        """Distinct non-null ``reference`` values of the rows at or after each cutoff.
+
+        How many parent rows the rows of each time window reference, counted in
+        one pass over the widest. Asked only of columns that lead an index.
+        """
+        ...
+
     def newest(self, table: TableName, column: ColumnName) -> dt.datetime | None:
         """The latest value of ``column``, in UTC; asked only of indexed columns."""
         ...

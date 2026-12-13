@@ -1364,9 +1364,22 @@ isn't, the tab says how to restart the session with it set: the
 deployment's own steps when the session was given them, or the general
 ones.
 
-The **Sizes** tab lists each size with what it extends, its window and its
-seed tables. Editing a size changes its seeds' conditions, and the window
-box rewrites every seed's window at once. **Estimate this size** counts
+The **Sizes** tab opens with the core tables: the
+[ranking](survey.md#sizes) the survey made, and for each core table and
+candidate its ways to seed a size, with the edges each follows down and an
+estimate per window. A person who decides sizes can accept the size the
+survey proposed, add it at another window, or add one for another table.
+The session ranks again when a fact or decision the ranking reads changes,
+and the card follows. The estimates select rows by each table's time
+column. A table's details show that column, and why the survey picked it,
+in a **Time column** card, where a person can change it or say the table
+has none. That is a `time` decision on the table, and the ways to seed use
+it from then on.
+
+Below them, the tab lists each size with what it extends, its window and
+its seed tables. Editing a size changes its seeds' conditions, and the
+window box rewrites every seed's window at once. A size's edges show under
+its seeds and are kept when it is saved. **Estimate this size** counts
 each seed table's rows under its condition, and **Find large tables with no
 seed** lists the kept tables a size copies whole, largest first. Both read
 the seeds the size copies, as its spec file merges them: its own, over those
@@ -1513,6 +1526,7 @@ The server has one tool per thing a contributor may do:
 | `preview_pattern` | `GET /patterns/preview?glob=GLOB` |
 | `list_hooks` | `GET /hooks` |
 | `list_code_bases` | `GET /code` |
+| `list_core_tables` | `GET /core` |
 | `record_code_uses` | `POST /code/uses` |
 | `rescan_code` | `POST /code/{name}/rescan` |
 

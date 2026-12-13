@@ -1,0 +1,69 @@
+# Copyright (c) 2026- Tight Line LLC
+# SPDX-License-Identifier: MIT
+
+name: crm-all
+sources:
+  app:
+    engine: fake
+exclude:
+  - crm.audit_log
+  # its name looks like a backup, copy, test or temporary table, which no copy needs (decision 76, unreviewed)
+  - crm.contacts_backup_20240101
+  # its name looks like a backup, copy, test or temporary table, which no copy needs (decision 80, unreviewed)
+  - crm.orders_20231231
+  # its name looks like a backup, copy, test or temporary table, which no copy needs (decision 84, unreviewed)
+  - crm.test_runs
+structure_only:
+  - crm.sessions
+subset:
+  # every table whole: about 1,760 rows and 176,000 bytes (decision 180, unreviewed)
+  seeds:
+    '*': 'TRUE'
+  virtual_fks:
+    # 50 of 50 sampled values of crm.accounts.owner_id are keys of crm.owners.id, and the name says it... (decision 149, unreviewed)
+    crm.accounts.owner_id -> crm.owners.id: {}
+anonymize:
+  crm.contacts:
+    email:
+      faker: email
+    # its name suggests first-name (review finding): add a faker `first_name` rule (decision 158, unreviewed)
+    first_name:
+      faker: first_name
+    # phone in 1 of 1 sampled values; its name suggests phone (high finding): add a faker `phone_number... (decision 160, unreviewed)
+    phone:
+      faker: phone_number
+    # us-ssn in 1 of 1 sampled values; its name suggests national-id (high finding): add a faker `natio... (decision 162, unreviewed)
+    ssn:
+      faker: national_id
+  crm.accounts:
+    # its name suggests credential (review finding): add a hash rule (decision 166, unreviewed)
+    api_token:
+      hash: {}
+    # its name suggests name (review finding): add a faker `name` rule (decision 164, unreviewed)
+    name:
+      faker: name
+  crm.contacts_backup_20240101:
+    # its name suggests email (review finding): add a faker `email` rule (decision 168, unreviewed)
+    email:
+      faker: email
+  crm.countries:
+    # its name suggests name (review finding): add a faker `name` rule (decision 170, unreviewed)
+    name:
+      faker: name
+  crm.notes:
+    # email in 1 of 1 sampled values; phone in 1 of 1 sampled values (high finding): add a scrub `email... (decision 174, unreviewed)
+    body:
+      scrub:
+        - email
+        - phone_number
+    # email in 1 of 1 sampled values; its name suggests email (high finding): add a faker `email` rule;... (decision 178, unreviewed)
+    email:
+      faker: email
+    # payment-card in 1 of 1 sampled values (high finding): add a scrub `credit_card` rule (decision 176, unreviewed)
+    memo:
+      scrub:
+        - credit_card
+  crm.tickets:
+    # its name suggests ip (review finding): add a faker `ipv4` rule (decision 172, unreviewed)
+    client_ip:
+      faker: ipv4

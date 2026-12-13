@@ -57,7 +57,7 @@ from datadouble.catalog import Catalog, Table
 from datadouble.names import ColumnName, SpecName
 from datadouble.registry import Registry
 from datadouble.spec import LoadedSpec, PathsRule, Rule, read_spec
-from datadouble.survey import profiling, render
+from datadouble.survey import profiling, render, seeding
 from datadouble.survey import session as sessions
 from datadouble.survey.adopt import structure_of
 from datadouble.survey.drift import handling_of
@@ -90,18 +90,21 @@ from datadouble.survey.model import (
     QuestionAsked,
     ReferenceFact,
     RelationsChoice,
+    SeedFact,
     SessionMode,
     ShapeFact,
     SizesChoice,
     SpecRendered,
+    TimeFact,
     VerdictFact,
     VolumeFact,
     when,
 )
+from datadouble.survey.roots import CoreRole
 from datadouble.survey.state import DecisionRecord, SurveyError
 
-ALL = "all"
-"""The size that copies every table whole, which each time window's size extends."""
+ALL = seeding.ALL
+"""The size that copies every table whole, which a size seeded from a core table extends."""
 
 _LIVE = frozenset({DecisionStatus.PROPOSED, DecisionStatus.ACCEPTED})
 _UNREVIEWED = "it stays unreviewed until a person accepts it"
@@ -351,10 +354,11 @@ class Recorder:
         windows: dict[int, list[int]] = {}
         for table in bundle.tables:
             self.table(table, windows, bundle.sizes)
+        self._declared()
         for reference in bundle.references:
             self._reference(reference)
         self.handling(bundle.gaps, bundle.suggestions)
-        self._sizes(windows, bundle.sizes)
+        self._sizes(bundle.sizes, bundle.seeds)
 
     def _key(self, name: str) -> TableKey:
         return self.key_of(self.tables[name])
@@ -552,6 +556,15 @@ class Recorder:
         key = self.key_of(found)
         self._fact(key, _volume(profiled))
         self._windows(key, profiled, windows, sizes)
+        if only is None and profiled.time is not None:
+            time = profiled.time
+            fact = TimeFact(
+                column=time.column,
+                indexed=time.indexed,
+                named=profiling.time_named(time.column),
+                newest=time.newest,
+            )
+            self._fact(key, fact)
         for column in found.columns if only is None else ():
             structure = structure_of(column)
             if structure is not None:
@@ -650,6 +663,21 @@ class Recorder:
 
     # References, handling and sizes
 
+    def _declared(self) -> None:
+        """A ``reference`` fact for each foreign key of one column that the schema declares."""
+        for table in self.catalog.tables:
+            for fk in table.foreign_keys:
+                target = self.tables.get(str(fk.target))
+                if len(fk.columns) != 1 or target is None:
+                    continue
+                fact = ReferenceFact(
+                    parent=ColumnKey(self.key_of(target), fk.target_columns[0]),
+                    checked=0,
+                    matched=0,
+                    declared=True,
+                )
+                self._fact(ColumnKey(self.key_of(table), fk.columns[0]), fact)
+
     def _reference(self, reference: profiling.InferredReference) -> None:
         key = ColumnKey(self._key(reference.child), reference.column)
         target = ColumnKey(self._key(reference.parent), reference.key)
@@ -723,14 +751,9 @@ class Recorder:
         return tuple(self.grounds.get(subject, ()))
 
     def _sizes(
-        self, windows: Mapping[int, list[int]], sizes: Sequence[profiling.SizeEstimate]
+        self, sizes: Sequence[profiling.SizeEstimate], seeds: Sequence[profiling.SeedEstimate]
     ) -> None:
-        with self.refine.reading() as state:
-            excluded = {
-                record.subject
-                for record in state.accepted(Channel.DISPOSITION)
-                if record.choice == DispositionChoice(disposition=Disposition.EXCLUDE)
-            }
+        """Accept the size that copies every table whole, and propose sizes seeded from roots."""
         whole = next(size for size in sizes if size.days is None)
         pipeline = self.refine.state.header.pipeline
         decided = self._decide(
@@ -738,41 +761,107 @@ class Recorder:
             SizesChoice(seeds={"*": "TRUE"}),
             f"every table whole: about {whole.rows:,} rows and {whole.bytes:,} bytes",
         )
-        named = [f"{pipeline}-{ALL}"] if decided else []
-        for size in sizes if decided else ():
-            if size.days is None:
-                continue
-            seeds = {
-                table: condition
-                for table, condition in size.seeds.items()
-                if table != "*" and self._key(table) not in excluded
-            }
-            if not seeds:
-                continue
-            name = f"{size.days}d"
-            self._decide(
-                SizeKey(name),
-                SizesChoice(extends=ALL, seeds=seeds),
-                f"every table with a time column cut to the rows written in the last"
-                f" {size.days} days, and the rest whole: about {size.rows:,} rows and"
-                f" {size.bytes:,} bytes",
-                tuple(windows.get(size.days, ())),
-            )
-            named.append(f"{pipeline}-{name}")
+        core, offered = self._core(seeds)
         rendered = (
-            f" The survey rendered {', '.join(named)}: one copy of every table, and one cut to"
-            " each time window."
-            if named
+            f" The survey rendered only {pipeline}-{ALL}, which copies every table whole."
+            if decided
             else f" The pipeline's own specs already have a size named {ALL} that differs, so"
             " the survey proposed its own beside it, asked which it should be, and rendered none."
         )
+        if not offered:
+            self._ask(
+                None,
+                "The survey proposed no size seeded from a core table. Which sizes does this"
+                " pipeline need, and who uses each?"
+                + rendered
+                + " A size usually seeds a few root tables and follows references down from them.",
+                "only the people who use the copies know which sizes they need",
+                about=core,
+            )
+            return
+        ways = " ".join(
+            f"{name}: {seeding.described(way, window)}." for name, way, window, _ in offered
+        )
         self._ask(
             None,
-            "Which sizes does this pipeline need, and who uses each?"
-            + rendered
-            + " A size usually seeds a few root tables and follows references from them.",
-            "only the people who use the copies know which sizes they need",
+            f"{self._roots()} The survey proposes sizes seeded from it and accepts none. {ways}"
+            " Accept one, change its window, or pick another core table, in the Sizes tab."
+            + rendered,
+            "which table a copy starts from, and how far back, is for the people who use it",
+            about=(*(seq for _, _, _, seq in offered), *core),
         )
+
+    def _core(
+        self, seeds: Sequence[profiling.SeedEstimate]
+    ) -> tuple[tuple[int, ...], list[tuple[str, seeding.Way, seeding.Window, int]]]:
+        """Record the ranking of core tables and its estimates, and propose a size per way.
+
+        Each root gets a proposal for each way to seed it, at the shortest
+        window of 30 days or more.
+        """
+        with self.refine.reading() as state:
+            found, ranked = seeding.ranking(state, case_sensitive=self.refine.case_sensitive)
+        facts = seeding.core_facts(found, ranked)
+        core = {key: self._fact(key, fact) for key, fact in facts.items()}
+        for estimate in seeds:
+            root = self._key(estimate.root)
+            if root in core:
+                fact = SeedFact(
+                    seeding=estimate.seeding,
+                    table=self._key(estimate.table),
+                    column=estimate.column,
+                    days=estimate.days,
+                    condition=estimate.condition,
+                    selected=estimate.selected,
+                    rows=estimate.rows,
+                    bytes=estimate.bytes,
+                    estimated=estimate.estimated,
+                )
+                self._fact(root, fact)
+        with self.refine.reading() as state:
+            ways = [way for way in seeding.choices(state) if facts[way.root].role is CoreRole.ROOT]
+            offers: list[tuple[str, seeding.Way, seeding.Window, SizesChoice]] = []
+            for way in ways:
+                days = seeding.default_days([window.days for window in way.windows])
+                window = next((w for w in way.windows if w.days == days), None)
+                if window is not None:
+                    name = seeding.size_name(way, window.days)
+                    offers.append((name, way, window, seeding.proposal(state, way, window)))
+        offered: list[tuple[str, seeding.Way, seeding.Window, int]] = []
+        for name, way, window, choice in offers:
+            reasoning = (
+                f"{way.root} is a core table, and this size seeds {seeding.described(way, window)}"
+            )
+            rests_on = (way.core, *(() if window.fact is None else (window.fact,)))
+            seq = self._offer(SizeKey(name), choice, reasoning, rests_on)
+            if seq is not None:
+                offered.append((name, way, window, seq))
+        return tuple(core.values()), offered
+
+    def _roots(self) -> str:
+        """The roots the survey found, in words."""
+        with self.refine.reading() as state:
+            held = seeding.held(state)
+        said = [
+            f"{key} looks like a core table: {seeding.counted(fact.tables, 'table')} and"
+            f" {fact.share:.0%} of rows descend from it."
+            for key, (_, fact) in sorted(held.items(), key=lambda each: each[1][1].rank or 0)
+            if fact.role is CoreRole.ROOT
+        ]
+        return " ".join(said)
+
+    def _offer(
+        self, subject: SizeKey, choice: SizesChoice, reasoning: str, rests_on: tuple[int, ...]
+    ) -> int | None:
+        """Propose a size without accepting it, unless the size has a live decision already."""
+        with self.refine.reading() as state:
+            if any(
+                record.subject == subject and record.status in _LIVE
+                for record in state.decisions.values()
+            ):
+                return None
+        self.decisions += 1
+        return self._propose(subject, choice, reasoning, rests_on)
 
 
 def _volume(profiled: profiling.TableProfile) -> VolumeFact:

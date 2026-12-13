@@ -281,7 +281,7 @@ def seed(s: Session, code: str) -> None:
         (
             "shop.public.customers.created_at",
             {"channel": "handling", "method": "keep_real"},
-            "sign-up dates, which tests of the 7d size depend on",
+            "sign-up dates, which the customers-30d size selects rows by",
         ),
         (
             "shop.public.vendors",

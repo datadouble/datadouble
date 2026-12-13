@@ -1,0 +1,11 @@
+# Copyright (c) 2026- Tight Line LLC
+# SPDX-License-Identifier: MIT
+
+extends: crm-all.yml
+name: crm-7d
+subset:
+  # every table with a time column cut to the rows written in the last 7 days, and the rest whole: ab... (decision 182, unreviewed)
+  seeds:
+    crm.contacts: created_at >= :as_of - 7d
+    crm.accounts: updated_at >= :as_of - 7d
+    crm.activities: happened >= :as_of - 7d

@@ -75,8 +75,8 @@ the person reviews. So start from the code:
 3. Ask the person which candidates to exclude. Excluding is their call
    (rule 4). Put the ones they confirm in the pipeline's first spec file,
    `<pipeline>-all.yml`, with a comment saying why, and give it the seed
-   `'*': 'TRUE'` so the survey adds its window sizes to that size
-   (`docs/using/survey.md#existing-specs`).
+   `'*': 'TRUE'`, so the survey takes it as its `all` size and proposes
+   seeded sizes beside it (`docs/using/survey.md#existing-specs`).
 
 A survey runs once for a pipeline. If the state directory already holds a
 survey, don't run another: continue in a refine session.
@@ -114,15 +114,19 @@ directory and runs it again.
 `docs/using/survey.md#records` maps each finding to the events it becomes.
 Read it rather than guessing. In short:
 
-- **Facts:** `volume` and `count` (per time window) on tables, `structure`,
-  `shape`, `distinct`, `label` and `verdict` on columns and JSON paths, and
-  `reference` on columns. A JSON key shown as `<email>` or `*` looks like
+- **Facts:** `volume`, `count` (per time window), `time` (the time column
+  and why it was picked), `core` (the core-table ranking) and `seed` (each
+  seeded size's estimate per window) on tables, `structure`, `shape`,
+  `distinct`, `label` and `verdict` on columns and JSON paths, and
+  `reference` on columns (declared foreign keys too, marked `declared`). A JSON key shown as `<email>` or `*` looks like
   data, or is in too few sampled documents to name: don't guess what it is.
 - **Decisions**, accepted by `session/survey` and unreviewed: an `exclude`
   disposition for each clutter table, a `handling` rule for each column (or
   JSON path) that looks personal and has a rule that fits, a `relations`
   decision for each inferred reference that matched in at least 95% of
-  sampled values (rendered as a `subset.virtual_fks` entry), and a size `all` plus one `<n>d` size per time window.
+  sampled values (rendered as a `subset.virtual_fks` entry), and the size
+  `all`, which copies every table whole. `all` is the only spec a survey
+  writes.
   Each handling decision's reasoning says what was found and whether it is a
   `high` finding (detector matches, or a sure verdict or label) or a
   `review` one (a name or a weak signal only). Treat `review` as a
@@ -130,9 +134,14 @@ Read it rather than guessing. In short:
 - **Questions**, open until someone answers: columns that look personal
   with no rule that fits (key columns, JSON with hidden keys, free text
   nothing in it explains), tables nothing is known to have written to for a
-  year, and which sizes the pipeline needs.
+  year, and the core-table question: which size to build from the core
+  table, and how far back.
 - **Proposals by `unknown`**: what the pipeline's hand-written spec files
   say, read by drift. Where the survey agreed, it accepted them.
+- **Seeded sizes proposed by `session/survey`**, one per way to seed each
+  core table at its default window (`<core>-30d`, `<core>-by-<child>-30d`),
+  each extending `all` with `subset.follow.down` edges. The survey accepts
+  none: they wait for a person (`docs/using/survey.md#sizes`).
 - **Proposals by `session/survey`**, not accepted, each with a question to
   the owner that names both choices and their evidence: where the survey
   found something other than a live decision or proposal already says (a
@@ -219,12 +228,17 @@ and each real view is recorded in the survey.
 
 Go through it with the person in this order, and wait for answers:
 
-1. **Sizes.** Show the `count` facts per window, and the rows and bytes
-   each size decision's reasoning gives. Ask which copies they want, for whom, and how small. A
-   realistic size seeds a few root tables and follows references down from
-   them; the window sizes cut every table on its own clock and are for
-   choosing, not keeping. Sizes are specs that extend the base spec (see
-   `datadouble-spec` and `docs/using/spec-sizes.md`).
+1. **Sizes.** Read the ranking and the ways to seed (`GET /core`, or the
+   `list_core_tables` tool): the core table, its two ways (its own time
+   column, or its busiest child by time with the core table's edges
+   followed down), and each way's rows and bytes per window. Show them, and
+   ask which copy they want, for whom, and how far back. Check the core
+   table and its time column make sense to them; a wrong time column is a
+   `time` decision on the table, and a wrong core table usually means a
+   missing or wrong reference. They accept a proposal, add one at another
+   window, or add one for another candidate in the Sizes tab. Sizes are
+   specs that extend the base spec (see `datadouble-spec` and
+   `docs/using/spec-sizes.md`).
 2. **Tables.** For each clutter exclusion, stale-table question and large
    table: keep its rows (cut by the seeds), keep it structure-only, or
    exclude it. Search the code first, as in step 1.

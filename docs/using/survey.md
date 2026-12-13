@@ -97,10 +97,6 @@ survey, and the pipeline's name:
 $ datadouble survey --spec specs/crm.yml --state surveys/crm --pipeline crm
 survey of crm in surveys/crm: 6214 facts, 512 decisions accepted (unreviewed), 41 questions open, at event 6812
   wrote specs/crm-all.yml
-  wrote specs/crm-7d.yml
-  wrote specs/crm-30d.yml
-  wrote specs/crm-90d.yml
-  wrote specs/crm-365d.yml
 ```
 
 The options are:
@@ -114,7 +110,7 @@ The options are:
 | `--owner` | the operating-system user | The person running the survey |
 | `--sample-rows` | 1000 | Rows sampled per table, and values checked per inferred reference |
 | `--timeout` | 30 | Seconds each query may run |
-| `--windows` | `7,30,90,365` | Time windows, in days, for counts and sizes |
+| `--windows` | `7,30,90,365` | Time windows, in days. Profiling counts each time column's rows over each window, and estimates each proposed size at each window |
 
 The same request in JSON is `{"command": "survey", "spec": ..., "state": ...,
 "pipeline": ...}`, with the options as `specs`, `owner`, `sample_rows`,
@@ -150,7 +146,8 @@ and asks, since a column can't take both.
 So a pipeline can start from a short hand-written spec, such as
 `crm-all.yml` with the sources, the tables you already know to leave out,
 and `'*': 'TRUE'` as its only seed. The survey accepts each exclusion its
-evidence agrees with, and adds the window sizes to the `all` size.
+evidence agrees with, and proposes smaller sizes seeded from the core table
+beside the `all` size.
 
 The survey refuses two kinds of spec that would lose settings:
 
@@ -180,17 +177,21 @@ and closes itself. Each finding becomes survey events this way:
 | Finding | Survey events |
 |---|---|
 | A table's size and last write | A `volume` fact on the table |
+| A table's time column, and why it was picked | A `time` fact on the table |
 | A time window's row count | A `count` fact on the table, whose condition is the window's seed |
 | A column's type in the catalog | A `structure` fact on every column of every table |
 | A sampled column's value classes, detector matches and prose, and each JSON path's | A `shape` fact on the column, and one on each path |
 | A noted column's distinct values | A `distinct` fact |
 | What the span model labelled, or the judge model judged | `label` and `verdict` facts on the column or JSON path |
+| A declared single-column foreign key | A `reference` fact on the child column, marked `declared`, with nothing checked |
 | An inferred reference | A `reference` fact on the child column, and a `relations` decision when at least 95% of sampled values matched, which renders as an entry in `subset.virtual_fks` |
 | A clutter table, such as a backup | An `exclude` decision on the table |
 | A rule that fits a column that looks personal | A `handling` decision on the column, or on each JSON path of a `paths` rule |
 | A column that looks personal with no rule that fits | A question about the column |
 | A table nothing is known to have written to for a year | A question about the table |
-| The time windows | A `sizes` decision per window, and a question about which sizes the pipeline needs |
+| The core-table ranking | A `core` fact on each ranked table and each lookup |
+| A seeded size's estimate at each window | A `seed` fact on the core table |
+| The sizes | An accepted `sizes` decision for `all`, a proposed one for each way to seed from each core table, and a question about them |
 
 The [survey format](../survey-format.md#facts) describes each fact, and
 [rendering](../survey-rendering.md) how each decision becomes spec settings.
@@ -207,34 +208,83 @@ pass, not a review.
 
 ### Sizes {#sizes}
 
-The survey decides one size per time window, plus one for every table
-whole:
+A pipeline needs at least one size that copies everything, and usually a
+smaller one that people build every day. The survey writes the first and
+proposes the second.
 
-- `all` seeds `"*": "TRUE"`, so every table is copied whole.
-- `<n>d`, such as `7d`, extends `all` and seeds every copied table that has
-  a time column with the rows written in the last `n` days. Tables without
-  one are copied whole. A window that cuts no copied table makes no size.
+`all` seeds `"*": "TRUE"`, so every table is copied whole. The survey
+accepts it and renders it to `<pipeline>-all.yml`. It is the only spec a
+survey writes.
 
-The conditions are written in the source's own language:
+A smaller size works best when it starts from the table most other tables
+hang off, such as `contacts` in a CRM or `customers` in a shop. It takes the
+recent rows of that table, and follows its references down to everything
+that belongs to those rows (see [subsetting](../subsetting.md)). That table
+is the **core table**. The survey ranks the candidates from what it found:
+
+- The references between tables, declared and inferred, and any relations
+  decision a person made.
+- Each table's size, last write and time column.
+
+A table is a candidate when rows descend from it, and every table it refers
+to descends from it too. The survey ranks candidates by how many rows
+descend from them through child edges, then by how many tables do. The
+first is a core table, and so is a later one whose own descendants that no
+earlier core table covers hold at least a tenth of the rows. A lookup is a
+small table such as `countries`: two or more tables refer to it, nobody has
+written to it for a year, and it is smaller than each table that refers to
+it. A lookup is never a core table. Every size copies it whole.
+
+For each core table the survey proposes two ways to seed a size:
+
+1. Seed the core table on its own time column: its rows written in the last
+   `n` days, and every row that descends from them.
+2. Seed its busiest child that has a time column, such as `orders`, by
+   time, and follow the core table's child edges down. The parents of those
+   orders come along, and with them everything else that belongs to them.
+
+Each way carries the `subset.follow.down` edges it needs. It seeds every
+other table below the core table with `FALSE`, so only the rows reached
+through those edges are copied. Tables outside the core table's tree are
+copied whole, as `all` copies them. A proposed size looks like this:
 
 ```yaml
+extends: crm-all.yml
+name: crm-contacts-30d
 subset:
   seeds:
     crm.public.contacts: '"created_at" >= :as_of - interval ''30 days'''
-    crm.public.activities: '"happened_at" >= :as_of - interval ''30 days'''
+    crm.public.activities: 'FALSE'
+  follow:
+    down:
+      - crm.public.contacts -> crm.public.activities.contact_id
 ```
 
-These sizes show how big a copy is at each window, which helps you pick. A
-realistic size usually seeds a few root tables, such as `contacts`, and
-follows references down from them (see [subsetting](../subsetting.md)),
-rather than cutting every table on its own clock. The estimates count each
-table's own rows only. A real build may hold more, because parents of copied
-rows always come along. So the survey asks which sizes the pipeline needs
-and who uses each, and that question stays open until a person answers it.
+Profiling estimates each way at each `--windows` window: how many rows of
+the core table it selects, and the rows and bytes of the whole copy. For
+the first way it counts the core table's own window. For the second it
+counts the distinct core-table rows that the child's window refers to. That
+count is exact when the child's time column is indexed, and estimated from
+the tables' sizes otherwise. These estimates are `seed` facts. The survey
+proposes one size per way at its default window, the shortest of 30 days or
+more, named `<core>-<n>d` or `<core>-by-<child>-<n>d`, such as
+`contacts-30d`.
+
+The survey accepts none of them. Which table a copy starts from, and how
+far back, is for the people who use it. So the survey asks one question
+about the core tables, with each proposal and its estimate. The Sizes tab
+of a [refine session](survey-and-refine.md#sizes) shows the ranking and
+every way at every window, ready to accept, move to another window, or add
+for another core table.
+
+A refine session ranks the tables again whenever a fact or decision the
+ranking reads changes, such as a new relations decision. When the answer
+changes, the `core` facts change, and the proposals and sizes that rest on
+them are flagged stale like any other decision.
 
 When the pipeline's own specs already have a size named `all` that seeds
-anything other than `'*': 'TRUE'`, the survey leaves sizes to them and
-decides none.
+anything other than `'*': 'TRUE'`, the survey proposes its own beside it,
+asks which it should be, and renders none.
 
 ### The rendered specs {#specs}
 
@@ -242,8 +292,8 @@ Last, the survey renders every spec from its accepted decisions and writes
 each to `<pipeline>-<size>.yml` in the specs directory, as
 [rendering](../survey-rendering.md) describes. A spec file that exists keeps
 every line the survey doesn't own. A new `all` spec starts from `--spec`'s
-text, so it keeps the sources and everything else the survey doesn't own,
-and each window's spec extends it. Each rendered line has a comment with its
+text, so it keeps the sources and everything else the survey doesn't own.
+Each rendered line has a comment with its
 decision's reasoning, so a reviewer reading the specs sees why each setting
 is there.
 
@@ -346,7 +396,12 @@ lists it among the skipped queries, and carries on with the detectors.
 Each table's time column is the survey's best guess at when a row was
 written. An indexed date or timestamp column comes first, then names:
 `created`, `inserted` and `added` before `date`, `time`, `_at` and `_on`,
-and those before `updated` and `modified`.
+and those before `updated` and `modified`. The survey records its pick as
+a `time` fact: the column, whether it is indexed, whether its name says it
+is a time, and its newest value. The table's detail pane shows it. When the
+pick is wrong, such as an import date that says nothing about when a row
+was made, a person changes it with a `time` decision on the table. Seeded
+sizes and their estimates use the decision from then on.
 
 For an indexed time column, each window's rows are counted exactly. For any
 other, they are estimated from the sample, and the `count` fact is marked as
@@ -388,8 +443,8 @@ checkout, for you to commit.
 
 The work in that session runs in this order:
 
-1. Answer the sizes question: which sizes the pipeline needs and who uses
-   each. Supersede the window sizes with the sizes people use.
+1. Answer the core-table question in the Sizes tab: accept a proposed size,
+   change its window, or pick another core table.
 2. Read the application's code for the tables it queries, and decide what
    to do with tables nothing reads. Code can prove a table is used, but not
    that it is unused.
@@ -449,6 +504,9 @@ small, read-only and limited in time:
 - Window counts and newest values are read only for time columns that lead a
   B-tree index (valid and not partial, on PostgreSQL), as index range scans.
   One query counts every window, in a single range scan from the widest.
+- For each proposed size seeded from a busiest child whose time column
+  leads an index, one query counts the distinct parents each window refers
+  to, in a single range scan from the widest.
 - Each inferred reference reads at most ten times `--sample-rows` rows of the
   child table, keeps up to `--sample-rows` non-null values of the column, and
   looks each up by the parent's primary key.

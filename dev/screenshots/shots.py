@@ -411,15 +411,17 @@ SHOTS: list[Shot] = [
         "name": "sizes-tab.png",
         "steps": [
             ("open", "tab=sizes"),
-            ("click", "tr:has(b:text-is('7d')) button[aria-label='Edit']"),
-            ("click", "button:has-text('Estimate this size')"),
-            ("wait", ".card.ai .answer:not(.running)"),
+            ("wait", "section[aria-label='Core tables'] .core"),
         ],
         "crop": ["#content"],
         "height": 650,
         "marks": [
-            {"box": "tr.sel", "label": "Picked", "side": "left", "gutter": True},
-            {"box": ".card.ai .answer", "label": "The estimate", "side": "right", "gutter": True},
+            {
+                "box": "section[aria-label='Core tables'] tr:has(.pill)",
+                "label": "Proposed",
+                "side": "left",
+                "gutter": True,
+            },
         ],
     },
     {

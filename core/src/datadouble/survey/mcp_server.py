@@ -418,6 +418,19 @@ class Tools:
         """
         return self._call("/hooks")
 
+    def list_core_tables(self) -> dict[str, JsonValue]:
+        """The core tables the rest of the database descends from, and sizes seeded from them.
+
+        "ranking" lists each ranked table's core fact: its role (root, candidate, or lookup,
+        a small table a copy takes whole), its rank, the tables and rows that descend from
+        it, their share of all rows, and the child edges ("down") a seeded size follows.
+        "ways" lists, per candidate, each way to seed a size from it: by its own time
+        column ("own"), or by its busiest time-stamped child ("child"). Each window gives
+        the seed's condition, the estimated rows and bytes, a size name, and the "choice"
+        to propose for size/NAME, or to add with the sizes call.
+        """
+        return self._call("/core")
+
     def list_code_bases(self) -> dict[str, JsonValue]:
         """The code bases in the survey, their revisions and live uses, and what they cover.
 
@@ -751,6 +764,7 @@ def server(session: Session) -> MCPServer:
         tools.list_changes,
         tools.preview_pattern,
         tools.list_hooks,
+        tools.list_core_tables,
         tools.list_code_bases,
     ):
         described = inspect.getdoc(read)

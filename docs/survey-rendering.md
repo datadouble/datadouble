@@ -32,13 +32,14 @@ describe it:
 | --- | --- |
 | `extends`, `name` | the size |
 | `subset.seeds` | the size's seeds |
+| `subset.follow.down` | the size's edges, when its decision has any |
 | `exclude`, `structure_only` | the dispositions of tables and table patterns |
 | `anonymize` | column and JSON path handling |
 | `verify.pii_scan.allow` | false alarms and public data that a PII scan finding backs |
 | `subset.virtual_fks` | the references columns make |
 
-Everything else is hand-written: `sources`, `subset.follow`,
-`subset.edges`, `subset.strategy`, `hooks`, `verify.pii_scan.locales` and `verify.assertions`,
+Everything else is hand-written: `sources`, `subset.follow` of a size whose
+decision has no edges, `subset.edges`, `subset.strategy`, `hooks`, `verify.pii_scan.locales` and `verify.assertions`,
 `store`, `replicate`, `prune` and the rest. Rendering never changes them.
 
 A size that only narrows another renders as a spec that
@@ -60,7 +61,11 @@ rejected and superseded decisions don't render.
 A size's seeds become `subset.seeds`, as the decision lists them. A size
 that `extends` another renders `extends: crm-qa.yml` and only its own seeds.
 Seeds merge key by key, so its seeds replace the base size's seeds for the
-same tables and keep the rest. Sizes can extend in a chain, such as `micro`
+same tables and keep the rest. A size whose decision has edges, as a size
+seeded from a [core table](using/survey.md#sizes) does, renders them as
+`subset.follow.down`, in the decision's order. A size without edges leaves
+`subset.follow` to the spec file, so edges written by hand stay as they
+are. Sizes can extend in a chain, such as `micro`
 extending `dev` extending `qa`. A size that extends one with no accepted
 decision, or a chain that comes back to where it started, fails to render
 and names the sizes.
@@ -328,7 +333,8 @@ the handling decision on crm.contacts.email that ana proposed at
 Drift reads each difference this way:
 
 - A size's `extends` and seeds that differ from its decision propose a new
-  sizes decision.
+  sizes decision. So do its `subset.follow.down` edges, when its decision
+  has edges.
 - A table or table pattern in `exclude` or `structure_only` proposes that
   disposition. A table or pattern the survey excludes or keeps without rows,
   and no spec lists, proposes `keep`. One in both lists is excluded. So a

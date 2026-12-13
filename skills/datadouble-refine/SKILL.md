@@ -156,7 +156,18 @@ a self-signed certificate, the fingerprint.
    A column whose subject lists a hook under `rewritten_by` is handled by
    that hook, and the judge pass skips it; don't propose a rule for it
    unless you propose taking it out of the hook too, and say so.
-9. **Catch up.** `events_since` with the last sequence number you saw shows
+9. **Sizes start from the core table.** `list_core_tables` gives the
+   ranking the survey made (`docs/using/survey.md#sizes`) and, for each core
+   table and candidate, its ways to seed a size: on its own time column, or
+   its busiest child by time with its edges followed down. Each way has a
+   ready `choice` and name per window, with rows and bytes. Propose from
+   them rather than writing seeds by hand, and rest the proposal on the
+   way's `core` fact. The session ranks again when references, dispositions
+   or time columns change, and a proposal resting on the old ranking goes
+   stale. When a
+   table's time column is wrong (an import date, say), propose a `time`
+   decision on the table, citing what shows it.
+10. **Catch up.** `events_since` with the last sequence number you saw shows
    what others did: proposals accepted or rejected, new questions, ended
    inquiries, locks placed and lifted. It stands in for the session's event
    stream. `list_changes` lists what people changed in the session, newest
@@ -166,7 +177,7 @@ a self-signed certificate, the fingerprint.
    then say why. Adding and removing a code base are changes too
    (`add_code`, `remove_code`); when one is undone, the code base's uses
    come or go with it, so read the subjects you cited them on again.
-10. **Repeat** until `list_subjects` is empty or holds only proposals
+11. **Repeat** until `list_subjects` is empty or holds only proposals
     waiting for a person. Then tell the person what you proposed and what is
     waiting for them. Point them at the session's web view
     (`docs/using/refine.md#web-view`), at the session's address, never a URL
@@ -240,7 +251,8 @@ A `choice` names its channel:
 | `disposition` | table, or a table pattern such as `pattern/tmp_*` | `{"channel": "disposition", "disposition": "keep"}`, or `structure_only`, or `exclude` |
 | `handling` | column, JSON path | `{"channel": "handling", "method": "fake", "rule": {"faker": "email"}}` |
 | `relations` | column | `{"channel": "relations", "parent": "crm.accounts.id"}`, optionally with `when`; no `parent` says it references nothing |
-| `sizes` | size, such as `size/qa` | `{"channel": "sizes", "seeds": {"crm.contacts": "created_at >= :as_of - INTERVAL 90 DAY"}}` |
+| `sizes` | size, such as `size/qa` | `{"channel": "sizes", "seeds": {"crm.contacts": "created_at >= :as_of - INTERVAL 90 DAY"}}`, optionally with `extends` and `follow` edges (`["crm.contacts -> crm.activities.contact_id"]`) |
+| `time` | table | `{"channel": "time", "column": "signed_up_at"}`, the column seeded sizes select its rows by; no `column` says it has none |
 | `policy` | policy, such as `policy/staff-names` | `{"channel": "policy", "statement": "...", "selector": {...}, "decides": {...}}` (next section) |
 
 A handling `method` is `fake`, `hash`, `scrub`, `null`, `format_preserving`,

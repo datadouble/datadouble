@@ -775,10 +775,14 @@ export function describeChoice(choice) {
     }
     case "relations":
       return choice.parent ? `references ${choice.parent}` : "references nothing";
+    case "time":
+      return choice.column ? `time column ${choice.column}` : "no time column";
     case "sizes": {
       const seeds = Object.keys(choice.seeds ?? {}).length;
       const extended = choice.extends ? `, extends ${choice.extends}` : "";
-      return `${seeds} seed${seeds === 1 ? "" : "s"}${extended}`;
+      const edges = (choice.follow ?? []).length;
+      const followed = edges === 0 ? "" : `, follows ${edges} edge${edges === 1 ? "" : "s"} down`;
+      return `${seeds} seed${seeds === 1 ? "" : "s"}${extended}${followed}`;
     }
     case "policy":
       return choice.statement;
@@ -1040,7 +1044,16 @@ export function describeFact(fact) {
     case "example":
       return `synthetic ${fact.kind} example the judge wrote: ${fact.example} ${describeCheck(fact)}`;
     case "reference":
+      if (fact.declared && fact.checked === 0) {
+        return `declared reference to ${fact.parent}`;
+      }
       return `${fact.matched} of ${fact.checked} match ${fact.parent}${fact.declared ? " (declared)" : ""}`;
+    case "time":
+      return `time column ${fact.column}: ${timeReasons(fact)}`;
+    case "core":
+      return describeCore(fact);
+    case "seed":
+      return `seeding ${fact.table} on ${fact.column} over ${fact.days} days selects ${fact.estimated ? "about " : ""}${fact.selected} rows, ${fact.rows} rows and ${fact.bytes} bytes in all`;
     case "code_use":
       return `${fact.use} in ${fact.code} ${fact.path}${fact.line ? `:${fact.line}` : ""}`;
     case "rule_trial": {
@@ -1088,7 +1101,7 @@ export function factChips(facts) {
       newest.set(fact.fact, record);
     }
   }
-  const order = ["structure", "volume", "count", "shape", "distinct", "verdict", "label", "rule_trial"];
+  const order = ["structure", "volume", "time", "core", "count", "shape", "distinct", "verdict", "label", "rule_trial"];
   const chips = order.filter((kind) => newest.has(kind)).map((kind) => ({ kind, text: chipText(newest.get(kind).fact) }));
   if (uses > 0) {
     chips.push({ kind: "code_use", text: `code: ${uses} use${uses === 1 ? "" : "s"} in ${files.size} file${files.size === 1 ? "" : "s"}` });
@@ -1106,6 +1119,8 @@ function chipText(fact) {
     }
     case "verdict":
       return `judge: ${fact.kind} ${fact.confidence} (${fact.agreed}/${fact.calls})`;
+    case "time":
+      return `time: ${fact.column} (${timeReasons(fact)})`;
     default:
       return describeFact(fact);
   }
@@ -1958,4 +1973,79 @@ export function minutesLeft(expires, now) {
 export function claimOn(claims, key) {
   const inside = (outer, inner) => inner === outer || inner.startsWith(`${outer}.`) || inner.startsWith(`${outer}:`);
   return (claims ?? []).find((claim) => inside(claim.subject, key) || inside(key, claim.subject)) ?? null;
+}
+
+
+/** Why the survey took a column as its table's time column, in words. */
+export function timeReasons(fact) {
+  const reasons = [];
+  if (fact.indexed) {
+    reasons.push("indexed");
+  }
+  if (fact.named) {
+    reasons.push("named like a time");
+  }
+  if (fact.newest) {
+    reasons.push(`newest ${fact.newest.slice(0, 10)}`);
+  }
+  return reasons.length === 0 ? "the only time column read" : reasons.join(", ");
+}
+
+/** A table's place in the core-table ranking, in words. */
+export function describeCore(fact) {
+  const share = `${Math.round((fact.share ?? 0) * 100)}%`;
+  const below = `${fact.tables} table${fact.tables === 1 ? "" : "s"} and ${share} of rows descend from it`;
+  switch (fact.role) {
+    case "root":
+      return `core table, rank ${fact.rank}: ${below}`;
+    case "candidate":
+      return `core table candidate, rank ${fact.rank}: ${below}`;
+    case "lookup":
+      return `lookup that ${fact.referenced_by} tables refer to: copied whole, not a core table`;
+    default:
+      return "not a core table";
+  }
+}
+
+/** How a way to seed from a core table works, in a heading. */
+export function describeWay(way) {
+  return way.seeding === "own"
+    ? `Seed ${way.root} on its own time column, ${way.column}`
+    : `Seed ${way.table}, its busiest child, on ${way.column}, and follow ${way.root}'s edges down`;
+}
+
+/** The core-table answer grouped for the Sizes tab: each ranked table, with its ways to seed. */
+export function coreTables(core) {
+  const ways = core?.ways ?? [];
+  return (core?.ranking ?? []).map((entry) => ({ ...entry, ways: ways.filter((way) => way.root === entry.table) }));
+}
+
+/**
+ * A proposed seeded size moved to another window: the seeds' intervals and
+ * the name's day count both change, and the old estimate no longer holds.
+ */
+export function rewindow(window, days) {
+  const name = window.name.replace(/-\d+d$/, `-${days}d`);
+  const choice = { ...window.choice, seeds: withWindow(window.choice.seeds ?? {}, days) };
+  return { name, choice };
+}
+
+/** A table's newest live time fact, or null. */
+export function timeFact(facts) {
+  let found = null;
+  for (const record of facts) {
+    if (!record.contradicted && record.fact.fact === "time" && (found === null || record.id > found.id)) {
+      found = record;
+    }
+  }
+  return found?.fact ?? null;
+}
+
+/** A table's time column and why it is the one, in words: a person's decision first, else the survey's pick. */
+export function describeTime(fact, decision) {
+  if (decision) {
+    const column = decision.choice.column;
+    return column ? `${column}, as ${decision.by?.id ?? "a person"} decided.` : `None: ${decision.by?.id ?? "a person"} decided no column says when a row was made.`;
+  }
+  return `${fact.column}, which the survey picked: ${timeReasons(fact)}.`;
 }

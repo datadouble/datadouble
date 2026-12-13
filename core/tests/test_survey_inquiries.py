@@ -327,6 +327,15 @@ class Source:
     ) -> tuple[int, ...]:
         raise NotImplementedError
 
+    def parents_since(
+        self,
+        table: TableName,
+        column: ColumnName,
+        reference: ColumnName,
+        cutoffs: tuple[dt.datetime, ...],
+    ) -> tuple[int, ...]:
+        raise NotImplementedError
+
     def newest(self, table: TableName, column: ColumnName) -> dt.datetime | None:
         raise NotImplementedError
 

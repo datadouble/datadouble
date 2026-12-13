@@ -243,9 +243,17 @@ class _Drift:
             str(table): str(condition)
             for table, condition in (seeds.items() if isinstance(seeds, dict) else ())
         }
-        choice = SizesChoice(extends=base, seeds=written)
         key = SizeKey(size)
         current = self.state.decision(key, Channel.SIZES)
+        # The survey owns a size's child edges only once its decision names some.
+        owned = (
+            current is not None
+            and isinstance(current.choice, SizesChoice)
+            and bool(current.choice.follow)
+        )
+        down = lookup(document, ("subset", "follow", "down")) if owned else None
+        follow = tuple(str(edge) for edge in down) if isinstance(down, list) else ()
+        choice = SizesChoice(extends=base, seeds=written, follow=follow or None)
         if current is not None and current.choice == choice:
             return
         self.propose(key, choice, f"{file} gives size {size} {_said(choice)}{_against(current)}")

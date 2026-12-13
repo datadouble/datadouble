@@ -1,0 +1,11 @@
+# Copyright (c) 2026- Tight Line LLC
+# SPDX-License-Identifier: MIT
+
+extends: crm-all.yml
+name: crm-365d
+subset:
+  # every table with a time column cut to the rows written in the last 365 days, and the rest whole:... (decision 188, unreviewed)
+  seeds:
+    crm.contacts: created_at >= :as_of - 365d
+    crm.accounts: updated_at >= :as_of - 365d
+    crm.activities: happened >= :as_of - 365d

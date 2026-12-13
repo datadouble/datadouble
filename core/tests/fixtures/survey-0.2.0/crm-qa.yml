@@ -1,0 +1,15 @@
+# Copyright (c) 2026- Tight Line LLC
+# SPDX-License-Identifier: MIT
+
+name: crm-qa
+sources:
+  app:
+    engine: fake
+exclude:
+  - crm.audit_log
+structure_only:
+  - crm.sessions
+anonymize:
+  crm.contacts:
+    email:
+      faker: email

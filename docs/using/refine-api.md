@@ -337,6 +337,24 @@ token. `coverage.unread` lists the kept tables no code base uses, and
 `coverage.excluded_used` the excluded tables some code base uses. Both are
 empty while the survey has no code base.
 
+### `GET /core` {#get-core}
+
+The [core-table ranking](survey.md#sizes), and each way to seed a size from
+each ranked table, with a proposal and an estimate per window:
+
+```json
+{"ranking": [{"table": "crm.contacts", "fact": 140, "role": "root", "rank": 1, "tables": 2, "rows": 91000, "share": 0.85, "referenced_by": 0, "down": [{"parent": "crm.contacts", "child": "crm.activities.contact_id"}], "busiest": "crm.activities.contact_id"}], "ways": [{"root": "crm.contacts", "seeding": "own", "table": "crm.contacts", "column": "created_at", "follow": ["crm.contacts -> crm.activities.contact_id"], "core": 140, "windows": [{"days": 30, "condition": "\"created_at\" >= :as_of - interval '30 days'", "selected": 1200, "rows": 9100, "bytes": 2048000, "estimated": false, "fact": 151, "name": "contacts-30d", "choice": {"extends": "all", "seeds": {"crm.contacts": "\"created_at\" >= :as_of - interval '30 days'", "crm.activities": "FALSE"}, "follow": ["crm.contacts -> crm.activities.contact_id"]}, "described": "the crm.contacts rows written in the last 30 days, by created_at, with every row that descends from them through 1 child edge: 1,200 crm.contacts rows, and 9,100 rows and 2,048,000 bytes in all"}]}]}
+```
+
+`ranking` lists the core tables (`root`), other candidates and lookups, each
+with its `core` fact's fields and that fact's sequence number. `ways` lists,
+for each core table and candidate, seeding it on its own time `column` or
+seeding its busiest child (`seeding` is `child`), with the edges each
+follows. A way's windows come from its `seed` facts: `rows` and `bytes` are
+`null` when the table's time column changed since profiling counted it.
+`choice` is the sizes decision to propose or add, and `name` the size's
+suggested name. The list is empty when the survey ranked no table.
+
 ## Following changes {#stream}
 
 ### `GET /events/stream` {#get-events-stream}
@@ -396,7 +414,7 @@ optional where the body column says so; everywhere else it is required.
 | `POST /close` | | `session.closed` | the survey |
 | `POST /changes` | `subject`, `choice`, optional `reasoning`, `rests_on` and `evidence` | `decision.proposed`, `decision.superseded` if the subject had a decision, `decision.accepted` | the subject |
 | `POST /changes/{id}/undo` | optional `reasoning` | the events that put back what change `id` replaced | the change's subject |
-| `POST /sizes` | `name`, optional `extends`, `seeds` and `reasoning` | as `POST /changes`, for `size/NAME` | the size |
+| `POST /sizes` | `name`, optional `extends`, `seeds`, `follow` and `reasoning` | as `POST /changes`, for `size/NAME` | the size |
 | `POST /sizes/remove` | `name`, optional `reasoning` | `decision.superseded` | the size |
 | `POST /patterns` | `glob`, `disposition` (`exclude` or `structure_only`), optional `reasoning` | as `POST /changes`, for `pattern/GLOB` | the pattern |
 | `POST /patterns/remove` | `glob`, optional `reasoning` | `decision.superseded`, and a `question.asked` on each table the pattern leaves with no disposition | the pattern |

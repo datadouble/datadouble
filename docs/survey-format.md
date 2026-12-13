@@ -295,7 +295,10 @@ which kind it is:
 | `verdict` | column, JSON path | A judge model's kind, confidence, how many calls agreed, and its `reason`, one sentence on why, when it gave one. |
 | `label` | column, JSON path | What a span model found: kind, values checked, hits and scores. |
 | `example` | column, JSON path | A synthetic example a judge model wrote to explain a verdict, how many sampled values it was `checked` against, and how many examples were `rejected` first as too close to one. |
-| `reference` | column | Another column, and how many sampled values matched it. |
+| `reference` | column | Another column, and how many sampled values matched it. A `declared` reference is a foreign key the catalog holds; when nothing was `checked`, the catalog is the only evidence. |
+| `time` | table | The table's time column: whether it is `indexed`, whether it is `named` like a time, and its `newest` value. |
+| `core` | table | The table's `role` in the core-table ranking (`root`, `candidate`, `lookup` or `none`), its `rank`, the `tables` and `rows` that descend from it and their `share` of all rows, how many tables refer to a lookup (`referenced_by`), the child edges it follows `down`, and its `busiest` child with a time column. |
+| `seed` | table | An estimate of a size seeded from the subject, a core table: how it is seeded (`own` or `child`), the seeded `table`, its time `column`, the window in `days` and its `condition`, the core-table rows it `selected`, the `rows` and `bytes` of the whole copy, and whether the numbers are `estimated`. |
 | `code_use` | table, column, JSON path | A place in a code base that reads, writes, filters on or joins on the subject. |
 | `rule_trial` | column, JSON path | A rule tried on sampled values without a build, and the problems it would hit, as counts: errors by kind, PII scan findings left, outputs too long, of the wrong type or with characters the column's character set can't store. |
 
@@ -304,6 +307,8 @@ The value classes, detectors and verdict kinds are the ones
 [AI-assisted surveys](using/ai-assisted-survey.md) record.
 [Inquiries](inquiries.md) are how drivers ask for most of these facts, and
 that page describes what each `rule_trial` field counts.
+[Sizes](using/survey.md#sizes) describes the core-table ranking that `core`
+and `seed` facts record.
 
 A fact is never changed or removed. When a newer one says otherwise,
 `fact.contradicted` marks the old one, which stays in the history.
@@ -316,10 +321,11 @@ current decision.
 
 | Channel | Subject | Choice |
 | --- | --- | --- |
-| `sizes` | size | The size's `seeds`, and the size it `extends`, if it only narrows another. |
+| `sizes` | size | The size's `seeds`, the size it `extends`, if it only narrows another, and the edges it `follow`s down, if any. |
 | `disposition` | table, table pattern | `keep`, `structure_only` or `exclude`. A pattern's `keep` means no spec lists it. |
 | `handling` | column, JSON path | A `method`, its `rule`, and an optional `where` condition. |
 | `relations` | column | The column it references, and an optional `when` condition; or none. |
+| `time` | table | The table's time `column`, which seeded sizes select rows by; or none. |
 | `policy` | policy | A `statement` in plain words, a `selector`, and the handling or disposition it `decides`. |
 
 A handling decision's `method` is one of `fake`, `hash`, `scrub`, `null`,

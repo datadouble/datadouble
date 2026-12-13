@@ -110,10 +110,6 @@ directory for the survey and the pipeline's name:
 $ datadouble survey --spec specs/shop.yml --state surveys/shop --pipeline shop
 survey of shop in surveys/shop: 1840 facts, 96 decisions accepted (unreviewed), 7 questions open, at event 2013
   wrote specs/shop-all.yml
-  wrote specs/shop-7d.yml
-  wrote specs/shop-30d.yml
-  wrote specs/shop-90d.yml
-  wrote specs/shop-365d.yml
 ```
 
 The survey profiled every table with small, read-only queries: its size,
@@ -688,32 +684,61 @@ the committed survey records who saw which table's real rows, and when.
 
 ## 9. Choose the sizes {#sizes}
 
-The survey made one size that copies every table whole, `all`, and one
-size per time window, such as `7d`, which keeps the rows of each table
-written in the last seven days. These show how big a copy is at each
-window. It also asked which sizes the pipeline needs and who uses each.
+The survey wrote one size, `all`, which copies every table whole. A copy
+people build every day is usually smaller: the recent rows of one table
+that most others hang off, the **core table**, and every row that belongs to
+them. The survey ranked the tables by how many rows descend from each
+through their references, found `customers` as the shop's core table, and
+proposed sizes seeded from it. It accepted none, and asked you which to
+keep. [Sizes](survey.md#sizes) explains how it ranks and what each proposal
+copies.
 
 <figure markdown="span">
-  ![The Sizes tab with 7d picked: each size with what it extends, its window and its seeds, and the answer of Estimate this size with rows per seed table](../assets/refine/sizes-tab.png)
-  <figcaption>The sizes the survey made, with <code>7d</code> picked and its seeds open for editing below. The estimate on the right counts each seed table's rows, 48 in all, before the rows the seeds reach through references.</figcaption>
+  ![The Sizes tab's Core tables card: customers ranked as the core table, the way that seeds it on its own time column with the edges it follows down, and one row per window with its estimate, the 30-day size proposed with an Accept button](../assets/refine/sizes-tab.png)
+  <figcaption>The core table and the first way to seed from it, with an estimate per window. The survey proposed <code>customers-30d</code>; the other windows are one click away.</figcaption>
 </figure>
 
-The Sizes tab lists each size with what it extends, its window and its
-seed tables. Editing a size changes its seeds' conditions, and the window
-box rewrites every seed's window at once, so `7d` can become a 14-day copy
-in one step. A size another size extends can't be removed until that one
-changes. **Estimate this size** counts each seed table's rows under its
-condition, and **Find large tables with no seed** lists the kept tables a
-size copies whole, largest first. Both read the seeds as the size's spec
-file merges them, its own over those of the sizes it extends.
+The Core tables card at the top of the Sizes tab lists each ranked table:
+the core tables first, then other candidates, then lookups, small tables
+many others refer to, which every size copies whole. Under each core table are its
+two ways to seed a size:
 
-Keep the sizes people will use, such as `7d` for developers and `30d` for
-QA, and answer the survey's question. A realistic size often seeds a few
-root tables, such as `customers`, and follows references down from them,
-rather than cutting every table on its own clock.
-[Subsetting](../subsetting.md) explains how. The references a size follows,
-under `subset.follow`, are written by hand in the spec file, and the survey
-keeps them as they are.
+- Seed the core table on its own time column, such as `customers` by
+  `created_at`.
+- Seed its busiest child by time, such as `orders` by `created_at`, and
+  follow the core table's edges down from the customers those orders
+  belong to.
+
+Each way shows the `subset.follow.down` edges it follows, and one row per
+window that profiling counted, with the rows of the core table it selects
+and the rows and bytes of the whole copy. **Accept** accepts the size the
+survey proposed. **Add** adds the size at another window as it stands, and
+a number of days with **days instead** adds it at a window the survey
+didn't count. A candidate that isn't a core table has the same buttons, so
+picking another core table is one click too.
+
+The estimates use each table's time column. The survey picked it, and the
+table's detail pane shows which column and why: indexed, named like a time,
+and its newest value. When the pick is wrong, change it in the pane's Time
+column card. The ways to seed and their conditions use the new column from
+then on. Its estimates drop until a new survey counts them, since profiling
+counted the old column.
+
+The table below the card lists every size with what it extends, its window
+and its seed tables. Editing a size changes its seeds' conditions, and the
+window box rewrites every seed's window at once, so `customers-30d` can
+become a 14-day copy in one step. The edges a size follows show under its
+seeds and are kept as they are. A size another size extends can't be
+removed until that one changes. **Estimate this size** counts each seed
+table's rows under its condition, and **Find large tables with no seed**
+lists the kept tables a size copies whole, largest first. Both read the
+seeds as the size's spec file merges them, its own over those of the sizes
+it extends.
+
+Keep the sizes people will use, such as `customers-30d` for developers and
+`all` for QA, and answer the survey's question.
+[Subsetting](../subsetting.md) explains seeds and edges in full. Edges
+written by hand under `subset.follow` stay in the spec file as they are.
 
 ## 10. Sources and hooks {#sources-and-hooks}
 
@@ -770,8 +795,7 @@ $ export DATADOUBLE_REFINE_TOKEN=ddr_5f0c2a9e41b7d368_...
 $ datadouble refine pull --url http://127.0.0.1:8750 --to specs
 pulled the shop survey at event 2240 into specs/shop.survey
 wrote specs/shop-all.yml
-wrote specs/shop-7d.yml
-wrote specs/shop-30d.yml
+wrote specs/shop-customers-30d.yml
 ```
 
 A session serving a self-signed certificate needs `--fingerprint` too, with
@@ -791,7 +815,7 @@ last pull:
 
 ```console
 $ datadouble refine pull --url http://127.0.0.1:8750 --to specs \
-    --close "Reviewed every column and chose the 7d and 30d sizes."
+    --close "Reviewed every column and chose the customers-30d size."
 ```
 
 Next time, start a new session from the committed survey, on the machine
@@ -810,9 +834,9 @@ survey. On a machine inside the boundary, record each size's catalog lock,
 check its plan, and run the build:
 
 ```console
-$ datadouble lock --spec specs/shop-7d.yml
-$ datadouble plan --spec specs/shop-7d.yml
-$ datadouble run plan,extract,load,transform,package,verify,store --spec specs/shop-7d.yml
+$ datadouble lock --spec specs/shop-customers-30d.yml
+$ datadouble plan --spec specs/shop-customers-30d.yml
+$ datadouble run plan,extract,load,transform,package,verify,store --spec specs/shop-customers-30d.yml
 ```
 
 `plan` fails when the source no longer matches the spec and its lock, and

@@ -157,6 +157,15 @@ class Counted:
     ) -> tuple[int, ...]:
         return (1,)
 
+    def parents_since(
+        self,
+        table: TableName,
+        column: ColumnName,
+        reference: ColumnName,
+        cutoffs: tuple[dt.datetime, ...],
+    ) -> tuple[int, ...]:
+        return (2,)
+
     def newest(self, table: TableName, column: ColumnName) -> dt.datetime | None:
         return START
 
@@ -188,6 +197,7 @@ def test_a_metered_profile_charges_the_rows_it_reads() -> None:
     assert len(profile.sample(table, (column,), 2, None).rows) == 2
     assert len(profile.present(table, column, 3, None)) == 3
     assert profile.counts_since(table, column, (START,)) == (1,)
+    assert profile.parents_since(table, column, column, (START,)) == (2,)
     assert profile.newest(table, column) == START
     assert profile.matched(table, column, table, column, 5) == (5, 4)
     assert profile.matched(table, column, TableName.of("crm", "leads"), column, 5) is None

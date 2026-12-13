@@ -12,6 +12,7 @@ A survey owns only some of a spec's settings:
 
 - ``extends`` and ``name``, from the size;
 - ``subset.seeds``, from the size's seeds;
+- ``subset.follow.down``, from the size's child edges, when it names any;
 - ``exclude`` and ``structure_only``, from the dispositions of tables and of
   table patterns;
 - ``anonymize``, from column and JSON path handling;
@@ -20,8 +21,10 @@ A survey owns only some of a spec's settings:
 - ``subset.virtual_fks``, from the references columns are decided to make.
 
 A size that extends another gets only the first three: everything else it
-inherits from the spec it extends. Every other setting, such as ``sources``,
-``hooks``, ``subset.follow`` or ``replicate``, is written by hand, and
+inherits from the spec it extends, plus ``subset.follow.down`` when the size
+names child edges. Every other setting, such as ``sources``, ``hooks``,
+``subset.follow`` of a size that names no child edges, or ``replicate``, is
+written by hand, and
 :meth:`RenderedSpec.text` carries it over from the spec's file unchanged,
 comments and all. Inside the owned settings it writes again only the entries
 whose values changed, adds new ones last, and keeps every other line, so a
@@ -55,7 +58,16 @@ from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from datadouble.locales.base import Detector
 from datadouble.names import ColumnName, SpecName, check_name
-from datadouble.spec import EXTENDS, ExpressionRule, PiiScan, Rule, Spec, Subset, Verify
+from datadouble.spec import (
+    EXTENDS,
+    ExpressionRule,
+    Follow,
+    PiiScan,
+    Rule,
+    Spec,
+    Subset,
+    Verify,
+)
 from datadouble.survey.keys import (
     GLOB,
     ColumnKey,
@@ -624,6 +636,8 @@ class RenderedSpec:
     """The spec this size narrows, whose other settings it inherits."""
     seeds: Item
     table_parts: int
+    follow: Item | None = None
+    """The child edges the size follows down; None leaves ``subset.follow`` as written."""
     exclude: tuple[Item, ...] = ()
     structure_only: tuple[Item, ...] = ()
     anonymize: tuple[Item, ...] = ()
@@ -670,12 +684,15 @@ class RenderedSpec:
                 self._list("structure_only", self.structure_only, document) if root else None,
             ),
             (("subset", "seeds"), self.seeds),
+            *(() if self.follow is None else ((("subset", "follow", "down"), self.follow),)),
             (("subset", "virtual_fks"), self._virtual(document) if root else None),
             (("anonymize",), self._anonymize(document) if root else None),
             (("verify", "pii_scan", "allow"), self._allow(document) if root else None),
         )
         if not root and self._holds(SizeKey(self.size)):
-            owned = tuple(edit for edit in owned if edit[0] == ("subset", "seeds"))
+            owned = tuple(
+                edit for edit in owned if edit[0][0] == "subset" and edit[0][1] != "virtual_fks"
+            )
         hooks = self._hooks(document)
         return (
             ((EXTENDS,), None if root else Item(EXTENDS, spec_file(str(self.extends)))),
@@ -1136,6 +1153,7 @@ def render(state: State) -> dict[SpecName, RenderedSpec]:
             extends=base,
             seeds=Item("seeds", seeds, (_line(record),), told=_told(record)),
             table_parts=state.header.table_parts,
+            follow=Item("down", list(choice.follow)) if choice.follow else None,
             exclude=dispositions[Disposition.EXCLUDE] if shared else (),
             structure_only=dispositions[Disposition.STRUCTURE_ONLY] if shared else (),
             anonymize=anonymize if shared else (),
@@ -1313,6 +1331,7 @@ class _UnspliceableError(Exception):
 _ORDERS: dict[tuple[str, ...], tuple[str, ...]] = {
     (): (EXTENDS, *Spec.model_fields),
     ("subset",): tuple(Subset.model_fields),
+    ("subset", "follow"): tuple(Follow.model_fields),
     ("verify",): tuple(Verify.model_fields),
     ("verify", "pii_scan"): tuple(PiiScan.model_fields),
 }
