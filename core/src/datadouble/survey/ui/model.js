@@ -1307,7 +1307,7 @@ function canonical(value) {
     return `{${Object.keys(value)
       // A setting left at its default reads the same as one left out; a fixed value never does.
       .filter((key) => value[key] !== undefined && (key === "fixed" || (value[key] !== null && value[key] !== false && !(key === "length" && value[key] === 16))))
-      .sort()
+      .sort((a, b) => a.localeCompare(b))
       .map((key) => `${key}:${canonical(value[key])}`)
       .join(",")}}`;
   }
@@ -1423,6 +1423,28 @@ const WINDOWS = [
   /(DATEADD\(\s*day\s*,\s*-)(\d+)(\s*,)/gi,
 ];
 
+/**
+ * The seeds a size copies: its own, merged key by key over those of the size
+ * it extends, and so on up the chain, as the rendered spec files merge them.
+ * `seeds` and `extendsName` are the size's own; `sizes` are the survey's, as
+ * sizesOf gives them. A chain that comes back on itself stops there.
+ */
+export function seedsWithBase(seeds, extendsName, sizes) {
+  const chain = [];
+  const seen = new Set();
+  let name = extendsName;
+  while (name && !seen.has(name)) {
+    seen.add(name);
+    const base = sizes.find((size) => size.name === name);
+    if (base === undefined || base.choice === null) {
+      break;
+    }
+    chain.push(base.choice.seeds ?? {});
+    name = base.choice.extends;
+  }
+  return Object.assign({}, ...chain.reverse(), seeds);
+}
+
 /** The number of days each seed's condition looks back, when they all agree, or null. */
 export function windowOf(seeds) {
   const found = new Set();
@@ -1493,7 +1515,7 @@ export function deadPatterns(tables, used, cutoff) {
     const all = tables.filter((table) => regex.test(lastPart(table.table)));
     if (all.every((table) => deadNames.has(table.table))) {
       const newest = members.map((table) => table.written).sort().at(-1);
-      offered.push({ glob, tables: members.map((table) => table.table).sort(), newest });
+      offered.push({ glob, tables: members.map((table) => table.table).sort((a, b) => a.localeCompare(b)), newest });
     }
   }
   offered.sort((a, b) => b.tables.length - a.tables.length || (a.glob < b.glob ? -1 : 1));
@@ -1565,18 +1587,20 @@ export function markdownBlocks(text) {
       code = { type: "code", text: "" };
       continue;
     }
-    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
-    const item = /^\s*([-*]|\d+[.)])\s+(.*)$/.exec(line);
+    // One whitespace character after the marker, and the rest trimmed, so no two parts of
+    // a pattern can take the same spaces: each line is read in linear time.
+    const heading = /^(#{1,6})\s([\s\S]*)$/.exec(line);
+    const item = /^\s*([-*]|\d+[.)])\s([\s\S]*)$/.exec(line);
     if (heading) {
       flush();
-      blocks.push({ type: "h", level: heading[1].length, text: heading[2] });
+      blocks.push({ type: "h", level: heading[1].length, text: heading[2].trimStart() });
     } else if (item) {
       const type = /\d/.test(item[1]) ? "ol" : "ul";
       if (paragraph.length > 0 || (list !== null && list.type !== type)) {
         flush();
       }
       list ??= { type, items: [] };
-      list.items.push(item[2]);
+      list.items.push(item[2].trimStart());
     } else if (line.trim() === "") {
       flush();
     } else if (list !== null && /^\s+/.test(line)) {

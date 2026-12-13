@@ -1255,7 +1255,9 @@ The **Sizes** tab lists each size with what it extends, its window and its
 seed tables. Editing a size changes its seeds' conditions, and the window
 box rewrites every seed's window at once. **Estimate this size** counts
 each seed table's rows under its condition, and **Find large tables with no
-seed** lists the kept tables a size copies whole, largest first.
+seed** lists the kept tables a size copies whole, largest first. Both read
+the seeds the size copies, as its spec file merges them: its own, over those
+of the sizes it extends, so a seed a base size gives counts too.
 
 The **Table patterns** tab lists each pattern with its disposition, how many
 tables it matches and their newest write. While you type a new glob, it

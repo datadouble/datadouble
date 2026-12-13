@@ -137,6 +137,11 @@ function isOwner() {
 
 // Messages
 
+/** What to do when work the page doesn't wait for fails: say so in the page's notice. */
+function shown(what) {
+  return (error) => failed(error, what);
+}
+
 function notify(text, tone = "info") {
   const notice = $("notice");
   notice.className = `notice ${tone}`;
@@ -409,7 +414,7 @@ function signedOut(why) {
   $("sign-out").hidden = true;
   $("open-changes").hidden = true;
   $("open-access").hidden = true;
-  probeProvider();
+  probeProvider().catch(shown("Couldn't check for an organization sign-in"));
 }
 
 /** Offer the organization's sign-in when the session has one: its start answers with a redirect. */
@@ -865,7 +870,7 @@ function rowAction(node, action) {
   const proposal = model.newestProposal(node.summary);
   switch (action) {
     case "accept":
-      decide(proposal, "accept", node.key, "");
+      decide(proposal, "accept", node.key, "").catch(shown("Couldn't accept"));
       break;
     case "reject":
       go({ subject: node.key });
@@ -1071,7 +1076,7 @@ function proposalBlock(node, proposal, key) {
               focusLater(draftKey);
               return;
             }
-            decide(proposal, "reject", key, why);
+            decide(proposal, "reject", key, why).catch(shown("Couldn't reject"));
           }),
           state.editing.has(key)
             ? null
@@ -1629,7 +1634,7 @@ function proposeHandling(node) {
       finishAnswer(entry, "failed", [read, `The proposal was refused: ${error.message}`]);
     }
     render();
-  });
+  }).catch(shown(entry.label));
 }
 
 function syntheticValues(node) {
@@ -1659,14 +1664,14 @@ function syntheticValues(node) {
   };
   const verdict = model.latestVerdict(state.details.get(key)?.facts ?? []);
   if (verdict !== null) {
-    examples(verdict.fact.kind);
+    examples(verdict.fact.kind).catch(shown(entry.label));
     return;
   }
   const first = { label: entry.label };
   inquire(key, { inquiry: "verdict" }, first, async (inquiry, facts, detail) => {
     const found = model.latestVerdict(detail.facts);
     await examples(found?.fact.kind ?? "none");
-  }, () => finishAnswer(entry, "failed", first.lines));
+  }, () => finishAnswer(entry, "failed", first.lines)).catch(shown(entry.label));
 }
 
 function tryRule(node, form) {
@@ -1680,7 +1685,7 @@ function tryRule(node, form) {
   const body = { inquiry: "try_rule", rule: made.rule, ...(form.method === "expression" && form.where.trim() ? { where: form.where.trim() } : {}) };
   inquire(key, body, entry, async (inquiry, facts) => {
     finishAnswer(entry, "done", facts.length === 0 ? ["The trial wrote no facts."] : facts.map((fact) => model.describeFact(fact.fact)));
-  });
+  }).catch(shown(entry.label));
 }
 
 async function codeUse(node, detail) {
@@ -1777,7 +1782,7 @@ function chatBox(subject, key) {
       {
         onsubmit: (event) => {
           event.preventDefault();
-          ask(subject, key, (state.drafts.get(draftKey) ?? "").trim());
+          ask(subject, key, (state.drafts.get(draftKey) ?? "").trim()).catch(shown("The assistant couldn't answer"));
         },
       },
       el("input", {
@@ -2123,16 +2128,16 @@ function pickValues(values) {
   if (values === "synthetic") {
     // Real rows are dropped as soon as the person leaves them.
     preview.rows = [];
-    reloadPreview({ values });
+    reloadPreview({ values }).catch(shown("Couldn't preview the rows"));
     return;
   }
   if (state.consented) {
-    reloadPreview({ values });
+    reloadPreview({ values }).catch(shown("Couldn't preview the rows"));
     return;
   }
   consent(preview.table, () => {
     state.consented = true;
-    reloadPreview({ values: "real" });
+    reloadPreview({ values: "real" }).catch(shown("Couldn't preview the rows"));
   });
 }
 
@@ -2311,8 +2316,8 @@ function sizesTab() {
           form === null ? null : sizeEditor(form, sizes),
         ),
         assistantCard(null, null, [
-          button("Estimate this size", () => estimateSize(form, sizes), { class: "btn aibtn", disabled: form === null }),
-          button("Find large tables with no seed", () => largeUnseeded(form, sizes), { class: "btn aibtn" }),
+          button("Estimate this size", () => estimateSize(form, sizes).catch(shown("Couldn't estimate the size")), { class: "btn aibtn", disabled: form === null }),
+          button("Find large tables with no seed", () => largeUnseeded(form, sizes).catch(shown("Couldn't look for unseeded tables")), { class: "btn aibtn" }),
         ], form === null ? el("p", { class: "hint" }, "Pick a size to estimate it.") : null),
       ),
     ),
@@ -2350,7 +2355,7 @@ function sizeRow(size) {
 function rejectWithPrompt(decision, key) {
   const reason = window.prompt("Why reject it? The proposer reads your reason.");
   if (reason) {
-    decide(decision, "reject", key, reason);
+    decide(decision, "reject", key, reason).catch(shown("Couldn't reject"));
   }
 }
 
@@ -2447,13 +2452,19 @@ function sizeEditor(form, sizes) {
   );
 }
 
-function estimateSize(form) {
+/** The seeds a size being edited copies: its own, over those of the sizes it extends. */
+function formSeeds(form, sizes) {
+  const own = Object.fromEntries((form?.seeds ?? []).filter(([table]) => table.trim() !== "").map(([table, condition]) => [table.trim(), condition]));
+  return model.seedsWithBase(own, form?.extends, sizes);
+}
+
+async function estimateSize(form, sizes) {
   if (form === null) {
     return;
   }
   const key = `tab:${state.view.tab}`;
   const entry = addAnswer(key, `Estimate ${form.name || "this size"}`);
-  const seeds = form.seeds.filter(([table]) => table.trim() !== "");
+  const seeds = Object.entries(formSeeds(form, sizes));
   const lines = [];
   let total = 0;
   let counted = 0;
@@ -2488,12 +2499,10 @@ function estimateSize(form) {
       settle();
     });
   };
-  for (const [table, condition] of seeds) {
-    one(table.trim(), condition.trim());
-  }
+  await Promise.all(seeds.map(([table, condition]) => one(table.trim(), (condition ?? "").trim())));
 }
 
-async function largeUnseeded(form) {
+async function largeUnseeded(form, sizes) {
   const key = `tab:${state.view.tab}`;
   const entry = addAnswer(key, "Find large tables with no seed");
   const kept = [...state.tree.nodes.values()].filter((node) => node.level === "table" && model.dispositionOf(node) === "keep");
@@ -2512,8 +2521,7 @@ async function largeUnseeded(form) {
     }
   });
   await Promise.all(workers);
-  const seeds = Object.fromEntries((form?.seeds ?? []).filter(([table]) => table.trim() !== ""));
-  const found = model.unseeded(tables, seeds).slice(0, 15);
+  const found = model.unseeded(tables, formSeeds(form, sizes)).slice(0, 15);
   finishAnswer(entry, "done", [
     found.length === 0 ? "Every kept table with a known volume has a seed." : `${found.length} kept table${found.length === 1 ? "" : "s"} with no seed, copied whole, largest first:`,
     ...found.map((table) => `${table.key}: ${table.rows} rows${table.bytes ? `, ${table.bytes} bytes` : ""}`),
@@ -2784,7 +2792,7 @@ function codeTab() {
               owner ? iconButton("✕", "Remove code base", () => {
                 const reason = window.prompt(`Remove ${base.name}? Its uses stop counting as facts. Say why.`);
                 if (reason) {
-                  write(`code/${encodeURIComponent(base.name)}/remove`, { reasoning: reason }, base.key, `Removed ${base.name}`).then(loadFeatures).then(render);
+                  write(`code/${encodeURIComponent(base.name)}/remove`, { reasoning: reason }, base.key, `Removed ${base.name}`).then(loadFeatures).then(render).catch(shown("Couldn't remove the code base"));
                 }
               }, "no") : null,
             ),
@@ -2910,7 +2918,7 @@ function hooksTab() {
 function explainHook(hook) {
   const key = `tab:${state.view.tab}`;
   const sql = hook.sql.length > 1500 ? `${hook.sql.slice(0, 1500)}…` : hook.sql;
-  ask(null, key, `Explain hook ${hook.number}${hook.name ? ` (${hook.name})` : ""}, which declares it rewrites ${(hook.rewrites ?? []).join(", ") || "nothing"}. Its SQL:\n${sql}`);
+  ask(null, key, `Explain hook ${hook.number}${hook.name ? ` (${hook.name})` : ""}, which declares it rewrites ${(hook.rewrites ?? []).join(", ") || "nothing"}. Its SQL:\n${sql}`).catch(shown("The assistant couldn't answer"));
 }
 
 // The Changes drawer
@@ -2979,7 +2987,7 @@ function accessDrawer() {
   const revoke = (grant) => {
     const reason = window.prompt("Why revoke this grant?");
     if (reason) {
-      write(`grants/${grant.id}/revoke`, { reasoning: reason }, null, "Revoked the grant").then(loadAccess).then(render);
+      write(`grants/${grant.id}/revoke`, { reasoning: reason }, null, "Revoked the grant").then(loadAccess).then(render).catch(shown("Couldn't revoke the grant"));
     }
   };
   const list = (items, words) => (items.length === 0 ? el("p", { class: "hint" }, "None.") : el("ul", {}, items.map(words)));
@@ -3026,7 +3034,7 @@ function accessDrawer() {
                 button("Set budget", () => {
                   const budget = Object.fromEntries(["inquiries", "rows", "judge_calls"].filter((name) => draft(`budget-${name}`) !== "").map((name) => [name, Number(draft(`budget-${name}`))]));
                   const holder = draft("budget-holder").trim();
-                  write("budgets", { ...(holder ? { holder } : {}), budget, reasoning: reasonFor("budget") }, null, "Set the budget").then(loadAccess).then(render);
+                  write("budgets", { ...(holder ? { holder } : {}), budget, reasoning: reasonFor("budget") }, null, "Set the budget").then(loadAccess).then(render).catch(shown("Couldn't set the budget"));
                 }, { class: "btn primary" }),
               )
             : null,
@@ -3045,7 +3053,7 @@ function accessDrawer() {
           reasonInput("role"),
           button("Grant", () => {
             const within = draft("role-within").split(",").map((each) => each.trim()).filter(Boolean);
-            write("grants/roles", { holder: draft("role-holder").trim(), role: draft("role", "decider"), ...(within.length ? { within } : {}), reasoning: reasonFor("role") }, null, "Granted the role").then(loadAccess).then(render);
+            write("grants/roles", { holder: draft("role-holder").trim(), role: draft("role", "decider"), ...(within.length ? { within } : {}), reasoning: reasonFor("role") }, null, "Granted the role").then(loadAccess).then(render).catch(shown("Couldn't grant the role"));
           }, { class: "btn primary" }),
         )
       : null,
@@ -3065,7 +3073,7 @@ function accessDrawer() {
           reasonInput("agent"),
           button("Grant", () => {
             const split = (text) => text.split(",").map((each) => each.trim()).filter(Boolean);
-            write("grants/agents", { agent: draft("agent").trim(), accept: split(draft("agent-accept")), lock: draft("agent-lock") === "true", ...(split(draft("agent-within")).length ? { within: split(draft("agent-within")) } : {}), reasoning: reasonFor("agent") }, null, "Granted the agent").then(loadAccess).then(render);
+            write("grants/agents", { agent: draft("agent").trim(), accept: split(draft("agent-accept")), lock: draft("agent-lock") === "true", ...(split(draft("agent-within")).length ? { within: split(draft("agent-within")) } : {}), reasoning: reasonFor("agent") }, null, "Granted the agent").then(loadAccess).then(render).catch(shown("Couldn't grant the agent"));
           }, { class: "btn primary" }),
         )
       : null,
