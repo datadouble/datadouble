@@ -61,6 +61,8 @@ class Shot(TypedDict, total=False):
     """The elements the image keeps: the smallest box that holds them all."""
     height: int
     """The most of the crop to keep, from its top, in pixels."""
+    rows: str
+    """Elements a ``height`` cut keeps whole: the cut ends where the last one that fits ends."""
     viewport: int
     """The browser window's height for this shot, when 800 isn't enough."""
     marks: list[Mark]
@@ -129,7 +131,8 @@ SHOTS: list[Shot] = [
             ("wait", row("notes")),
         ],
         "crop": [".toolbar", ".pane.list"],
-        "height": 330,
+        "height": 420,
+        "rows": ROW,
         "marks": [
             {"box": ".toolbar .search", "label": "Name filter", "side": "left", "gutter": True},
             {

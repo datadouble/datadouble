@@ -618,9 +618,11 @@ export function formatHash(view) {
  * session.opened event) and `pulled` (the last pull's event, or 0 before any).
  */
 export function passes(node, view, marks) {
-  if (node.status === null || !view.show.includes(node.status)) {
-    return false;
-  }
+  return node.status !== null && view.show.includes(node.status) && matchesView(node, view, marks);
+}
+
+/** Whether a node passes the view's name filter and "changed since" filter, whatever its status. */
+export function matchesView(node, view, marks) {
   if (!nameMatches(view.q, node.key ?? node.fullName)) {
     return false;
   }
@@ -686,9 +688,23 @@ export function visibleRows(tree, view, marks, open, shown) {
   return rows;
 }
 
-/** How many subjects in the schema tree have each status; each has one, so they add up to the subjects. */
-export function statusCounts(tree) {
-  return Object.fromEntries(ORDER.map((id) => [id, tree.root.tally[id] ?? 0]));
+/**
+ * How many subjects in the schema tree have each status. Each has one, so
+ * the counts add up to the subjects. Given a view, only the subjects its
+ * name filter and "changed since" filter let through count, so the toggles
+ * count what the tree would show.
+ */
+export function statusCounts(tree, view = null, marks = null) {
+  if (view === null || (view.q.trim() === "" && view.changed === "all")) {
+    return Object.fromEntries(ORDER.map((id) => [id, tree.root.tally[id] ?? 0]));
+  }
+  const counts = Object.fromEntries(ORDER.map((id) => [id, 0]));
+  for (const node of tree.nodes.values()) {
+    if (node.status !== null && matchesView(node, view, marks)) {
+      counts[node.status] += 1;
+    }
+  }
+  return counts;
 }
 
 /** Whether a summary of a size, pattern, code base or policy waits for a person. */

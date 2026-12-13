@@ -354,6 +354,12 @@ def box_of(page: Page, selector: str) -> Box:
     return (found["x"], found["y"], found["x"] + found["width"], found["y"] + found["height"])
 
 
+def boxes_of(page: Page, selector: str) -> list[Box]:
+    """The boxes of every element on the page that matches, as left, top, right, bottom."""
+    found = [each.bounding_box() for each in page.locator(selector).all()]
+    return [(b["x"], b["y"], b["x"] + b["width"], b["y"] + b["height"]) for b in found if b]
+
+
 def union(boxes: list[Box]) -> Box:
     """The smallest box holding all of them."""
     return (
@@ -476,12 +482,12 @@ def frame(page: Page, shot: shots.Shot, marks: list[shots.Mark]) -> Image.Image:
     crop = union([box_of(page, selector) for selector in shot["crop"]])
     viewport = page.viewport_size or {"width": WIDTH, "height": HEIGHT}
     height = shot.get("height")
-    clip = (
-        max(crop[0], 0),
-        max(crop[1], 0),
-        min(crop[2], viewport["width"]),
-        min(crop[3] if height is None else crop[1] + height, viewport["height"]),
-    )
+    bottom = min(crop[3] if height is None else crop[1] + height, viewport["height"])
+    rows = shot.get("rows")
+    if height is not None and rows is not None:
+        ends = [b[3] for b in boxes_of(page, rows) if crop[1] < b[3] <= bottom]
+        bottom = max(ends, default=bottom)
+    clip = (max(crop[0], 0), max(crop[1], 0), min(crop[2], viewport["width"]), bottom)
     raw = page.screenshot(
         clip={"x": clip[0], "y": clip[1], "width": clip[2] - clip[0], "height": clip[3] - clip[1]}
     )
