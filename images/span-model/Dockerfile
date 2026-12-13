@@ -11,7 +11,6 @@ FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6
 
 ARG MODEL=knowledgator/gliner-pii-base-v1.0
 ARG REVISION=61726e0ad791dcab3e29339bbec3ad42ded65641
-ARG TORCH=2.15.0
 
 ENV PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
@@ -21,9 +20,11 @@ ENV PIP_NO_CACHE_DIR=1 \
     SPAN_MODEL=${MODEL} \
     SPAN_MODEL_DIR=/opt/model
 
+# Every package is pinned by hash; torch's +cpu build comes from PyTorch's index.
 COPY requirements.txt /opt/span-model/requirements.txt
-RUN pip install --root-user-action=ignore "torch==${TORCH}" --index-url https://download.pytorch.org/whl/cpu \
-    && pip install --root-user-action=ignore -r /opt/span-model/requirements.txt
+RUN pip install --root-user-action=ignore --require-hashes --no-deps \
+    --extra-index-url https://download.pytorch.org/whl/cpu \
+    -r /opt/span-model/requirements.txt
 
 # Only the PyTorch weights, the tokenizer and the configuration: not the ONNX
 # copies, which would triple the download.
