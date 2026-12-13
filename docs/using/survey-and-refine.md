@@ -121,8 +121,8 @@ its newest rows, and a sample of its values, which the PII detectors and
 the judge model read. It recorded what it found as facts in the survey,
 which holds counts and kinds, never values. From those facts it decided
 what the evidence supports: an `exclude` for `orders_backup_2023`, which
-looks like a backup, a fake for `customers.email`, a `scrub` rule for
-`customers.notes`, and so on. What it couldn't decide became questions,
+looks like a backup, fakes for `customers.name` and `customers.email`,
+and so on. What it couldn't decide became questions,
 such as which sizes the pipeline needs.
 
 The survey accepted its own decisions so that the specs render, but every
@@ -324,9 +324,17 @@ the database, the schema and the table, and first the source when the spec
 has more than one. The pane shows the subject's facts as chips, its
 handling or disposition with the actions your role allows, its questions,
 every decision with its reasoning and evidence, and its history, every
-event about it in order. A banner says when someone has claimed the
-subject, so a proposal may be coming, and when a lock holds it.
-[Decide the columns](#columns) walks through the pane.
+event about it in order. Evidence and history say what each fact or event
+was in plain words, such as "judge read it as email, 0.99" or "profile:
+240 sampled, 0 null". Their numbers, which the API and the event log use,
+show only when you hover over the dotted underline. A banner says when
+someone has claimed the subject, so a proposal may be coming, and when a
+lock holds it. [Decide the columns](#columns) walks through the pane.
+
+<figure markdown="span">
+  ![The bottom of the detail pane for customers.email with All decisions and History open: the accepted fake email decision with its reasoning, then seven events in plain words, such as survey recorded "profile: 240 sampled, 0 null", survey recorded "judge read it as email, 0.99", survey proposed fake: email, and ana recorded a code use in app/store.py](../assets/refine/column-history.png)
+  <figcaption>The history of <code>customers.email</code>, oldest first: what the survey found, the rule it proposed and accepted on its own finding, and the code use a person recorded. Hover over an underlined entry for its number.</figcaption>
+</figure>
 
 ### Assistant {#assistant-panel}
 
@@ -375,6 +383,13 @@ them, and warns about any table a spec keeps by name.
   <figcaption>Typing <code>tmp_*</code> lists the tables it would exclude before you save it. Check the list for a table you meant to keep.</figcaption>
 </figure>
 
+A pattern can't take out a table a person kept with its rows. The session
+refuses such a pattern and names the kept tables it matches, shown under
+the glob, and it refuses keeping a table a pattern covers, naming the
+pattern. Narrow the pattern or change those decisions first. Removing a
+pattern asks a question on each table it covered that has no disposition
+of its own, so none is left undecided.
+
 The tab's **Suggest patterns for dead tables** looks for groups of tables
 with no write in a number of days and no use in any code base, and offers
 to propose a pattern for each.
@@ -398,7 +413,8 @@ Each table in the coverage opens in the Schema tab. Code can prove a table
 is used. It can't prove a table is unused, since another program may read
 the same database, so treat the first list as candidates and check them
 with the people who own the tables. **Rescan** reads the code base again at
-its ref's newest commit.
+its ref's newest commit. Adding or removing a code base is a change the
+owner can undo like any other; a rescan isn't.
 
 ## 6. Decide the columns {#columns}
 
@@ -443,16 +459,22 @@ Rejecting needs a reason, which the proposer reads.
 
 ### Change {#change}
 
-`customers.notes` is free text. The survey proposed `scrub` for the emails
-and phone numbers it found in the sample, and the judge read the column as
-free text that also names people, which the patterns can't see. So change
-the rule: press **Change**, pick **Scrub**, tick `person` beside `email`
-and `phone_number`, and save. A change is proposed, accepted and put in
-place of the old decision in one step.
+To change a decision, press **Change** and pick another card. A column
+with no handling yet, where the judge read something personal, opens with
+the form already showing: nothing is picked, and the card the verdict
+suggests is outlined.
+
+`customers.notes` is such a column. The judge read it as free text, and
+the survey left it without a rule, so it is still kept real. Pick
+**Scrub**, the suggested card. Its Find list comes with `email` and
+`phone_number` ticked. Tick
+`person` too, since staff notes name people, which only the span model
+finds. Give a reason if you like, and press **Save handling**. A change is
+proposed, accepted and put in place of any old decision in one step.
 
 <figure markdown="span">
-  ![An animation of the handling form for customers.notes: Scrub is picked, person is ticked beside email and phone_number, a reason is typed, and the handling is saved](../assets/refine/column-change.gif)
-  <figcaption>Changing a rule in one step. Watch the Find list: <code>person</code> is ticked last, which makes the build run the span model over the column.</figcaption>
+  ![An animation of the handling form for customers.notes, step by step: the form opens with nothing picked and Scrub outlined as suggested; Scrub is picked and its Find list shows email and phone number ticked; person is ticked; the reason "It names people." is typed](../assets/refine/column-change.gif)
+  <figcaption>Each step of the change. Watch the Find list: <code>person</code> is ticked last, which makes the build run the span model over the column. Save handling then decides it.</figcaption>
 </figure>
 
 Before you save, **Try on sample**, under the form, runs the rule you are
@@ -529,7 +551,7 @@ undone itself.
 
 <figure markdown="span">
   ![An animation of the Changes drawer: the second change to products.description is undone first, which frees the Undo on the first change to it](../assets/refine/changes-undo.gif)
-  <figcaption>The older change to <code>products.description</code> says why it can't be undone yet. Undoing the newest change frees it.</figcaption>
+  <figcaption>The older change to <code>products.description</code> says why it can't be undone yet: who made the later change, and when. Undoing the newest change frees it.</figcaption>
 </figure>
 
 Undo never removes anything from the survey's log. It writes new events
@@ -543,6 +565,11 @@ changes a subject after your page showed it, the session refuses your
 change. The page reads the subject again, shows what changed, and keeps
 what you typed. Read the change, then decide again.
 
+When two people or agents propose the same choice, the second doesn't make
+a second proposal. It joins the open one as a supporter, with its own
+reasoning, and the detail pane names who supports each proposal, so there
+is still one proposal to decide.
+
 ## 7. Ask the assistant {#assistant}
 
 The assistant asks the judge model inside the boundary about the subject
@@ -552,10 +579,12 @@ never a real value. Each request spends your budget, if the owner set one.
 
 - **Propose a handling** asks the judge for a verdict on the column, then
   proposes the handling that verdict suggests, for a person to accept or
-  reject. The proposal's reasoning says why in a sentence: which kind the
-  judge read the column as, how sure it was, and why that kind gets that
-  handling. When the verdict suggests the current handling, it says so and
-  proposes nothing.
+  reject. The proposal's **Why** says which model read the column as what
+  kind and gives the judge's own one-sentence reason, then why that kind
+  gets that handling. A verdict with no reason says instead how sure the
+  judge was and how many of its calls agreed. The session drops a reason
+  that contains any value the judge read. When the verdict suggests the
+  current handling, it says so and proposes nothing.
 - **Show synthetic values** asks the judge for a few invented examples of
   what the column holds, checked against the sampled values so none is too
   close to a real one, and marked as made up.
@@ -566,13 +595,18 @@ never a real value. Each request spends your budget, if the owner set one.
   it failed on and why, and what the PII scan still finds in what it made.
 
 <figure markdown="span">
+  ![The Handling section for customers.notes after Propose a handling: the proposal scrub email, phone_number, person, address by ana, and under it the Why, which says the judge model read the column as free text, quotes its one-sentence reason, and says why free text gets a scrub](../assets/refine/column-why.png)
+  <figcaption>The proposal's <b>Why</b> carries the judge's own sentence, "Staff notes that sometimes name people and contacts", then why free text gets a scrub. Read it before you accept.</figcaption>
+</figure>
+
+<figure markdown="span">
   ![The assistant for customers.notes after Show synthetic values: several invented notes, each marked as made up, with how many sampled values it was checked against](../assets/refine/assistant-synthetic-values.png)
   <figcaption>Invented notes in the shape of the real ones. Each says how many sampled values it was checked against, so you know none of them is a real note.</figcaption>
 </figure>
 
 <figure markdown="span">
-  ![The handling form for customers.notes with Scrub picked and email and phone number ticked, and the assistant showing the trial's answer: changed 54 of 200, no errors, the PII scan finds nothing left](../assets/refine/assistant-try-on-sample.png)
-  <figcaption>Try on sample with <code>scrub</code> for emails and phone numbers. Its answer appears in the assistant: the rule changed 54 of 200 sampled values, failed on none, and the PII scan finds nothing left in what it made.</figcaption>
+  ![The handling form for customers.notes with Scrub picked and email and phone number ticked, and the assistant showing the trial's answer: changed 50 of 200, no errors, the PII scan finds nothing left](../assets/refine/assistant-try-on-sample.png)
+  <figcaption>Try on sample with <code>scrub</code> for emails and phone numbers. Its answer appears in the assistant: the rule changed 50 of 200 sampled values, failed on none, and the PII scan finds nothing left in what it made.</figcaption>
 </figure>
 
 Every answer is recorded in the survey as facts and proposals, just as an
@@ -622,8 +656,8 @@ changes with its value before and after. The arrow keys move between cells
 and Escape closes the inspector.
 
 <figure markdown="span">
-  ![The row preview of events with the inspector open on a payload cell: the JSON document as a tree before and after the proposed rule on $.user.email](../assets/refine/preview-inspector.png)
-  <figcaption>The inspector on one <code>payload</code> document. Compare the two trees at <code>$.user.email</code>: the proposed rule changes that value and nothing else.</figcaption>
+  ![The row preview of events with the inspector open on a payload cell: the JSON document as a tree before and after the proposed paths rule on $.user.email and $.user.ip](../assets/refine/preview-inspector.png)
+  <figcaption>The inspector on one <code>payload</code> document. Compare the two trees: the proposed rule fakes <code>$.user.email</code> and leaves <code>action</code> as it was.</figcaption>
 </figure>
 
 ### Real values {#real-values}
