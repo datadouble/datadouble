@@ -335,7 +335,9 @@ Only a person accepts a batch. Tell the person what the preview holds,
 especially the real values it keeps and what it skips, and settle the
 skipped subjects one by one. A whole database also needs its name typed.
 Events a batch wrote carry a `batch` field with its scope: a person
-accepted the pass over that scope, not each subject on its own.
+accepted the pass over that scope, not each subject on its own. A `keep` or
+`keep_real` a batch made or confirmed is not a person's rule, so a policy
+may still decide it.
 
 ## When a write is refused
 

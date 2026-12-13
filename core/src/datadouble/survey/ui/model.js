@@ -2117,6 +2117,22 @@ export function describeSkipped(skipped) {
 }
 
 /**
+ * What part of a scope a batch takes, as the view narrows the Schema tree:
+ * the statuses shown, what changed since, and the name filter.
+ */
+export function describeBatchView(view, filter = null) {
+  const shown = ORDER.filter((id) => view.show.includes(id)).map((id) => statusInfo(id).label);
+  const parts = [shown.length > 0 ? shown.join(", ") : "no status"];
+  if (view.changed !== "all") {
+    parts.push(CHANGED[view.changed].toLowerCase());
+  }
+  if (filter) {
+    parts.push(`matching ${filter}`);
+  }
+  return `Only what the tree shows: ${parts.join("; ")}.`;
+}
+
+/**
  * What a batch would write with the boxes ticked: how many decisions, how
  * many of them keep real values, and whether the Accept button works. A
  * database scope works only once the person typed its name.

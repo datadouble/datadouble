@@ -208,7 +208,7 @@ decisions, and only the ones its policy makes.
 | `decision.flagged_stale` | `decision`, `cause` | A decision whose ground changed: `cause` is a fact or decision it rests on. |
 | `decision.confirmed` | `decision`, `batch` | A person says a decision adopted from a starting spec, or one a session or an agent accepted, looks right. |
 | `decision.unconfirmed` | `decision`, `undoes` | An undo takes a confirmation back: the decision reads as adopted, or unreviewed, again. |
-| `decision.reopened` | `decision`, `undoes` | An undo takes a rejection back: the decision is a proposal again. |
+| `decision.reopened` | `decision`, `undoes` | An undo takes a rejection or an acceptance back: the decision is a proposal again. |
 | `question.asked` | `question`, `to`, `about` | A question, perhaps for one actor, perhaps about facts and decisions. |
 | `question.answered` | `question`, `answer` | An open question's answer. |
 | `question.withdrawn` | `question` | An open question no longer needed. |
@@ -393,8 +393,11 @@ usual, and it reads as reviewed, since a person looked at it.
 
 Two transitions exist only to undo a person's change, and carry `undoes`:
 
-- `decision.reopened` returns a rejected decision to `proposed`, with no
-  decider.
+- `decision.reopened` returns a rejected or accepted decision to
+  `proposed`, with no decider. An accepted one stops being current, and
+  loses its confirmation and stale flags, so it waits as it did before
+  anyone accepted it. Surveys written before this read the same, since
+  their `decision.reopened` events all follow a rejection.
 - `decision.accepted` makes a superseded decision current again, when no
   other decision is current on its subject and channel. It comes back as it
   was, with the same decider and the same adopted, confirmed or reviewed

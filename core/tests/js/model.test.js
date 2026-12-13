@@ -1628,6 +1628,18 @@ test("a batch's Accept works once something is ticked and a database is named", 
   assert.equal(model.batchChoice(database, { proposals: true, unreviewed: false }, " crm ").ready, true);
 });
 
+test("a batch's dialog says it takes only what the tree shows", () => {
+  assert.equal(
+    model.describeBatchView({ show: ["unreviewed", "proposed"], changed: "all" }),
+    "Only what the tree shows: Proposed, Unreviewed.",
+  );
+  assert.equal(
+    model.describeBatchView({ show: ["proposed"], changed: "pull" }, "*email*"),
+    "Only what the tree shows: Proposed; changed since the last pull; matching *email*.",
+  );
+  assert.equal(model.describeBatchView({ show: [], changed: "session" }), "Only what the tree shows: no status; changed since this session opened.");
+});
+
 test("Changes shows a batch as one entry, and a batch in a subject's history", () => {
   const batch = (counts, filter = null) => model.describeChange({ kind: "batch", subject: "crm.public", choice: null, before: "waiting", replaced: null, batch: { accepted: 0, confirmed: 0, kept: 0, filter, ...counts } });
   assert.deepEqual(batch({ accepted: 1, confirmed: 2, kept: 3 }), {

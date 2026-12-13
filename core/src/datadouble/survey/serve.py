@@ -1740,6 +1740,7 @@ def _plan(found: batching.Plan) -> JsonValue:
         "level": str(found.level),
         "confirm": found.name,
         "seq": found.seq,
+        "digest": found.digest,
         "proposals": _items(found.proposals),
         "unreviewed": _items(found.unreviewed),
         "skipped": [

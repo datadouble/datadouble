@@ -18,12 +18,18 @@ that no person has looked at. :func:`plan` works out, for a scope, what one
   that would replace a decision, and columns that need a handling chosen.
 
 A scope is a database, schema or table key, or a glob of keys, and holds
-every subject it names and everything inside them. A database, and a glob
+every subject it names and everything inside them. Like the Schema tree, a
+batch sees only what the view shows: the name filter, the statuses shown,
+and what changed since the session opened or the last pull. Its
+:attr:`Plan.digest` names what it would write, so a write can refuse once
+that is no longer what the person previewed. A database, and a glob
 that reaches more than one schema, is a **database scope**, which a person
 accepts only after typing the database's name (``confirm``).
 """
 
 import fnmatch
+import hashlib
+import json
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -100,6 +106,8 @@ class Item:
     choice: Choice
     decision: int | None
     """The decision it accepts or confirms; None for a keep, which makes a new one."""
+    rests_on: tuple[int, ...] = ()
+    """For a keep of a column's real values, the verdict it rests on."""
 
     @property
     def kind(self) -> str:
@@ -142,6 +150,20 @@ class Plan:
     unreviewed: list[Item] = field(default_factory=list[Item])
     skipped: list[Skipped] = field(default_factory=list[Skipped])
 
+    @property
+    def digest(self) -> str:
+        """What the batch would write, in short: one subject, action and decision after another.
+
+        A write compares it with the preview's, so it never writes what the
+        person didn't see, even when nothing it writes changed version.
+        """
+        named = [
+            [side, str(item.subject), item.action, item.kind, item.decision]
+            for side, items in (("proposals", self.proposals), ("unreviewed", self.unreviewed))
+            for item in items
+        ]
+        return hashlib.sha256(json.dumps(named).encode()).hexdigest()[:16]
+
 
 type Check = Callable[[SubjectKey, Choice], None]
 """The session's own check of a choice on a subject, which raises :class:`RefusedError`."""
@@ -159,6 +181,10 @@ class Asked:
     rewritten: frozenset[ColumnKey]
     """The columns a hook declares it rewrites, which so need no handling."""
     check: Check
+    show: frozenset[str] | None = None
+    """The statuses the view shows, as the Schema tree names them; None shows every one."""
+    since: int | None = None
+    """Only subjects that changed after this event, when the view asks for that."""
 
 
 def _namespaces(table: TableKey) -> Iterator[TableKey]:
@@ -271,9 +297,32 @@ def plan(state: State, asked: Asked) -> Plan:
     found = Plan(asked.scope, asked.filter, level, name, state.seq)
     paths = {key.column for key in subjects if isinstance(key, PathKey)}
     for key in subjects:
-        if asked.filter is None or name_matches(asked.filter, str(key)):
+        if (asked.filter is None or name_matches(asked.filter, str(key))) and _changed(
+            state, asked, key
+        ):
             _plan_subject(state, asked, key, paths, found)
     return found
+
+
+def _changed(state: State, asked: Asked, key: SubjectKey) -> bool:
+    """Whether the subject changed when the view asks, as the Schema tree's filter reads it."""
+    if asked.since is None:
+        return True
+    record = state.subject(key)
+    return record is not None and record.version > asked.since
+
+
+def _status(*, question: bool, stale: bool, proposed: bool, unreviewed: bool) -> str | None:
+    """The subject's status in the Schema tree, among those a batch acts on; None for others."""
+    for status, applies in (
+        ("question", question),
+        ("stale", stale),
+        ("proposed", proposed),
+        ("unreviewed", unreviewed),
+    ):
+        if applies:
+            return status
+    return None
 
 
 def _open(state: State, key: SubjectKey) -> tuple[list[DecisionRecord], bool, bool]:
@@ -306,7 +355,13 @@ def _plan_subject(
         if decision.review is Review.UNREVIEWED and decision.channel not in proposed
     ]
     kept = _kept(state, asked, key, paths, proposed)
-    if not (proposed or unreviewed or kept is not None or question or stale):
+    status = _status(
+        question=question,
+        stale=stale,
+        proposed=bool(proposed),
+        unreviewed=bool(unreviewed) or kept is not None,
+    )
+    if status is None or (asked.show is not None and status not in asked.show):
         return
     skip = _skip(state, asked, key, question=question, stale=stale)
     if skip is not None:
@@ -320,7 +375,7 @@ def _plan_subject(
     if isinstance(kept, Skipped):
         found.skipped.append(kept)
     elif kept is not None:
-        _plan_keep(state, asked, key, kept, found)
+        _plan_keep(state, asked, kept, found)
 
 
 def _skip(
@@ -381,12 +436,12 @@ def _refused(state: State, asked: Asked, key: SubjectKey, choice: Choice) -> Ski
     return None
 
 
-def _plan_keep(state: State, asked: Asked, key: SubjectKey, choice: Choice, found: Plan) -> None:
-    refused = _refused(state, asked, key, choice)
+def _plan_keep(state: State, asked: Asked, kept: Item, found: Plan) -> None:
+    refused = _refused(state, asked, kept.subject, kept.choice)
     if refused is not None:
         found.skipped.append(refused)
         return
-    found.unreviewed.append(Item(key, Action.KEEP, choice, None))
+    found.unreviewed.append(kept)
 
 
 def _kept(
@@ -395,14 +450,15 @@ def _kept(
     key: DataKey,
     paths: set[ColumnKey],
     proposed: Mapping[Channel, list[DecisionRecord]],
-) -> Choice | Skipped | None:
-    """What a build does with an undecided subject, as a choice a person can confirm.
+) -> Item | Skipped | None:
+    """What a build does with an undecided subject, as a keep a person can confirm.
 
     A table with no disposition is kept. A column or JSON path of a kept table
     with no handling keeps its real values, which a person confirms in one step
-    only when the judge found nothing personal in it; otherwise it is skipped,
-    since it needs a handling chosen. None when the subject is decided, a
-    proposal waits on it, or nothing needs deciding.
+    only when the judge found nothing personal in it, and the keep rests on
+    that verdict; otherwise it is skipped, since it needs a handling chosen.
+    None when the subject is decided, a proposal waits on it, or nothing needs
+    deciding.
     """
     if isinstance(key, TableKey):
         if (
@@ -411,16 +467,16 @@ def _kept(
             or state.covering(key, case_sensitive=asked.case_sensitive) is not None
         ):
             return None
-        return DispositionChoice(disposition=Disposition.KEEP)
+        return Item(key, Action.KEEP, DispositionChoice(disposition=Disposition.KEEP), None)
     if not _needs_handling(state, asked, key, paths) or Channel.HANDLING in proposed:
         return None
     judged = _judged(state, key)
-    if judged == "none":
-        return HandlingChoice(method=Method.KEEP_REAL)
+    if judged is not None and judged[0] == "none":
+        return Item(key, Action.KEEP, HandlingChoice(method=Method.KEEP_REAL), None, (judged[1],))
     reason = (
         "nobody has judged it; choose a handling"
         if judged is None
-        else f"the judge read it as {judged.replace('_', ' ')}; choose a handling"
+        else f"the judge read it as {judged[0].replace('_', ' ')}; choose a handling"
     )
     return Skipped(key, Skip.NEEDS_HANDLING, reason)
 
@@ -447,11 +503,11 @@ def _disposition(state: State, asked: Asked, table: TableKey) -> Disposition | N
     return None if covered is None else covered.disposition
 
 
-def _judged(state: State, key: SubjectKey) -> str | None:
-    """The kind the subject's newest verdict that still holds gives it; None without one."""
+def _judged(state: State, key: SubjectKey) -> tuple[str, int] | None:
+    """The kind the subject's newest verdict that still holds gives it, and that verdict."""
     record = state.subject(key)
     kinds = [
-        str(fact.fact.kind)
+        (str(fact.fact.kind), seq)
         for seq in sorted(() if record is None else record.facts)
         if (fact := state.facts[seq]).contradicted is None and isinstance(fact.fact, VerdictFact)
     ]

@@ -465,7 +465,14 @@ def undoing(
     subject, decision = record.subject, record.id
     seq = change.id if undoes is None else undoes
     match change.kind:
-        case ChangeKind.CHANGE | ChangeKind.ACCEPT:
+        case ChangeKind.ACCEPT | ChangeKind.REJECT:
+            # An acceptance of a proposal, like a rejection, leaves it proposed again.
+            return [
+                DecisionReopened(
+                    actor=actor, subject=subject, decision=decision, undoes=seq, reasoning=reasoning
+                )
+            ]
+        case ChangeKind.CHANGE:
             written: list[Undoing] = [
                 DecisionSuperseded(
                     actor=actor, subject=subject, decision=decision, undoes=seq, reasoning=reasoning
@@ -482,12 +489,6 @@ def undoing(
                     )
                 )
             return written
-        case ChangeKind.REJECT:
-            return [
-                DecisionReopened(
-                    actor=actor, subject=subject, decision=decision, undoes=seq, reasoning=reasoning
-                )
-            ]
         case ChangeKind.SUPERSEDE:
             return [
                 DecisionAccepted(
