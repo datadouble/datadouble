@@ -133,7 +133,7 @@ SHOTS: list[Shot] = [
         "marks": [
             {"box": ".toolbar .search", "label": "Name filter", "side": "left", "gutter": True},
             {
-                "box": ".toolbar .chip.st-unresolved",
+                "box": ".toolbar .chip.st-question",
                 "label": "Status toggles",
                 "side": "top",
                 "gutter": True,

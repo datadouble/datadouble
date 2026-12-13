@@ -72,7 +72,7 @@ of 1280 pixels, in the light color scheme.
 | File | State of the web view | What it shows |
 |---|---|---|
 | `regions.png` | The Schema tab, just after the owner URL opens, with `customers.notes` selected | The whole page with each region labelled: header, tabs, toolbar, tree, row buttons, detail pane, assistant panel, and the **Changes** button that opens the drawer |
-| `schema-filters.png` | Schema, with the unresolved, proposed, question and unreviewed toggles on and the name filter `customers.*` | The status toggles in their colors, the name filter, and the `customers` columns that wait for a person, most of them kept by default |
+| `schema-filters.png` | Schema, with the question, proposed, unresolved and unreviewed toggles on and the name filter `customers.*` | The status toggles in their colors, one count per status, the name filter, and the `customers` rows that wait for a person, each saying what a build will do and who said so |
 | `table-patterns.png` | Table patterns, after typing `tmp_*` with the disposition `exclude` | The tables the glob would match, listed under the field with their newest writes |
 | `code-tab.png` | Code, with one code base scanned | The code base's location, pinned commit, paths and uses, and its coverage: kept tables no code reads, and excluded tables some code does |
 | `column-detail.png` | Schema, `customers.email` selected, its handling being changed | Facts as chips, the handling grid with `fake` chosen and the faker kind `email`, the judge's suggestion outlined, and the assistant panel |
@@ -88,12 +88,6 @@ of 1280 pixels, in the light color scheme.
 | `sizes-tab.png` | Sizes, with `7d` picked, after **Estimate this size** | The sizes with what they extend, their windows and seeds, and the estimate's rows per seed table |
 | `sources-tab.png` | Sources | The source `app` and its connection variable `SHOP_DSN` by name, marked set, never its value, beside the note that sources come from the spec the session started with |
 | `hooks-tab.png` | Hooks | The hook's stage and SQL, its check naming the undeclared column, and the proposal to turn its constant update into a `fixed` rule |
-
-`column-public-data.png` waits on a change to the handling form: `public_data`
-is losing its separate Why public field, so the decision's Reason box is the
-explanation. Until that change is in, the image still shows the empty Why
-public field above the filled Reason box. Regenerate it once the change is
-in.
 
 ## Annotations {#annotations}
 
