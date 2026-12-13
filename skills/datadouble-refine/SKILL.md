@@ -151,7 +151,14 @@ a self-signed certificate, the fingerprint.
    then say why.
 10. **Repeat** until `list_subjects` is empty or holds only proposals
     waiting for a person. Then tell the person what you proposed and what is
-    waiting for them.
+    waiting for them. Point them at the session's web view
+    (`docs/using/refine.md#web-view`), at the session's address, never a URL
+    holding a token: its Schema tab shows what waits for them first, with
+    your proposals and reasoning, and they accept, reject, change or undo
+    there. Its assistant panel, and its box for requests in plain words
+    (`POST /assistant`), act for the signed-in person, not for you: never
+    call `/assistant` yourself, and never ask the person to run a plan on
+    your behalf.
 
 ## Grants and locks
 

@@ -957,126 +957,183 @@ A session serves a web page at its own address, `/`, for the people who
 decide. The page and the few files it loads are part of the session itself,
 so it works on a machine with no internet access: it loads nothing from
 anywhere else, and the session sends it with a Content-Security-Policy that
-allows only the session's own files and no inline script.
+allows only the session's own files and no inline script or style.
 
 Opening the owner URL signs the browser in and lands on the page. Anyone
 else opens a URL with their own token in `?token=`, which the owner gives
-them. The page has no token of its own: a browser that isn't signed in gets
-the page, which says how to sign in, and nothing from the survey.
+them, or signs in through the organization's provider when the session has
+one. A browser that isn't signed in gets the page, which says how to sign
+in, and nothing from the survey.
 
-The page keeps no state of its own. It reads the survey from the
+The page keeps no state of the survey's own. It reads the survey from the
 [API](refine-api.md) and follows the event stream, so what it shows is what
-the session holds, and a change anyone makes shows up within a moment.
+the session holds, and a change anyone makes shows up within a moment. What
+it keeps is what you are doing: the tab and subject in view, a form half
+filled in, the assistant's answers, a preview's rows. Every button calls
+the same API an agent calls, as you, so your role, your locks and your
+budget apply to what the page does exactly as they apply to a request you
+send yourself.
 
 The page's **Sign out** button ends the browser's sign-in, as
 [`POST /sign-out`](refine-api.md#post-sign-out) does. A sign-in also ends
 when it expires, when its token is revoked, and when the session restarts,
 since a session keeps sign-ins in memory only. The page then says so and
-stops: it doesn't keep reconnecting. Open the owner URL, or a new URL with
-a token, to sign in again. While the session is only unreachable, the page
-tries again, waiting longer each time, up to 30 seconds.
+stops: it doesn't keep reconnecting. Sign in again to carry on. While the
+session is only unreachable, the page tries again, waiting longer each time,
+up to 30 seconds.
 
-### The tree {#web-tree}
+### The page's layout {#web-layout}
 
-The survey shows as one tree: each database, its schemas for an engine
-with three-part names, their tables, each table's columns, and a JSON
-column's paths under it. Sources, sizes and code bases sit in a group of
-their own at the top. A table or column with no history of its own still
-appears when something under it has history.
+The header names the pipeline, says whether the page is live, when the
+session opened and when the survey was last pulled, and shows how far a
+running [judge pass](#judge-pass) has got. Its **Changes** button opens
+your changes this session, with how many you can still undo, and **Access**
+opens the claims, budgets, grants and locks.
 
-Each node shows its live decisions: what each one chooses, whether it is
-proposed or accepted, who last acted on it and when. Clicking a node's name
-opens its details: every decision with its reasoning, what it rests on and
-its evidence; the facts about it, as counts and shapes; its questions and
-inquiries; and its audit trail, every event about it in order. A closed
-node shows how many unresolved nodes are below it.
+Below it are the tabs: **Schema**, **Sources**, **Sizes**, **Table
+patterns**, and, when the session has them, **Code** and **Hooks**. Each
+tab's count is how many of its subjects wait for a person. The address's
+fragment keeps the tab, the subject in view and the filters, such as
+`#tab=schema&show=unresolved,proposed&s=crm.contacts.email`, so sending
+someone the address sends them the same view. The fragment never reaches
+the session, and it never holds a token.
 
-A node's children appear only when it opens, a hundred at a time, with a
-button for the next hundred. A survey of thousands of columns opens as fast
-as a small one.
+### Statuses {#web-unresolved}
 
-### What unresolved means {#web-unresolved}
+Every table and column has one status, shown as a colored stripe, an icon
+and a word, so color is never the only sign of it. They are, most urgent
+first:
 
-A node is **unresolved** when a question about it has no answer yet:
+- **Proposed** (◐): a proposal waits for a person.
+- **Unresolved** (⨯): a decision nobody has made or proposed yet. A table
+  is unresolved with no disposition, so nobody has decided whether to keep
+  it, keep only its structure (`structure_only`) or exclude it. A column or
+  JSON path of a kept table is unresolved with no handling. A table that a
+  table pattern's accepted `exclude` or `structure_only` matches has a
+  disposition through it, and its details name the pattern; where its own
+  disposition and a pattern's disagree, the one that copies less applies,
+  as in a build. The columns of a table that is excluded or copied without
+  rows need no handling. A JSON column whose paths are in the tree is
+  answered through its paths, and a path with no handling of its own by its
+  column's. A column a hook rewrites is handled by the hook.
+- **Question** (?): an open question.
+- **Stale** (⟳): an accepted decision rests on something that has changed.
+- **Unreviewed** (◇): only an agent or the session accepted the current
+  decision.
+- **Accepted** (✓): a person decided it.
+- **From spec** (≡): the decision was adopted from a starting spec and
+  nobody has confirmed it yet.
+- **Excluded** (⊘): the column's table is excluded.
 
-- a table with no accepted disposition, so nobody has decided whether to
-  keep it, keep only its structure (`structure_only`) or exclude it. A
-  table that a table pattern's accepted `exclude` or `structure_only`
-  matches has one: it shows a badge such as `exclude by tmp_*`, and its
-  details say which pattern and decision. Where its own disposition and a
-  pattern's disagree, the one that copies less applies, as in a build;
-- a column or JSON path of a kept table with no accepted handling, so
-  nobody has decided which rule it gets, if any. A JSON column whose paths
-  are in the tree is answered through its paths instead, and a path with no
-  handling of its own is answered by its column's. The columns of a table
-  that is excluded or copied without rows need no handling, since none of
-  their values are copied;
-- any subject with a proposed decision, a stale decision or an open
-  question. A stale decision counts even though it is accepted, since what
-  it rests on has changed.
+A column that needs no rule still needs a decision saying so, `keep_real`,
+`public_data` or `false_alarm`, before it stops being unresolved. A
+database or schema has no status of its own: a closed one shows how many of
+each status are below it.
 
-A database or schema has no decisions of its own, so it is unresolved only
-through what is below it. A column that needs no rule still needs a
-decision saying so, `keep_real`, `public_data` or `false_alarm`, before it
-stops being unresolved.
+### The Schema tab {#web-tree}
 
-### Toggles and filters {#web-toggles}
+The Schema tab lists the survey as a tree on the left: each database, its
+schemas for an engine with three-part names, their tables, each table's
+columns, and a JSON column's paths. The status chips above it choose which
+statuses show; by default the five that wait for a person do. The name
+filter narrows the tree to the tables and columns whose names match, and
+opens what leads to them: a plain word matches anywhere in a name, and a
+glob such as `orders.*` or `*email*` matches as a table pattern does.
+**Changed since** keeps what changed since the session opened or since the
+last pull.
 
-The toolbar's toggles choose what the tree shows:
+Each row says what its subject has now and, after an arrow, what a
+proposal would change it to. Its buttons do the common things without
+opening it: ✓ and ✕ accept or reject the newest proposal, ↳ answers a
+question, ✦ asks the judge to propose a handling for a column with none,
+and ✎ changes it. A row shows only the buttons your role there allows:
+anyone signed in asks, answers and proposes, so for a contributor ✎
+proposes a change instead, and only someone who decides there accepts and
+rejects. A question addressed to deciders or owners takes that role to
+answer. A node's children appear a hundred at a time, so a survey
+of thousands of columns opens as fast as a small one. The arrow keys move
+through the tree, and right and left open and close a node.
 
-- **Show databases**, **Show schemas** and **Show tables**. Hiding a level
-  lifts what is under it into the level above, named in full. With all
-  three hidden, every column is in one list.
-- **Show columns**. Hiding columns hides their JSON paths too, and leaves
-  tables as the tree's leaves.
-- **Unresolved only**, which shows the unresolved nodes and the nodes that
-  lead to them.
+Clicking a subject opens its details on the right: its facts as counts and
+shapes, its handling or disposition, its questions, every decision with its
+reasoning and evidence, and its history. A banner says when someone has
+[claimed](#claims) it, and when a [lock](#locks) holds it.
 
-The filter narrows the tree further, keeping the nodes that pass and what
-leads to them:
+### Deciding {#web-decide}
 
-- **Not reviewed by a person**: subjects with a live decision whose last
-  actor is the session or the `unknown` actor, such as the decisions a
-  `survey` run accepted and the proposals drift made from hand edits.
-- **Changed since this session opened**: subjects with an event after the
-  `session.opened` event.
-- **Changed since the last pull**: subjects with an event after the last
-  pull, or every subject before the first pull.
+What the details offer depends on your role at the subject. Someone who
+[decides there](#roles), a decider or an owner, sees:
 
-The toggles and the filter are kept in the address's fragment, such as
-`#hide=schemas,columns&unresolved=1&filter=pull`, so sending someone the
-address sends them the same view. The fragment never reaches the session,
-and it never holds a token.
+- **Accept** and **Reject** on a proposal. Rejecting needs a reason, which
+  the proposer reads; accepting doesn't.
+- **Looks right** on a decision adopted from a starting spec, which
+  [confirms](#change) it, and **Accept again** on one that is stale or that
+  only an agent or the session accepted.
+- **Change**, which opens the handling form: the ten methods as cards, the
+  rule's settings for the one picked, and an optional reason, except for
+  `public_data`, which needs one. Saving changes the subject in one step.
+  When the subject has no handling yet, the form is open from the start,
+  with the method a verdict suggests outlined.
+- **Lock**, which settles a decision, and **Lift the lock** on a lock you
+  may lift.
 
-### Accepting and rejecting {#web-decide}
+A contributor sees the same form with **Propose** instead of Save: what
+they pick goes to a decider as a proposal.
 
-A person signed in with the owner's role sees buttons on the decisions in a
-node's details: **Accept** and **Reject** on a proposal, **Accept again**
-on an accepted decision that is stale or that only a session accepted, and
-**Confirm** on one adopted from a starting spec. The page asks for a
-reason, which the survey keeps with the decision. Anyone
-else sees no buttons: for now the page shows them to the owner's role only,
-and deciders decide through the API.
+Every write sends the version of the subject the page showed. If someone
+changed the subject in the meantime, the session refuses, and the page
+reads the subject again, shows what changed and keeps what you typed. Read
+the change, then decide again.
 
-The page sends the version of the subject it showed. If someone changed the
-subject in the meantime, the session refuses with `409`, and the page reads
-the subject again, shows what changed and keeps the reason typed. Read the
-change, then decide again.
+After a change, a message at the bottom of the page says what it did, with
+**Undo**. The **Changes** drawer lists every change you made in the
+session, newest first, with **Undo** on each one that can still be undone,
+or why not. An owner can show everyone's changes there. Undo writes new
+events that put back what was there; it erases nothing.
+
+### The assistant {#web-assistant}
+
+The assistant panel beside a subject's details asks the judge model inside
+the boundary, through the same inquiries an agent asks. What it sends and
+gets back are names, counts, shapes, verdicts and made-up examples, never
+a real value. Each request spends your [budget](#budgets).
+
+- **Propose a handling** asks for a verdict on the column, then proposes
+  the handling that verdict suggests, resting on it, for a person to accept
+  or reject. When the verdict fits the current handling, it says so and
+  proposes nothing.
+- **Show synthetic values** asks the judge for a few examples of what the
+  column holds, checked against the sampled values' shape, and shows them
+  marked as made up, with how many sampled values each was checked against.
+- **How does the code use it?** lists the places in each code base that
+  read or write the column, scanning a code base first when it hasn't been.
+- **Try on sample**, in the handling form, runs the rule you are filling in
+  on the sample and shows what it would make.
+
+The box below the buttons takes a request in plain words, such as "fake
+these the same way as customers.email". The session's judge model turns it
+into a plan: what it understood, and the steps it would take, as the same
+calls these buttons make. Nothing happens until you press **Do it**; the
+page then sends each step as you, one after another, and stops at the first
+one the session refuses. The model reads the survey's names, decisions and
+facts to plan, never a value, and it can only plan calls the page itself
+makes. In a session with no judge model that can plan, such as one started
+without a spec, the first request says so and the box goes away.
 
 ### Previewing rows {#web-preview}
 
 A rule is easier to judge with whole rows in view than one column at a
 time. A table's details have a row preview: five of the table's rows, with
-more on request, sampled from the source by the session, inside the
-boundary. Two switches say what it shows.
+five more on each request, sampled from the source by the session, inside
+the boundary. Two switches say what it shows.
 
 **Rules** chooses which rules the rows go through: **With no masking**,
 **As the spec stands**, the accepted decisions, or **With proposals
 accepted**, which puts every open proposal on top. Each column's header
-shows its rule, and a column a proposal changes is marked. The rules run as
-a build runs them, so a preview shows what a copy of the table would hold.
-The one exception is an `expression` rule, which runs in the source's
-engine: its cells stay empty, and a `try_rule` inquiry shows what it makes.
+shows its rule, and **Only columns that change** hides the rest. The rules
+run as a build runs them, so a preview shows what a copy of the table would
+hold. The one exception is an `expression` rule, which runs in the source's
+engine: its cells stay empty, and **Try on sample** shows what it makes.
 
 **Values** chooses between **Synthetic**, the default, and **Real**. In
 Synthetic, every value that would be real, because no rule touches it, a
@@ -1085,10 +1142,18 @@ shape, in italic. An email is a fake email, a date a valid date, a phone
 number a fake phone number in the same layout, and other text the same
 characters with each letter and digit replaced. A value a rule makes, such
 as a fake, a hash or a null, shows as the rule makes it. No real value
-leaves the session in Synthetic, so anyone with a token may use it. A
-stand-in made from the same characters keeps what its shape needs: a text's length and where its
-letters, digits, spaces and punctuation fall, as a `format_preserving` rule
-keeps them, and the same value gets the same stand-in throughout a sample.
+leaves the session in Synthetic, so anyone signed in may use it. A stand-in
+made from the same characters keeps what its shape needs: a text's length
+and where its letters, digits, spaces and punctuation fall, as a
+`format_preserving` rule keeps them, and the same value gets the same
+stand-in throughout a sample.
+
+The grid scrolls both ways with its header fixed, and a header's edge drags
+to widen its column. Clicking a cell, or pressing Enter on it, shows its
+whole value beside the grid, a JSON document as a tree, and a cell a rule
+changes with its value before and after. The arrow keys move between cells
+and Escape closes the inspector. **Full width** gives the grid the whole
+page.
 
 Real values in a browser break the survey's rule that drivers never see a
 real value, so the Real switch is an exception, off unless the owner turns
@@ -1098,10 +1163,11 @@ it on:
   page shows no Real switch, and the session refuses a real preview.
 - Only the session's owner sees real values, never a contributor or an
   agent.
-- The first time in a session, the page asks the owner to affirm that the
-  browser and its machine count as inside the privacy boundary for this
+- The first time each time the page loads, it asks the owner to affirm that
+  the browser and its machine count as inside the privacy boundary for this
   data, and that they answer for leaks through screen sharing,
-  screenshots, caches, browser extensions or an unlocked machine.
+  screenshots, caches, browser extensions or an unlocked machine. While
+  real values show, a red bar says so.
 - The session tells the browser and any proxy not to keep a real response.
   The page holds real rows in memory only, and drops them when the switch
   goes back to Synthetic.
@@ -1109,6 +1175,51 @@ it on:
   and how many rows, never a value. The survey keeps a record of who saw
   which table's real rows and when, and a pull takes it into the committed
   survey.
+
+### Sources, sizes and table patterns {#web-tabs}
+
+The **Sources** tab lists each source with the names of its connection
+variables and whether each is set on the server, never a value. When one
+isn't, the tab says how to restart the session with it set: the
+deployment's own steps when the session was given them, or the general
+ones.
+
+The **Sizes** tab lists each size with what it extends, its window and its
+seed tables. Editing a size changes its seeds' conditions, and the window
+box rewrites every seed's window at once. **Estimate this size** counts
+each seed table's rows under its condition, and **Find large tables with no
+seed** lists the kept tables a size copies whole, largest first.
+
+The **Table patterns** tab lists each pattern with its disposition, how many
+tables it matches and their newest write. While you type a new glob, it
+shows the tables it would match, exactly as a build matches them, and warns
+about tables a spec keeps by name. **Suggest patterns for dead tables**
+looks for groups of tables with no write in a number of days and no use in
+any code base, and offers to propose a pattern for each.
+
+### Code and hooks {#web-code}
+
+The **Code** tab lists the code bases the survey has read, each with its
+revision, its paths, how many uses a scan found and when, with **Rescan**.
+Its coverage says which kept tables no code reads and which excluded tables
+some code uses; a table there opens in the Schema tab. An owner can add a
+code base: a git URL or a directory on the session's server, a ref, its
+paths, and the name of a server variable holding a token, never the token.
+
+The **Hooks** tab lists the spec's hooks in the order a build runs them,
+read-only: each one's SQL, the columns it says it rewrites, and whether a
+SQL parser found it writes exactly those. A column a hook rewrites shows
+as handled by the hook in the Schema tab. Edit hooks in the spec.
+
+### Access, claims and budgets {#web-access}
+
+The **Access** drawer shows who you are and your role, the open
+[claims](#claims), every actor's [budget](#budgets) and how much of it they
+used this hour, the [roles](#roles) granted within parts of the survey,
+[agents' grants](#agent-grants), the [locks](#locks) and, when the session
+has them, its policies. An owner grants and revokes roles and agents'
+grants, sets budgets and releases any claim there; anyone may release their
+own claim and lift a lock they may lift.
 
 ## Agents and MCP {#mcp}
 
