@@ -217,6 +217,12 @@ entry here says how to move to it.
   that records the person's `keep` or `keep_real`. `GET /subjects`
   summaries now carry `judged`, the kind the newest verdict gives the
   subject.
+- **The web view says what a number refers to**
+  ([#321](https://github.com/datadouble/datadouble/issues/321)).
+  Evidence, history, stale decisions and table pattern coverage read as
+  what the fact or event was, such as "judge read it as free text, 0.62",
+  with the number in a tooltip. A change's `why_not` in `GET /changes`
+  names who made the later change and when, rather than its number.
 - **`datadouble refine mcp` and the `datadouble-refine` skill**
   ([#298](https://github.com/datadouble/datadouble/issues/298), decision 202).
   An MCP server over standard input and output wraps a refine session's

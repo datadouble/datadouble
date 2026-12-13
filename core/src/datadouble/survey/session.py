@@ -1638,7 +1638,7 @@ class Refine:
                 raise NotFoundError(message)
             if caller.actor.id not in {change.actor.id, self.owner.id}:
                 message = (
-                    f"only {change.actor.id}, who made change {seq}, or the session's owner"
+                    f"only {change.actor.id}, who made the change, or the session's owner"
                     " can undo it"
                 )
                 raise rights.ForbiddenError(message)
@@ -1647,7 +1647,7 @@ class Refine:
             self._check_version(subject, request.if_version)
             reason = why_not(self.state, change, found)
             if reason is not None:
-                message = f"change {seq} can't be undone: {reason}"
+                message = f"the change can't be undone: {reason}"
                 raise RefusedError(message)
             if change.code is not None:
                 return self._undo_code(caller, change, change.code, request.reasoning)
