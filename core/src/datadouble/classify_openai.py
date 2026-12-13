@@ -26,7 +26,10 @@ verdict (:func:`judged`).
 
 An inquiry can also ask it for an example (:meth:`OpenAIJudge.example`): one
 invented value that looks like a column's values, written free of personal
-data, to explain a verdict to drivers who never see the real ones.
+data, to explain a verdict to drivers who never see the real ones. And the
+refine session's assistant asks it for a plan (:meth:`OpenAIJudge.plan`):
+the API calls a person's request in plain words would make, from the
+survey's state alone.
 """
 
 import http.client
@@ -37,7 +40,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from datadouble.classify import (
     Brief,
@@ -186,6 +189,20 @@ def _items(raw: object) -> list[object] | None:
         return None
 
 
+def _content(raw: object) -> object:
+    """The JSON a chat completion's first choice holds, parsed; None if it holds none."""
+    choices = _items(_field(raw, "choices")) or [None]
+    content = _field(_field(choices[0], "message"), "content")
+    try:
+        return json.loads(content) if isinstance(content, str) else None
+    except ValueError:
+        return None
+
+
+_PLAN_TOKENS = 8192
+"""The longest plan, in tokens: room for a reply and many steps."""
+
+
 @dataclass(slots=True)
 class OpenAIJudge:
     """``POST /chat/completions`` on an OpenAI-compatible server, one table a call."""
@@ -237,13 +254,7 @@ class OpenAIJudge:
         request = http_request(
             f"{self.url.rstrip('/')}/chat/completions", body, headers=self._headers()
         )
-        raw = self._send(request, brief.table)
-        choices = _items(_field(raw, "choices")) or [None]
-        content = _field(_field(choices[0], "message"), "content")
-        try:
-            parsed: object = json.loads(content) if isinstance(content, str) else None
-        except ValueError:
-            parsed = None
+        parsed = _content(self._send(request, f"judging {brief.table}"))
         return judged(brief, _field(parsed, "columns"))
 
     def example(
@@ -271,13 +282,7 @@ class OpenAIJudge:
         request = http_request(
             f"{self.url.rstrip('/')}/chat/completions", body, headers=self._headers()
         )
-        raw = self._send(request, brief.table)
-        choices = _items(_field(raw, "choices")) or [None]
-        content = _field(_field(choices[0], "message"), "content")
-        try:
-            parsed: object = json.loads(content) if isinstance(content, str) else None
-        except ValueError:
-            parsed = None
+        parsed = _content(self._send(request, f"judging {brief.table}"))
         example = _field(parsed, "example")
         if not isinstance(example, str) or not example.strip():
             return None
@@ -330,10 +335,37 @@ class OpenAIJudge:
             dict.fromkeys(item for item in named if isinstance(item, str) and item in listed)
         )
 
-    def _send(self, request: urllib.request.Request, table: str) -> object:
+    def plan(self, prompt: str, question: str, schema: Mapping[str, JsonValue]) -> object:
+        """The answer to ``question`` under the system ``prompt``, through ``schema``, parsed.
+
+        The refine session's assistant plans with it (:mod:`datadouble.survey.assistant`).
+        None for an answer that isn't JSON.
+        """
+        cap = {"max_completion_tokens": _PLAN_TOKENS} if self.cap_answers else {}
+        body = json.dumps(
+            {
+                "model": self.model,
+                "temperature": 0,
+                **cap,
+                "messages": [
+                    {"role": "system", "content": prompt},
+                    {"role": "user", "content": question},
+                ],
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {"name": "plan", "strict": False, "schema": schema},
+                },
+            }
+        ).encode()
+        request = http_request(
+            f"{self.url.rstrip('/')}/chat/completions", body, headers=self._headers()
+        )
+        return _content(self._send(request, "planning"))
+
+    def _send(self, request: urllib.request.Request, doing: str) -> object:
         """The parsed answer; :class:`Retry` tries a call that fails in transit again."""
         try:
-            return self.retry.send(self.opener, request, self.timeout, f"judging {table}")
+            return self.retry.send(self.opener, request, self.timeout, doing)
         except (OSError, ValueError, http.client.HTTPException) as error:
             raise self._failed(error) from error
 

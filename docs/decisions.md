@@ -3001,6 +3001,18 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 
 **Why:** Large surveys have many owners of their parts, and one owner deciding everything doesn't scale. Making roles and grants events, rather than token settings, keeps who may decide what next to the decisions it governs: it is committed with the survey, reviewed in the same pull request, and holds again when the survey is opened elsewhere. Additive grants keep the rule simple to reason about. Letting agents accept routine kinds saves people hundreds of clicks, and keeping those acceptances unreviewed keeps the count of what no person has looked at honest. Locks protect conclusions people reached in discussion without freezing the survey: a proposal against one still reaches the person who can answer it. A provider's sign-in spares the owner from handing out tokens to every person, and PyJWT, already in the lock file through the MCP SDK, checks signatures so the session doesn't have to.
 
+### 307. The assistant plans in the session, and the browser acts {#decision-307}
+
+**Decided:** A refine session has an assistant. A person types a request in plain words, and the session's judge model turns it into a plan of the API's ordinary writes. The session only plans, and the browser sends each write once the person confirms the plan. The [API](using/refine-api.md#post-assistant) documents it.
+
+- **The judge model plans, inside the boundary.** Only a generative `openai` judge plans, the model the session already runs for verdicts and examples. A session without one answers `503`, and no model outside the boundary is asked.
+- **The model reads state, never values.** Its question is built from the survey's state alone: keys, decisions, open questions, and facts, which hold counts, shapes, verdicts and invented examples.
+- **The plan is the API, checked.** A step is one of a fixed list of the web view's own writes, and its body is checked against that endpoint's request model before the person sees it. Anything else is dropped and counted.
+- **The browser acts, as the person.** The steps go out with the person's own sign-in, so roles, locks, agents' grants and budgets apply to each one as if the person had clicked the button. A plan needs no rights of its own, and any role may ask for one.
+- **A plan costs a judge call.** Each request spends one of the caller's judge calls, so the owner's budgets bound it like any other use of the model.
+
+**Why:** Refining a large survey takes many small, similar writes, and finding the right button and rule for each is slow for someone new to the survey. A model can turn "fake these like `customers.email`" into those writes, but a model that wrote by itself would need rights no person granted it, and would skip the checks every write passes. Planning in the session and acting in the browser keeps the model's part a suggestion, keeps every write the act of the person who confirmed it, and needs no new rules about what the assistant may do.
+
 ## Open
 
 No questions are open at present.

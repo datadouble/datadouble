@@ -123,6 +123,7 @@ from datadouble.survey import profiling
 from datadouble.survey import pull as pulling
 from datadouble.survey import session as refining
 from datadouble.survey import source as sourcing
+from datadouble.survey.assistant import Planner
 from datadouble.survey.first import SurveyRunError
 from datadouble.survey.profiling import DEFAULT_WINDOWS, ProfilingError
 from datadouble.survey.serve import DEFAULT_LISTEN, Listening, Reach, parse_listen, serve
@@ -1384,6 +1385,8 @@ def _sources(
         threading.Thread(
             target=refine.read_hooks, args=(reader, model[1].model), name="hook-reader", daemon=True
         ).start()
+    if model is not None and isinstance(model[0], Planner):
+        refine.planner, refine.planner_model = model[0], model[1].model
     if not judging_pass.wanted(refine.state):
         return None
     options = profiling.Options(work=request.state, timeout=request.timeout, windows=(), models=())

@@ -8,7 +8,8 @@ use it to read a survey, follow its changes, propose and decide, ask
 questions, and run inquiries. An agent can use it through the
 [MCP server](refine.md#mcp-server) instead. This page covers the conventions every
 endpoint shares, how a caller presents a token, then the endpoints that
-read, the event stream, the endpoints that write, claims and budgets, the
+read, the event stream, the endpoints that write and the assistant that plans
+writes, claims and budgets, the
 endpoints for roles, agents' grants and locks, the token endpoints, signing
 in through an organization's provider, the web view's files, and the errors.
 
@@ -379,7 +380,7 @@ optional where the body column says so; everywhere else it is required.
 | `POST /patterns/remove` | `glob`, optional `reasoning` | `decision.superseded` | the pattern |
 
 A contributor may propose, amend, ask, answer, withdraw, inquire, claim and
-release subjects, rescan code bases, record code uses and render. Accepting, rejecting, superseding,
+release subjects, rescan code bases, record code uses, render and ask the assistant. Accepting, rejecting, superseding,
 confirming and changing a decision, adding or removing a size or a table
 pattern, and undoing one's own change take a decider's role at the subject.
 Setting a budget, adding or removing a code base, and closing take the
@@ -546,6 +547,61 @@ each spec is rendered into its file. It takes no `reasoning` or
 ```json
 {"specs": [{"file": "crm-qa.yml", "text": "name: crm-qa\n..."}]}
 ```
+
+### `POST /assistant` {#post-assistant}
+
+A person can ask for something in plain words, such as "show me an example of
+what this column holds" or "fake these the same way as
+`crm.contacts.email`". The session asks its judge model, which runs inside
+the privacy boundary, to turn the request into a plan: the writes above that
+would carry it out. The endpoint only plans. It writes nothing and runs
+nothing, so like `POST /render` it takes no `reasoning` or `if_version`. The
+web view shows the plan, and once the person confirms it, the browser sends
+each step itself with the person's own sign-in. Their role, locks, grants
+and budget then apply to every step, as if they had clicked the buttons.
+
+The body holds the `request`, up to 2,000 characters, and optionally the
+`subject` the person has in view:
+
+```json
+{"request": "fake the name columns as names", "subject": "crm.contacts"}
+```
+
+The answer names the `model` that planned, gives its `reply`, the `steps` of
+its plan, and how many steps it `dropped`:
+
+```json
+{"model": "example/instruct-70b", "reply": "I'll fake the name column as names.", "steps": [{"method": "POST", "path": "changes", "body": {"subject": "crm.contacts.name", "choice": {"channel": "handling", "method": "fake", "rule": {"faker": "name"}}, "reasoning": "The column holds people's names."}, "says": "Fake crm.contacts.name as names", "version_of": "crm.contacts.name"}], "dropped": 0}
+```
+
+Each step is a `POST` to a `path` relative to the session's address:
+`decisions`, `decisions/{id}/accept`, `decisions/{id}/reject`,
+`decisions/{id}/confirm`, `changes`, `changes/{id}/undo`, `inquiries`,
+`questions`, `questions/{id}/answer`, `patterns`, `patterns/remove`, `sizes`
+or `sizes/remove`. The session checks each step's `body` against that
+endpoint's own body, and drops a step with any other path, a body that
+doesn't fit, or an id the survey doesn't have. A body holds no `if_version`.
+The browser sends the version of the subject `version_of` names, as the
+[table above](#writing) says, or the survey's version when it is null. A
+step the model gave no reason gets one that quotes the request, and `says`
+tells the person what the step does. A plan may have no steps when the model
+only answers in its `reply`. An answer the session can't read has none
+either, and its reply says so.
+
+The model never sees a real value. It reads the pipeline's name, the caller
+and their role, and the subject in view: its live decisions, its open
+questions, its facts, which hold counts, shapes, verdicts and invented
+examples, and for a table its columns. It also reads the decisions of the
+subjects the request names, the caller's own changes in the session, the
+sizes and table patterns, and up to 500 of the survey's table keys.
+
+Each request spends one of the caller's judge calls from their
+[budget](#budgets), and one made while any limit of that budget is used up
+gets `429 over_budget`. A session with no judge model that can plan answers
+`503 no_model`: one started without a spec, or whose judge isn't a
+generative `openai` model. A model that fails answers `502 model`, whose
+message quotes neither the request nor the answer. Any role may ask, and so
+may agents, since the endpoint writes nothing.
 
 ## Claims and budgets {#coordination}
 
@@ -778,10 +834,12 @@ that explains it:
 | 422 | `invalid_request` | The body doesn't fit the endpoint. `details` lists each problem's `location` and `problem`. |
 | 422 | `refused` | The survey's rules refuse the write, a key or a spec file can't be read, or a preview's parameters, table or sample can't be used. |
 | 423 | `locked` | A lock holds what the write would change, and the caller is not its locker or an owner. Propose the change instead. |
-| 429 | `over_budget` | An inquiry while one of its actor's budget limits is used up. The body also has the `actor`, the `limit`, how much is `allowed` and `used`, and `resets_at`, when it frees up, or null for a limit of 0. A `Retry-After` header gives the seconds to wait. |
+| 429 | `over_budget` | An inquiry, or a request to the assistant, while one of its actor's budget limits is used up. The body also has the `actor`, the `limit`, how much is `allowed` and `used`, and `resets_at`, when it frees up, or null for a limit of 0. A `Retry-After` header gives the seconds to wait. |
 | 429 | `too_many_inquiries` | An inquiry, while as many are running or waiting as the session takes (`--workers` plus `--queue`). Ask again once some have ended. |
 | 502 | `provider` | Signing in through the organization's provider, which couldn't be reached or answered with something the session can't use. |
+| 502 | `model` | A request to the assistant, whose judge model failed. The message quotes neither the request nor the model's answer. |
 | 503 | `no_source` | An inquiry or a preview, in a session started without a spec. |
+| 503 | `no_model` | A request to the assistant, in a session with no judge model that can plan: one started without a spec, or whose judge isn't a generative `openai` model. |
 
 A 409 is not a failure to report: the caller reads the missed events, decides
 again whether the write still makes sense, and retries it with the new
