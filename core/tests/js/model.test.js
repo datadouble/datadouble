@@ -1039,6 +1039,29 @@ test("dead tables are offered as patterns only when the glob matches nothing ali
   assert.deepEqual(model.deadPatterns([table("x_1", "2024-01-01", { covered: { glob: "x_*" } }), table("x_2", "2024-01-01")], new Set(), cutoff), []);
 });
 
+test("a size copies its own seeds over those of the sizes it extends", () => {
+  const size = (name, seeds, extended) => ({ name, choice: { channel: "sizes", seeds, ...(extended ? { extends: extended } : {}) } });
+  const sizes = [
+    size("qa", { "crm.contacts": "id < 1000", "crm.orders": "true" }),
+    size("dev", { "crm.contacts": "id < 100" }, "qa"),
+    { name: "proposed", choice: null },
+    size("loop", { "crm.a": "true" }, "loop"),
+  ];
+  // A seed for the same table replaces the base size's; the rest come through the chain.
+  assert.deepEqual(model.seedsWithBase({ "crm.notes": "true" }, "dev", sizes), {
+    "crm.contacts": "id < 100",
+    "crm.orders": "true",
+    "crm.notes": "true",
+  });
+  assert.deepEqual(model.seedsWithBase({ "crm.contacts": "id < 5" }, "qa", sizes), { "crm.contacts": "id < 5", "crm.orders": "true" });
+  // No base, a base with no accepted decision, an unknown one, and a loop.
+  assert.deepEqual(model.seedsWithBase({ a: "1" }, "", sizes), { a: "1" });
+  assert.deepEqual(model.seedsWithBase({ a: "1" }, "proposed", sizes), { a: "1" });
+  assert.deepEqual(model.seedsWithBase({ a: "1" }, "gone", sizes), { a: "1" });
+  assert.deepEqual(model.seedsWithBase({}, "loop", sizes), { "crm.a": "true" });
+  assert.deepEqual(model.seedsWithBase({}, "qa", [{ name: "qa", choice: { channel: "sizes" } }]), {});
+});
+
 test("unseeded tables are the kept ones with a volume and no seed, largest first", () => {
   const tables = [
     { key: "crm.contacts", rows: 10 },
@@ -1107,7 +1130,22 @@ test("Markdown becomes headings, paragraphs, lists and code blocks, never HTML",
     { type: "code", text: "never closed" },
   ]);
   assert.deepEqual(model.markdownBlocks("a\r\nb"), [{ type: "p", text: "a b" }]);
-  assert.deepEqual(model.markdownBlocks(""), []);
+  assert.deepEqual(model.markdownBlocks(""), []);  // Spaces after a marker are dropped, however many.
+  assert.deepEqual(model.markdownBlocks("##    Spaced\n-   item"), [
+    { type: "h", level: 2, text: "Spaced" },
+    { type: "ul", items: ["item"] },
+  ]);
+});
+
+test("Markdown reads a long run of spaces in linear time", () => {
+  // Markers, long runs of whitespace and a line separator: input that makes a pattern whose
+  // parts can take the same spaces try each way of splitting them.
+  const spaces = " ".repeat(50_000);
+  const text = [`#${spaces}\u2028x`, `-${spaces}\u2028x`, `1.${spaces}\u2028x`, `${spaces}-`, `#######${spaces}`].join("\n");
+  const started = performance.now();
+  const blocks = model.markdownBlocks(text);
+  assert.ok(performance.now() - started < 250, "parsing took too long");
+  assert.deepEqual(blocks.map((block) => block.type), ["h", "ul", "ol", "p"]);
 });
 
 test("a line of Markdown splits into plain text and inline code", () => {
