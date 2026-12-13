@@ -188,23 +188,72 @@ test("a schema level appears for three-part names, quoted parts and all", () => 
   assert.equal(tree.nodes.get('db.public."order items".id').name, "id");
 });
 
-test("unresolved means a question about a subject has no answer yet", () => {
+test("a subject is unresolved when the session says so, for the session's reasons", () => {
   const { nodes } = small();
+  const unresolved = [...nodes.values()].filter((node) => node.unresolved).map((node) => node.id);
+  assert.deepEqual(unresolved, ["crm.contacts.name", "shop.orders", "shop.orders.note"]);
   assert.deepEqual(nodes.get("crm.contacts").reasons, []);
-  assert.deepEqual(nodes.get("crm.contacts.email").reasons, []);
-  assert.deepEqual(nodes.get("crm.contacts.name").reasons, ["no handling", "proposed"]);
-  assert.deepEqual(nodes.get("crm.contacts.phone").reasons, ["no handling"]);
-  // A table with no history of its own has no disposition yet.
-  assert.deepEqual(nodes.get("crm.leads").reasons, ["no disposition"]);
-  // A JSON column is answered through its paths.
-  assert.deepEqual(nodes.get("crm.leads.payload").reasons, []);
-  assert.deepEqual(nodes.get("crm.leads.payload:$.phone").reasons, []);
-  assert.deepEqual(nodes.get("crm.leads.payload:$.city").reasons, ["no handling"]);
+  assert.deepEqual(nodes.get("crm.contacts.name").reasons, ["proposed"]);
+  // Nobody decided these, which blocks nothing: a build keeps them.
+  assert.deepEqual(nodes.get("crm.contacts.phone").reasons, []);
+  assert.deepEqual(nodes.get("crm.leads").reasons, []);
+  assert.deepEqual(nodes.get("crm.leads.payload:$.city").reasons, []);
   assert.deepEqual(nodes.get("shop.orders").reasons, ["stale"]);
   assert.deepEqual(nodes.get("shop.orders.note").reasons, ["open question"]);
-  // An excluded table's columns copy no values, so need no handling.
-  assert.deepEqual(nodes.get("shop.audit.who").reasons, []);
   assert.deepEqual(nodes.get("database:crm").reasons, []);
+});
+
+test("what a build does with a subject nobody decided is said in words", () => {
+  const { nodes } = small();
+  const kept = Object.fromEntries([...nodes.values()].filter((node) => node.kept !== null).map((node) => [node.id, node.kept]));
+  assert.deepEqual(kept, {
+    "crm.contacts.name": "Kept real: nobody has judged it yet",
+    "crm.contacts.phone": "Kept real: nobody has judged it yet",
+    // A table with no history of its own has no disposition yet.
+    "crm.leads": "Kept: no disposition yet",
+    // A JSON column is answered through its paths.
+    "crm.leads.payload:$.city": "Kept real: nobody has judged it yet",
+  });
+  // An excluded table's columns copy no values.
+  assert.equal(nodes.get("shop.audit.who").kept, null);
+  const column = (options) =>
+    model.buildTree([summary("crm.t", "table", null, { decided: { disposition: HUMAN } }), summary("crm.t.c", "column", "crm.t", options)], 2).nodes.get("crm.t.c");
+  assert.equal(column({ judged: "none" }).kept, "Kept real: the judge found nothing personal");
+  assert.equal(column({ judged: "phone_number" }).kept, "Kept real: no handling yet, though the judge read it as phone number");
+  assert.equal(model.confirmable(column({ judged: "none" })), true);
+  assert.equal(model.confirmable(column({ judged: "email" })), false);
+  assert.equal(model.confirmable(column({})), false);
+  assert.equal(model.confirmable(column({ judged: "none", decided: { handling: HUMAN } })), false);
+  assert.equal(model.confirmable(nodes.get("crm.leads")), true);
+});
+
+test("a fresh survey reads mostly unreviewed, and only what the session counts unresolved as unresolved", () => {
+  // As a survey leaves a shop: tables kept by default, a few personal columns
+  // handled by the survey, one question, and the rest judged nothing personal.
+  const summaries = [];
+  for (const table of ["shop.customers", "shop.orders", "shop.products", "shop.reviews"]) {
+    summaries.push(summary(table, "table", null));
+    for (const name of ["id", "created_at", "status", "total", "sku"]) {
+      summaries.push(summary(`${table}.${name}`, "column", table, { judged: "none" }));
+    }
+  }
+  summaries.push(summary("shop.customers.email", "column", "shop.customers", { judged: "email", decided: { handling: SESSION }, choices: { handling: FAKE_NAME } }));
+  summaries.push(summary("shop.reviews.body", "column", "shop.reviews", { judged: "free_text", questions: [7] }));
+  const tree = model.buildTree(summaries, 2);
+  const counts = model.statusCounts(tree);
+  assert.deepEqual(counts, { unresolved: 1, proposed: 0, question: 1, stale: 0, unreviewed: 25, accepted: 0, adopted: 0, excluded: 0 });
+  const id = tree.nodes.get("shop.orders.id");
+  assert.equal(id.status, "unreviewed");
+  assert.equal(model.rowSummary(id).text, "Kept real: the judge found nothing personal");
+  assert.deepEqual(model.rowActions(id, "owner").map((each) => each.action), ["confirm", "ask", "change"]);
+  assert.deepEqual(model.rowActions(id, "owner")[0], { action: "confirm", icon: "✓", label: "Confirm: keep real" });
+  assert.deepEqual(model.rowActions(id, "contributor").map((each) => each.action), ["ask", "change"]);
+  assert.deepEqual(model.rowActions(tree.nodes.get("shop.orders"), "decider")[0], { action: "confirm", icon: "✓", label: "Confirm: keep" });
+  // The Unresolved toggle shows what the session counts unresolved, whatever its own status.
+  const view = { ...model.DEFAULT_VIEW, show: ["unresolved"] };
+  const shown = model.visibleRows(tree, view, { session: 0, pulled: 0 }, new Set(["database:shop", "shop.reviews"]), new Map());
+  assert.deepEqual(shown.map((row) => row.node.id), ["database:shop", "shop.reviews", "shop.reviews.body"]);
+  assert.equal(tree.nodes.get("shop.reviews.body").status, "question");
 });
 
 test("each subject gets the most urgent status that applies", () => {
@@ -215,11 +264,11 @@ test("each subject gets the most urgent status that applies", () => {
     "crm.contacts": "accepted",
     "crm.contacts.email": "accepted",
     "crm.contacts.name": "proposed",
-    "crm.contacts.phone": "unresolved",
-    "crm.leads": "unresolved",
+    "crm.contacts.phone": "unreviewed",
+    "crm.leads": "unreviewed",
     "crm.leads.payload": null,
     "crm.leads.payload:$.phone": "unreviewed",
-    "crm.leads.payload:$.city": "unresolved",
+    "crm.leads.payload:$.city": "unreviewed",
     "database:shop": null,
     "shop.orders": "stale",
     "shop.orders.note": "question",
@@ -229,7 +278,7 @@ test("each subject gets the most urgent status that applies", () => {
   });
 });
 
-test("a proposal outranks a missing decision, then question, stale and unreviewed in turn", () => {
+test("a proposal outranks a question, then stale, then what is unreviewed or kept by default", () => {
   const status = (options, kind = "column") => {
     const key = kind === "table" ? "crm.t" : "crm.t.c";
     const summaries = kind === "table" ? [summary(key, "table", null, options)] : [summary("crm.t", "table", null, { decided: { disposition: HUMAN } }), summary(key, "column", "crm.t", options)];
@@ -237,9 +286,9 @@ test("a proposal outranks a missing decision, then question, stale and unreviewe
   };
   assert.equal(status({ proposals: [FAKE_NAME] }), "proposed");
   assert.equal(status({ proposals: [{ channel: "disposition", disposition: "keep" }] }, "table"), "proposed");
-  assert.equal(status({}), "unresolved");
-  assert.equal(status({}, "table"), "unresolved");
-  assert.equal(status({ questions: [1] }), "unresolved");
+  assert.equal(status({}), "unreviewed");
+  assert.equal(status({}, "table"), "unreviewed");
+  assert.equal(status({ questions: [1] }), "question");
   assert.equal(status({ decided: { handling: HUMAN }, questions: [1], stale: [2], proposals: [FAKE_NAME] }), "proposed");
   assert.equal(status({ decided: { handling: SESSION }, questions: [1], stale: [2] }), "question");
   assert.equal(status({ decided: { handling: SESSION }, stale: [2] }), "stale");
@@ -309,7 +358,8 @@ test("a column a hook rewrites needs no handling, and its paths none either", ()
   assert.deepEqual(nodes.get("crm.contacts.email").reasons, []);
   assert.equal(nodes.get("crm.contacts.email").status, "accepted");
   assert.deepEqual(nodes.get("crm.contacts.extra:$.city").reasons, []);
-  assert.deepEqual(nodes.get("crm.contacts.name").reasons, ["no handling"]);
+  assert.equal(nodes.get("crm.contacts.name").kept, "Kept real: nobody has judged it yet");
+  assert.equal(nodes.get("crm.contacts.email").kept, null);
   assert.deepEqual(model.rowSummary(nodes.get("crm.contacts.email")), { text: "rewritten by mask.sql", proposed: null, pattern: null });
 });
 
@@ -338,7 +388,8 @@ test("a table a pattern covers takes the pattern's disposition, the stronger of 
   assert.equal(model.dispositionOf(nodes.get("crm.log_plain")), "structure_only");
   assert.equal(nodes.get("crm.log_plain").status, "accepted");
   assert.deepEqual(nodes.get("crm.log_plain.id").reasons, []);
-  assert.deepEqual(nodes.get("crm.plain").reasons, ["no disposition"]);
+  assert.equal(nodes.get("crm.plain").kept, "Kept: no disposition yet");
+  assert.equal(nodes.get("crm.temp_1").kept, null);
   assert.equal(model.dispositionOf(nodes.get("crm.plain")), undefined);
   assert.equal(nodes.has("crm.gone"), false);
   assert.deepEqual(model.rowSummary(nodes.get("crm.log_plain")), { text: "structure only by log_*", proposed: null, pattern: "log_*" });
@@ -351,19 +402,19 @@ test("a table a pattern covers takes the pattern's disposition, the stronger of 
 test("a node counts what is below it, by status, and knows the worst of it", () => {
   const tree = small();
   const crm = tree.nodes.get("database:crm");
-  assert.equal(crm.below, 4);
+  assert.equal(crm.below, 1);
   assert.equal(tree.nodes.get("database:shop").below, 2);
-  assert.equal(tree.root.below, 6);
-  assert.equal(crm.worst, "unresolved");
+  assert.equal(tree.root.below, 3);
+  assert.equal(crm.worst, "proposed");
   assert.equal(tree.nodes.get("database:shop").worst, "question");
   assert.equal(tree.nodes.get("shop.audit").worst, "excluded");
-  assert.deepEqual(tree.nodes.get("crm.contacts").tally, { accepted: 1, proposed: 1, unresolved: 1 });
+  assert.deepEqual(tree.nodes.get("crm.contacts").tally, { accepted: 1, proposed: 1, unreviewed: 1 });
   assert.deepEqual(model.statusCounts(tree), {
     unresolved: 3,
     proposed: 1,
     question: 1,
     stale: 1,
-    unreviewed: 1,
+    unreviewed: 4,
     accepted: 2,
     adopted: 1,
     excluded: 2,
@@ -562,8 +613,8 @@ test("a row says its current decision, and a proposal beside it", () => {
   const { nodes } = small();
   assert.deepEqual(model.rowSummary(nodes.get("crm.contacts")), { text: "keep", proposed: null, pattern: null });
   assert.deepEqual(model.rowSummary(nodes.get("crm.contacts.email")), { text: "keep real", proposed: null, pattern: null });
-  assert.deepEqual(model.rowSummary(nodes.get("crm.contacts.name")), { text: "no handling", proposed: "fake: name", pattern: null });
-  assert.deepEqual(model.rowSummary(nodes.get("crm.leads")), { text: "no disposition", proposed: null, pattern: null });
+  assert.deepEqual(model.rowSummary(nodes.get("crm.contacts.name")), { text: "Kept real", proposed: "fake: name", pattern: null });
+  assert.deepEqual(model.rowSummary(nodes.get("crm.leads")), { text: "Kept: no disposition yet", proposed: null, pattern: null });
   assert.deepEqual(model.rowSummary(nodes.get("shop.audit.who")), { text: "", proposed: null, pattern: null });
   assert.deepEqual(model.rowSummary(nodes.get("database:crm")), { text: "", proposed: null, pattern: null });
 });
@@ -1326,7 +1377,7 @@ test("a survey of 5,000 columns builds and shows fast", () => {
   let started = performance.now();
   const tree = model.buildTree(summaries, 3);
   const built = performance.now() - started;
-  assert.deepEqual(model.statusCounts(tree), { unresolved: 0, proposed: 100, question: 0, stale: 0, unreviewed: 4900, accepted: 500, adopted: 0, excluded: 0 });
+  assert.deepEqual(model.statusCounts(tree), { unresolved: 100, proposed: 100, question: 0, stale: 0, unreviewed: 4900, accepted: 500, adopted: 0, excluded: 0 });
 
   const timed = (view, open, shown = new Map()) => {
     const begun = performance.now();

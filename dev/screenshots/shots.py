@@ -125,7 +125,7 @@ SHOTS: list[Shot] = [
     {
         "name": "schema-filters.png",
         "steps": [
-            ("open", "q=customers.*&show=unresolved,proposed,question"),
+            ("open", "q=customers.*&show=unresolved,proposed,question,unreviewed"),
             ("wait", row("notes")),
         ],
         "crop": [".toolbar", ".pane.list"],
@@ -137,7 +137,7 @@ SHOTS: list[Shot] = [
                 "label": "Status toggles",
                 "side": "top",
                 "gutter": True,
-                "span": ".toolbar .chip.st-question",
+                "span": ".toolbar .chip.st-unreviewed",
             },
         ],
     },
@@ -212,6 +212,28 @@ SHOTS: list[Shot] = [
         "marks": [
             {"box": cell("Public data"), "label": "Chosen", "side": "right"},
             {"box": field("Why public"), "label": "Why it is public", "side": "right"},
+        ],
+    },
+    {
+        "name": "column-kept.png",
+        "steps": [
+            ("open", f"s={EVENTS}.payload:$.action"),
+            ("wait", f"{DETAIL} button:has-text('Confirm')"),
+        ],
+        "crop": [f"{DETAIL} .card:has(h3:text-is('Handling'))"],
+        "marks": [
+            {
+                "box": f"{DETAIL} .current",
+                "label": "What a build does now",
+                "side": "right",
+                "gutter": True,
+            },
+            {
+                "box": f"{DETAIL} button:has-text('Confirm')",
+                "label": "Make it your decision",
+                "side": "bottom",
+                "gutter": True,
+            },
         ],
     },
     {

@@ -31,6 +31,7 @@ function defaultChoice(channel) {
  * - `adopted`: the accepted decisions came from the starting spec.
  * - `proposals` lists open proposals' choices; `proposed` lists bare ids of more.
  * - `stale`, `questions` and `rewrittenBy` fill those lists as given.
+ * - `judged` is the kind the newest verdict gives it, if any.
  */
 export function summary(key, kind, parent, options = {}) {
   const current = {};
@@ -72,6 +73,7 @@ export function summary(key, kind, parent, options = {}) {
     questions: options.questions ?? [],
     inquiries: [],
     unresolved: Boolean(proposed.length || options.stale?.length || options.questions?.length),
+    judged: options.judged ?? null,
     live,
     locks: [],
   };

@@ -72,12 +72,13 @@ of 1280 pixels, in the light color scheme.
 | File | State of the web view | What it shows |
 |---|---|---|
 | `regions.png` | The Schema tab, just after the owner URL opens, with `customers.notes` selected | The whole page with each region labelled: header, tabs, toolbar, tree, row buttons, detail pane, assistant panel, and the **Changes** button that opens the drawer |
-| `schema-filters.png` | Schema, with only the unresolved, proposed and question toggles on and the name filter `customers.*` | The status toggles in their colors, the name filter, and the `customers` columns that still need a person |
+| `schema-filters.png` | Schema, with the unresolved, proposed, question and unreviewed toggles on and the name filter `customers.*` | The status toggles in their colors, the name filter, and the `customers` columns that wait for a person, most of them kept by default |
 | `table-patterns.png` | Table patterns, after typing `tmp_*` with the disposition `exclude` | The tables the glob would match, listed under the field with their newest writes |
 | `code-tab.png` | Code, with one code base scanned | The code base's location, pinned commit, paths and uses, and its coverage: kept tables no code reads, and excluded tables some code does |
 | `column-detail.png` | Schema, `customers.email` selected, its handling being changed | Facts as chips, the handling grid with `fake` chosen and the faker kind `email`, the judge's suggestion outlined, and the assistant panel |
 | `column-change.gif` | Schema, `customers.notes`, choosing a handling | `scrub` chosen in the grid, `person` ticked beside `email` and `phone_number`, and a reason typed |
 | `column-public-data.png` | Schema, `vendors.contact_phone`, choosing `public_data` | The `public_data` cell chosen, with why the values are public filled in |
+| `column-kept.png` | Schema, the JSON path `events.payload:$.action`, which the judge found nothing personal in and nobody has decided | The path reads as Unreviewed with what a build does with it, and Confirm records it as a person's `keep_real` |
 | `changes-undo.gif` | The Changes drawer, after several changes | Changes newest first, each with what it replaced; one Undo waits because a later change touched the same subject, and undoing the newest frees it |
 | `assistant-synthetic-values.png` | `customers.notes`, after **Show synthetic values** | Several invented notes, each with how many sampled values it was checked against |
 | `assistant-try-on-sample.png` | `customers.notes`, after **Try on sample** with `scrub` | The values changed, the errors and what the PII scan still finds, as counts |

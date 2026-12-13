@@ -20,6 +20,7 @@ from test_survey_mcp import Tool, drive, listed_at, tool_object
 from test_survey_serve import served
 from test_survey_session import ANA, BEN, MAPPER, NEW, Rows
 
+from datadouble.classify import Judged
 from datadouble.names import ColumnName
 from datadouble.spec import parse_spec
 from datadouble.survey import session as sessions
@@ -40,12 +41,14 @@ from datadouble.survey.model import (
     DecisionSupported,
     DecisionUnconfirmed,
     EventEvidence,
+    FactContradicted,
     FactObserved,
     HandlingChoice,
     KeyContext,
     Method,
     Role,
     ShapeFact,
+    VerdictFact,
     VolumeFact,
 )
 from datadouble.survey.pull import Session
@@ -635,6 +638,29 @@ def test_restart_help_and_connection_variables(
         }
     ]
     assert "secret" not in client.get("/survey").text
+
+
+def test_a_summary_says_what_the_newest_verdict_judged(
+    client: httpx.Client, refine: Refine
+) -> None:
+    def judged() -> object:
+        return read(client, f"/subjects/{EMAIL}")["judged"].value
+
+    def verdict(kind: Judged) -> int:
+        fact = VerdictFact(kind=kind, confidence=0.9, agreed=1, calls=1, model="judge")
+        return refine.record(FactObserved(actor=ACTOR, subject=column(EMAIL), fact=fact)).seq
+
+    refine.record(
+        FactObserved(actor=ACTOR, subject=column(EMAIL), fact=ShapeFact(sampled=1, nulls=0))
+    )
+    assert judged() is None
+    verdict(Judged.NONE)
+    assert judged() == "none"
+    newest = verdict(Judged.EMAIL)
+    listed = R(client.get("/subjects").json())["subjects"]
+    assert [each["judged"].value for each in listed] == ["email"]
+    refine.record(FactContradicted(actor=ACTOR, subject=column(EMAIL), fact=newest))
+    assert judged() == "none"
 
 
 def test_a_table_summary_names_the_source_that_holds_it(

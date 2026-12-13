@@ -208,6 +208,15 @@ entry here says how to move to it.
   than by pixel. The
   [screenshots](https://datadouble.tightlinesoftware.com/project/screenshots/)
   page says how to regenerate, change and add them.
+- **Web view statuses follow the session's**
+  ([#321](https://github.com/datadouble/datadouble/issues/321)).
+  A subject reads as Unresolved in the web view only when the session
+  counts it unresolved. A table nobody decided, or a column with no
+  handling, reads as Unreviewed and says what a build does with it, such as
+  "Kept real: the judge found nothing personal", with a Confirm button
+  that records the person's `keep` or `keep_real`. `GET /subjects`
+  summaries now carry `judged`, the kind the newest verdict gives the
+  subject.
 - **`datadouble refine mcp` and the `datadouble-refine` skill**
   ([#298](https://github.com/datadouble/datadouble/issues/298), decision 202).
   An MCP server over standard input and output wraps a refine session's
