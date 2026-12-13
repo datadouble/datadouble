@@ -15,10 +15,11 @@ entry here says how to move to it.
 - **A `fixed` anonymization rule**
   ([#313](https://github.com/datadouble/datadouble/issues/313), decision 210).
   `fixed: "0.0.0.0"` sets every value of a column, or of a JSON path, to one
-  value: a string, number, boolean or `null`. It works on every engine with
-  column rules. The plan refuses a value the column can't store: too long,
-  of the wrong type, with characters its character set lacks, or in a
-  column in a unique index. The PostgreSQL and MySQL catalogs now record
+  value: a string, number, boolean or `null`. It fills text, integer,
+  decimal, float, boolean, date and timestamp columns, on every engine with
+  column rules. The plan refuses a value the column can't store: of the
+  wrong kind, too long, beyond a decimal's precision, with characters its
+  character set lacks, or in a column in a unique index. The PostgreSQL and MySQL catalogs now record
   each column's unique indexes and narrow character set for that check. A
   survey proposes, renders and reads back `fixed` as a handling method.
 - **Public data in a survey**

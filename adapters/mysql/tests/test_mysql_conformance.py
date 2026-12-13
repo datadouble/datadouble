@@ -218,6 +218,10 @@ def harness() -> EngineHarness:
         ),
         scratch=scratch,
         runtime=runtime_for_tests(),
+        typed_columns=(
+            ColumnRef(table=TableName.of("sakila", "rental"), column=ColumnName("return_date")),
+            ColumnRef(table=TableName.of("sakila", "payment"), column=ColumnName("amount")),
+        ),
         chunks=True,
     )
 

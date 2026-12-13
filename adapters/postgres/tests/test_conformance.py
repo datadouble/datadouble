@@ -219,6 +219,23 @@ def harness() -> EngineHarness:
         ),
         scratch=scratch,
         runtime=runtime_for_tests(),
+        typed_columns=(
+            ColumnRef(
+                table=TableName.of("datadouble", "public", "customer"),
+                column=ColumnName("create_date"),
+            ),
+            ColumnRef(
+                table=TableName.of("datadouble", "public", "customer"),
+                column=ColumnName("activebool"),
+            ),
+            ColumnRef(
+                table=TableName.of("datadouble", "public", "rental"),
+                column=ColumnName("return_date"),
+            ),
+            ColumnRef(
+                table=TableName.of("datadouble", "public", "payment"), column=ColumnName("amount")
+            ),
+        ),
         chunks=True,
     )
 

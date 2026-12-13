@@ -34,6 +34,7 @@ from datadouble.catalog import (
 from datadouble.charsets import checker
 from datadouble.classify import JUDGES, VARIABLE, ClassifyError, ModelEntry, load_models
 from datadouble.closure import Closure, GroupInput, Packaging, Pulled, RowsRule, close
+from datadouble.fixed import stored, unstorable
 from datadouble.images import version_line
 from datadouble.jsonpath import PathError, parse_path
 from datadouble.locales import PACKS, Detector, Pack
@@ -55,6 +56,7 @@ from datadouble.spec import (
     FakerKind,
     FakerRule,
     FixedRule,
+    FixedValue,
     FormatPreservingRule,
     HashRule,
     ImageFormat,
@@ -1015,8 +1017,8 @@ class _Planner:
                 modelled = self.with_model(ref, _nulled(rule))
                 self.check_rule(ref, column, modelled, key_columns)
                 limit = self.capabilities.limit(column)
-                if isinstance(modelled, FixedRule) and (text := modelled.text()) is not None:
-                    found = unfixable(column, modelled, text, limit)
+                if isinstance(modelled, FixedRule):
+                    found = unfixable(column, modelled.fixed, limit)
                     self.problems.extend(f"{ref} {problem}" for problem in found)
                 planned.append(
                     PlannedRule(
@@ -1525,17 +1527,16 @@ def _nulled(rule: Rule) -> Rule:
     return rule
 
 
-_INTEGER_RANGE = range(-(2**63), 2**63)
-"""The integers every engine's widest integer column holds."""
+def unfixable(column: Column, value: FixedValue, limit: Limit | None) -> list[str]:
+    """Why ``column`` can't store ``value`` in every row, beyond its kind and type.
 
-
-def unfixable(column: Column, rule: FixedRule, text: str, limit: Limit | None) -> list[str]:
-    """Why ``column`` can't store ``rule``'s value, as ``text``, in every row, beyond its kind.
-
-    The value must fit the column's length and character set, an integer must
-    fit a 64-bit column, and the column must not be in a unique index, since
-    two rows would then share a value.
+    The value's text must fit the column's length and character set, and the
+    column must not be in a unique index, since two rows would then share a
+    value. A null value, or one :func:`misfit` refuses, has nothing to check.
     """
+    if value is None or unstorable(column, value) is not None:
+        return []
+    text = stored(value, column.kind)
     problems: list[str] = []
     if limit is not None and not limit.fits(text):
         problems.append(f"holds at most {limit}, and the fixed value is {limit.length(text)} long")
@@ -1545,9 +1546,6 @@ def unfixable(column: Column, rule: FixedRule, text: str, limit: Limit | None) -
             f"stores the {column.charset} character set, which can't hold every character"
             " of the fixed value"
         )
-    fixed = rule.fixed
-    if column.kind is ColumnKind.INTEGER and isinstance(fixed, int) and fixed not in _INTEGER_RANGE:
-        problems.append("is an integer column, and the fixed value is out of its range")
     if column.unique:
         problems.append(
             "is in a unique index, so no two rows can share the fixed value; use a faker"
@@ -1577,9 +1575,7 @@ def misfit(column: Column, rule: Rule, *, json_text: bool) -> str | None:
         case NullRule() | FixedRule(fixed=None):
             return None if column.nullable else "cannot be null, so the null rule cannot apply"
         case FixedRule():
-            # A text column stores any value as its text; an integer column, an integer.
-            integer = isinstance(rule.fixed, int) and not isinstance(rule.fixed, bool)
-            allowed = _TEXT_OR_INTEGER if integer else _TEXT
+            return unstorable(column, rule.fixed)
         case ExpressionRule():
             return None
         case _:

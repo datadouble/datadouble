@@ -55,6 +55,11 @@ def harness() -> EngineHarness:
         sample_column=ColumnRef(table=TableName.of("customers"), column=ColumnName("email")),
         scratch=_scratch,
         runtime=runtime_for_tests(),
+        typed_columns=(
+            ColumnRef(table=TableName.of("customers"), column=ColumnName("active")),
+            ColumnRef(table=TableName.of("customers"), column=ColumnName("create_date")),
+            ColumnRef(table=TableName.of("payments"), column=ColumnName("amount")),
+        ),
     )
 
 

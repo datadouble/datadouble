@@ -54,6 +54,7 @@ from faker import Faker
 from datadouble import progress
 from datadouble.catalog import ColumnKind, Limit
 from datadouble.classify import Classifier, ClassifyError, Kind
+from datadouble.fixed import FixedValueError, stored
 from datadouble.jsonpath import (
     DuplicateMemberError,
     Json,
@@ -114,13 +115,16 @@ class AnonymizeError(Exception):
     """Replacement values that cannot be generated as the rules require."""
 
 
-def _fixed(rule: FixedRule) -> str:
-    """A fixed value's text, as a column stores it."""
-    text = rule.text()
-    if text is None:
+def _fixed(rule: FixedRule, kind: ColumnKind) -> str:
+    """A fixed value's text, as a column of ``kind`` stores it."""
+    if rule.fixed is None:
         message = "fixed: null sets a column to null, as the null rule does, and makes no text"
         raise AnonymizeError(message)
-    return text
+    try:
+        return stored(rule.fixed, kind)
+    except FixedValueError as error:
+        message = f"the fixed value doesn't fit: the column {error}"
+        raise AnonymizeError(message) from None
 
 
 type ValueRule = FakerRule | HashRule | FormatPreservingRule | FixedRule | ScrubRule | PathsRule
@@ -278,7 +282,7 @@ class Anonymizer:
                 luhn = rule.format_preserving.luhn
                 return self.preserve_format(value, luhn=luhn, attempt=attempt)
             case FixedRule():
-                return _fixed(rule)
+                return _fixed(rule, kind)
             case ScrubRule():
                 return self.scrub(rule.scrub, value, rule.model)
             case PathsRule():

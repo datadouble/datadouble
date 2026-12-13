@@ -22,13 +22,14 @@ import uuid
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, ExitStack, closing
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Protocol
 
 import pytest
 from pydantic import BaseModel, JsonValue, TypeAdapter
 
-from datadouble.catalog import CatalogLock, write_lock
+from datadouble.catalog import CatalogLock, Column, ColumnKind, write_lock
 from datadouble.engine import EngineAdapter, Tooling, unmet
 from datadouble.images import ImageSummary, unpack
 from datadouble.names import ColumnName, ColumnRef, Generation, GroupName, TableName
@@ -48,6 +49,7 @@ from datadouble.run import (
 from datadouble.spec import (
     ExpressionRule,
     FixedRule,
+    FixedValue,
     ImageFormat,
     NullRule,
     Spec,
@@ -112,6 +114,10 @@ class EngineHarness:
     """Whether the source has point-in-time snapshots; without, each read sees the data then."""
     chunks: bool = False
     """Whether ``transform`` splits tables into chunks of ``transform.chunk_rows``."""
+    typed_columns: tuple[ColumnRef, ...] = ()
+    """Columns of the sample's copied rows, each a date, timestamp, boolean,
+    decimal or float column the sample spec gives no rule, that hold values
+    and are in no key or unique index. A ``fixed`` rule fills each one."""
 
     def with_runtime(self, spec: str) -> str:
         """``spec`` with the harness's runtime added."""
@@ -271,6 +277,66 @@ def _compared_format(harness: EngineHarness) -> ImageFormat:
     """
     formats = harness.engine.capabilities().formats
     return ImageFormat.LOGICAL if ImageFormat.LOGICAL in formats else formats[0]
+
+
+_FIXED: dict[ColumnKind, FixedValue] = {
+    ColumnKind.DATE: "2001-02-03",
+    ColumnKind.TIMESTAMP: "2001-02-03 04:05:06",
+    ColumnKind.BOOLEAN: True,
+    ColumnKind.DECIMAL: 1,
+    ColumnKind.FLOAT: 12.5,
+}
+"""The fixed value the suite writes in a typed column of each kind."""
+
+_TEXTS: dict[ColumnKind, str] = {
+    ColumnKind.DATE: "2001-02-03",
+    ColumnKind.TIMESTAMP: "2001-02-03 04:05:06",
+    ColumnKind.BOOLEAN: "true",
+    ColumnKind.DECIMAL: "1",
+    ColumnKind.FLOAT: "12.5",
+}
+"""What a restored copy shows for each fixed value, before :func:`_normal`."""
+
+
+def _normal(kind: ColumnKind, text: str) -> str:
+    """A restored value's text in one form for its kind, whatever the engine wrote.
+
+    Engines write dates and times with a ``T`` or a space, a sign column, a
+    fraction or a zone; booleans as ``1``, ``t`` or ``true``; and numbers
+    with or without trailing zeros.
+    """
+    text = text.strip()
+    match kind:
+        case ColumnKind.BOOLEAN:
+            return str(text.lower() in {"1", "t", "true"})
+        case ColumnKind.DECIMAL | ColumnKind.FLOAT:
+            return str(Decimal(text).normalize())
+        case ColumnKind.DATE:
+            return text[: len("2001-02-03")]
+        case _:
+            return text.replace("T", " ")[: len("2001-02-03 04:05:06")]
+
+
+def _column_of(lock: CatalogLock, column: ColumnRef) -> Column:
+    """``column`` as the lock's catalog has it."""
+    table = lock.catalog.table(column.table)
+    found = None if table is None else table.column(column.column)
+    assert found is not None, f"the catalog has no {column}"
+    return found
+
+
+def _kind(lock: CatalogLock, column: ColumnRef) -> ColumnKind:
+    kind = _column_of(lock, column).kind
+    assert kind in _FIXED, f"{column} is a {kind} column, not one of {sorted(_FIXED)}"
+    return kind
+
+
+def _key(anonymize: Mapping[str, object], column: ColumnRef) -> str:
+    """The sample spec's ``anonymize`` key for ``column``'s table, or its last name if none."""
+    name = column.table.name.lower()
+    return next(
+        (key for key in anonymize if key.rsplit(".", 1)[-1].lower() == name), column.table.name
+    )
 
 
 def _names(table: str, name: str, column: ColumnRef) -> bool:
@@ -603,10 +669,12 @@ class EngineConformance:
         assert restored["whole"] == restored["chunked"]
 
     def test_fixed_values_fill_a_column(self, harness: EngineHarness, tmp_path: Path) -> None:
-        """A ``fixed`` rule on the sample column gives every row that held a value the same one.
+        """A ``fixed`` rule gives every row that held a value the same one, of any kind.
 
-        The sample column is in no unique index, where the plan would refuse
-        the rule; the planner's own tests cover that refusal.
+        The sample column takes text, and each of the harness's typed columns
+        a value of its own kind, which the engine stores as that type. The
+        sample column is in no unique index, where the plan would refuse the
+        rule; the planner's own tests cover that refusal.
         """
         builds = _Builds(harness, tmp_path)
         sample = builds.sample()
@@ -621,16 +689,23 @@ class EngineConformance:
             for table, columns in sample.anonymize.items()
         }
         assert anonymize != sample.anonymize, "the sample spec has no rule for its column"
+        lock = builds.lock(sample.working.connection)
+        kinds = {typed: _kind(lock, typed) for typed in harness.typed_columns}
+        for typed, kind in kinds.items():
+            key = _key(anonymize, typed)
+            anonymize[key] = {**anonymize.get(key, {}), typed.column: FixedRule(fixed=_FIXED[kind])}
         spec = sample.model_copy(update={"anonymize": anonymize})
-        lock = builds.lock(spec.working.connection)
+        found = _column_of(lock, column)
+        assert not found.unique, f"{column} is in a unique index"
         options = PlanOptions(formats=(_compared_format(harness),))
-        listed = lock.catalog.table(column.table)
-        found = None if listed is None else listed.column(column.column)
-        assert found is None or not found.unique, f"{column} is in a unique index"
         result = builds.run(spec, lock, "fixed", stages=_BUILD, options=options)
         assert not result.failed(), result.verification
-        restored = builds.restored_values(result, result.images[0], [column], "fixed")
+        columns = [column, *kinds]
+        restored = builds.restored_values(result, result.images[0], columns, "fixed")
         assert restored[str(column)] == {value}
+        for typed, kind in kinds.items():
+            held = {_normal(kind, text) for text in restored[str(typed)]}
+            assert held == {_normal(kind, _TEXTS[kind])}, f"{typed} holds {held}"
 
     def test_physical_images_carry_accounts(self, harness: EngineHarness, tmp_path: Path) -> None:
         """An engine offering ``accounts`` builds and verifies an image with two of them."""

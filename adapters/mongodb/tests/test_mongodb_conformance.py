@@ -151,6 +151,9 @@ def harness() -> EngineHarness:
         sample_column=ColumnRef(table=TableName.of("cinema", "users"), column=ColumnName("email")),
         scratch=scratch,
         runtime=runtime_for_tests(),
+        typed_columns=(
+            ColumnRef(table=TableName.of("cinema", "comments"), column=ColumnName("posted")),
+        ),
     )
 
 

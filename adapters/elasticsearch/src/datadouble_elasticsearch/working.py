@@ -25,12 +25,13 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, JsonValue
 
 from datadouble import progress
-from datadouble.catalog import Requirement
+from datadouble.catalog import ColumnKind, Requirement
 from datadouble.engine import EngineError, RestoredImage, TableCount, Transformation, one_extract
 from datadouble.files import copy_tree
+from datadouble.fixed import stored
 from datadouble.names import ColumnName, ColumnRef, TableName
 from datadouble.planner import Fixup, Plan, PlannedGroup, PlannedRule
-from datadouble.spec import ExpressionRule, Hook, ImageFormat, NullRule
+from datadouble.spec import ExpressionRule, FixedRule, Hook, ImageFormat, NullRule
 from datadouble.subset import Edge, EdgeMode
 from datadouble_elasticsearch.client import Client, Document, as_document, as_list, document
 from datadouble_elasticsearch.client import path as request_path
@@ -207,12 +208,41 @@ def _replaceable(value: object) -> bool:
     return isinstance(value, str | int) and not isinstance(value, bool)
 
 
+_TYPED = frozenset({ColumnKind.BOOLEAN, ColumnKind.FLOAT, ColumnKind.DECIMAL, ColumnKind.TIMESTAMP})
+"""Kinds of field a fixed value fills with JSON of the field's own type, not text."""
+
+
+def typed_fixed(rule: PlannedRule) -> JsonValue:
+    """The JSON a fixed rule writes in a boolean, number or date field; None for other rules.
+
+    A date is written as ISO 8601 with a ``T``, which every date field's
+    default format reads.
+    """
+    if not isinstance(rule.rule, FixedRule) or rule.kind not in _TYPED:
+        return None
+    text = stored(rule.rule.fixed, rule.kind)
+    match rule.kind:
+        case ColumnKind.BOOLEAN:
+            return text == "1"
+        case ColumnKind.TIMESTAMP:
+            return text.replace(" ", "T")
+        case _:
+            return float(text)
+
+
 def changer(rule: PlannedRule, mapping: Mapping[str, str]) -> Callable[[object], object]:
-    """What a value rule does to a field: null it, or swap each value for its replacement."""
+    """What a value rule does to a field: null it, or swap each value for its replacement.
+
+    A fixed value in a boolean, number or date field replaces every value
+    there, whatever its JSON type.
+    """
     if isinstance(rule.rule, NullRule):
         return lambda _: None
+    fixed = typed_fixed(rule)
 
     def swap(value: object) -> object:
+        if fixed is not None and as_document(value) is None and value is not None:
+            return fixed
         if _replaceable(value) and str(value) in mapping:
             return _typed(value, mapping[str(value)])
         return value
