@@ -24,6 +24,7 @@ from datadouble.planner import SourceCatalog, collisions, merge
 from datadouble.registry import Registry, RegistryError
 from datadouble.run import catalogs
 from datadouble.spec import Spec
+from datadouble.survey.adopt import table_keys
 from datadouble.survey.inquiries import InquiryError, Inside, find_table
 from datadouble.survey.keys import SubjectKey, TableKey, parent
 from datadouble.survey.state import SurveyError
@@ -98,6 +99,19 @@ def sources(spec: Spec, registry: Registry) -> tuple[SourceCatalog, ...]:
     if problems:
         raise SurveyError("; ".join(problems))
     return found
+
+
+def table_sources(spec: Spec, registry: Registry, table_parts: int) -> dict[TableKey, str]:
+    """The name of the source that holds each table, by the survey's key for the table.
+
+    A table whose name has too few parts for the survey, or whose key two
+    tables of one source share, has none.
+    """
+    return {
+        key: str(found.name)
+        for found in sources(spec, registry)
+        for key in table_keys(found.catalog, table_parts)[0].values()
+    }
 
 
 def read_catalog(spec: Spec, registry: Registry) -> Catalog:

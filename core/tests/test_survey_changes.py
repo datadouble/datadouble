@@ -617,6 +617,28 @@ def test_restart_help_and_connection_variables(
     assert "secret" not in client.get("/survey").text
 
 
+def test_a_table_summary_names_the_source_that_holds_it(
+    client: httpx.Client, refine: Refine
+) -> None:
+    choose(client, "crm.contacts", {"channel": "disposition", "disposition": "keep"})
+    choose(client, EMAIL, {"channel": "handling", "method": "keep_real"})
+
+    def sources() -> dict[str, object]:
+        listed = R(client.get("/subjects").json())["subjects"]
+        return {str(each["key"].value): each["source"].value for each in listed}
+
+    assert sources() == {"crm.contacts": None, EMAIL: None}
+    # One source holds every table.
+    refine.variables = {"crm": ("CRM_URL",)}
+    assert sources() == {"crm.contacts": "crm", EMAIL: None}
+    assert read(client, "/subjects/crm.contacts")["source"] == "crm"
+    # With several, the session names what it read from their catalogs.
+    refine.variables = {"crm": (), "billing": ()}
+    assert sources() == {"crm.contacts": None, EMAIL: None}
+    refine.table_sources = {TableKey(("crm", "contacts")): "billing"}
+    assert sources() == {"crm.contacts": "billing", EMAIL: None}
+
+
 def test_connection_variables_are_read_from_a_specs_sources() -> None:
     spec = parse_spec(
         "name: crm\nsources:\n"

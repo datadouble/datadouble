@@ -375,7 +375,10 @@ entry here says how to move to it.
   patterns for dead tables. `POST /assistant` turns a request in plain
   words into a plan of the same API calls, using the session's judge model
   and never a value; the page shows the plan and sends it, as the person,
-  only once they confirm. The Access drawer shows claims, budgets, roles,
+  only once they confirm. A proposed handling's reasoning says which verdict
+  it rests on and why that kind gets that handling. With several sources, a
+  subject's path starts with the source that holds its table, which `GET
+  /subjects` now gives each table as `source`. The Access drawer shows claims, budgets, roles,
   agents' grants and locks, and lets an owner change them. The
   [refine session](https://datadouble.tightlinesoftware.com/using/refine/#web-view)
   page describes it.

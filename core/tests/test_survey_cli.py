@@ -15,13 +15,17 @@ import pytest
 from test_judge import FakeJudge
 from test_survey_inquiries import CATALOG
 from test_survey_render import DEV, QA
+from test_survey_source import engine as source_engine
 
 from datadouble import api, cli
 from datadouble.classify import Classifier, Judge, ModelEntry
+from datadouble.engine import EngineError
 from datadouble.names import SpecName
 from datadouble.outcome import ExitCode
 from datadouble.registry import Registry
 from datadouble.runtime import ContainerRuntime
+from datadouble.survey import source as sourcing
+from datadouble.survey.keys import SizeKey, TableKey
 from datadouble.survey.model import Actor, ActorKind, DecisionProposed, DecisionStatus
 from datadouble.survey.serve import Listening, Reach
 from datadouble.survey.session import Caller, Note, Options, Refine
@@ -229,6 +233,9 @@ def test_a_session_with_a_spec_inquires_its_sources(
     (refine,) = served
     assert refine.restart_help == "Restart the refine pod.\n"
     assert refine.variables == {"crm": ()}
+    # The spec's one source holds every table, and nothing else has a source.
+    assert refine.source_of(TableKey(("crm", "contacts"))) == "crm"
+    assert refine.source_of(SizeKey("qa")) is None
     inquirer = refine.inquirer
     assert isinstance(inquirer, SpecSource)
     assert (inquirer.timeout, inquirer.judge, inquirer.spec.name) == (9, None, "crm-qa")
@@ -319,6 +326,65 @@ def test_a_busy_directory_fails_before_a_model_starts(
     assert "another refine session is running on" in json.loads(out)["message"]
     assert started == []
     holder.stop()
+
+
+TWO_SOURCES = """\
+name: crm-qa
+sources:
+  crm:
+    engine: fake
+    connection: {server: archive}
+  billing:
+    engine: fake
+    connection: {server: primary}
+"""
+
+
+def _serve_two_sources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The archive server holds every table; the primary none.
+    engine = source_engine()
+    monkeypatch.setattr(
+        api, "installed", lambda: Registry(engines={"fake": lambda: engine}, stores={})
+    )
+    monkeypatch.delenv("DATADOUBLE_MODELS", raising=False)
+    spec = tmp_path / "crm-qa.yml"
+    spec.write_text(TWO_SOURCES, encoding="utf-8")
+    argv = ("refine", "serve", "--state", str(tmp_path / "state"), "--pipeline", "crm")
+    code, out = run(*argv, "--spec", str(spec), "--table-parts", "2")
+    assert code == ExitCode.SUCCESS, out
+    for thread in threading.enumerate():
+        if thread.name == "table-sources":
+            thread.join(10)
+
+
+def test_a_session_with_several_sources_learns_which_holds_each_table(
+    tmp_path: Path, served: list[Refine], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _serve_two_sources(tmp_path, monkeypatch)
+    (refine,) = served
+    assert refine.source_of(TableKey(("crm", "contacts"))) == "crm"
+    assert refine.source_of(TableKey(("crm", "nowhere"))) is None
+
+
+def test_a_session_whose_sources_cant_be_read_names_no_source(
+    tmp_path: Path,
+    served: list[Refine],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def broken(*_: object) -> dict[TableKey, str]:
+        message = "the billing source refused the connection"
+        raise EngineError(message)
+
+    monkeypatch.setattr(sourcing, "table_sources", broken)
+    _serve_two_sources(tmp_path, monkeypatch)
+    (refine,) = served
+    assert refine.source_of(TableKey(("crm", "contacts"))) is None
+    said = capsys.readouterr().err
+    assert (
+        "the sources' catalogs couldn't be read, so tables name no source:"
+        " the billing source refused the connection"
+    ) in said
 
 
 class HookJudge(FakeJudge):

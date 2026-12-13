@@ -75,6 +75,9 @@ export function summary(key, kind, parent, options = {}) {
     live,
     locks: [],
   };
+  if (options.source !== undefined) {
+    found.source = options.source;
+  }
   if (options.rewrittenBy !== undefined) {
     found.rewritten_by = options.rewrittenBy;
   }

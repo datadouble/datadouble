@@ -947,7 +947,7 @@ function heading(node, detail) {
   const locks = liveLocks(node.key);
   const status = node.status;
   return [
-    el("div", { class: "crumb" }, model.crumbs(node).map((name) => [name, " › "])),
+    el("div", { class: "crumb" }, model.crumbs(node, model.sourcesOf(state.survey).length > 1).map((name) => [name, " › "])),
     el("h2", {}, node.name, " ", status ? pill(status) : null),
     claim
       ? el(
@@ -1058,7 +1058,7 @@ function proposalBlock(node, proposal, key) {
     { class: "reason" },
     el("b", {}, `Proposed: ${model.describeChoice(proposal.choice)}`),
     ` by ${model.describeActor(proposal.by)}, ${model.shortTime(proposal.at)} UTC.`,
-    full?.reasoning ? el("div", {}, full.reasoning) : null,
+    full?.reasoning ? el("div", { class: "why" }, el("b", {}, "Why: "), full.reasoning) : null,
     decidesHere
       ? el(
           "div",
@@ -1614,18 +1614,18 @@ function proposeHandling(node) {
       finishAnswer(entry, "done", ["The judge gave no verdict for it."]);
       return;
     }
-    const kind = verdict.fact.kind;
-    const read = `The judge reads it as ${kind}, confidence ${verdict.fact.confidence} (${verdict.fact.agreed} of ${verdict.fact.calls} calls).`;
-    const choice = model.suggestHandling(kind, node.name) ?? { channel: "handling", method: "keep_real" };
+    const choice = model.suggestHandling(verdict.fact.kind, node.name) ?? { channel: "handling", method: "keep_real" };
+    // The proposal carries why, so whoever decides reads it beside the proposal.
+    const read = model.whySuggested(verdict, choice);
     const live = model.currentLive(state.summaries.get(key), "handling");
     if (live !== null && model.sameChoice(live.choice, choice)) {
-      finishAnswer(entry, "done", [read, `That fits the current handling, ${model.describeChoice(live.choice)}, so nothing is proposed.`]);
+      finishAnswer(entry, "done", [read, "That is the current handling, so nothing new is proposed."]);
       return;
     }
     try {
       await post("decisions", { subject: key, choice, rests_on: [verdict.id], reasoning: read, if_version: versionOf(key) });
       await refreshSubjects([key]);
-      finishAnswer(entry, "done", [read, `Proposed ${model.describeChoice(choice)}. Accept or reject it in Handling.`]);
+      finishAnswer(entry, "done", [read, "Accept or reject it in Handling, where its reasoning shows beside it."]);
     } catch (error) {
       finishAnswer(entry, "failed", [read, `The proposal was refused: ${error.message}`]);
     }

@@ -297,7 +297,8 @@ class Tools:
         """Summaries of the survey's subjects, in key order; by default only the unresolved ones.
 
         Each has its key, kind, version, current decision on each channel, the ids of its
-        proposed, stale and unreviewed decisions, and its open questions. "covered" maps
+        proposed, stale and unreviewed decisions, and its open questions; a table's "source"
+        names the spec's source that holds it, or is null while unknown. "covered" maps
         each table a spec's pattern (a "pattern" subject, such as pattern/tmp_*) excludes or
         copies without rows to that pattern: such a table is decided, though it has no
         disposition of its own. Start each round here.

@@ -802,14 +802,17 @@ export function mayAnswer(question, role) {
 }
 
 /** The names a subject sits inside, outermost first: database, schema and table. */
-export function crumbs(node) {
+export function crumbs(node, withSource = false) {
   const names = [];
   let found = node.parent;
   while (found !== null && found.level !== "root") {
     names.unshift(found.name);
     found = found.parent;
   }
-  return names;
+  // With several sources, the path starts with the one that holds the table, when known.
+  const table = withSource ? tableOf(node) : null;
+  const source = table?.summary?.source ?? null;
+  return source === null ? names : [source, ...names];
 }
 
 /**
@@ -1355,6 +1358,32 @@ export function suggestHandling(kind, name = "") {
     default:
       return null;
   }
+}
+
+const WHY = {
+  person: "A person's name identifies them, so a made-up name takes its place.",
+  email: "An email address reaches a person, so a made-up address takes its place.",
+  phone_number: "A phone number reaches a person, so a made-up number takes its place.",
+  address: "An address locates a person, so a made-up address takes its place.",
+  national_id: "A national ID identifies a person, so a made-up ID in the same shape takes its place.",
+  payment_card: "A card number is a payment secret, so a made-up card number takes its place.",
+  date_of_birth: "A birth date helps identify a person, so a made-up date takes its place.",
+  ip_address: "An IP address can locate a person, so a made-up address takes its place.",
+  credential: "A credential must never be copied, so a hash replaces it: it keeps values distinct but can't be reversed.",
+  free_text: "Free text can mention anyone, so a scrub replaces the emails, phone numbers, names and addresses it finds and keeps the rest.",
+};
+
+/**
+ * Why the assistant proposes a handling, in words: the judge's verdict, as
+ * the verdict fact records it, and why that kind gets that handling. The
+ * judge gives a kind and a confidence, not prose, so this says both plainly.
+ */
+export function whySuggested(verdict, choice) {
+  const fact = verdict.fact;
+  const sure = `${Math.round(fact.confidence * 100)}%`;
+  const read = `The judge model ${fact.model} reads the column as ${fact.kind.replaceAll("_", " ")}, ${sure} sure; ${fact.agreed} of ${fact.calls} calls agreed (fact ${verdict.id}).`;
+  const because = WHY[fact.kind] ?? "That kind holds nothing personal, so its real values can be kept.";
+  return `${read} ${because} Proposed: ${describeChoice(choice)}.`;
 }
 
 /** The dispositions a table can take, as the detail offers them. */
