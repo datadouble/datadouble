@@ -727,8 +727,10 @@ acceptance becomes a supersession that leaves the subject unresolved, a
 rejection becomes a proposal again, and a confirmation is taken back. Only
 the person who made a change, while they still decide at its subject, or the
 session's owner, can undo it, and a [lock](#locks) binds an undo as it binds
-the change. A later
-change on the same subject blocks the undo until it is undone itself, and
+the change. Adding and removing a [code base](#code) are changes too, which
+only an owner undoes: undoing an addition removes the code base, and
+undoing a removal puts it back at the revision it left, with its uses. A
+later change on the same subject blocks the undo until it is undone itself, and
 so does the session moving the decision on in the meantime, such as its
 judge pass superseding it. Accepting a decision that was already accepted,
 to reaffirm it or review a session's acceptance, can't be undone, since
@@ -1500,8 +1502,8 @@ yet:
   through the API or the [MCP server](#mcp-server). It doesn't show claims,
   budgets, grants or locks yet, and shows its buttons to the owner's role
   only.
-- Code bases and sources are not decisions, so adding a code base or moving
-  it to a new revision isn't a change that can be undone.
+- Sources are not decisions, and a rescan isn't a change: moving a code
+  base to a new revision can't be undone, though adding or removing one can.
 - An inquiry's whole answer is kept in memory only. After a restart, its facts
   are in the survey but the answer itself is gone. So is the time of the last
   pull.

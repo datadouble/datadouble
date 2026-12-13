@@ -477,15 +477,16 @@ person confirms it instead. Once confirmed it reads as `reviewed`.
 The changes the caller made in the open session, newest first. With
 `everyone=true`, every person's. A change is one request in which a person
 decided something: `change` (a `POST /changes`, size or pattern added),
-`accept`, `reject`, `supersede` (or a size or pattern removed) and
-`confirm`. The session reads them from the log, so a restart keeps them.
+`accept`, `reject`, `supersede` (or a size or pattern removed), `confirm`,
+and `add_code` and `remove_code`, a code base added or removed. The session
+reads them from the log, so a restart keeps them.
 
 | Field | Holds |
 | --- | --- |
 | `id` | The change's number: the sequence number of its first event. |
 | `kind`, `actor`, `at` | What the change did, who made it and when. |
-| `subject`, `channel`, `decision`, `choice` | The decision it acted on, and that decision's choice. For a change, the new decision. |
-| `before` | What there was before: `unresolved`, `proposed`, `accepted` or `adopted`. |
+| `subject`, `channel`, `decision`, `choice` | The decision it acted on, and that decision's choice. For a change, the new decision. A code base's change has the code base at the revision it added or removed as its `subject`, and null for the rest. |
+| `before` | What there was before: `unresolved`, `proposed`, `accepted` or `adopted`; for a code base, `absent` or `present`. |
 | `replaced` | For a change that replaced a decision, that decision's id and choice; otherwise null. |
 | `events` | The sequence numbers of the events it wrote. |
 | `undone_by` | The first event of its undo, once it is undone; otherwise null. |
@@ -503,6 +504,8 @@ carrying `undoes`, the change's number, that put back what was there:
 | a rejection | `decision.reopened`, which makes the decision a proposal again |
 | a supersession | `decision.accepted`, which makes the decision current again |
 | a confirmation | `decision.unconfirmed`, so the decision reads as `adopted` again |
+| a code base added | `code.removed`, with its uses contradicted and its clone deleted, as `POST /code/{name}/remove` does |
+| a code base removed | `code.added` at the revision it left, read from where it was before, and each use the removal contradicted observed again |
 
 A decision accepted again by an undo comes back as it was: whoever accepted
 it, adopted or reviewed, confirmed or not. Only the person who made a
@@ -515,6 +518,13 @@ one. So is a change already undone, one whose decision the session itself
 has moved on since, a size another size now extends, and an acceptance of a
 decision that was already accepted, a reaffirmation or a review, which has
 nothing to put back.
+
+A code base's change is undone by an owner only, as only an owner makes
+one; locks don't bind it. A later change to the same code base blocks it,
+as does the code base having left the survey, or come back, some other way.
+A code base put back is at the revision it left, not the newest one: rescan
+it to move it on. A decision its removal flagged stale stays flagged, since
+the uses observed again are new facts; accept it again once you've looked.
 
 ### `GET /patterns/preview?glob=GLOB` {#get-pattern-preview}
 

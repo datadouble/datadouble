@@ -1677,18 +1677,27 @@ class _Api:
 
 
 def _change(state: State, change: Change, why: str | None) -> JsonValue:
-    """A change in ``GET /changes``: what it did, what it replaced, and whether it can be undone."""
-    record = state.decisions[change.decision]
+    """A change in ``GET /changes``: what it did, what it replaced, and whether it can be undone.
+
+    A code base's change names the code base at the revision it added or
+    removed, with no channel, decision or choice.
+    """
     replaced = None if change.replaced is None else state.decisions[change.replaced]
+    if change.decision is None:
+        subject, channel, decision, choice = str(change.code), None, None, None
+    else:
+        record = state.decisions[change.decision]
+        subject, channel = str(record.subject), str(record.channel)
+        decision, choice = record.id, _dump(record.choice)
     return {
         "id": change.id,
         "kind": str(change.kind),
         "actor": _dump(change.actor),
         "at": change.at.isoformat(),
-        "subject": str(record.subject),
-        "channel": str(record.channel),
-        "decision": record.id,
-        "choice": _dump(record.choice),
+        "subject": subject,
+        "channel": channel,
+        "decision": decision,
+        "choice": choice,
         "before": change.before,
         "replaced": None
         if replaced is None

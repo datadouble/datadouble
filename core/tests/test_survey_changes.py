@@ -24,10 +24,13 @@ from datadouble.names import ColumnName
 from datadouble.spec import parse_spec
 from datadouble.survey import session as sessions
 from datadouble.survey.access import Grant
-from datadouble.survey.keys import ColumnKey, TableKey
+from datadouble.survey.assistant import Assist, brief
+from datadouble.survey.changes import changes as listed_changes
+from datadouble.survey.keys import CodeKey, ColumnKey, TableKey
 from datadouble.survey.log import replay
 from datadouble.survey.model import (
     Channel,
+    CodeAdded,
     DecisionAccepted,
     DecisionConfirmed,
     DecisionRejected,
@@ -45,7 +48,7 @@ from datadouble.survey.model import (
 )
 from datadouble.survey.pull import Session
 from datadouble.survey.serve import AsOwner, application, state_document
-from datadouble.survey.session import ACTOR, Choose, Propose, Refine
+from datadouble.survey.session import ACTOR, Caller, Choose, Propose, Refine
 from datadouble.survey.source import connection_variables
 from datadouble.survey.state import DecisionRecord, RefusedError, Review
 
@@ -691,3 +694,33 @@ def test_a_change_with_no_reason_renders_saying_so(client: httpx.Client) -> None
     made = choose(client, EMAIL, FAKE)["event"]["seq"].n
     rendered = R(client.post("/render", json={}).json())["specs"]
     assert f"no reason given (decision {made})" in rendered[0]["text"]
+
+
+def test_a_code_base_change_is_listed_and_undone_through_the_api(
+    client: httpx.Client, refine: Refine
+) -> None:
+    key = CodeKey("jobs", "1a2b")
+    added = refine.survey.append(CodeAdded(actor=refine.owner, subject=key, reasoning="r"))
+    (listed,) = changes(client)
+    assert v(listed["kind"], listed["subject"], listed["channel"]) == ("add_code", str(key), None)
+    assert v(listed["decision"], listed["choice"], listed["before"]) == (None, None, "absent")
+    assert v(listed["events"], listed["can_undo"]) == ([added.seq], True)
+    with refine.reading() as state:
+        found = listed_changes(state, refine.survey.events)
+        read = json.loads(
+            brief(state, Caller(refine.owner), Role.OWNER, Assist(request="hi"), found)
+        )
+    assert read["your_changes"] == [
+        {
+            "id": added.seq,
+            "kind": "add_code",
+            "subject": str(key),
+            "channel": None,
+            "choice": None,
+            "undone": False,
+        }
+    ]
+    undone = undo(client, added.seq, str(key))
+    assert types(undone) == ["code.removed"]
+    assert refine.state.code == {}
+    same_on_replay(refine)
