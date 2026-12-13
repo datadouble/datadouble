@@ -98,6 +98,8 @@ DEFAULT_WINDOWS = (7, 30, 90, 365)
 """The time windows, in days, that volumes and sizes are estimated for."""
 
 _STALE_DAYS = 365
+CHILD_COUNTS = 3
+"""Children of each candidate core table whose parents profiling counts per window."""
 _JSON_PATHS = 200
 _JSON_DEPTH = 8
 _SHORT_TEXT = 32
@@ -491,24 +493,17 @@ class SizeEstimate(_Model):
     """Seeds that cut every table with a time column to the window, and copy the rest whole."""
 
 
-class SeedEstimate(_Model):
-    """Roughly how big a copy seeded from a candidate core table would be, for one time window."""
+class ParentCount(_Model):
+    """How many rows of a parent table a child's rows of one time window refer to, counted."""
 
-    root: str
-    seeding: roots.Seeding
-    table: str
-    """The seeded table: the core table, or its busiest time-stamped child."""
+    parent: str
+    child: str
+    reference: ColumnName
+    """The child's column that refers to the parent."""
     column: ColumnName
-    """The seeded table's time column."""
+    """The child's time column."""
     days: int
-    condition: str
-    """The seed's condition, in the engine's own query language."""
-    selected: int
-    """The core table's rows the seed selects."""
-    rows: int
-    bytes: int
-    estimated: bool
-    """Whether ``selected`` was estimated rather than counted."""
+    parents: int
 
 
 class Suggestions(_Model):
@@ -533,7 +528,8 @@ class Bundle(_Model):
     gaps: tuple[Gap, ...]
     sizes: tuple[SizeEstimate, ...]
     suggestions: Suggestions
-    seeds: tuple[SeedEstimate, ...] = ()
+    parents: tuple[ParentCount, ...] = ()
+    """For each candidate core table's largest time-stamped children, the parents per window."""
     """How big a copy seeded from each candidate core table would be, by way and window."""
     classifier: ClassifierInfo | None = None
     """The model that labelled values, or None when none ran."""
@@ -1584,108 +1580,64 @@ class _Run:
                     )
         return found
 
-    def seeds(
+    def parents(
         self,
         readings: Mapping[SourceName, Profile],
         profiled: Sequence[TableProfile],
         references: Sequence[InferredReference],
-    ) -> list[SeedEstimate]:
-        """How big a copy seeded from each candidate core table would be, for each window.
+    ) -> list[ParentCount]:
+        """Count, while the sources are open, the parents each window of a child refers to.
 
         It ranks the tables as a refine session does (:func:`roots.rank`), and
-        counts how many of a candidate's rows its busiest child's rows
-        reference in each window, while the sources are still open.
+        for each candidate core table counts, for its :data:`CHILD_COUNTS`
+        largest children whose time column leads an index, how many of its
+        rows each window's child rows refer to. The survey ranks again on what
+        it recorded and estimates its sizes from these counts where they
+        match, and from the window counts where they don't.
         """
         nodes = graph_nodes(profiled)
-        ranked = roots.rank(nodes, graph_links(self.catalog, profiled, references))
+        links = graph_links(self.catalog, profiled, references)
         by_name = {table.table: table for table in profiled}
-        times = {table.table: table.time for table in profiled if table.time is not None}
-        found: list[SeedEstimate] = []
-        for candidate in ranked:
+        found: list[ParentCount] = []
+        for candidate in roots.rank(nodes, links):
             if candidate.role is roots.CoreRole.LOOKUP:
                 continue
-            root = by_name[candidate.table]
-            if root.time is not None:
-                reading = readings[root.source]
-                for window in root.time.windows:
-                    if window.days is None or window.rows is None:
-                        continue
-                    rows, size = roots.estimate(nodes, candidate, window.rows)
-                    found.append(
-                        SeedEstimate(
-                            root=root.table,
-                            seeding=roots.Seeding.OWN,
-                            table=root.table,
-                            column=root.time.column,
-                            days=window.days,
-                            condition=reading.since(root.time.column, window.days),
-                            selected=window.rows,
-                            rows=rows,
-                            bytes=size,
-                            estimated=window.estimated,
-                        )
-                    )
-            link = candidate.busiest
-            if link is not None:
-                busiest = _Busiest(link, root, by_name[link.child], times[link.child])
-                found.extend(self._by_child(readings, nodes, candidate, busiest))
-        return found
-
-    def _by_child(
-        self,
-        readings: Mapping[SourceName, Profile],
-        nodes: Sequence[roots.Node],
-        candidate: roots.Ranked,
-        busiest: "_Busiest",
-    ) -> list[SeedEstimate]:
-        """Estimates for seeding a candidate's busiest child by time."""
-        root, child, time = busiest.root, busiest.child, busiest.time
-        reference = busiest.link.column
-        reading = readings[child.source]
-        windows = [(w.days, w) for w in time.windows if w.days is not None]
-        counted: tuple[int, ...] | None = None
-        if time.indexed and windows:
-            cutoffs = tuple(self.as_of - dt.timedelta(days=days) for days, _ in windows)
-            table = next(t.name for t in self.catalog.tables if str(t.name) == child.table)
-            try:
-                counted = tuple(reading.parents_since(table, time.column, reference, cutoffs))
-            except EngineError as error:
-                self._skip(f"counting {child.table}'s {root.table} rows by window", error)
-        found: list[SeedEstimate] = []
-        for index, (days, window) in enumerate(windows):
-            if counted is not None:
-                selected, estimated = counted[index], False
-            elif window.rows is not None:
-                selected = roots.expected_parents(root.rows or 0, window.rows)
-                estimated = True
-            else:
-                continue
-            rows, size = roots.estimate(nodes, candidate, selected)
-            found.append(
-                SeedEstimate(
-                    root=root.table,
-                    seeding=roots.Seeding.CHILD,
-                    table=child.table,
-                    column=time.column,
-                    days=days,
-                    condition=reading.since(time.column, days),
-                    selected=selected,
-                    rows=rows,
-                    bytes=size,
-                    estimated=estimated,
-                )
+            timed = sorted(
+                (
+                    (-(child.rows or 0), link.child, link.column, link, child.time)
+                    for link in links
+                    if link.parent == candidate.table
+                    and link.child != candidate.table
+                    and (child := by_name[link.child]).time is not None
+                    and child.time.indexed
+                ),
+                key=lambda each: each[:3],
             )
+            for *_, link, clock in timed[:CHILD_COUNTS]:
+                found.extend(self._parents(readings[by_name[link.child].source], link, clock))
         return found
 
-
-@dataclass(frozen=True, slots=True)
-class _Busiest:
-    """A candidate's busiest time-stamped child: the edge to it, both tables, and its time."""
-
-    link: roots.Link
-    root: TableProfile
-    child: TableProfile
-    time: TimeProfile
+    def _parents(self, reading: Profile, link: roots.Link, time: TimeProfile) -> list[ParentCount]:
+        """The parents each window of ``link``'s child refers to, or none when counting fails."""
+        days = [w.days for w in time.windows if w.days is not None]
+        cutoffs = tuple(self.as_of - dt.timedelta(days=each) for each in days)
+        table = next(t.name for t in self.catalog.tables if str(t.name) == link.child)
+        try:
+            counted = reading.parents_since(table, time.column, link.column, cutoffs)
+        except EngineError as error:
+            self._skip(f"counting {link.child}'s {link.parent} rows by window", error)
+            return []
+        return [
+            ParentCount(
+                parent=link.parent,
+                child=link.child,
+                reference=link.column,
+                column=time.column,
+                days=each,
+                parents=number,
+            )
+            for each, number in zip(days, counted, strict=True)
+        ]
 
 
 def graph_nodes(profiled: Sequence[TableProfile]) -> list[roots.Node]:
@@ -1696,11 +1648,7 @@ def graph_nodes(profiled: Sequence[TableProfile]) -> list[roots.Node]:
             rows=table.rows or 0,
             bytes=table.bytes or 0,
             time=None if table.time is None else table.time.column,
-            recent=not table.stale
-            and (
-                table.written is not None
-                or (table.time is not None and table.time.newest is not None)
-            ),
+            stale=table.stale,
         )
         for table in profiled
         if table.treatment is Treatment.COPIED
@@ -2342,7 +2290,7 @@ def profile(spec: Spec, registry: Registry, options: Options) -> Profiled:
                             days: reading.since(found.time.column, days) for days in options.windows
                         }
                 references.extend(run.references(reading, source.catalog.tables))
-            seeds = run.seeds(readings, profiled, references)
+            parents = run.parents(readings, profiled, references)
         # The model reads after every source connection is closed: on a CPU it can take
         # long enough that a connection held open would be dropped as idle.
         profiled = run.label(profiled)
@@ -2358,7 +2306,7 @@ def profile(spec: Spec, registry: Registry, options: Options) -> Profiled:
         gaps=tuple(found_gaps),
         sizes=tuple(_sizes(profiled, options, since)),
         suggestions=_suggestions(profiled, references, run),
-        seeds=tuple(seeds),
+        parents=tuple(parents),
         classifier=_classifier_info(run),
         skipped=tuple(run.skipped),
     )

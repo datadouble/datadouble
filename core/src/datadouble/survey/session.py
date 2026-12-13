@@ -166,6 +166,7 @@ from datadouble.survey.model import (
     SizeName,
     SizesChoice,
     Subject,
+    SubjectRenamed,
     TablePattern,
     Text,
     TimeFact,
@@ -2303,8 +2304,8 @@ class Refine:
         with self._mutex:
             self._writable()
             self._check_version(subject, if_version)
-            written = self._append(event)
             before = len(self.survey.events)
+            written = self._append(event)
             match written:
                 case DecisionSuperseded():
                     self._flag(written.decision)
@@ -2312,7 +2313,7 @@ class Refine:
                     self._enact(written.decision)
                 case _:
                     pass
-            return Written(written, tuple(self.survey.events[before:]))
+            return Written(written, tuple(self.survey.events[before + 1 :]))
 
     def _append(self, event: Event) -> Event:
         written = self.survey.append(event)
@@ -2337,6 +2338,8 @@ class Refine:
                 return self.state.facts[seq].fact.fact in _RANKED_FACTS
             case DecisionAccepted() | DecisionSuperseded():
                 return self.state.decisions[event.decision].channel in _RANKED_CHANNELS
+            case SubjectRenamed():
+                return isinstance(event.subject, TableKey | ColumnKey)
             case _:
                 return False
 

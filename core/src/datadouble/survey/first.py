@@ -57,7 +57,7 @@ from datadouble.catalog import Catalog, Table
 from datadouble.names import ColumnName, SpecName
 from datadouble.registry import Registry
 from datadouble.spec import LoadedSpec, PathsRule, Rule, read_spec
-from datadouble.survey import profiling, render, seeding
+from datadouble.survey import profiling, render, roots, seeding
 from datadouble.survey import session as sessions
 from datadouble.survey.adopt import structure_of
 from datadouble.survey.drift import handling_of
@@ -100,7 +100,7 @@ from datadouble.survey.model import (
     VolumeFact,
     when,
 )
-from datadouble.survey.roots import CoreRole
+from datadouble.survey.roots import CoreRole, Seeding
 from datadouble.survey.state import DecisionRecord, SurveyError
 
 ALL = seeding.ALL
@@ -358,7 +358,7 @@ class Recorder:
         for reference in bundle.references:
             self._reference(reference)
         self.handling(bundle.gaps, bundle.suggestions)
-        self._sizes(bundle.sizes, bundle.seeds)
+        self._sizes(bundle)
 
     def _key(self, name: str) -> TableKey:
         return self.key_of(self.tables[name])
@@ -664,17 +664,22 @@ class Recorder:
     # References, handling and sizes
 
     def _declared(self) -> None:
-        """A ``reference`` fact for each foreign key of one column that the schema declares."""
+        """A ``reference`` fact for each foreign key the schema declares.
+
+        A key of several columns is recorded on its first column, marked
+        ``composite``: a copy takes parents through it, but can't follow it down.
+        """
         for table in self.catalog.tables:
             for fk in table.foreign_keys:
                 target = self.tables.get(str(fk.target))
-                if len(fk.columns) != 1 or target is None:
+                if target is None:
                     continue
                 fact = ReferenceFact(
                     parent=ColumnKey(self.key_of(target), fk.target_columns[0]),
                     checked=0,
                     matched=0,
                     declared=True,
+                    composite=len(fk.columns) > 1,
                 )
                 self._fact(ColumnKey(self.key_of(table), fk.columns[0]), fact)
 
@@ -750,18 +755,16 @@ class Recorder:
     def _grounds(self, subject: SubjectKey) -> tuple[int, ...]:
         return tuple(self.grounds.get(subject, ()))
 
-    def _sizes(
-        self, sizes: Sequence[profiling.SizeEstimate], seeds: Sequence[profiling.SeedEstimate]
-    ) -> None:
+    def _sizes(self, bundle: profiling.Bundle) -> None:
         """Accept the size that copies every table whole, and propose sizes seeded from roots."""
-        whole = next(size for size in sizes if size.days is None)
+        whole = next(size for size in bundle.sizes if size.days is None)
         pipeline = self.refine.state.header.pipeline
         decided = self._decide(
             SizeKey(ALL),
             SizesChoice(seeds={"*": "TRUE"}),
             f"every table whole: about {whole.rows:,} rows and {whole.bytes:,} bytes",
         )
-        core, offered = self._core(seeds)
+        core, offered = self._core(bundle)
         rendered = (
             f" The survey rendered only {pipeline}-{ALL}, which copies every table whole."
             if decided
@@ -792,32 +795,20 @@ class Recorder:
         )
 
     def _core(
-        self, seeds: Sequence[profiling.SeedEstimate]
+        self, bundle: profiling.Bundle
     ) -> tuple[tuple[int, ...], list[tuple[str, seeding.Way, seeding.Window, int]]]:
         """Record the ranking of core tables and its estimates, and propose a size per way.
 
-        Each root gets a proposal for each way to seed it, at the shortest
-        window of 30 days or more.
+        The ranking is the survey's own, from what it recorded, so the
+        estimates are of the trees its proposals seed. Each root gets a
+        proposal for each way to seed it, at the shortest window of 30 days
+        or more.
         """
         with self.refine.reading() as state:
             found, ranked = seeding.ranking(state, case_sensitive=self.refine.case_sensitive)
         facts = seeding.core_facts(found, ranked)
         core = {key: self._fact(key, fact) for key, fact in facts.items()}
-        for estimate in seeds:
-            root = self._key(estimate.root)
-            if root in core:
-                fact = SeedFact(
-                    seeding=estimate.seeding,
-                    table=self._key(estimate.table),
-                    column=estimate.column,
-                    days=estimate.days,
-                    condition=estimate.condition,
-                    selected=estimate.selected,
-                    rows=estimate.rows,
-                    bytes=estimate.bytes,
-                    estimated=estimate.estimated,
-                )
-                self._fact(root, fact)
+        self._seeds(found, ranked, bundle)
         with self.refine.reading() as state:
             ways = [way for way in seeding.choices(state) if facts[way.root].role is CoreRole.ROOT]
             offers: list[tuple[str, seeding.Way, seeding.Window, SizesChoice]] = []
@@ -837,6 +828,75 @@ class Recorder:
             if seq is not None:
                 offered.append((name, way, window, seq))
         return tuple(core.values()), offered
+
+    def _seeds(
+        self, found: seeding.Graph, ranked: Sequence[roots.Ranked], bundle: profiling.Bundle
+    ) -> None:
+        """A ``seed`` fact for each way to seed each ranked candidate, at each window.
+
+        A way seeded by a child takes the parents profiling counted for that
+        child and reference, or, where it counted none, the expected share of
+        the core table that the window's child rows refer to. Rows and bytes
+        are of the tree the survey's own ranking gives the candidate.
+        """
+        windows = self._time_windows(bundle)
+        counts = {
+            (self._key(c.parent), self._key(c.child), c.reference, c.column, c.days): c.parents
+            for c in bundle.parents
+        }
+        rows_of = {node.name: node.rows for node in found.nodes}
+        for each in (each for each in ranked if each.role is not CoreRole.LOOKUP):
+            root = found.keys[each.table]
+            seeded: list[tuple[Seeding, TableKey, ColumnName | None]] = [(Seeding.OWN, root, None)]
+            if each.busiest is not None:
+                child = found.keys[each.busiest.child]
+                seeded.append((Seeding.CHILD, child, each.busiest.column))
+            for how, table, reference in seeded:
+                if table not in windows:
+                    continue
+                column, counted = windows[table]
+                for days, rows, estimated, condition in counted:
+                    selected, guessed = rows, estimated
+                    if reference is not None:
+                        exact = counts.get((root, table, reference, column, days))
+                        guessed = exact is None
+                        selected = (
+                            roots.expected_parents(rows_of[each.table], rows)
+                            if exact is None
+                            else exact
+                        )
+                    size_rows, size = roots.estimate(found.nodes, each, selected)
+                    fact = SeedFact(
+                        seeding=how,
+                        table=table,
+                        column=column,
+                        days=days,
+                        condition=condition,
+                        selected=selected,
+                        rows=size_rows,
+                        bytes=size,
+                        estimated=guessed,
+                    )
+                    self._fact(root, fact)
+
+    def _time_windows(
+        self, bundle: profiling.Bundle
+    ) -> dict[TableKey, tuple[ColumnName, list[tuple[int, int, bool, str]]]]:
+        """Each table's time column, and each window's rows and condition, where both are known."""
+        conditions = {size.days: size.seeds for size in bundle.sizes if size.days is not None}
+        found: dict[TableKey, tuple[ColumnName, list[tuple[int, int, bool, str]]]] = {}
+        for table in bundle.tables:
+            if table.time is None:
+                continue
+            counted = [
+                (window.days, window.rows, window.estimated, condition)
+                for window in table.time.windows
+                if window.days is not None
+                and window.rows is not None
+                and (condition := conditions.get(window.days, {}).get(table.table)) is not None
+            ]
+            found[self._key(table.table)] = (table.time.column, counted)
+        return found
 
     def _roots(self) -> str:
         """The roots the survey found, in words."""

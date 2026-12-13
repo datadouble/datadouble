@@ -40,7 +40,6 @@ from datadouble.survey.model import (
     ShapeFact,
 )
 from datadouble.survey.render import render
-from datadouble.survey.roots import Seeding
 from datadouble.survey.source import SpecSource, read_catalog
 from datadouble_mysql import MysqlEngine
 from datadouble_mysql.profile import MysqlProfile, lost
@@ -127,20 +126,21 @@ def test_survey_profiles_a_mysql_source(source: MysqlScratch, tmp_path: Path) ->
     ]
     seeds = next(s for s in bundle.sizes if s.days == 30).seeds
     assert seeds[f"{source.database}.contacts"] == "`created_at` >= :as_of - INTERVAL 30 DAY"
-    # accounts is the core table, with no time column of its own: contacts, its busiest
-    # child, is counted by window, as the distinct accounts each window's contacts refer to.
-    assert [
-        (s.root, s.seeding, s.table, s.days, s.selected, s.estimated) for s in bundle.seeds
-    ] == [
+    # accounts is a core table with no time column of its own: profiling counts, per window,
+    # the distinct accounts that contacts, its child with an indexed time column, refer to.
+    counted = [
+        (c.parent, c.child, c.reference, c.column, c.days, c.parents) for c in bundle.parents
+    ]
+    assert counted == [
         (
             f"{source.database}.accounts",
-            Seeding.CHILD,
             f"{source.database}.contacts",
+            "account_id",
+            "created_at",
             days,
-            selected,
-            False,
+            parents,
         )
-        for days, selected in ((7, 6), (30, 20), (90, 20), (365, 20))
+        for days, parents in ((7, 6), (30, 20), (90, 20), (365, 20))
     ]
     assert bundle.skipped == ()
 

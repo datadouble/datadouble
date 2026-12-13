@@ -11,7 +11,11 @@ and ranks it with :func:`datadouble.survey.roots.rank`, the function
   disposition, of its own or through a table pattern, leaves out its rows.
 - A column refers to a parent when its accepted ``relations`` decision says
   so, or, when it has none, when a ``reference`` fact says the schema
-  declares it.
+  declares it. A declared reference that isn't one of those, such as a
+  foreign key of several columns, attaches its table to the parent's tree:
+  a copy takes parents through it, but can't follow it down.
+- A table is stale when its last write, or its time column's newest value,
+  is known and over a year old. A table nothing says about is not stale.
 - A table's time column is its accepted ``time`` decision's, or else its
   ``time`` fact's.
 
@@ -49,9 +53,9 @@ from datadouble.survey.roots import Seeding
 from datadouble.survey.state import State
 
 ALL = "all"
+"""The size that copies every table whole, which a seeded size extends."""
 DEFAULT_DAYS = 30
 """A seeded size is proposed at the shortest window of at least this many days."""
-"""The size that copies every table whole, which a seeded size extends."""
 NO_ROWS = "FALSE"
 """The seed a seeded size gives the core table's other descendants: they get rows only through
 the references it follows down."""
@@ -68,6 +72,8 @@ class Graph:
     links: tuple[roots.Link, ...]
     keys: Mapping[str, TableKey]
     """Each table by the name the graph gives it, which is the name a spec writes."""
+    attached: tuple[roots.Link, ...] = ()
+    """Declared references a copy can't follow down."""
 
 
 def spec_name(key: TableKey) -> str:
@@ -122,43 +128,53 @@ def graph(state: State, *, case_sensitive: bool) -> Graph:
                 rows=volume.rows or 0,
                 bytes=volume.bytes or 0,
                 time=time_column(state, key),
-                recent=bool(moments) and max(moments) >= state.facts[seq].at - _RECENT,
+                stale=bool(moments) and max(moments) < state.facts[seq].at - _RECENT,
             )
         )
-    return Graph(tuple(nodes), tuple(_links(state, keys)), keys)
+    links, attached = _links(state, keys)
+    return Graph(tuple(nodes), tuple(links), keys, tuple(attached))
 
 
-def _links(state: State, keys: Mapping[str, TableKey]) -> list[roots.Link]:
+def _links(state: State, keys: Mapping[str, TableKey]) -> tuple[list[roots.Link], list[roots.Link]]:
+    """The references a copy follows, and the declared ones it can't follow down."""
     kept = set(keys.values())
+    renamed = {
+        old: new
+        for old, new in state.aliases.items()
+        if isinstance(old, TableKey) and isinstance(new, TableKey)
+    }
+
+    def table_of(column: ColumnKey) -> TableKey:
+        """The table a column belongs to, by its current name."""
+        return renamed.get(column.table, column.table)
+
     found: list[roots.Link] = []
+    attached: list[roots.Link] = []
     for subject in state.subjects:
         if not isinstance(subject, ColumnKey) or subject.table not in kept:
             continue
         decision = state.decision(subject, Channel.RELATIONS)
+        declared = [fact for _, fact in _live(state, subject, ReferenceFact) if fact.declared]
         parents: list[TableKey]
         if decision is not None and isinstance(decision.choice, RelationsChoice):
             parent = decision.choice.parent
-            parents = [] if parent is None else [parent.table]
+            parents = [] if parent is None else [table_of(parent)]
         else:
-            parents = [
-                fact.parent.table
-                for _, fact in _live(state, subject, ReferenceFact)
-                if fact.declared
-            ]
-        found.extend(
-            roots.Link(
-                parent=spec_name(parent), child=spec_name(subject.table), column=subject.column
-            )
-            for parent in parents
-            if parent in kept
-        )
-    return found
+            parents = [table_of(fact.parent) for fact in declared if not fact.composite]
+        unfollowed = {table_of(fact.parent) for fact in declared} - set(parents)
+
+        def link(parent: TableKey, subject: ColumnKey = subject) -> roots.Link:
+            return roots.Link(spec_name(parent), spec_name(subject.table), subject.column)
+
+        found.extend(link(parent) for parent in parents if parent in kept)
+        attached.extend(link(parent) for parent in sorted(unfollowed) if parent in kept)
+    return found, attached
 
 
 def ranking(state: State, *, case_sensitive: bool) -> tuple[Graph, tuple[roots.Ranked, ...]]:
     """The survey's graph, and its tables ranked as core tables."""
     found = graph(state, case_sensitive=case_sensitive)
-    return found, roots.rank(found.nodes, found.links)
+    return found, roots.rank(found.nodes, found.links, found.attached)
 
 
 def core_facts(found: Graph, ranked: Sequence[roots.Ranked]) -> dict[TableKey, CoreFact]:
@@ -179,6 +195,7 @@ def core_facts(found: Graph, ranked: Sequence[roots.Ranked]) -> dict[TableKey, C
             busiest=None
             if each.busiest is None
             else ColumnKey(keys[each.busiest.child], each.busiest.column),
+            attached=tuple(keys[table] for table in each.attached),
         )
         for each in ranked
     }
@@ -188,7 +205,8 @@ def held(state: State) -> dict[TableKey, tuple[int, CoreFact]]:
     """Each table's ``core`` fact that still holds, with its id."""
     found: dict[TableKey, tuple[int, CoreFact]] = {}
     for key in state.subjects:
-        if isinstance(key, TableKey):
+        # A renamed table's old name files nothing of its own.
+        if isinstance(key, TableKey) and state.resolve(key) == key:
             facts = _live(state, key, CoreFact)
             if facts:
                 found[key] = facts[-1]
@@ -198,8 +216,12 @@ def held(state: State) -> dict[TableKey, tuple[int, CoreFact]]:
 def changed(state: State, *, case_sensitive: bool) -> dict[TableKey, CoreFact]:
     """The ``core`` facts a ranking now gives that differ from those that hold.
 
-    A table whose fact ranks it no longer gets one with the role ``none``.
-    Nothing when the survey has never ranked its tables.
+    Only the shape of the ranking counts: a table's role and rank, the edges
+    a copy seeded from it follows, its busiest child and its attached tables.
+    New row counts alone, as a judge pass's volumes bring, change nothing, so
+    the sizes that rest on a fact don't go stale for them. A table whose fact
+    ranks it no longer gets one with the role ``none``. Nothing when the
+    survey has never ranked its tables.
     """
     before = held(state)
     if not before:
@@ -209,7 +231,16 @@ def changed(state: State, *, case_sensitive: bool) -> dict[TableKey, CoreFact]:
     for key, (_, fact) in before.items():
         if key not in now and fact.role is not roots.CoreRole.NONE:
             now[key] = CoreFact(role=roots.CoreRole.NONE)
-    return {key: fact for key, fact in now.items() if key not in before or before[key][1] != fact}
+    return {
+        key: fact
+        for key, fact in now.items()
+        if key not in before or _shape(before[key][1]) != _shape(fact)
+    }
+
+
+def _shape(fact: CoreFact) -> tuple[object, ...]:
+    """What of a ``core`` fact a size seeded from its table depends on."""
+    return (fact.role, fact.rank, fact.down, fact.busiest, fact.attached)
 
 
 # The ways to seed a size from a core table
@@ -242,9 +273,12 @@ class Way:
     windows: tuple[Window, ...]
     follow: tuple[str, ...]
     others: tuple[TableKey, ...]
-    """The core table and its descendants besides the seeded table: no rows of their own."""
+    """The core table, its descendants besides the seeded table, and its attached tables: no
+    rows of their own."""
     core: int
     """The ``core`` fact the way rests on."""
+    attached: tuple[TableKey, ...] = ()
+    """Tables that refer into the tree through references a copy can't follow down."""
 
 
 def choices(state: State) -> list[Way]:
@@ -262,7 +296,7 @@ def choices(state: State) -> list[Way]:
                 for edge in fact.down
             )
         )
-        tree = {key} | {edge.child.table for edge in fact.down}
+        tree = {key} | {edge.child.table for edge in fact.down} | set(fact.attached)
         seeded = {Seeding.OWN: key}
         if fact.busiest is not None:
             seeded[Seeding.CHILD] = fact.busiest.table
@@ -280,6 +314,7 @@ def choices(state: State) -> list[Way]:
                     follow=follow,
                     others=tuple(sorted(tree - {table})),
                     core=seq,
+                    attached=fact.attached,
                 )
             )
     return found
@@ -379,6 +414,12 @@ def described(way: Way, window: Window) -> str:
     what += (
         f", with every row that descends from them through {counted(len(way.follow), 'child edge')}"
     )
+    if way.attached:
+        names = ", ".join(str(table) for table in way.attached)
+        what += (
+            f", and no rows of {names}, which refer to them through references a copy can't"
+            " follow down"
+        )
     if window.rows is None:
         return f"{what} (not estimated)"
     about = "about " if window.estimated else ""

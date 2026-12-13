@@ -1369,8 +1369,8 @@ The **Sizes** tab opens with the core tables: the
 candidate its ways to seed a size, with the edges each follows down and an
 estimate per window. A person who decides sizes can accept the size the
 survey proposed, add it at another window, or add one for another table.
-The session ranks again when a fact or decision the ranking reads changes,
-and the card follows. The estimates select rows by each table's time
+The session ranks again when a fact, decision or table name the ranking
+reads changes, and the card follows. New row counts alone leave it as it is. The estimates select rows by each table's time
 column. A table's details show that column, and why the survey picked it,
 in a **Time column** card, where a person can change it or say the table
 has none. That is a `time` decision on the table, and the ways to seed use

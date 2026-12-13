@@ -183,7 +183,7 @@ and closes itself. Each finding becomes survey events this way:
 | A sampled column's value classes, detector matches and prose, and each JSON path's | A `shape` fact on the column, and one on each path |
 | A noted column's distinct values | A `distinct` fact |
 | What the span model labelled, or the judge model judged | `label` and `verdict` facts on the column or JSON path |
-| A declared single-column foreign key | A `reference` fact on the child column, marked `declared`, with nothing checked |
+| A declared foreign key | A `reference` fact on the child column, marked `declared`, with nothing checked; a key of several columns on its first column, marked `composite` |
 | An inferred reference | A `reference` fact on the child column, and a `relations` decision when at least 95% of sampled values matched, which renders as an entry in `subset.virtual_fks` |
 | A clutter table, such as a backup | An `exclude` decision on the table |
 | A rule that fits a column that looks personal | A `handling` decision on the column, or on each JSON path of a `paths` rule |
@@ -226,14 +226,24 @@ is the **core table**. The survey ranks the candidates from what it found:
   decision a person made.
 - Each table's size, last write and time column.
 
+Some small tables would rank first, since almost everything descends from
+them, but no copy should start there. A **lookup** is one of those, such as
+`countries`: two or more tables refer to it, and it is small next to each of
+them. Small means at most 1,000 rows and ten times fewer than each table
+that refers to it, or, for a table nobody has written to for a year, fewer
+rows than each. Most engines don't say when a table was last written, and
+the survey never takes an unknown last write as a year-old one. A lookup is
+never a core table, and every size copies it whole.
+
 A table is a candidate when rows descend from it, and every table it refers
-to descends from it too. The survey ranks candidates by how many rows
-descend from them through child edges, then by how many tables do. The
-first is a core table, and so is a later one whose own descendants that no
-earlier core table covers hold at least a tenth of the rows. A lookup is a
-small table such as `countries`: two or more tables refer to it, nobody has
-written to it for a year, and it is smaller than each table that refers to
-it. A lookup is never a core table. Every size copies it whole.
+to descends from it too, except tables small next to it in the same sense.
+So a small `plans` table that `accounts` refers to doesn't stop `accounts`
+from being a candidate, and when `plans` has nothing below it but
+`accounts`'s tree, `accounts` is the better start and `plans` counts as a
+lookup. The survey ranks candidates by how many rows descend from them
+through child edges, then by how many tables do. The first is a core table,
+and so is a later one whose own descendants that no earlier core table
+covers hold at least a tenth of the rows.
 
 For each core table the survey proposes two ways to seed a size:
 
@@ -246,7 +256,12 @@ For each core table the survey proposes two ways to seed a size:
 Each way carries the `subset.follow.down` edges it needs. It seeds every
 other table below the core table with `FALSE`, so only the rows reached
 through those edges are copied. Tables outside the core table's tree are
-copied whole, as `all` copies them. A proposed size looks like this:
+copied whole, as `all` copies them, with one exception. A foreign key of
+several columns can't be followed down, yet a copy still brings the parents
+of every row it copies through it. A table that refers into the tree that
+way, or descends from one that does, is **attached** to it. Copied whole,
+it would bring back much of the tree, so the size seeds it with `FALSE`
+too, and the proposal says so. A proposed size looks like this:
 
 ```yaml
 extends: crm-all.yml
@@ -260,12 +275,16 @@ subset:
       - crm.public.contacts -> crm.public.activities.contact_id
 ```
 
-Profiling estimates each way at each `--windows` window: how many rows of
-the core table it selects, and the rows and bytes of the whole copy. For
-the first way it counts the core table's own window. For the second it
-counts the distinct core-table rows that the child's window refers to. That
-count is exact when the child's time column is indexed, and estimated from
-the tables' sizes otherwise. These estimates are `seed` facts. The survey
+The survey estimates each way at each `--windows` window: how many rows of
+the core table it selects, and the rows and bytes of the copy its seeds
+make, with the tree copied in proportion and attached tables empty. For the
+first way the selected rows are the core table's own window count. For the
+second they are the distinct core-table rows that the child's window refers
+to. While the source is open, profiling counts those exactly for each
+candidate's three largest children whose time column leads an index. Where
+the survey's own ranking picks a child profiling didn't count, the number
+is estimated from the window's child rows. These estimates are `seed`
+facts, taken from the same ranking the `core` facts record. The survey
 proposes one size per way at its default window, the shortest of 30 days or
 more, named `<core>-<n>d` or `<core>-by-<child>-<n>d`, such as
 `contacts-30d`.
@@ -278,9 +297,12 @@ every way at every window, ready to accept, move to another window, or add
 for another core table.
 
 A refine session ranks the tables again whenever a fact or decision the
-ranking reads changes, such as a new relations decision. When the answer
-changes, the `core` facts change, and the proposals and sizes that rest on
-them are flagged stale like any other decision.
+ranking reads changes, such as a new relations decision or a renamed table.
+When the shape of the answer changes, the `core` facts change, and the
+proposals and sizes that rest on them are flagged stale like any other
+decision. The shape is each table's role and rank, the edges its sizes
+follow, its busiest child and its attached tables. New row counts alone,
+such as those a judge pass reads, change none of it.
 
 When the pipeline's own specs already have a size named `all` that seeds
 anything other than `'*': 'TRUE'`, the survey proposes its own beside it,
@@ -504,7 +526,7 @@ small, read-only and limited in time:
 - Window counts and newest values are read only for time columns that lead a
   B-tree index (valid and not partial, on PostgreSQL), as index range scans.
   One query counts every window, in a single range scan from the widest.
-- For each proposed size seeded from a busiest child whose time column
+- For each candidate core table's three largest children whose time column
   leads an index, one query counts the distinct parents each window refers
   to, in a single range scan from the widest.
 - Each inferred reference reads at most ten times `--sample-rows` rows of the
