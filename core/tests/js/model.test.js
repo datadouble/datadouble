@@ -641,7 +641,7 @@ test("facts read as counts and shapes", () => {
     [{ fact: "code_use", code: "code/web@abc", path: "app.rb", line: 3, use: "read" }, "read in code/web@abc app.rb:3"],
     [{ fact: "code_use", code: "code/web@abc", path: "app.rb", use: "join" }, "join in code/web@abc app.rb"],
     [{ fact: "rule_trial", tried: 5, changed: 4, errors: { engine: 1 }, left: { email: 1 } }, "rule trial: changed 4 of 5; errors: engine 1; scan still finds: email 1"],
-    [{ fact: "rule_trial", tried: 5, changed: 5 }, "rule trial: changed 5 of 5"],
+    [{ fact: "rule_trial", tried: 5, changed: 5 }, "rule trial: changed 5 of 5; no errors; the PII scan finds nothing left"],
     [{ fact: "new_kind", rows: 1 }, '{"fact":"new_kind","rows":1}'],
   ];
   for (const [fact, words] of facts) {

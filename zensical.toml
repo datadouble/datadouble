@@ -56,6 +56,7 @@ nav = [
     { "Local development" = "local-development.md" },
     { "Changelog" = "project/changelog.md" },
     { "Contributing" = "project/contributing.md" },
+    { "Screenshots" = "project/screenshots.md" },
   ] },
 ]
 

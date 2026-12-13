@@ -1734,10 +1734,9 @@ function answerLines(entry) {
         {},
         el("div", {}, el("b", {}, "Synthetic values "), el("span", { class: "pill ai" }, "made up, not real")),
         el(
-          "table",
+          "ul",
           { class: "samples" },
-          el("tr", {}, el("th", {}, "Example the judge wrote"), el("th", {}, "Checked")),
-          line.examples.map((fact) => el("tr", {}, el("td", { class: "mono made-up" }, fact.fact.example), el("td", { class: "hint" }, model.describeCheck(fact.fact)))),
+          line.examples.map((fact) => el("li", {}, el("div", { class: "mono made-up" }, fact.fact.example), el("div", { class: "hint" }, model.describeCheck(fact.fact)))),
         ),
       );
     }
@@ -2044,9 +2043,11 @@ function inspector(preview, columns) {
     { class: "inspector", "aria-label": "Whole value" },
     el("h5", {}, shown.column.name, el("span", { class: "hint" }, ` · row ${record.row}`)),
     el("div", { class: "hint" }, preview.rules === "none" ? "no rules applied" : shown.column.rule),
-    cell?.before !== undefined
-      ? el("div", { class: "ba" }, el("span", {}, "before"), el("span", { class: cell.before.stand_in ? "stand" : "" }, model.cellView(cell.before).text), el("span", {}, "after"), el("span", {}, model.cellView(cell).text))
-      : null,
+    cell?.before === undefined
+      ? null
+      : model.cellView(cell.before).kind === "json"
+        ? [el("div", { class: "hint" }, "Before"), el("div", { class: cell.before.stand_in ? "stand" : "" }, jsonTree(model.cellView(cell.before).json)), el("div", { class: "hint" }, "After")]
+        : el("div", { class: "ba" }, el("span", {}, "before"), el("span", { class: cell.before.stand_in ? "stand" : "" }, model.cellView(cell.before).text), el("span", {}, "after"), el("span", {}, model.cellView(cell).text)),
     cell === undefined ? el("p", {}, "This row was too large to send.") : whole(cell, cell.stand_in),
     cell?.stand_in ? el("p", { class: "hint" }, el("i", {}, "Italic"), ": a made-up stand-in in the real value's shape.") : null,
     button("Close", () => { preview.inspect = null; renderMain(); }, { class: "btn small" }),
@@ -2664,12 +2665,18 @@ function patternEditor(form) {
           : found.error
             ? el("span", { class: "pill danger" }, found.error)
             : el(
-                "span",
+                "div",
                 {},
-                `${found.tables.length} table${found.tables.length === 1 ? "" : "s"}: `,
-                found.tables.slice(0, 12).map((table, index) => [index > 0 ? ", " : "", el("code", {}, table.table)]),
-                found.tables.length > 12 ? ", …" : "",
+                `${found.tables.length} table${found.tables.length === 1 ? "" : "s"}`,
                 found.kept_by_name.length > 0 ? [" ", el("span", { class: "pill danger", title: found.kept_by_name.join(", ") }, `⨯ ${found.kept_by_name.length} kept by name`)] : null,
+                el(
+                  "ul",
+                  { class: "matches" },
+                  found.tables.slice(0, 12).map((table) =>
+                    el("li", {}, el("code", {}, table.table), el("span", { class: "hint" }, table.written ? ` newest write ${table.written.slice(0, 10)}` : " no time column")),
+                  ),
+                ),
+                found.tables.length > 12 ? el("span", { class: "hint" }, `and ${found.tables.length - 12} more`) : null,
               ),
       ),
       el("div", { class: "field" }, el("label", { for: "glob-why" }, "Reason"), el("input", { id: "glob-why", type: "text", value: form.reason, placeholder: "Optional", oninput: (event) => (form.reason = event.target.value) })),
@@ -2979,8 +2986,13 @@ function changesDrawer() {
         "div",
         { class: `change${change.undone_by ? " undone" : ""}` },
         el("span", { class: "what" }, words.text),
-        change.can_undo ? button("↶ Undo", () => undoChange(change.id), { class: "btn small" }) : el("span", { class: "hint" }, change.undone_by ? "undone" : change.why_not ?? ""),
+        change.can_undo
+          ? button("↶ Undo", () => undoChange(change.id), { class: "btn small" })
+          : change.undone_by
+            ? el("span", { class: "hint" }, "undone")
+            : el("button", { type: "button", class: "btn small", disabled: true, title: change.why_not ?? "" }, "↶ Undo"),
         el("span", { class: "when" }, `${model.shortTime(change.at)}${state.everyone ? ` · ${model.describeActor(change.actor)}` : ""}${words.note ? ` · ${words.note}` : ""}`),
+        !change.can_undo && !change.undone_by && change.why_not ? el("span", { class: "why-not" }, change.why_not) : null,
       );
     }),
   ];

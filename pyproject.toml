@@ -104,6 +104,7 @@ dev = [
     "pytest-xdist>=3.8",
 ]
 docs = ["zensical>=0.1.5"]
+screenshots = ["pillow>=11.3", "playwright>=1.56"]
 
 [tool.ruff]
 target-version = "py313"
@@ -120,6 +121,14 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "scripts/*.py" = ["INP001"]  # standalone scripts, not a package
+"dev/screenshots/*.py" = [
+    "INP001",  # a standalone generator, not a package
+    "T201",    # it prints its progress
+    "S108",    # the demo's code base sits at a short, fixed path the Code tab shows
+    "S310",    # it calls the refine session it started, on loopback
+    "S603",    # it runs docker, git and its own environment's datadouble
+    "S607",
+]
 "images/*/*.py" = [
     "INP001",   # a container's program, not a package
     "T201",     # it prints to its container's log

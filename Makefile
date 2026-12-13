@@ -1,7 +1,7 @@
 # Copyright (c) 2026- Tight Line LLC
 # SPDX-License-Identifier: MIT
 
-.PHONY: check lint lint-workflows typecheck test test-js test-integration test-group integration clean-work test-k8s test-btrfs test-ci validate-plugin test-skills seed-salesforce record-salesforce record-salesforce-hidden docs docs-serve clean
+.PHONY: check lint lint-workflows typecheck test test-js test-integration test-group integration clean-work test-k8s test-btrfs test-ci validate-plugin test-skills seed-salesforce record-salesforce record-salesforce-hidden docs docs-serve screenshots clean
 
 # Everything that must pass before a pull request: lint, types, unit tests.
 check: lint lint-workflows typecheck test test-js
@@ -216,6 +216,16 @@ docs:
 
 docs-serve:
 	uv run --group docs zensical serve
+
+# The documentation's screenshots of the refine session's web view, written to
+# docs/assets/refine (docs/project/screenshots.md). It needs Docker, and the
+# browser Playwright drives, which the first line installs once. SHOTS names
+# some to take, such as SHOTS="regions.png sizes-tab.png"; by default, all.
+# Not part of `check`.
+SHOTS ?=
+screenshots:
+	uv run --group screenshots playwright install chromium-headless-shell
+	uv run --group screenshots python dev/screenshots/generate.py $(SHOTS)
 
 clean:
 	docker compose down --volumes --remove-orphans
