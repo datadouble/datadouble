@@ -10,6 +10,8 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
 0.2.0 makes surveys and refine sessions the way to write a spec. A
 survey records what a source holds, and people and agents decide the
 rest together in a refine session's web view before pulling the specs.
