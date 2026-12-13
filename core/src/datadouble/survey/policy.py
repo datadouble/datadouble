@@ -143,7 +143,7 @@ def rule_of(record: DecisionRecord) -> tuple[PolicyKey, PolicyChoice]:
     """A policy decision's policy and its rule; refused for any other decision."""
     subject, choice = record.subject, record.choice
     if not (isinstance(subject, PolicyKey) and isinstance(choice, PolicyChoice)):
-        message = f"decision {record.id} is not a policy"
+        message = f"{record.named} is not a policy"
         raise SurveyError(message)
     return subject, choice
 

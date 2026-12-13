@@ -1753,7 +1753,7 @@ def advise(table: Table, column: ColumnProfile, *, json_text: bool) -> Advice:
         return Advice(
             column.column,
             None,
-            "a key column takes no rule (decision 52): exclude the table, keep it"
+            "a key column takes no rule: exclude the table, keep it"
             " structure-only, or rewrite the key in an after_transform hook",
         )
     if _judged(column):
@@ -1956,7 +1956,7 @@ def _generated(table: Table, found: Column, column: ColumnProfile, *, json_text:
         return Advice(
             column.column,
             None,
-            "a generated column takes no rule (decision 153), and it reads no other"
+            "a generated column takes no rule, and it reads no other"
             " column: exclude the table or keep it structure-only",
         )
     named = ", ".join(f"`{s}`" for s in sources)
@@ -1967,13 +1967,13 @@ def _generated(table: Table, found: Column, column: ColumnProfile, *, json_text:
             return Advice(
                 source.name,
                 rule,
-                f"a generated column takes no rule (decision 153): add a"
+                f"a generated column takes no rule: add a"
                 f" {describe_rule(rule)} rule to its source {named}",
             )
     return Advice(
         column.column,
         None,
-        f"a generated column takes no rule (decision 153): anonymize {named} instead",
+        f"a generated column takes no rule: anonymize {named} instead",
     )
 
 

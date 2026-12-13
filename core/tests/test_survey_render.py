@@ -1,6 +1,7 @@
 # Copyright (c) 2026- Tight Line LLC
 # SPDX-License-Identifier: MIT
 
+import re
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
@@ -442,7 +443,10 @@ def test_a_column_rule_and_a_path_rule_inside_it_conflict(survey: Survey) -> Non
     sized(survey)
     decide(survey, PAYLOAD, HandlingChoice(method=Method.NULL, rule=NullRule(null=NullOptions())))
     decide(survey, PHONE, HASHED)
-    with pytest.raises(RenderError, match=r"anonymizes all of crm\.leads\.payload, and decision 6"):
+    with pytest.raises(
+        RenderError,
+        match=r"all of crm\.leads\.payload, and the handling decision on crm\.leads\.payload:",
+    ):
         render(survey.state)
 
 
@@ -1251,33 +1255,40 @@ def test_drift_proposes_each_hand_edit(survey: Survey) -> None:
         "    email: {hash: {}}\n"
     )
     events = drift(survey.state, {"crm-qa.yml": edited})
-    assert [(str(event.subject), event.reasoning) for event in events] == [
+    stamp = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d UTC")
+    said = [(str(event.subject), stamp.sub("T", event.reasoning or "")) for event in events]
+    assert said == [
         (
             "size/qa",
             (
-                'crm-qa.yml gives size qa {"seeds":{"crm.contacts":"id < 10"}}; the survey\'s'
-                ' decision 2 says {"seeds":{"crm.contacts":"id < 100"}}'
+                'crm-qa.yml gives size qa {"seeds":{"crm.contacts":"id < 10"}}; the sizes'
+                " decision on size/qa that mapper proposed at T says"
+                ' {"seeds":{"crm.contacts":"id < 100"}}'
             ),
         ),
         (
             "crm.audit_log",
             (
-                "no spec excludes crm.audit_log or copies it without rows; the survey's decision 6"
-                ' says {"disposition":"exclude"}'
+                "no spec excludes crm.audit_log or copies it without rows; the disposition"
+                " decision on crm.audit_log that mapper proposed at T says"
+                ' {"disposition":"exclude"}'
             ),
         ),
         (
             "crm.contacts.email",
             (
                 'crm-qa.yml sets crm.contacts.email to {"method":"hash","rule":{"hash":{}}};'
-                ' the survey\'s decision 4 says {"method":"fake","rule":{"faker":"email"}}'
+                " the handling decision on crm.contacts.email that mapper proposed at T says"
+                ' {"method":"fake","rule":{"faker":"email"}}'
             ),
         ),
         (
             "crm.leads.payload:$.consumer.email",
             (
                 "no spec anonymizes crm.leads.payload:$.consumer.email or allows findings in it, so"
-                ' it keeps real values; the survey\'s decision 14 says {"method":"false_alarm"}'
+                " it keeps real values; the handling decision on"
+                " crm.leads.payload:$.consumer.email that mapper proposed at T says"
+                ' {"method":"false_alarm"}'
             ),
         ),
     ]

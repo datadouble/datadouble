@@ -1160,7 +1160,7 @@ def _check_chain(
     while choice.extends is not None:
         if choice.extends not in sizes:
             message = (
-                f"decision {record.id}: size {chain[-1]} extends size {choice.extends}, which has"
+                f"{record.named}: size {chain[-1]} extends size {choice.extends}, which has"
                 " no accepted decision"
             )
             raise RenderError(message)
@@ -1255,7 +1255,7 @@ def _column(
     if record is not None and whole is not None:
         if rules:
             message = (
-                f"decision {record.id} anonymizes all of {column}, and decision {rules[0][1].id}"
+                f"{record.named} anonymizes all of {column}, and {rules[0][1].named}"
                 " a JSON path inside it; supersede one of them"
             )
             raise RenderError(message)

@@ -334,6 +334,12 @@ why in your reasoning.
   no inquiries. Work from the facts already there, and tell the person.
 - **`closed` (410):** a person closed the session. Stop.
 
+A refusal names a decision, fact, question, lock or grant in words, by what
+it is about, who made it and when, such as "the handling decision on
+crm.contacts.email that ana proposed at 2026-03-02 14:05 UTC", never by its
+sequence number. To act on the one it names, read its subject with
+`get_subject` and find it there by its channel and who made it.
+
 ## What you never do
 
 - Reject, supersede, change or confirm a decision, undo a change, add or

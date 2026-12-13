@@ -92,7 +92,7 @@ def decide(state: State, caller: Acting, record: DecisionRecord, verb: str) -> N
         ):
             return
         message = (
-            f"agent {caller.actor.id} may not {verb} decision {record.id}: agents propose, and"
+            f"agent {caller.actor.id} may not {verb} {record.named}: agents propose, and"
             " people decide, unless an owner lets an agent accept the decision's kind there"
         )
         raise ForbiddenError(message)
@@ -116,7 +116,7 @@ def unlocked(state: State, caller: Acting, key: SubjectKey, channel: Channel, do
     lock = holding(state, caller, key, channel)
     if lock is not None:
         message = (
-            f"lock {lock.id}, placed by {lock.by.id}, holds {key}'s {channel} as it is"
+            f"{lock.named} holds {key}'s {channel} as it is"
             f" ({lock.reasoning}); only its locker or an owner may {doing} there. Propose the"
             " change instead, and it goes to the locker as a question"
         )
@@ -129,9 +129,9 @@ def answer(state: State, caller: Acting, question: QuestionRecord) -> None:
     if needed is None:
         return
     if caller.actor.kind is not ActorKind.HUMAN:
-        message = f"question {question.id} asks the {needed}s, and only a person answers for them"
+        message = f"{question.named} asks the {needed}s, and only a person answers for them"
         raise ForbiddenError(message)
-    require(state, caller, question.subject, needed, f"answer question {question.id}")
+    require(state, caller, question.subject, needed, f"answer {question.named}")
 
 
 def place(state: State, caller: Acting, key: SubjectKey | None) -> None:
@@ -157,7 +157,7 @@ def lift(state: State, caller: Acting, lock: LockRecord) -> None:
         return
     if lock.agents and caller.actor.kind is ActorKind.HUMAN and held.covers(Role.DECIDER):
         return
-    message = f"lock {lock.id} was placed by {lock.by.id}; only they or an owner may lift it" + (
+    message = f"only {lock.by.id}, who placed it, or an owner may lift {lock.named}" + (
         ", or a person who decides there, since an agent placed it" if lock.agents else ""
     )
     raise ForbiddenError(message)

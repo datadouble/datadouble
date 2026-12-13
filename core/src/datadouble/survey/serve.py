@@ -1441,7 +1441,7 @@ class _Api:
         with self.refine.reading() as state:
             record = state.inquiries.get(seq)
             if record is None:
-                message = f"{seq} is not an inquiry"
+                message = "the survey has no such inquiry"
                 raise NotFoundError(message)
             body = _inquiry(record, self.refine.answer_of(seq))
         return JSONResponse(body)

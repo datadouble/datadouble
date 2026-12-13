@@ -4,12 +4,14 @@
 """Who may decide what: deciders, roles within some subjects, agents' grants, and locks."""
 
 import json
+import re
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 from pydantic import BaseModel, TypeAdapter, ValidationError
-from test_survey_access import Clock, Session
+from test_survey_access import Clock, Json, Session
 from test_survey_serve import served
 from test_survey_session import (
     ANA,
@@ -250,9 +252,9 @@ def test_a_role_holds_only_within_its_subjects_and_until_revoked(refine: Refine)
     later = propose(refine, CONTACTS, KEEP)
     with pytest.raises(ForbiddenError):
         accept(refine, later, CON)
-    with pytest.raises(RefusedError, match="was revoked by"):
+    with pytest.raises(RefusedError, match="was already revoked"):
         refine.revoke_grant(ANA, grant, survey_note(refine))
-    with pytest.raises(NotFoundError, match="not a grant"):
+    with pytest.raises(NotFoundError, match="the survey has no such grant"):
         refine.revoke_grant(ANA, here, survey_note(refine))
 
 
@@ -286,7 +288,7 @@ def test_questions_to_deciders_take_a_decider_to_answer(refine: Refine) -> None:
             Reply(answer="Yes.", reasoning="r", if_version=refine.version(subject)),
         )
 
-    with pytest.raises(ForbiddenError, match="only a decider may answer question"):
+    with pytest.raises(ForbiddenError, match="only a decider may answer the question"):
         reply(CON, asked)
     with pytest.raises(ForbiddenError, match="only a person answers for them"):
         reply(CLERK, asked)
@@ -348,18 +350,18 @@ def test_the_log_refuses_what_no_grant_allows(refine: Refine) -> None:
         state.check(
             RoleGranted(seq=nxt, actor=ANA.actor, subject=EMAIL, holder="x", role=Role.OWNER)
         )
-    with pytest.raises(RefusedError, match="is not a grant"):
+    with pytest.raises(RefusedError, match="the survey has no such grant"):
         state.check(GrantRevoked(seq=nxt, actor=ANA.actor, grant=seq))
     with pytest.raises(RefusedError, match="no grant lets agent mapper lock"):
         state.check(LockPlaced(seq=nxt, actor=MAPPER.actor, subject=EMAIL, reasoning="r"))
     unknown = Actor(id="someone", kind=ActorKind.UNKNOWN)
     with pytest.raises(RefusedError, match="a person or an agent places a lock"):
         state.check(LockPlaced(seq=nxt, actor=unknown, subject=EMAIL, reasoning="r"))
-    with pytest.raises(RefusedError, match="not an accepted decision"):
+    with pytest.raises(RefusedError, match="a lock settles an accepted decision"):
         state.check(
             LockPlaced(seq=nxt, actor=ANA.actor, subject=EMAIL, decision=seq, reasoning="r")
         )
-    with pytest.raises(RefusedError, match="is not a lock"):
+    with pytest.raises(RefusedError, match="the survey has no such lock"):
         state.check(LockLifted(seq=nxt, actor=ANA.actor, lock=seq))
     with pytest.raises(ValidationError, match="a lock says why"):
         LockPlaced(actor=ANA.actor, subject=EMAIL)
@@ -389,7 +391,7 @@ def test_a_lock_turns_others_proposals_into_questions_to_the_locker(refine: Refi
     assert isinstance(asked, QuestionAsked)
     assert asked.to == "dee"
     assert asked.about == (seq,)
-    assert asked.question.startswith(f"Lock {locked} holds")
+    assert asked.question.startswith("The lock dee placed on crm.contacts.email at")
     assert '"method":"null"' in asked.question
     assert asked.reasoning == "null it"
     # The locker, and an owner, still propose.
@@ -399,7 +401,7 @@ def test_a_lock_turns_others_proposals_into_questions_to_the_locker(refine: Refi
     assert own.event.type == "decision.proposed"
     # Others can't change what the lock holds; the locker and owners can.
     grant_role(refine, "con", Role.DECIDER)
-    with pytest.raises(LockedError, match=f"lock {locked}, placed by dee"):
+    with pytest.raises(LockedError, match=r"the lock dee placed on crm.contacts.email at"):
         refine.supersede(CON, seq, Supersede(reasoning="r", if_version=refine.version(EMAIL)))
     with pytest.raises(LockedError):
         refine.amend(
@@ -423,12 +425,12 @@ def test_a_subjects_lock_holds_everything_inside_it(refine: Refine) -> None:
     # Rejecting a proposal changes nothing the lock holds.
     other = propose(refine, CONTACTS, KEEP, DEE)
     refine.reject(Caller(BEN.actor, Role.DECIDER), other, note(refine, CONTACTS))
-    with pytest.raises(ForbiddenError, match="only they or an owner may lift it"):
+    with pytest.raises(ForbiddenError, match="who placed it, or an owner may lift the lock"):
         refine.lift(Caller(BEN.actor, Role.DECIDER), held, note(refine, CONTACTS))
     refine.lift(ANA, held, note(refine, CONTACTS))
-    with pytest.raises(RefusedError, match="was lifted by"):
+    with pytest.raises(RefusedError, match="was already lifted"):
         refine.lift(ANA, held, note(refine, CONTACTS))
-    with pytest.raises(NotFoundError, match="is not a lock"):
+    with pytest.raises(NotFoundError, match="the survey has no such lock"):
         refine.lift(ANA, seq, note(refine, CONTACTS))
     assert refine.state.authority.locks_at(refine.state, EMAIL) == []
 
@@ -441,7 +443,7 @@ def test_who_may_place_a_lock(refine: Refine) -> None:
     with pytest.raises(ForbiddenError, match="no grant lets agent mapper lock"):
         lock(refine, CLERK, subject=CONTACTS)
     lock(refine, ANA, decision=seq)
-    with pytest.raises(RefusedError, match="already locked by"):
+    with pytest.raises(RefusedError, match="already holds the"):
         lock(refine, ANA, decision=seq)
     with pytest.raises(RefusedError, match=r"is about crm\.contacts\.email, not crm\.leads"):
         lock(refine, ANA, decision=seq, subject=LEADS)
@@ -482,7 +484,7 @@ def test_an_agents_lock_is_marked_and_any_decider_lifts_it(refine: Refine) -> No
                 lock=held,
             )
         )
-    with pytest.raises(RefusedError, match="but lock"):
+    with pytest.raises(RefusedError, match=", but the lock"):
         state.check(LockLifted(seq=state.seq + 1, actor=ANA.actor, subject=CONTACTS, lock=held))
     refine.lift(DEE, held, note(refine, LEADS))
     again = lock(refine, CLERK, subject=LEADS)
@@ -642,7 +644,7 @@ def test_which_locks_hold_a_subject(refine: Refine) -> None:
     assert [r.id for r in state.authority.locks_at(state, EMAIL)] == []
     assert [r.id for r in state.authority.locks_at(state, LEAD_EMAIL)] == [on_decision, on_leads]
     assert [r.id for r in state.authority.locks_on(state, EMAIL, Channel.HANDLING)] == []
-    with pytest.raises(RefusedError, match="but decision"):
+    with pytest.raises(RefusedError, match=r", but the .* decision on"):
         state.check(
             LockPlaced(
                 seq=state.seq + 1, actor=ANA.actor, subject=EMAIL, decision=seq, reasoning="r"
@@ -683,3 +685,131 @@ def test_deciders_change_confirm_and_undo_where_they_decide(refine: Refine) -> N
         choose(CON, NULLED)
     with pytest.raises(LockedError):
         refine.undo(CON, made, Decide(if_version=refine.version(EMAIL)))
+
+
+# What the web view shows when the session refuses
+
+BARE = re.compile(
+    r"\b(?:decision|fact|event|change|question|lock|grant|inquiry)s? #?\d+\b|(?:^|\s)\d+ is not\b",
+    re.IGNORECASE,
+)
+"""A record named by its number in the log, which a person reading the web view can't place."""
+
+EMAIL_KEY, NAME_KEY = "crm.contacts.email", "crm.contacts.name"
+FAKE: dict[str, object] = {"channel": "handling", "method": "fake", "rule": {"faker": "email"}}
+NULL: dict[str, object] = {"channel": "handling", "method": "null", "rule": {"null": {}}}
+
+
+@dataclass
+class Asking:
+    """Writes through the API, at the version each subject is at, and reads its refusals."""
+
+    session: Session
+
+    def version(self, key: str | None) -> int:
+        if key is None:
+            return _survey_version(self.session)
+        found = self.session.call("GET", f"/subjects/{key}", self.session.owner)
+        return int(found.json()["version"]) if found.status_code == 200 else 0
+
+    def write(self, path: str, token: str, key: str | None, **body: object) -> int:
+        status = 201 if path in {"/locks", "/grants/roles", "/grants/agents"} else 200
+        written = self.session.write(path, token, self.version(key), status, **body)
+        return int(str(as_object(written["event"])["seq"]))
+
+    def refused(
+        self, path: str, token: str, key: str | None, status: int, said: str, **body: object
+    ) -> None:
+        """Refuse ``path`` with ``status``, saying ``said`` and naming no record by number."""
+        found = self.session.write(path, token, self.version(key), status, **body)
+        message = as_text(found["message"])
+        assert BARE.search(message) is None, message
+        assert said in message, message
+
+
+@pytest.fixture
+def asking(session: Session) -> Asking:
+    return Asking(session)
+
+
+def test_a_record_the_survey_lacks_is_not_found_by_number(session: Session) -> None:
+    for path, said in [
+        ("/decisions/999/accept", "decision"),
+        ("/questions/999/answer", "question"),
+        ("/questions/999/withdraw", "question"),
+        ("/locks/999/lift", "lock"),
+        ("/grants/999/revoke", "grant"),
+        ("/inquiries/999", "inquiry"),
+    ]:
+        if path.startswith("/inquiries"):
+            found = session.call("GET", path, session.owner)
+        else:
+            body: Json = {
+                "if_version": 0,
+                "reasoning": "r",
+                **({"answer": "x"} if "answer" in path else {}),
+            }
+            found = session.call("POST", path, session.owner, body)
+        assert found.status_code == 404, found.text
+        assert found.json()["message"] == f"the survey has no such {said}"
+    found = session.call(
+        "POST", "/changes/999/undo", session.owner, {"if_version": 0, "reasoning": "r"}
+    )
+    assert found.json()["message"] == "that is not a change a person made in this session"
+
+
+def test_refusals_about_decisions_locks_and_grants_name_them_in_words(
+    session: Session, asking: Asking
+) -> None:
+    dee = _person(session, "dee", "decider")
+    ben = _person(session, "ben", "decider")
+    con = _person(session, "con")
+    email, name, refused, write = EMAIL_KEY, NAME_KEY, asking.refused, asking.write
+    proposal: dict[str, object] = {"subject": email, "choice": FAKE, "reasoning": "r"}
+    first = write("/decisions", dee, email, **proposal)
+    refused("/decisions", dee, email, 422, "already proposes this", **proposal)
+    write(f"/decisions/{first}/accept", dee, email)
+    named = f"the handling decision on {email} that dee proposed at "
+    refused(f"/decisions/{first}/accept", dee, email, 422, named)
+    refused(f"/decisions/{first}/reject", dee, email, 422, "only a proposed decision")
+    refused(f"/decisions/{first}/amend", dee, email, 422, "amended", choice=NULL)
+    refused(f"/decisions/{first}/confirm", dee, email, 422, "no confirmation")
+    refused("/changes", dee, email, 422, "already gives", subject=email, choice=FAKE)
+    refused(f"/decisions/{first}/accept", con, email, 403, "only a decider may accept")
+    refused("/locks", dee, None, 422, f"is about {email}, not {name}", decision=first, subject=name)
+    other = write("/decisions", dee, name, subject=name, choice=NULL, reasoning="r")
+    refused("/locks", dee, name, 422, "is proposed", decision=other)
+    lock = write("/locks", dee, email, decision=first)
+    refused("/locks", dee, email, 422, "the lock dee placed on", decision=first)
+    refused(f"/decisions/{first}/supersede", ben, email, 423, "the lock dee placed on")
+    refused(f"/locks/{lock}/lift", ben, email, 403, "only dee, who placed it")
+    write(f"/locks/{lock}/lift", dee, email)
+    refused(f"/locks/{lock}/lift", dee, email, 422, "was already lifted")
+    grant = write("/grants/roles", session.owner, None, holder="con", role="decider")
+    write(f"/grants/{grant}/revoke", session.owner, None)
+    revoked = "the decider role ana@example.com granted con at"
+    refused(f"/grants/{grant}/revoke", session.owner, None, 422, revoked)
+    agent = write("/grants/agents", session.owner, None, agent="mapper", lock=True)
+    write(f"/grants/{agent}/revoke", session.owner, None)
+    revoked = "the grant ana@example.com gave agent mapper at"
+    refused(f"/grants/{agent}/revoke", session.owner, None, 422, revoked)
+
+
+def test_refusals_about_questions_and_changes_name_them_in_words(
+    session: Session, asking: Asking
+) -> None:
+    dee = _person(session, "dee", "decider")
+    con = _person(session, "con")
+    email, name, refused, write = EMAIL_KEY, NAME_KEY, asking.refused, asking.write
+    asked = write("/questions", con, email, subject=email, question="Why?")
+    write(f"/questions/{asked}/withdraw", con, email)
+    refused(f"/questions/{asked}/answer", con, email, 422, "is withdrawn", answer="x")
+    to = write("/questions", con, email, subject=email, question="Which?", to="role/decider")
+    refused(f"/questions/{to}/answer", con, email, 403, "the question con asked", answer="x")
+    first = write("/changes", dee, email, subject=email, choice=FAKE)
+    write("/changes", session.owner, email, subject=email, choice=NULL)
+    rests = {"subject": name, "choice": NULL, "rests_on": [first]}
+    refused("/decisions", dee, name, 422, "was superseded", **rests)
+    listed = session.call("GET", "/changes?everyone=1", session.owner).json()["changes"]
+    assert [BARE.search(each.get("why_not") or "") for each in listed] == [None, None]
+    refused(f"/changes/{first}/undo", session.owner, email, 422, "a later change on")

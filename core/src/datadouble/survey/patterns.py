@@ -102,7 +102,7 @@ def _named(state: State, table: TableKey, *, case_sensitive: bool) -> tuple[str,
         and own.choice.disposition is Disposition.KEEP
         and own.review is Review.REVIEWED
     ):
-        found.append(f"a person accepted keeping it (decision {own.id})")
+        found.append("a person accepted keeping it")
     return tuple(found)
 
 

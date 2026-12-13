@@ -673,6 +673,11 @@ class HandlingChoice(_Model):
         return self
 
 
+def when(at: dt.datetime) -> str:
+    """A time as messages give it, in UTC to the minute, so a person can tell events apart."""
+    return at.astimezone(dt.UTC).strftime("%Y-%m-%d %H:%M UTC")
+
+
 def public_reason(choice: object, reasoning: str | None) -> str | None:
     """Why a ``public_data`` handling's values are public: its reasoning, on one line.
 

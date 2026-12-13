@@ -56,6 +56,7 @@ from datadouble.survey.model import (
     EventEvidence,
     FactObserved,
     SizesChoice,
+    when,
 )
 from datadouble.survey.state import DecisionRecord, State
 
@@ -297,9 +298,8 @@ def why_not(state: State, change: Change, found: Sequence[Change]) -> str | None
                 if isinstance(subject, CodeKey)
                 else f"{subject} {channel}"
             )
-            when = later.at.astimezone(dt.UTC).strftime("%Y-%m-%d %H:%M")
             return (
-                f"a later change on {where}, by {later.actor.id} at {when} UTC,"
+                f"a later change on {where}, by {later.actor.id} at {when(later.at)},"
                 " came after it; undo that first"
             )
     if change.code is not None:

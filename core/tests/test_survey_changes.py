@@ -5,6 +5,7 @@
 
 import datetime as dt
 import json
+import re
 import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -776,7 +777,11 @@ def test_a_removed_pattern_asks_about_the_tables_it_left_undecided(
     disposed = choose(client, "crm.tmp_old", KEEP)
     (answered,) = [e for e in disposed["also"] if e["type"] == "question.answered"]
     assert answered["question"] == asked["seq"]
-    assert answered["answer"] == f"decision {disposed['event']['seq'].n} decides its disposition"
+    assert re.fullmatch(
+        r"the disposition decision on crm\.tmp_old that ana@example\.com proposed at"
+        r" [-\d]+ [:\d]+ UTC decides its disposition",
+        str(answered["answer"].value),
+    )
     assert refine.state.open_questions() == []
     # Undoing the removal would put the pattern back over a table a person kept with rows.
     refused = undo(client, removed["event"]["seq"].n, "pattern/tmp_*", 422)
@@ -830,7 +835,10 @@ def test_the_same_proposal_again_supports_the_open_one(
     # Neither its proposer nor a supporter supports it twice.
     again = request.model_copy(update={"if_version": refine.version(column("crm.contacts.email"))})
     for caller in (MAPPER, Caller(refine.owner)):
-        with pytest.raises(RefusedError, match=f"decision {first} already proposes this"):
+        with pytest.raises(
+            RefusedError,
+            match=r"the handling decision on crm\.contacts\.email that .* already proposes this",
+        ):
             refine.propose(caller, again)
     # A different choice is a proposal of its own.
     other = propose(client, "crm.contacts.email", NULL)
@@ -846,10 +854,10 @@ def test_the_rules_for_supporting_a_decision(refine: Refine) -> None:
     )
     decision = refine.propose(MAPPER, request).event.seq
     append = refine.survey.append
-    with pytest.raises(RefusedError, match="mapper already proposes decision"):
+    with pytest.raises(RefusedError, match="mapper already proposes the handling decision"):
         append(DecisionSupported(actor=MAPPER.actor, subject=email, decision=decision))
     append(DecisionSupported(actor=BEN.actor, subject=email, decision=decision))
-    with pytest.raises(RefusedError, match="ben already proposes decision"):
+    with pytest.raises(RefusedError, match="ben already proposes the handling decision"):
         append(DecisionSupported(actor=BEN.actor, subject=email, decision=decision))
     append(DecisionAccepted(actor=ANA.actor, subject=email, decision=decision))
     with pytest.raises(RefusedError, match="only a proposed decision can be supported"):

@@ -141,7 +141,7 @@ def _said(choice: Choice) -> str:
 def _against(current: DecisionRecord | None) -> str:
     if current is None:
         return "; the survey has no decision on it"
-    return f"; the survey's decision {current.id} says {_said(current.choice)}"
+    return f"; {current.named} says {_said(current.choice)}"
 
 
 def _scans(record: DecisionRecord) -> tuple[str, ...]:
