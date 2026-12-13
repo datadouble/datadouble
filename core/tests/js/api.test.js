@@ -9,17 +9,18 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 
-import { ApiError, get, post, subjectPath } from "../../src/datadouble/survey/ui/api.js";
+import { ApiError, get, getText, post, subjectPath } from "../../src/datadouble/survey/ui/api.js";
 
 const UI = new URL("../../src/datadouble/survey/ui/", import.meta.url);
 
-function fetcher(status, body) {
+function fetcher(status, body, text = "") {
   const calls = [];
   const fake = async (path, init) => {
     calls.push({ path, init });
     return {
       ok: status < 400,
       status,
+      text: async () => text,
       json: async () => {
         if (body === undefined) {
           throw new SyntaxError("no body");
@@ -36,6 +37,29 @@ test("a read is a same-origin request at a path relative to the page", async () 
   assert.deepEqual(await get("survey", fake), { pipeline: "crm" });
   assert.equal(calls[0].path, "survey");
   assert.equal(calls[0].init.credentials, "same-origin");
+});
+
+test("a text read asks for Markdown or plain text and gives the body as it came", async () => {
+  const { fake, calls } = fetcher(200, undefined, "# Restart\n\nRun `make restart`.\n");
+  assert.equal(await getText("restart-help", fake), "# Restart\n\nRun `make restart`.\n");
+  assert.equal(calls[0].path, "restart-help");
+  assert.equal(calls[0].init.credentials, "same-origin");
+  assert.equal(calls[0].init.cache, "no-store");
+  assert.equal(calls[0].init.headers.Accept, "text/markdown, text/plain");
+  assert.equal(calls[0].init.method, undefined);
+});
+
+test("a refused text read carries the API's error, or none when the body isn't JSON", async () => {
+  const { fake } = fetcher(404, { error: "not_found", message: "no restart help" }, "not shown");
+  await assert.rejects(getText("restart-help", fake), (error) => {
+    assert.ok(error instanceof ApiError);
+    assert.equal(error.status, 404);
+    assert.equal(error.code, "not_found");
+    assert.equal(error.message, "no restart help");
+    return true;
+  });
+  const { fake: bare } = fetcher(503, undefined, "<html>down</html>");
+  await assert.rejects(getText("restart-help", bare), (error) => error.status === 503 && error.code === "unknown" && error.message === "the session answered 503");
 });
 
 test("every write is JSON", async () => {
@@ -74,7 +98,9 @@ test("the web view's files never write markup from strings, and load nothing fro
     for (const banned of ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"]) {
       assert.ok(!text.includes(banned), `${name} uses ${banned}`);
     }
-    assert.ok(!/https?:\/\//.test(text), `${name} names another site`);
+    // A placeholder at a reserved example domain loads nothing; any other URL is another site.
+    const sites = [...text.matchAll(/https?:\/\/([^/"'`\s]+)/g)].map((match) => match[1]);
+    assert.deepEqual(sites.filter((host) => !/(^|\.)example\.(com|org|net)$/.test(host)), [], `${name} names another site`);
   }
   const page = readFileSync(new URL("index.html", UI), "utf8");
   // No inline script or style: the Content-Security-Policy would refuse them.

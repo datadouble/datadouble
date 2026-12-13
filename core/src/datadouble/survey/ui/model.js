@@ -3,14 +3,14 @@
  * SPDX-License-Identifier: MIT
  */
 
-// The web view's model: pure functions from the API's answers to the tree the
+// The web view's model: pure functions from the API's answers to what the
 // page shows, with no DOM and no state of its own, so node's test runner can
-// check them. The page (app.js) turns the rows they give into elements.
+// check them. The page (app.js) turns what they give into elements.
 
 /** How many of a node's children the page shows before a "show more" row. */
 export const PAGE = 100;
 
-/** The kinds of node the tree has, outermost first. */
+/** The kinds of node the schema tree has, outermost first. */
 export const LEVELS = ["database", "schema", "table", "column", "path"];
 
 /** Every event type the session's stream sends; EventSource needs each by name. */
@@ -33,6 +33,7 @@ export const EVENT_TYPES = [
   "question.withdrawn",
   "code.added",
   "code.updated",
+  "code.removed",
   "inquiry.asked",
   "inquiry.ended",
   "session.opened",
@@ -51,8 +52,13 @@ export const EVENT_TYPES = [
 /** Events that move subjects between keys: the page reads every subject again. */
 export const RESHAPING = new Set(["subject.renamed", "fact.remapped", "session.opened"]);
 
+/** Events that change who may do what: the page reads `GET /me` and `GET /access` again. */
+export const ACCESS_EVENTS = new Set(["role.granted", "agent.granted", "grant.revoked", "lock.placed", "lock.lifted", "budget.set"]);
+
 /** The actor kinds whose acceptances no person has looked at. */
-const UNREVIEWED_KINDS = new Set(["session", "unknown", "agent"]);
+const UNREVIEWED_KINDS = new Set(["session", "unknown", "agent", "policy"]);
+
+// Subject keys
 
 /**
  * The parts of a dotted name such as `crm."order items".id`, unquoted.
@@ -101,6 +107,97 @@ export function quotePart(part) {
   return /^[A-Za-z0-9_$#-]+$/.test(part) ? part : `"${part.replaceAll('"', '""')}"`;
 }
 
+/** The kinds of subject that live outside the schema tree, each on a tab of its own. */
+export const OTHER_KINDS = ["size", "pattern", "code", "policy"];
+
+/** A size, pattern, code or policy key without its prefix: `size/qa` is `qa`. */
+export function nameOf(key) {
+  const slash = key.indexOf("/");
+  return slash < 0 ? key : key.slice(slash + 1);
+}
+
+// Glob matching, for the name filter and for scoped roles
+
+function globRegex(pattern) {
+  let source = "";
+  for (const character of pattern) {
+    if (character === "*") {
+      source += ".*";
+    } else if (character === "?") {
+      source += ".";
+    } else {
+      source += character.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+    }
+  }
+  return new RegExp(`^${source}$`, "i");
+}
+
+/** Where a key can be cut into a shorter key: after each dot or colon that starts a part. */
+function cuts(key) {
+  const found = [0];
+  for (let index = 0; index < key.length; index += 1) {
+    if (key[index] === "." || key[index] === ":") {
+      found.push(index + 1);
+    }
+  }
+  return found;
+}
+
+/**
+ * Whether a name filter matches a key. A filter without `*` or `?` matches
+ * any key that holds it; one with them must match a whole key or the end of
+ * one from a part boundary, so `orders.*` finds every column of `orders`
+ * and `*email*` every key with `email` in it. Case doesn't matter.
+ */
+export function nameMatches(filter, key) {
+  const wanted = filter.trim();
+  if (wanted === "") {
+    return true;
+  }
+  if (!/[*?]/.test(wanted)) {
+    return key.toLowerCase().includes(wanted.toLowerCase());
+  }
+  const regex = globRegex(wanted);
+  return cuts(key).some((start) => regex.test(key.slice(start)));
+}
+
+/**
+ * Whether a role grant's `within` entry holds a key: the key itself, anything
+ * inside it, or anything inside what a glob such as `crm.leads.*` matches.
+ */
+export function within(entry, key) {
+  const regex = globRegex(entry);
+  const ends = [...cuts(key).slice(1).map((start) => start - 1), key.length];
+  return ends.some((end) => regex.test(key.slice(0, end)));
+}
+
+const RANK = { contributor: 1, decider: 2, owner: 3 };
+
+/** The caller's role at a subject: their own, or a live grant's that holds it, whichever is higher. */
+export function roleAt(me, key) {
+  if (me === null || me === undefined) {
+    return null;
+  }
+  let best = me.role;
+  for (const grant of me.granted?.roles ?? []) {
+    if (grant.revoked !== null && grant.revoked !== undefined) {
+      continue;
+    }
+    const holds = key === null || grant.within.length === 0 || grant.within.some((entry) => within(entry, key));
+    if (holds && (RANK[grant.role] ?? 0) > (RANK[best] ?? 0)) {
+      best = grant.role;
+    }
+  }
+  return best;
+}
+
+/** Whether the caller decides at a subject (a decider's or an owner's role there). */
+export function decidesAt(me, key) {
+  return (RANK[roleAt(me, key)] ?? 0) >= RANK.decider;
+}
+
+// The schema tree
+
 function makeNode(id, level, name, fullName) {
   return {
     id,
@@ -115,6 +212,9 @@ function makeNode(id, level, name, fullName) {
     unresolved: false,
     reasons: [],
     below: 0,
+    status: null,
+    worst: null,
+    tally: {},
   };
 }
 
@@ -134,11 +234,11 @@ export function dispositionOf(table) {
 }
 
 function hasCurrent(summary, channel) {
-  return summary !== null && Object.hasOwn(summary.current, channel);
+  return summary !== null && summary !== undefined && Object.hasOwn(summary.current, channel);
 }
 
 /** The choice of a node's current decision on a channel, or null. */
-function currentChoice(node, channel) {
+export function currentChoice(node, channel) {
   const summary = node?.summary ?? null;
   if (!hasCurrent(summary, channel)) {
     return null;
@@ -147,15 +247,44 @@ function currentChoice(node, channel) {
   return summary.live.find((brief) => brief.id === id)?.choice ?? null;
 }
 
+/** A summary's current decision on a channel, in brief, or null. */
+export function currentLive(summary, channel) {
+  if (!hasCurrent(summary, channel)) {
+    return null;
+  }
+  return summary.live.find((brief) => brief.id === summary.current[channel]) ?? null;
+}
+
+/** A summary's newest open proposal, on any channel, or null. */
+export function newestProposal(summary) {
+  const proposals = (summary?.live ?? []).filter((brief) => brief.status === "proposed");
+  return proposals.length === 0 ? null : proposals.reduce((a, b) => (b.id > a.id ? b : a));
+}
+
+function tableOf(node) {
+  let found = node;
+  while (found !== null && found.level !== "table") {
+    found = found.parent;
+  }
+  return found;
+}
+
+function rewritten(node) {
+  return (node.summary?.rewritten_by ?? []).length > 0;
+}
+
 /** Whether a column or JSON path waits for a handling of its own. */
 function needsHandling(node) {
   if (node.level !== "column" && node.level !== "path") {
     return false;
   }
   const column = node.level === "path" ? node.parent : node;
-  const table = column?.parent;
-  const disposition = table?.level === "table" ? dispositionOf(table) : undefined;
+  const table = tableOf(node);
+  const disposition = table === null ? undefined : dispositionOf(table);
   if (disposition === "exclude" || disposition === "structure_only") {
+    return false;
+  }
+  if (rewritten(node) || (node.level === "path" && rewritten(column))) {
     return false;
   }
   if (node.level === "path") {
@@ -173,7 +302,7 @@ function needsHandling(node) {
  *   column whose JSON paths are in the tree is answered through them, and a
  *   JSON path is answered by its column's handling when it has none of its
  *   own. The columns of an excluded or structure-only table copy no values,
- *   so they need none.
+ *   so they need none, and a column a hook rewrites is handled by the hook.
  * - Any node with a proposed decision, a stale decision or an open question.
  *
  * A database or schema has no decisions of its own; it is unresolved only
@@ -203,20 +332,99 @@ export function reasonsOf(node) {
 }
 
 /**
- * The tree of a survey's subjects, from GET /subjects' summaries.
+ * The statuses a subject can have, most urgent first. Each has a color in
+ * the page's style sheet, and an icon and a word so that color is never the
+ * only sign of it.
+ */
+export const STATUSES = [
+  { id: "unresolved", icon: "⨯", label: "Unresolved", help: "Needs a decision nobody has made yet" },
+  { id: "proposed", icon: "◐", label: "Proposed", help: "Has a proposal waiting for a person" },
+  { id: "question", icon: "?", label: "Question", help: "Has an open question" },
+  { id: "stale", icon: "⟳", label: "Stale", help: "Rests on something that changed" },
+  { id: "unreviewed", icon: "◇", label: "Unreviewed", help: "Accepted by the session or an agent, and no person has looked" },
+  { id: "accepted", icon: "✓", label: "Accepted", help: "A person accepted it" },
+  { id: "adopted", icon: "≡", label: "From spec", help: "Adopted from the spec the survey started from, not yet confirmed" },
+  { id: "excluded", icon: "⊘", label: "Excluded", help: "The table is left out of the copy" },
+];
+
+const ORDER = STATUSES.map((status) => status.id);
+
+/** The statuses that wait for a person. */
+export const ATTENTION = ["unresolved", "proposed", "question", "stale", "unreviewed"];
+
+/** A status's icon, word and help, by id. */
+export function statusInfo(id) {
+  return STATUSES.find((status) => status.id === id) ?? null;
+}
+
+function moreUrgent(a, b) {
+  if (a === null) {
+    return b;
+  }
+  if (b === null) {
+    return a;
+  }
+  return ORDER.indexOf(a) <= ORDER.indexOf(b) ? a : b;
+}
+
+/**
+ * A subject's status: the most urgent that applies. A table that is left
+ * out, and the columns in it, read as excluded unless something about them
+ * waits for a person. A database or schema has no status of its own.
+ */
+export function statusOf(node) {
+  // A proposal outranks a missing decision: what the person does next is read it.
+  const summary = node.summary;
+  if (summary !== null && summary.proposed.length > 0) {
+    return "proposed";
+  }
+  if (node.reasons.includes("no disposition") || node.reasons.includes("no handling")) {
+    return "unresolved";
+  }
+  if (summary !== null) {
+    if (summary.questions.length > 0) {
+      return "question";
+    }
+    if (summary.stale.length > 0) {
+      return "stale";
+    }
+    if (summary.unreviewed.length > 0) {
+      return "unreviewed";
+    }
+  }
+  const table = tableOf(node);
+  if (table !== null && dispositionOf(table) === "exclude") {
+    return "excluded";
+  }
+  if (summary !== null && Object.keys(summary.current).length > 0) {
+    return summary.adopted.length > 0 ? "adopted" : "accepted";
+  }
+  if (node.level === "table" && node.covered !== null) {
+    return "accepted";
+  }
+  if (rewritten(node)) {
+    return "accepted";
+  }
+  return null;
+}
+
+/**
+ * The schema tree of a survey's subjects, from GET /subjects' summaries.
  *
  * Tables sit under their database and, for engines with three-part names,
  * their schema; columns under their table; JSON paths under their column.
- * Sources, sizes, table patterns and code bases sit in a group of their own. A table or
- * column with no history of its own still gets a node when something under
- * it has history. Each node knows whether it is unresolved, and `below`
- * counts the unresolved nodes under it. `covered` is GET /subjects' map from
- * a table's key to the table pattern it takes its disposition from.
+ * A table or column with no history of its own still gets a node when
+ * something under it has history. Sizes, table patterns, code bases and
+ * policies are not in the tree: `others` holds their summaries by kind, for
+ * their own tabs. Each node knows its reasons, its status, the most urgent
+ * status at or below it (`worst`), and how many nodes below it have each
+ * status (`tally`). `covered` is GET /subjects' map from a table's key to
+ * the table pattern it takes its disposition from.
  */
 export function buildTree(summaries, tableParts, covered = {}) {
   const root = makeNode("root", "root", "", "");
-  const other = makeNode("group:other", "other", "Sources, sizes, table patterns and code", "Sources, sizes, table patterns and code");
   const nodes = new Map();
+  const others = Object.fromEntries(OTHER_KINDS.map((kind) => [kind, []]));
 
   function attach(parentNode, child) {
     child.parent = parentNode;
@@ -239,9 +447,9 @@ export function buildTree(summaries, tableParts, covered = {}) {
     if (found !== undefined) {
       return found;
     }
+    let outer = root;
     if (kind === "table") {
       const parts = splitParts(key);
-      let outer = root;
       if (tableParts >= 2) {
         outer = group("database", parts.slice(0, 1), outer);
       }
@@ -249,26 +457,24 @@ export function buildTree(summaries, tableParts, covered = {}) {
         outer = group("schema", parts.slice(0, tableParts - 1), outer);
       }
       found = makeNode(key, "table", parts.at(-1), key);
-      nodes.set(key, found);
-      attach(outer, found);
-    } else if (kind === "column" || kind === "path") {
+    } else {
       const outerKey = parentKey ?? parentOf(key, kind);
-      const outer = subject(outerKey, kind === "column" ? "table" : "column", null);
+      outer = subject(outerKey, kind === "column" ? "table" : "column", null);
       const tail = key.slice(outerKey.length + 1);
       found = makeNode(key, kind, kind === "column" ? splitParts(tail).join(".") : tail, key);
-      nodes.set(key, found);
-      attach(outer, found);
-    } else {
-      found = makeNode(key, "other", key, key);
-      nodes.set(key, found);
-      attach(other, found);
     }
+    nodes.set(key, found);
+    attach(outer, found);
     found.key = key;
     return found;
   }
 
   for (const summary of summaries) {
-    subject(summary.key, summary.kind, summary.parent).summary = summary;
+    if (summary.kind === "table" || summary.kind === "column" || summary.kind === "path") {
+      subject(summary.key, summary.kind, summary.parent).summary = summary;
+    } else {
+      (others[summary.kind] ?? (others[summary.kind] = [])).push(summary);
+    }
   }
   for (const [key, coverage] of Object.entries(covered)) {
     const table = nodes.get(key);
@@ -276,12 +482,8 @@ export function buildTree(summaries, tableParts, covered = {}) {
       table.covered = coverage;
     }
   }
-  if (other.children.length > 0) {
-    root.children.unshift(other);
-    other.parent = root;
-  }
   count(root);
-  return { root, nodes };
+  return { root, nodes, others };
 }
 
 function parentOf(key, kind) {
@@ -294,79 +496,108 @@ function parentOf(key, kind) {
 
 function count(node) {
   let below = 0;
+  const tally = {};
+  let worst = null;
   for (const child of node.children) {
     count(child);
     below += child.below + (child.unresolved ? 1 : 0);
+    for (const [status, n] of Object.entries(child.tally)) {
+      tally[status] = (tally[status] ?? 0) + n;
+    }
+    if (child.status !== null) {
+      tally[child.status] = (tally[child.status] ?? 0) + 1;
+    }
+    worst = moreUrgent(worst, child.worst);
   }
   node.below = below;
+  node.tally = tally;
   node.reasons = node.level === "root" ? [] : reasonsOf(node);
   node.unresolved = node.reasons.length > 0;
+  node.status = node.level === "root" || node.level === "database" || node.level === "schema" ? null : statusOf(node);
+  node.worst = moreUrgent(node.status, worst);
 }
 
-/** The view everyone starts from: every level shown, no filter. */
+// The view, as the URL's hash names it
+
+/** The tabs, in order. */
+export const TABS = [
+  { id: "schema", label: "Schema" },
+  { id: "sources", label: "Sources" },
+  { id: "sizes", label: "Sizes" },
+  { id: "patterns", label: "Table patterns" },
+  { id: "code", label: "Code" },
+  { id: "hooks", label: "Hooks" },
+];
+
+/** The view everyone starts from: the Schema tab, showing what waits for a person. */
 export const DEFAULT_VIEW = Object.freeze({
-  databases: true,
-  schemas: true,
-  tables: true,
-  columns: true,
-  unresolved: false,
-  filter: "all",
+  tab: "schema",
+  q: "",
+  show: Object.freeze([...ATTENTION]),
+  changed: "all",
+  subject: null,
 });
 
-/** The filters the page offers, by the name the URL gives them. */
-export const FILTERS = {
-  all: "Everything",
-  unreviewed: "Not reviewed by a person",
+/** The "changed since" filters, by the name the URL gives them. */
+export const CHANGED = {
+  all: "Any time",
   session: "Changed since this session opened",
   pull: "Changed since the last pull",
 };
 
-const TOGGLES = ["databases", "schemas", "tables", "columns"];
-
-/** The view a URL's hash names, such as `#hide=schemas,columns&unresolved=1&filter=pull`. */
+/** The view a URL's hash names, such as `#tab=schema&q=*email*&show=proposed,stale&s=crm.contacts`. */
 export function parseHash(hash) {
   const params = new URLSearchParams(hash.replace(/^#/, ""));
-  const hidden = new Set((params.get("hide") ?? "").split(",").filter(Boolean));
-  const filter = params.get("filter") ?? "all";
-  const view = { ...DEFAULT_VIEW };
-  for (const toggle of TOGGLES) {
-    view[toggle] = !hidden.has(toggle);
-  }
-  view.unresolved = params.get("unresolved") === "1";
-  view.filter = Object.hasOwn(FILTERS, filter) ? filter : "all";
-  return view;
+  const tab = params.get("tab") ?? "schema";
+  const changed = params.get("changed") ?? "all";
+  const show = params.has("show") ? params.get("show").split(",").filter((id) => ORDER.includes(id)) : [...ATTENTION];
+  return {
+    tab: TABS.some((each) => each.id === tab) ? tab : "schema",
+    q: params.get("q") ?? "",
+    show,
+    changed: Object.hasOwn(CHANGED, changed) ? changed : "all",
+    subject: params.get("s"),
+  };
 }
 
 /** The hash that names `view`; the default view's is empty. */
 export function formatHash(view) {
   const params = new URLSearchParams();
-  const hidden = TOGGLES.filter((toggle) => !view[toggle]);
-  if (hidden.length > 0) {
-    params.set("hide", hidden.join(","));
+  if (view.tab !== "schema") {
+    params.set("tab", view.tab);
   }
-  if (view.unresolved) {
-    params.set("unresolved", "1");
+  if (view.q !== "") {
+    params.set("q", view.q);
   }
-  if (view.filter !== "all") {
-    params.set("filter", view.filter);
+  const show = ORDER.filter((id) => view.show.includes(id));
+  if (show.join(",") !== ATTENTION.join(",")) {
+    params.set("show", show.join(","));
   }
-  const text = params.toString().replaceAll("%2C", ",");
+  if (view.changed !== "all") {
+    params.set("changed", view.changed);
+  }
+  if (view.subject !== null && view.subject !== undefined) {
+    params.set("s", view.subject);
+  }
+  const text = params.toString().replaceAll("%2C", ",").replaceAll("%2A", "*");
   return text ? `#${text}` : "";
 }
 
 /**
- * Whether a node passes the view's filter on its own, without what is below it.
- * `marks` holds the survey's `session` (the session.opened event) and `pulled`
- * (the last pull's event, or 0 before any).
+ * Whether a node passes the view on its own, without what is below it: its
+ * status is one the view shows, its key matches the name filter, and it
+ * changed when the view asks. `marks` holds the survey's `session` (the
+ * session.opened event) and `pulled` (the last pull's event, or 0 before any).
  */
 export function passes(node, view, marks) {
-  if (view.unresolved && !node.unresolved) {
+  if (node.status === null || !view.show.includes(node.status)) {
+    return false;
+  }
+  if (!nameMatches(view.q, node.key ?? node.fullName)) {
     return false;
   }
   const summary = node.summary;
-  switch (view.filter) {
-    case "unreviewed":
-      return summary !== null && summary.live.some((decision) => UNREVIEWED_KINDS.has(decision.by.kind));
+  switch (view.changed) {
     case "session":
       return summary !== null && summary.version > marks.session;
     case "pull":
@@ -376,33 +607,23 @@ export function passes(node, view, marks) {
   }
 }
 
-function shownLevel(view, level) {
-  switch (level) {
-    case "database":
-      return view.databases;
-    case "schema":
-      return view.schemas;
-    case "table":
-      return view.tables;
-    default:
-      return true;
-  }
+/** Whether a node's acceptances are all unreviewed: what "Unreviewed" means for a summary. */
+export function unreviewedBy(summary) {
+  return summary.live.some((decision) => decision.status === "accepted" && UNREVIEWED_KINDS.has(decision.by.kind));
 }
 
 /**
- * The rows the page shows: each open node's children in the view, a page at
- * a time, depth first. Only open nodes' children are visited, so a closed
- * table's thousands of columns cost nothing until it opens.
- *
- * A hidden database, schema or table level lifts what is under it into its
- * parent, named in full. Hidden columns take their JSON paths with them.
- * With a filter or "unresolved only", a node shows when it passes or
- * something below it does. `open` is a Set of node ids, and `shown` a Map of
- * node id to how many children to show.
+ * The rows the Schema tab's list shows: each open node's children that the
+ * view lets through, a page at a time, depth first. Only open nodes'
+ * children are visited, so a closed table's thousands of columns cost
+ * nothing until it opens. A node shows when it passes the view or something
+ * below it does. While a name filter is typed, the nodes that lead to a
+ * match open by themselves, so the matches are in view. `open` is a Set of
+ * node ids, and `shown` a Map of node id to how many children to show.
  */
 export function visibleRows(tree, view, marks, open, shown) {
-  const filtering = view.unresolved || view.filter !== "all";
   const hits = new Map();
+  const searching = view.q.trim() !== "";
 
   function hitsOf(node) {
     let found = hits.get(node);
@@ -416,39 +637,16 @@ export function visibleRows(tree, view, marks, open, shown) {
     return found;
   }
 
-  function viewChildren(node, lifted, into) {
-    for (const child of node.children) {
-      if (!view.columns && (child.level === "column" || child.level === "path")) {
-        continue;
-      }
-      if (filtering && hitsOf(child) === 0) {
-        continue;
-      }
-      if (shownLevel(view, child.level)) {
-        into.push({ node: child, lifted });
-      } else {
-        viewChildren(child, true, into);
-      }
-    }
-    return into;
-  }
-
   const rows = [];
   function walk(node, depth) {
-    const children = viewChildren(node, false, []);
+    const children = node.children.filter((child) => hitsOf(child) > 0);
     const limit = shown.get(node.id) ?? PAGE;
-    for (const { node: child, lifted } of children.slice(0, limit)) {
-      const isOpen = open.has(child.id);
-      const expandable = viewChildren(child, false, []).length > 0;
-      rows.push({
-        type: "node",
-        node: child,
-        depth,
-        label: lifted ? child.fullName : child.name,
-        expandable,
-        open: isOpen && expandable,
-      });
-      if (isOpen && expandable) {
+    for (const child of children.slice(0, limit)) {
+      const expandable = child.children.some((each) => hitsOf(each) > 0);
+      const forced = searching && expandable && !passes(child, view, marks);
+      const isOpen = expandable && (open.has(child.id) || forced);
+      rows.push({ type: "node", node: child, depth, label: child.name, expandable, open: isOpen, hits: hitsOf(child) });
+      if (isOpen) {
         walk(child, depth + 1);
       }
     }
@@ -460,7 +658,160 @@ export function visibleRows(tree, view, marks, open, shown) {
   return rows;
 }
 
+/** How many subjects in the schema tree have each status. */
+export function statusCounts(tree) {
+  return Object.fromEntries(ORDER.map((id) => [id, tree.root.tally[id] ?? 0]));
+}
+
+/** Whether a summary of a size, pattern, code base or policy waits for a person. */
+function waiting(summary) {
+  return summary.proposed.length + summary.stale.length + summary.questions.length + summary.unreviewed.length > 0;
+}
+
+/**
+ * Each tab's count of the items waiting for a person: subjects in the tree
+ * with a status that waits; sources whose connection variables aren't set;
+ * sizes, patterns and code bases with a proposal, a stale decision, an open
+ * question or an unreviewed acceptance; hooks that write columns they don't
+ * declare, or whose statements the session proposed as rules.
+ */
+export function tabCounts(tree, survey, extra = {}) {
+  const schema = ATTENTION.reduce((total, id) => total + (tree.root.tally[id] ?? 0), 0);
+  const sources = (survey?.sources ?? []).filter((source) => source.variables.some((variable) => !variable.set)).length;
+  const others = (kind) => (tree.others[kind] ?? []).filter(waiting).length;
+  const coverage = extra.code?.coverage?.excluded_used?.length ?? 0;
+  const hooks = (extra.hooks ?? []).filter((hook) => hook.check === "writes_undeclared" || (hook.proposals ?? []).length > 0).length;
+  return {
+    schema,
+    sources,
+    sizes: others("size"),
+    patterns: others("pattern"),
+    code: others("code") + coverage,
+    hooks,
+  };
+}
+
+// Words
+
 /** A decision's choice in a few words. */
+export function describeChoice(choice) {
+  switch (choice.channel) {
+    case "disposition":
+      return choice.disposition.replaceAll("_", " ");
+    case "handling": {
+      const method = choice.method.replaceAll("_", " ");
+      if (choice.rule && typeof choice.rule.faker === "string") {
+        return `${method}: ${choice.rule.faker}${choice.rule.unique ? ", unique" : ""}`;
+      }
+      if (choice.rule && "fixed" in choice.rule) {
+        return `${method}: ${JSON.stringify(choice.rule.fixed)}`;
+      }
+      if (choice.rule && Array.isArray(choice.rule.scrub)) {
+        return `${method}: ${choice.rule.scrub.join(", ")}`;
+      }
+      if (choice.rule && typeof choice.rule.expression === "string") {
+        return `${method}: ${choice.rule.expression}${choice.where ? ` where ${choice.where}` : ""}`;
+      }
+      if (typeof choice.reason === "string") {
+        return `${method}: ${choice.reason}`;
+      }
+      return method;
+    }
+    case "relations":
+      return choice.parent ? `references ${choice.parent}` : "references nothing";
+    case "sizes": {
+      const seeds = Object.keys(choice.seeds ?? {}).length;
+      const extended = choice.extends ? `, extends ${choice.extends}` : "";
+      return `${seeds} seed${seeds === 1 ? "" : "s"}${extended}`;
+    }
+    case "policy":
+      return choice.statement;
+    default:
+      return choice.channel;
+  }
+}
+
+/** What a row says about its subject: its current decision, and a proposal as `old → new`. */
+export function rowSummary(node) {
+  const summary = node.summary;
+  const proposal = newestProposal(summary);
+  const proposed = proposal === null ? null : describeChoice(proposal.choice);
+  if (node.level === "table") {
+    const own = currentChoice(node, "disposition");
+    if (own === null && node.covered) {
+      return { text: `${node.covered.disposition.replaceAll("_", " ")} by ${node.covered.glob}`, proposed, pattern: node.covered.glob };
+    }
+    return { text: own === null ? "no disposition" : describeChoice(own), proposed, pattern: null };
+  }
+  if (node.level === "column" || node.level === "path") {
+    const hook = node.summary?.rewritten_by?.[0];
+    const own = currentChoice(node, "handling");
+    if (own !== null) {
+      return { text: describeChoice(own), proposed, pattern: null };
+    }
+    if (hook !== undefined) {
+      return { text: hook.label, proposed, pattern: null };
+    }
+    if (node.reasons.includes("no handling")) {
+      return { text: "no handling", proposed, pattern: null };
+    }
+    return { text: "", proposed, pattern: null };
+  }
+  return { text: "", proposed: null, pattern: null };
+}
+
+/**
+ * The buttons on a row, for a caller with `role` at its subject (roleAt), as
+ * the session's role rules allow them: anyone signed in asks inquiries,
+ * answers questions and proposes; only a decider or an owner there accepts,
+ * rejects and changes outright. A caller with no role gets none.
+ */
+export function rowActions(node, role) {
+  const actions = [];
+  if (role === null || role === undefined) {
+    return actions;
+  }
+  const decides = (RANK[role] ?? 0) >= RANK.decider;
+  const summary = node.summary;
+  const proposal = newestProposal(summary);
+  if (proposal !== null && decides) {
+    const what = describeChoice(proposal.choice);
+    actions.push({ action: "accept", icon: "✓", label: `Accept ${what}` }, { action: "reject", icon: "✕", label: `Reject ${what}` });
+  }
+  if ((summary?.questions ?? []).length > 0) {
+    actions.push({ action: "answer", icon: "↳", label: "Answer the question" });
+  }
+  if ((node.level === "column" || node.level === "path") && proposal === null && node.reasons.includes("no handling")) {
+    actions.push({ action: "ask", icon: "✦", label: "Ask the judge to propose a handling" });
+  }
+  if (node.level === "table" && node.covered && currentChoice(node, "disposition") === null) {
+    actions.push({ action: "pattern", icon: "→", label: `Go to the pattern ${node.covered.glob}` });
+  }
+  if (node.key !== null) {
+    const what = node.level === "table" ? "disposition" : "handling";
+    const label = decides ? (proposal === null ? `Change ${what}` : "Change to something else") : `Propose a different ${what}`;
+    actions.push({ action: "change", icon: "✎", label });
+  }
+  return actions;
+}
+
+/** Whether a caller with `role` at a question's subject may answer it: one addressed to deciders or owners needs that role. */
+export function mayAnswer(question, role) {
+  const needs = { "role/decider": RANK.decider, "role/owner": RANK.owner }[question.to ?? ""] ?? RANK.contributor;
+  return (RANK[role] ?? 0) >= needs;
+}
+
+/** The names a subject sits inside, outermost first: database, schema and table. */
+export function crumbs(node) {
+  const names = [];
+  let found = node.parent;
+  while (found !== null && found.level !== "root") {
+    names.unshift(found.name);
+    found = found.parent;
+  }
+  return names;
+}
+
 /**
  * The header's line about the session's judge pass, from GET /survey's
  * `judge_pass`, or null when the session runs none.
@@ -485,38 +836,19 @@ export function describePass(pass) {
   return `${state}${latest}`;
 }
 
+/** The judge pass's progress, 0 to 1, and its state in one word, for the header's bar. */
+export function passProgress(pass) {
+  if (pass === null || pass === undefined) {
+    return null;
+  }
+  const fraction = pass.tables === 0 ? 1 : pass.judged / pass.tables;
+  const word = { starting: "starting", running: "running", "waiting for the judge": "waiting", done: "done", stopped: "stopped", failed: "failed" }[pass.state];
+  return { fraction: Math.max(0, Math.min(1, fraction)), word };
+}
+
 /** Whether the page should ask the session again how far its judge pass has got. */
 export function passMoving(pass) {
   return pass !== null && pass !== undefined && ["starting", "running", "waiting for the judge"].includes(pass.state);
-}
-
-export function describeChoice(choice) {
-  switch (choice.channel) {
-    case "disposition":
-      return choice.disposition.replaceAll("_", " ");
-    case "handling": {
-      const method = choice.method.replaceAll("_", " ");
-      if (choice.rule && typeof choice.rule.faker === "string") {
-        return `${method}: ${choice.rule.faker}`;
-      }
-      if (choice.rule && "fixed" in choice.rule) {
-        return `${method}: ${JSON.stringify(choice.rule.fixed)}`;
-      }
-      if (typeof choice.reason === "string") {
-        return `${method}: ${choice.reason}`;
-      }
-      return method;
-    }
-    case "relations":
-      return choice.parent ? `references ${choice.parent}` : "references nothing";
-    case "sizes": {
-      const seeds = Object.keys(choice.seeds ?? {}).length;
-      const extended = choice.extends ? `, extends ${choice.extends}` : "";
-      return `${seeds} seed${seeds === 1 ? "" : "s"}${extended}`;
-    }
-    default:
-      return choice.channel;
-  }
 }
 
 /** An actor as a person reads it: its id, and its kind unless it is a person. */
@@ -547,7 +879,8 @@ function counted(map) {
 
 /**
  * A fact as counts and shapes, the only form the session keeps.
- * An example is the judge's invention, and says so.
+ * An example is the judge's invention, and says so, with how many sampled
+ * values the session checked it against and how many examples it dropped.
  */
 export function describeFact(fact) {
   switch (fact.fact) {
@@ -579,7 +912,7 @@ export function describeFact(fact) {
     case "label":
       return `label ${fact.kind}: ${fact.hits} of ${fact.checked}, best score ${fact.max_score} (${fact.model})`;
     case "example":
-      return `synthetic ${fact.kind} example the judge wrote: ${fact.example}`;
+      return `synthetic ${fact.kind} example the judge wrote: ${fact.example} ${describeCheck(fact)}`;
     case "reference":
       return `${fact.matched} of ${fact.checked} match ${fact.parent}${fact.declared ? " (declared)" : ""}`;
     case "code_use":
@@ -599,6 +932,91 @@ export function describeFact(fact) {
   }
 }
 
+/** How an example was checked against the values sampled from its subject, in words. */
+export function describeCheck(fact) {
+  const checked = fact.checked ?? 0;
+  const rejected = fact.rejected ?? 0;
+  const dropped = rejected === 0 ? "none dropped" : `${rejected} earlier example${rejected === 1 ? "" : "s"} dropped as too close`;
+  return `(checked against ${checked} sampled value${checked === 1 ? "" : "s"}, ${dropped})`;
+}
+
+/**
+ * The facts a subject's detail shows as chips: the newest live fact of each
+ * kind, in words, plus how many places in code use it.
+ */
+export function factChips(facts) {
+  const newest = new Map();
+  let uses = 0;
+  const files = new Set();
+  for (const record of facts) {
+    if (record.contradicted) {
+      continue;
+    }
+    const fact = record.fact;
+    if (fact.fact === "code_use") {
+      uses += 1;
+      files.add(`${fact.code} ${fact.path}`);
+      continue;
+    }
+    if (fact.fact === "example" || fact.fact === "reference") {
+      continue;
+    }
+    const before = newest.get(fact.fact);
+    if (before === undefined || before.id < record.id) {
+      newest.set(fact.fact, record);
+    }
+  }
+  const order = ["structure", "volume", "count", "shape", "distinct", "verdict", "label", "rule_trial"];
+  const chips = order.filter((kind) => newest.has(kind)).map((kind) => ({ kind, text: chipText(newest.get(kind).fact) }));
+  if (uses > 0) {
+    chips.push({ kind: "code_use", text: `code: ${uses} use${uses === 1 ? "" : "s"} in ${files.size} file${files.size === 1 ? "" : "s"}` });
+  }
+  return chips;
+}
+
+function chipText(fact) {
+  switch (fact.fact) {
+    case "structure":
+      return `${fact.type} ${fact.nullable ? "nullable" : "not null"}`;
+    case "shape": {
+      const signals = Object.entries(fact.signals ?? {}).map(([name, value]) => `${name} ${value}/${fact.sampled}`);
+      return [`${fact.sampled} sampled · ${fact.nulls} null`, ...signals.map((each) => `detector: ${each}`)].join(" · ");
+    }
+    case "verdict":
+      return `judge: ${fact.kind} ${fact.confidence} (${fact.agreed}/${fact.calls})`;
+    default:
+      return describeFact(fact);
+  }
+}
+
+/** The newest live verdict fact among a subject's facts, or null. */
+export function latestVerdict(facts) {
+  let found = null;
+  for (const record of facts) {
+    if (!record.contradicted && record.fact.fact === "verdict" && (found === null || record.id > found.id)) {
+      found = record;
+    }
+  }
+  return found;
+}
+
+/** The code_use facts of a subject, by code base and then file, each with its lines and uses. */
+export function codeUses(facts) {
+  const bases = new Map();
+  for (const record of facts) {
+    const fact = record.fact;
+    if (record.contradicted || fact.fact !== "code_use") {
+      continue;
+    }
+    const base = bases.get(fact.code) ?? new Map();
+    bases.set(fact.code, base);
+    const uses = base.get(fact.path) ?? [];
+    base.set(fact.path, uses);
+    uses.push({ line: fact.line ?? null, use: fact.use });
+  }
+  return [...bases].map(([code, paths]) => ({ code, files: [...paths].map(([path, uses]) => ({ path, uses })) }));
+}
+
 /** What a table pattern gives a table, as its detail says it, or null. */
 export function describeCoverage(covered) {
   if (covered === null || covered === undefined) {
@@ -616,17 +1034,20 @@ export function describeEvidence(item) {
   if (item.code !== undefined) {
     return `${item.code} ${item.path}${item.line ? `:${item.line}` : ""}`;
   }
+  if (item.survey !== undefined) {
+    return `decision ${item.decision ?? "?"} in the survey ${item.survey}`;
+  }
   return `scan ${item.scan}${item.found === undefined ? "" : `, ${item.found} found`}`;
 }
 
 /**
- * What a person may do to a decision from the page, if they hold the owner's role.
- * A proposal can be accepted or rejected. An accepted decision that is stale,
- * or that only a session accepted, can be accepted again, which reviews it.
- * One adopted from a starting spec is confirmed instead.
+ * What a person may do to a decision, if they decide at its subject. A
+ * proposal can be accepted or rejected. An accepted decision that is stale,
+ * or that only a session or an agent accepted, can be accepted again, which
+ * reviews it. One adopted from a starting spec is confirmed instead.
  */
-export function actionsFor(decision, owner) {
-  if (!owner) {
+export function actionsFor(decision, decides) {
+  if (!decides) {
     return [];
   }
   if (decision.status === "proposed") {
@@ -639,6 +1060,25 @@ export function actionsFor(decision, owner) {
     return ["accept"];
   }
   return decision.review === "adopted" ? ["confirm"] : [];
+}
+
+/** A change in GET /changes, as the Changes drawer says it. */
+export function describeChange(change) {
+  const what = describeChoice(change.choice);
+  const subject = change.subject;
+  const verbs = {
+    change: change.before === "unresolved" ? `Set ${subject} to` : `Changed ${subject} to`,
+    accept: `Accepted on ${subject}:`,
+    reject: `Rejected on ${subject}:`,
+    supersede: `Removed from ${subject}:`,
+    confirm: `Confirmed on ${subject}:`,
+  };
+  const was = change.replaced === null ? null : `was ${describeChoice(change.replaced.choice)}`;
+  const after = {
+    reject: "undo puts it back as proposed",
+    confirm: "undo makes it read as from spec again",
+  }[change.kind];
+  return { text: `${verbs[change.kind] ?? `${change.kind} on ${subject}:`} ${what}`, note: [was, after].filter(Boolean).join(" · ") };
 }
 
 /**
@@ -654,8 +1094,8 @@ export function touched(events, most = 40) {
     }
     if (typeof event.subject === "string") {
       keys.add(event.subject);
-      // A table pattern's decision reaches every table it matches.
-      if (event.subject.startsWith("pattern/")) {
+      // A table pattern's or a policy's decision reaches every table it matches.
+      if (event.subject.startsWith("pattern/") || event.subject.startsWith("policy/")) {
         everything = true;
       }
     }
@@ -686,4 +1126,581 @@ export function afterStreamError(probe, closed) {
 /** How long to wait before reconnecting attempt `attempt` (from 0): 1 s doubling to 30 s. */
 export function retryDelay(attempt) {
   return Math.min(1000 * 2 ** attempt, 30000);
+}
+
+// Handling a column: the methods, their fields, and the choice they make
+
+/** The handling methods, as the detail's grid offers them. */
+export const METHODS = [
+  { method: "keep_real", label: "Keep real", blurb: "copy as is" },
+  { method: "fake", label: "Fake", blurb: "generated values" },
+  { method: "hash", label: "Hash", blurb: "stable, irreversible" },
+  { method: "scrub", label: "Scrub", blurb: "replace found PII" },
+  { method: "null", label: "Null", blurb: "empty it" },
+  { method: "fixed", label: "Fixed", blurb: "one value for every row" },
+  { method: "format_preserving", label: "Format-preserving", blurb: "same shape" },
+  { method: "expression", label: "Expression", blurb: "SQL, optional where" },
+  { method: "false_alarm", label: "False alarm", blurb: "detector was wrong" },
+  { method: "public_data", label: "Public data", blurb: "real, public, kept; reason required" },
+];
+
+/** The kinds of fake value, as the spec's `faker` names them. */
+export const FAKERS = [
+  "first_name",
+  "last_name",
+  "name",
+  "email",
+  "user_name",
+  "phone_number",
+  "street_address",
+  "city",
+  "postcode",
+  "company",
+  "ipv4",
+  "url",
+  "text",
+  "date_of_birth",
+  "national_id",
+  "iban",
+  "credit_card",
+];
+
+/** What `scrub` can find in text. */
+export const SCRUB_KINDS = ["email", "phone_number", "credit_card", "national_id", "person", "address"];
+
+/** The locale packs a fake can come from; none means the spec's first. */
+export const LOCALES = ["", "us", "gb"];
+
+/** The methods whose choice carries a rule, so a trial can run it on the sample. */
+export const RULED = new Set(["fake", "hash", "scrub", "null", "fixed", "format_preserving", "expression"]);
+
+/** The form's fields for a handling choice, or a blank form for `method`. */
+export function formFromChoice(choice, method = "keep_real") {
+  const form = {
+    method: choice?.method ?? method,
+    faker: "name",
+    locale: "",
+    unique: false,
+    length: 16,
+    scrub: ["email", "phone_number"],
+    luhn: false,
+    fixedType: "text",
+    fixed: "",
+    expression: "",
+    where: "",
+    reason: "",
+  };
+  const rule = choice?.rule ?? null;
+  if (rule !== null) {
+    if (typeof rule.faker === "string") {
+      form.faker = rule.faker;
+      form.locale = rule.locale ?? "";
+      form.unique = Boolean(rule.unique);
+    } else if (rule.hash !== undefined) {
+      form.length = rule.hash.length ?? 16;
+    } else if (Array.isArray(rule.scrub)) {
+      form.scrub = [...rule.scrub];
+    } else if (rule.format_preserving !== undefined) {
+      form.luhn = Boolean(rule.format_preserving.luhn);
+    } else if (Object.hasOwn(rule, "fixed")) {
+      const value = rule.fixed;
+      form.fixedType = value === null ? "null" : typeof value === "number" ? "number" : typeof value === "boolean" ? "boolean" : "text";
+      form.fixed = value === null ? "" : String(value);
+    } else if (typeof rule.expression === "string") {
+      form.expression = rule.expression;
+      form.where = choice.where ?? rule.where ?? "";
+    }
+  }
+  form.reason = choice?.reason ?? "";
+  return form;
+}
+
+/** The rule a form's method and fields make, or `{error}` saying what is missing. */
+export function ruleFromForm(form) {
+  switch (form.method) {
+    case "fake": {
+      const rule = { faker: form.faker };
+      if (form.locale) {
+        rule.locale = form.locale;
+      }
+      if (form.unique) {
+        rule.unique = true;
+      }
+      return { rule };
+    }
+    case "hash": {
+      const length = Number(form.length);
+      if (!Number.isInteger(length) || length < 8 || length > 64) {
+        return { error: "A hash's length is a whole number from 8 to 64." };
+      }
+      return { rule: { hash: length === 16 ? {} : { length } } };
+    }
+    case "scrub":
+      return form.scrub.length === 0 ? { error: "Choose at least one kind of data to scrub." } : { rule: { scrub: [...form.scrub] } };
+    case "null":
+      return { rule: { null: {} } };
+    case "format_preserving":
+      return { rule: { format_preserving: form.luhn ? { luhn: true } : {} } };
+    case "fixed":
+      return fixedRule(form);
+    case "expression":
+      return form.expression.trim() === "" ? { error: "Write the expression, in the engine's own SQL." } : { rule: { expression: form.expression.trim() } };
+    default:
+      return { rule: null };
+  }
+}
+
+function fixedRule(form) {
+  switch (form.fixedType) {
+    case "null":
+      return { rule: { fixed: null } };
+    case "boolean":
+      return { rule: { fixed: form.fixed === "true" } };
+    case "number": {
+      const value = Number(form.fixed);
+      if (form.fixed.trim() === "" || !Number.isFinite(value)) {
+        return { error: "A fixed number must be a number." };
+      }
+      return { rule: { fixed: value } };
+    }
+    default:
+      return { rule: { fixed: form.fixed } };
+  }
+}
+
+/** The handling choice a form makes, or `{error}`. */
+export function choiceFromForm(form) {
+  const made = ruleFromForm(form);
+  if (made.error !== undefined) {
+    return made;
+  }
+  const choice = { channel: "handling", method: form.method };
+  if (made.rule !== null) {
+    choice.rule = made.rule;
+  }
+  if (form.method === "expression" && form.where.trim() !== "") {
+    choice.where = form.where.trim();
+  }
+  if (form.method === "public_data") {
+    const reason = form.reason.trim();
+    if (reason === "") {
+      return { error: "Say why the values are public: the spec keeps the reason beside the column." };
+    }
+    choice.reason = reason;
+  }
+  return { choice };
+}
+
+/** Whether two choices say the same thing, whatever order their fields came in. */
+export function sameChoice(a, b) {
+  return canonical(a) === canonical(b);
+}
+
+function canonical(value) {
+  if (Array.isArray(value)) {
+    return `[${value.map(canonical).join(",")}]`;
+  }
+  if (value !== null && typeof value === "object") {
+    return `{${Object.keys(value)
+      // A setting left at its default reads the same as one left out; a fixed value never does.
+      .filter((key) => value[key] !== undefined && (key === "fixed" || (value[key] !== null && value[key] !== false && !(key === "length" && value[key] === 16))))
+      .sort()
+      .map((key) => `${key}:${canonical(value[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+const NAME_HINTS = [
+  [/first/i, "first_name"],
+  [/last|sur/i, "last_name"],
+  [/user/i, "user_name"],
+  [/company|firm|employer/i, "company"],
+];
+
+const ADDRESS_HINTS = [
+  [/city|town/i, "city"],
+  [/zip|post/i, "postcode"],
+];
+
+/**
+ * The handling the judge's verdict suggests for a column, as a survey would
+ * choose it, or null when the kind needs nothing (`none`, `location`). The
+ * column's name narrows a fake where it says more, such as `first_name`.
+ */
+export function suggestHandling(kind, name = "") {
+  const fake = (faker) => ({ channel: "handling", method: "fake", rule: { faker } });
+  const hinted = (hints, fallback) => fake(hints.find(([pattern]) => pattern.test(name))?.[1] ?? fallback);
+  switch (kind) {
+    case "person":
+      return hinted(NAME_HINTS, "name");
+    case "email":
+      return fake("email");
+    case "phone_number":
+      return fake("phone_number");
+    case "address":
+      return hinted(ADDRESS_HINTS, "street_address");
+    case "national_id":
+      return fake("national_id");
+    case "payment_card":
+      return fake("credit_card");
+    case "date_of_birth":
+      return fake("date_of_birth");
+    case "ip_address":
+      return fake("ipv4");
+    case "credential":
+      return { channel: "handling", method: "hash", rule: { hash: {} } };
+    case "free_text":
+      return { channel: "handling", method: "scrub", rule: { scrub: ["email", "phone_number", "person", "address"] } };
+    default:
+      return null;
+  }
+}
+
+/** The dispositions a table can take, as the detail offers them. */
+export const DISPOSITIONS = [
+  { disposition: "keep", label: "Keep", blurb: "copy its rows" },
+  { disposition: "structure_only", label: "Structure only", blurb: "the table, no rows" },
+  { disposition: "exclude", label: "Exclude", blurb: "leave it out" },
+];
+
+// Sizes and table patterns
+
+/** The sizes, each with its current choice, the sizes that extend it, and its status. */
+export function sizesOf(summaries) {
+  const sizes = summaries.map((summary) => {
+    const live = currentLive(summary, "sizes");
+    return {
+      key: summary.key,
+      name: nameOf(summary.key),
+      summary,
+      decision: live,
+      choice: live?.choice ?? null,
+      proposal: newestProposal(summary),
+      extendedBy: [],
+    };
+  });
+  for (const size of sizes) {
+    const extended = sizes.find((other) => other.name === size.choice?.extends);
+    if (extended !== undefined) {
+      extended.extendedBy.push(size.name);
+    }
+  }
+  return sizes.filter((size) => size.choice !== null || size.proposal !== null).sort((a, b) => (a.name < b.name ? -1 : 1));
+}
+
+const WINDOWS = [
+  /(INTERVAL\s+'?)(\d+)('?\s+DAYS?)/gi,
+  /(DATEADD\(\s*day\s*,\s*-)(\d+)(\s*,)/gi,
+];
+
+/** The number of days each seed's condition looks back, when they all agree, or null. */
+export function windowOf(seeds) {
+  const found = new Set();
+  for (const condition of Object.values(seeds ?? {})) {
+    for (const pattern of WINDOWS) {
+      for (const match of condition.matchAll(pattern)) {
+        found.add(Number(match[2]));
+      }
+    }
+  }
+  return found.size === 1 ? [...found][0] : null;
+}
+
+/** The seeds with every interval in days rewritten to `days`, as the window setting does. */
+export function withWindow(seeds, days) {
+  return Object.fromEntries(
+    Object.entries(seeds).map(([table, condition]) => [table, WINDOWS.reduce((text, pattern) => text.replace(pattern, (_, before, _n, after) => `${before}${days}${after}`), condition)]),
+  );
+}
+
+/** The table patterns, each with its glob, its current disposition, a proposal and its status. */
+export function patternsOf(summaries) {
+  return summaries
+    .map((summary) => ({
+      key: summary.key,
+      glob: nameOf(summary.key),
+      summary,
+      decision: currentLive(summary, "disposition"),
+      proposal: newestProposal(summary),
+    }))
+    .filter((pattern) => pattern.decision !== null || pattern.proposal !== null)
+    .sort((a, b) => (a.glob < b.glob ? -1 : 1));
+}
+
+function lastPart(table) {
+  return splitParts(table).at(-1);
+}
+
+/**
+ * Patterns that would exclude the tables nobody writes to any more: tables
+ * with no write since `cutoff` and no use in code (`used` holds the tables
+ * some code base uses), grouped by a common prefix or suffix of their names,
+ * such as `audit_*` or `*_bak`. A group is offered only when every table
+ * its glob matches is one of them, and only for two tables or more.
+ */
+export function deadPatterns(tables, used, cutoff) {
+  const dead = tables.filter((table) => table.written !== null && new Date(table.written) < cutoff && !used.has(table.table) && table.disposition !== "exclude" && table.covered === null);
+  const deadNames = new Set(dead.map((table) => table.table));
+  const groups = new Map();
+  for (const table of dead) {
+    const name = lastPart(table.table);
+    const pieces = name.split("_");
+    if (pieces.length < 2) {
+      continue;
+    }
+    for (const glob of [`${pieces[0]}_*`, `*_${pieces.at(-1)}`]) {
+      const members = groups.get(glob) ?? [];
+      members.push(table);
+      groups.set(glob, members);
+    }
+  }
+  const offered = [];
+  for (const [glob, members] of groups) {
+    if (members.length < 2) {
+      continue;
+    }
+    const regex = globRegex(glob);
+    const all = tables.filter((table) => regex.test(lastPart(table.table)));
+    if (all.every((table) => deadNames.has(table.table))) {
+      const newest = members.map((table) => table.written).sort().at(-1);
+      offered.push({ glob, tables: members.map((table) => table.table).sort(), newest });
+    }
+  }
+  offered.sort((a, b) => b.tables.length - a.tables.length || (a.glob < b.glob ? -1 : 1));
+  // A table goes in one pattern only: the largest group that holds it.
+  const taken = new Set();
+  return offered.filter((group) => {
+    if (group.tables.some((table) => taken.has(table))) {
+      return false;
+    }
+    for (const table of group.tables) {
+      taken.add(table);
+    }
+    return true;
+  });
+}
+
+/** Kept tables with a volume fact and no seed in `seeds`, largest first. */
+export function unseeded(tables, seeds) {
+  const seeded = Object.keys(seeds ?? {}).map(globRegex);
+  return tables
+    .filter((table) => !seeded.some((regex) => regex.test(table.key) || regex.test(lastPart(table.key))))
+    .filter((table) => table.rows !== null)
+    .sort((a, b) => b.rows - a.rows || (a.key < b.key ? -1 : 1));
+}
+
+// Sources and restart help
+
+/** Each source, with the names of its connection variables that aren't set on the server. */
+export function sourcesOf(survey) {
+  return (survey?.sources ?? []).map((source) => ({
+    name: source.name,
+    variables: source.variables,
+    unset: source.variables.filter((variable) => !variable.set).map((variable) => variable.name),
+  }));
+}
+
+/**
+ * Markdown, such as `--restart-help`'s file, as blocks the page builds into
+ * elements itself: headings, paragraphs, lists and code blocks. Inline code
+ * in backticks is kept apart, and nothing is ever read as HTML.
+ */
+export function markdownBlocks(text) {
+  const blocks = [];
+  let paragraph = [];
+  let list = null;
+  let code = null;
+  const flush = () => {
+    if (paragraph.length > 0) {
+      blocks.push({ type: "p", text: paragraph.join(" ") });
+      paragraph = [];
+    }
+    if (list !== null) {
+      blocks.push(list);
+      list = null;
+    }
+  };
+  for (const line of text.split(/\r?\n/)) {
+    if (code !== null) {
+      if (/^```/.test(line)) {
+        blocks.push(code);
+        code = null;
+      } else {
+        code.text += `${code.text === "" ? "" : "\n"}${line}`;
+      }
+      continue;
+    }
+    if (/^```/.test(line)) {
+      flush();
+      code = { type: "code", text: "" };
+      continue;
+    }
+    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+    const item = /^\s*([-*]|\d+[.)])\s+(.*)$/.exec(line);
+    if (heading) {
+      flush();
+      blocks.push({ type: "h", level: heading[1].length, text: heading[2] });
+    } else if (item) {
+      const type = /\d/.test(item[1]) ? "ol" : "ul";
+      if (paragraph.length > 0 || (list !== null && list.type !== type)) {
+        flush();
+      }
+      list ??= { type, items: [] };
+      list.items.push(item[2]);
+    } else if (line.trim() === "") {
+      flush();
+    } else if (list !== null && /^\s+/.test(line)) {
+      list.items[list.items.length - 1] += ` ${line.trim()}`;
+    } else {
+      if (list !== null) {
+        flush();
+      }
+      paragraph.push(line.trim());
+    }
+  }
+  if (code !== null) {
+    blocks.push(code);
+  }
+  flush();
+  return blocks;
+}
+
+/** A line of Markdown as pieces of plain text and inline code. */
+export function inlines(text) {
+  return text.split(/(`[^`]*`)/).filter((piece) => piece !== "").map((piece) => (piece.startsWith("`") && piece.endsWith("`") && piece.length > 1 ? { code: true, text: piece.slice(1, -1) } : { code: false, text: piece }));
+}
+
+// The row preview
+
+/** The size of a text as a short label, such as `1.2k chars`. */
+export function sizeLabel(length) {
+  if (length < 1000) {
+    return `${length} chars`;
+  }
+  if (length < 1000000) {
+    return `${(length / 1000).toFixed(1)}k chars`;
+  }
+  return `${(length / 1000000).toFixed(1)}M chars`;
+}
+
+/** A value read as JSON when it is a JSON object or array, else undefined. */
+export function parseJson(value) {
+  if (typeof value !== "string" || !/^\s*[[{]/.test(value)) {
+    return undefined;
+  }
+  try {
+    const parsed = JSON.parse(value);
+    return parsed !== null && typeof parsed === "object" ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const LONG = 80;
+
+/**
+ * How a grid cell shows its value, on one line: `∅ null` for a null, `{ n
+ * keys }` and the first keys for a JSON document, and for long text its
+ * start with its size beside it. A stand-in is marked so the page sets it in
+ * italic. A cell the preview couldn't make says why.
+ */
+export function cellView(cell) {
+  if (cell === undefined || cell === null) {
+    return { kind: "omitted", text: "too large to send" };
+  }
+  if (cell.withheld !== undefined) {
+    return { kind: "withheld", text: "expression: runs in the source", standIn: false };
+  }
+  if (cell.error !== undefined) {
+    return { kind: "error", text: `rule failed: ${cell.error}`, standIn: false };
+  }
+  if (cell.value === null) {
+    return { kind: "null", text: "∅ null", standIn: false };
+  }
+  const standIn = Boolean(cell.stand_in);
+  const json = parseJson(cell.value);
+  if (json !== undefined) {
+    const keys = Array.isArray(json) ? null : Object.keys(json);
+    const badge = Array.isArray(json) ? `[ ${json.length} items ]` : `{ ${keys.length} keys }`;
+    return { kind: "json", badge, text: keys === null ? "" : keys.slice(0, 3).join(", "), standIn, json };
+  }
+  const line = cell.value.replace(/\s+/g, " ");
+  if (cell.value.length > LONG) {
+    return { kind: "text", text: line.slice(0, LONG), size: sizeLabel(cell.value.length), standIn };
+  }
+  return { kind: "text", text: line, standIn };
+}
+
+/** The columns the grid shows: all, or under a rule mode with "only columns that change", those a rule or a proposal changes. */
+export function previewColumns(columns, onlyChanging, rules) {
+  if (!onlyChanging || rules === "none") {
+    return columns.map((column, index) => ({ column, index }));
+  }
+  return columns
+    .map((column, index) => ({ column, index }))
+    .filter(({ column }) => (rules === "proposals" && column.proposed) || !["keep_real", "public_data", "false_alarm", null, undefined].includes(column.method));
+}
+
+/** The grid cell an arrow key moves to from `at`, staying inside `rows` × `columns`. */
+export function moveCell(at, key, rows, columns) {
+  const steps = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1], Home: [0, -columns], End: [0, columns] };
+  const step = steps[key];
+  if (step === undefined || rows === 0 || columns === 0) {
+    return at;
+  }
+  return {
+    row: Math.max(0, Math.min(rows - 1, at.row + step[0])),
+    column: Math.max(0, Math.min(columns - 1, at.column + step[1])),
+  };
+}
+
+/** What the preview's note says about the switches as they stand. */
+export function previewNote(values, rules) {
+  if (rules === "none") {
+    return values === "real"
+      ? "Real, no masking: the source's rows exactly as they are, before any rule."
+      : "Synthetic, no masking: every value is a made-up stand-in in the real value's shape, before any rule.";
+  }
+  const which = rules === "spec" ? "the rules as the spec stands" : "the rules with every open proposal accepted";
+  return values === "real"
+    ? `Real: sampled rows with ${which}. Columns that keep real values, and public data, show the real value.`
+    : `Synthetic: sampled rows with ${which}, on the session's server. Values that would be real show made-up stand-ins in italic, in the same shape.`;
+}
+
+// The assistant's plans
+
+/**
+ * A plan step's request as the page sends it: its path and body, with
+ * `if_version` the version of the subject the step names (`versions` maps a
+ * key to its version), or the survey's for a step about the survey as a whole.
+ */
+export function stepRequest(step, versions, surveyVersion) {
+  const key = step.version_of ?? null;
+  const version = key === null ? surveyVersion : versions.get(key) ?? 0;
+  return { path: step.path, body: { ...step.body, if_version: version } };
+}
+
+/** A budget's limits in words, such as `60 inquiries, 500 judge calls an hour`. */
+export function describeBudget(budget) {
+  if (budget === null || budget === undefined) {
+    return "no limit";
+  }
+  const parts = [
+    budget.inquiries === null || budget.inquiries === undefined ? null : `${budget.inquiries} inquiries`,
+    budget.rows === null || budget.rows === undefined ? null : `${budget.rows} rows`,
+    budget.judge_calls === null || budget.judge_calls === undefined ? null : `${budget.judge_calls} judge calls`,
+  ].filter(Boolean);
+  return parts.length === 0 ? "no limit" : `${parts.join(", ")} an hour`;
+}
+
+/** How long until a claim expires, in whole minutes from `now`. */
+export function minutesLeft(expires, now) {
+  return Math.max(0, Math.round((new Date(expires).getTime() - now.getTime()) / 60000));
+}
+
+/** The live claim that holds a key, on the key itself, inside it or around it, or null. */
+export function claimOn(claims, key) {
+  const inside = (outer, inner) => inner === outer || inner.startsWith(`${outer}.`) || inner.startsWith(`${outer}:`);
+  return (claims ?? []).find((claim) => inside(claim.subject, key) || inside(key, claim.subject)) ?? null;
 }

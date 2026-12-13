@@ -7,19 +7,57 @@
 
 const HUMAN = { id: "ana@example.com", kind: "human" };
 const SESSION = { id: "session/survey", kind: "session" };
+const AGENT = { id: "helper", kind: "agent", sponsor: "ana@example.com" };
 
-/** A subject's summary; `decided` maps a channel to the accepted decision's actor. */
+/** The actor kinds whose acceptances no person has looked at, as the session counts them. */
+const UNREVIEWED = new Set(["session", "unknown", "agent", "policy"]);
+
+function defaultChoice(channel) {
+  switch (channel) {
+    case "disposition":
+      return { channel, disposition: "keep" };
+    case "sizes":
+      return { channel, seeds: {} };
+    default:
+      return { channel, method: "keep_real" };
+  }
+}
+
+/**
+ * A subject's summary.
+ *
+ * - `decided` maps a channel to the actor who accepted its current decision.
+ * - `choices` maps a channel to that decision's choice, when the default won't do.
+ * - `adopted`: the accepted decisions came from the starting spec.
+ * - `proposals` lists open proposals' choices; `proposed` lists bare ids of more.
+ * - `stale`, `questions` and `rewrittenBy` fill those lists as given.
+ */
 export function summary(key, kind, parent, options = {}) {
   const current = {};
   const live = [];
+  const unreviewed = [];
+  const adopted = [];
+  const proposed = [...(options.proposed ?? [])];
   let id = options.id ?? 100;
   for (const [channel, by] of Object.entries(options.decided ?? {})) {
     id += 1;
     current[channel] = id;
-    const choice = channel === "disposition" ? { channel, disposition: "keep" } : { channel, method: "keep_real" };
-    live.push({ id, channel, status: "accepted", choice, by, at: "2026-12-11T10:00:00+00:00", reviewed: by.kind === "human", review: by.kind === "human" ? "reviewed" : "unreviewed", stale: false });
+    const choice = options.choices?.[channel] ?? defaultChoice(channel);
+    let review = UNREVIEWED.has(by.kind) ? "unreviewed" : "reviewed";
+    if (options.adopted) {
+      review = "adopted";
+      adopted.push(id);
+    } else if (review === "unreviewed") {
+      unreviewed.push(id);
+    }
+    live.push({ id, channel, status: "accepted", choice, by, at: "2026-12-11T10:00:00+00:00", review, stale: false });
   }
-  return {
+  for (const choice of options.proposals ?? []) {
+    id += 1;
+    proposed.push(id);
+    live.push({ id, channel: choice.channel, status: "proposed", choice, by: SESSION, at: "2026-12-11T11:00:00+00:00", review: null, stale: false });
+  }
+  const found = {
     key,
     kind,
     parent,
@@ -27,21 +65,28 @@ export function summary(key, kind, parent, options = {}) {
     aliases: [],
     fact_count: 0,
     current,
-    proposed: options.proposed ?? [],
+    proposed,
     stale: options.stale ?? [],
-    unreviewed: [],
-    adopted: [],
+    unreviewed,
+    adopted,
     questions: options.questions ?? [],
     inquiries: [],
-    unresolved: Boolean(options.proposed?.length || options.stale?.length || options.questions?.length),
+    unresolved: Boolean(proposed.length || options.stale?.length || options.questions?.length),
     live,
+    locks: [],
   };
+  if (options.rewrittenBy !== undefined) {
+    found.rewritten_by = options.rewrittenBy;
+  }
+  return found;
 }
 
 /**
  * A PostgreSQL survey of `databases` × `schemas` × `tables` tables with
  * `columns` columns each, every table kept by a person and every column
  * handled by the session, except every `every`th column, which has a proposal.
+ * With the defaults that is 5,000 columns, 100 of them with a proposal, each
+ * the last column (`col9`) of every fifth table.
  */
 export function bigSurvey({ databases = 2, schemas = 5, tables = 50, columns = 10, every = 50 } = {}) {
   const summaries = [];
@@ -62,4 +107,4 @@ export function bigSurvey({ databases = 2, schemas = 5, tables = 50, columns = 1
   return summaries;
 }
 
-export { HUMAN, SESSION };
+export { AGENT, HUMAN, SESSION };
