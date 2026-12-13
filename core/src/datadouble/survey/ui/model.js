@@ -1380,7 +1380,7 @@ export const LOCALES = ["", "us", "gb"];
 /** The methods whose choice carries a rule, so a trial can run it on the sample. */
 export const RULED = new Set(["fake", "hash", "scrub", "null", "fixed", "format_preserving", "expression"]);
 
-/** The form's fields for a handling choice, or a blank form for `method`. */
+/** The form's fields for a handling choice, or a blank form for `method`; a null `method` picks none. */
 export function formFromChoice(choice, method = "keep_real") {
   const form = {
     method: choice?.method ?? method,
@@ -1474,6 +1474,9 @@ function fixedRule(form) {
 
 /** The handling choice a form makes, or `{error}`. */
 export function choiceFromForm(form) {
+  if (form.method === null) {
+    return { error: "Pick a handling first." };
+  }
   const made = ruleFromForm(form);
   if (made.error !== undefined) {
     return made;

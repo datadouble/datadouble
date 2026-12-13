@@ -988,6 +988,9 @@ test("a blank form starts from the method asked for, with sensible fields", () =
   assert.deepEqual(form.scrub, ["email", "phone_number"]);
   assert.deepEqual(model.choiceFromForm(form), { choice: { channel: "handling", method: "fake", rule: { faker: "name" } } });
   assert.equal(model.formFromChoice(undefined).method, "keep_real");
+  // A subject nobody has decided opens with nothing picked, and saving asks for a pick.
+  assert.equal(model.formFromChoice(null, null).method, null);
+  assert.deepEqual(model.choiceFromForm(model.formFromChoice(null, null)), { error: "Pick a handling first." });
   assert.deepEqual(model.choiceFromForm(model.formFromChoice(null, "hash")), { choice: { channel: "handling", method: "hash", rule: { hash: {} } } });
   // A where clause read from the rule itself is kept.
   assert.equal(model.formFromChoice({ channel: "handling", method: "expression", rule: { expression: "x", where: "id > 1" } }).where, "id > 1");

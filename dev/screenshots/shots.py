@@ -191,10 +191,22 @@ SHOTS: list[Shot] = [
         "viewport": 1200,
         "crop": [f"{DETAIL} .card[aria-label=Handling]"],
         "frames": [
-            {"steps": [], "hold": 1200, "marks": [{"box": cell("Scrub"), "pad": 14}]},
-            {"steps": [("click", cell("Scrub"))], "hold": 900},
-            {"steps": [("click", "label:has-text('person') input")], "hold": 900},
-            {"steps": [("type", REASON, "It names people.")], "hold": 2500},
+            {"steps": [], "hold": 1400, "marks": [{"box": cell("Scrub"), "pad": 14}]},
+            {
+                "steps": [("click", cell("Scrub"))],
+                "hold": 1400,
+                "marks": [{"box": "fieldset:has(legend:text-is('Find'))"}],
+            },
+            {
+                "steps": [("click", "label:has-text('person') input")],
+                "hold": 1400,
+                "marks": [{"box": "label:has-text('person')"}],
+            },
+            {
+                "steps": [("type", REASON, "It names people.")],
+                "hold": 2800,
+                "marks": [{"box": REASON}],
+            },
         ],
     },
     {
@@ -254,8 +266,17 @@ SHOTS: list[Shot] = [
                 "hold": 1500,
                 "marks": [{"box": "#changes .change >> nth=0 >> button", "side": "left"}],
             },
-            {"steps": [("click", "#changes .change >> nth=0 >> button")], "hold": 400},
-            {"steps": [("wait", "#changes .change.undone")], "hold": 3000},
+            {
+                "steps": [
+                    ("click", "#changes .change >> nth=0 >> button"),
+                    ("wait", "#changes .change.undone"),
+                ],
+                "hold": 4500,
+                "marks": [
+                    {"box": "#changes .change.undone"},
+                    {"box": "#changes .change >> nth=1 >> button"},
+                ],
+            },
         ],
     },
     {
