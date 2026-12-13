@@ -1489,19 +1489,21 @@ const WHY = {
 };
 
 /**
- * Why the assistant proposes a handling, in words: the judge's verdict, as
- * the verdict fact records it, and why that kind gets that handling. The
- * judge gives a kind and a confidence, not prose, so this says both plainly.
+ * Why the assistant proposes a handling, in words: the judge's verdict, in
+ * its own one-sentence reason or else as how sure it was, and why that kind
+ * gets that handling. It names no fact number and doesn't repeat the choice,
+ * which the proposal's own line already shows.
  */
-export function whySuggested(verdict, choice) {
+export function whySuggested(verdict) {
   const fact = verdict.fact;
   const kind = fact.kind.replaceAll("_", " ");
   // The judge's own sentence when it gave one, else how sure it was and how many calls agreed.
+  // No fact or event numbers: the proposal rests on the verdict, which is where they belong.
   const read = fact.reason
-    ? `The judge model ${fact.model} reads the column as ${kind}: ${fact.reason.replace(/[.!?]?$/, ".")} (fact ${verdict.id})`
-    : `The judge model ${fact.model} reads the column as ${kind}, ${Math.round(fact.confidence * 100)}% sure; ${fact.agreed} of ${fact.calls} calls agreed (fact ${verdict.id}).`;
+    ? `The judge model ${fact.model} reads the column as ${kind}: ${fact.reason.replace(/[.!?]?$/, ".")}`
+    : `The judge model ${fact.model} reads the column as ${kind}, ${Math.round(fact.confidence * 100)}% sure; ${fact.agreed} of ${fact.calls} calls agreed.`;
   const because = WHY[fact.kind] ?? "That kind holds nothing personal, so its real values can be kept.";
-  return `${read} ${because} Proposed: ${describeChoice(choice)}.`;
+  return `${read} ${because}`;
 }
 
 /** The dispositions a table can take, as the detail offers them. */
