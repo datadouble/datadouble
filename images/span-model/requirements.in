@@ -1,0 +1,8 @@
+# The span-model server's Python packages. requirements.txt pins these and
+# everything they need by hash; regenerate it with the command at its top.
+# torch comes from PyTorch's CPU index, so the image carries no CUDA libraries.
+torch==2.15.0+cpu
+gliner==0.2.30
+huggingface-hub==2.6.0
+sentencepiece==0.2.3
+protobuf==7.36.2
