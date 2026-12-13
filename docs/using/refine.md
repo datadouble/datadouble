@@ -1234,7 +1234,7 @@ What the details offer depends on your role at the subject. Someone who
   spec keeps it beside the column. Saving changes the subject in one step.
   When the subject has no handling yet and the judge read it as something
   personal or nobody has judged it, the form is open from the start, with
-  the method a verdict suggests outlined.
+  nothing picked and the method a verdict suggests outlined.
 - **Confirm** on a column the judge found nothing personal in and nobody
   decided, which records your `keep_real` as a decision of yours.
 - **Lock**, which settles a decision, and **Lift the lock** on a lock you

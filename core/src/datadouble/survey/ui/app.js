@@ -1200,7 +1200,8 @@ function suggestionFor(node, detail, proposal) {
 
 function handlingForm(node, detail, live, proposal) {
   const key = node.key;
-  const form = state.forms.get(key) ?? model.formFromChoice(live?.choice ?? proposal?.choice ?? null, live === null ? suggestionFor(node, detail, proposal) ?? "keep_real" : "keep_real");
+  // With nothing decided or proposed, nothing is picked: the suggestion is only outlined.
+  const form = state.forms.get(key) ?? model.formFromChoice(live?.choice ?? proposal?.choice ?? null, null);
   state.forms.set(key, form);
   const suggested = suggestionFor(node, detail, proposal);
   const decidesHere = decides(key);
@@ -2235,7 +2236,7 @@ function consent(table, agreed) {
         el("li", {}, "this browser and the machine it runs on count as inside the privacy boundary for this data;"),
         el("li", {}, "you are responsible for keeping it from leaking: screen sharing, screenshots, browser caches and extensions, an unlocked or shared machine."),
       ),
-      el("p", { class: "hint" }, "The session sends real rows with Cache-Control: no-store, this page keeps them only in memory and drops them when you switch back to Synthetic, and the survey's log records that you viewed them: the table, the rules and the row count, never the values. You are asked once each time this page loads."),
+      el("p", { class: "hint" }, "The session tells the browser not to store these rows, this page keeps them only in memory and drops them when you switch back to Synthetic, and the survey's log records that you viewed them: the table, the rules and the row count, never the values. You are asked once each time this page loads."),
       el("div", { class: "actions", style: "justify-content:flex-end" }, keep, show),
     ),
   );
