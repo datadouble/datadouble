@@ -315,21 +315,16 @@ NAME = ColumnKey(TableKey(("crm", "firms")), ColumnName("name"))
 LISTED = "the names of the firms our product lists, which they publish themselves"
 
 
-def test_public_data_renders_its_reason_and_an_allow_entry(survey: Survey) -> None:
+def test_public_data_renders_its_reasoning_and_an_allow_entry(survey: Survey) -> None:
     sized(survey)
-    public = HandlingChoice(method=Method.PUBLIC_DATA, reason=LISTED)
+    public = HandlingChoice(method=Method.PUBLIC_DATA)
     names = (ScanEvidence(scan=Detector.PERSONAL_NAME, found=40),)
-    decide(survey, NAME, public, "a person's name, kept on purpose", names)
+    decide(survey, NAME, public, f"  {LISTED}\n", names)
     contact = PathKey(PAYLOAD, "$.firm.phone")
-    decide(
-        survey,
-        contact,
-        HandlingChoice(method=Method.PUBLIC_DATA, reason="office numbers"),
-        evidence=(ScanEvidence(scan=Signal.PHONE),),
-    )
+    decide(survey, contact, public, "office numbers", (ScanEvidence(scan=Signal.PHONE),))
     text = render(survey.state)[CRM_QA].text()
-    # The reason, not the decision's reasoning, goes where the rule would be, and on the
-    # allow entry, whole, after "public data:".
+    # The reasoning, on one line and never cut, goes where the rule would be, and on the
+    # allow entry, after "public data:".
     assert f"# crm.firms.name is public data: {LISTED} (decision 4)\n" in text
     assert f"      # public data: {LISTED} (decision 4)\n      crm.firms.name:\n" in text
     assert "      # public data: office numbers (decision 6)\n" in text
@@ -340,6 +335,10 @@ def test_public_data_renders_its_reason_and_an_allow_entry(survey: Survey) -> No
     }
     assert render(survey.state)[CRM_QA].text(text) == text
     assert drift(survey.state, {"crm-qa.yml": text}) == []
+    # The reason is the decision: a file that words it differently proposes it again.
+    (again,) = drift(survey.state, {"crm-qa.yml": text.replace(LISTED, "firms we list")})
+    assert isinstance(again, DecisionProposed)
+    assert (str(again.subject), again.reasoning) == ("crm.firms.name", "firms we list")
 
 
 def test_drift_reads_public_data_from_the_allow_entry_comment(survey: Survey) -> None:
@@ -368,8 +367,10 @@ def test_drift_reads_public_data_from_the_allow_entry_comment(survey: Survey) ->
     }
     assert proposed == {
         "crm.contacts.email": HandlingChoice(method=Method.FALSE_ALARM),
-        "crm.firms.name": HandlingChoice(method=Method.PUBLIC_DATA, reason="listed firms"),
+        "crm.firms.name": HandlingChoice(method=Method.PUBLIC_DATA),
     }
+    reasons = {str(e.subject): e.reasoning for e in events if isinstance(e, DecisionProposed)}
+    assert reasons["crm.firms.name"] == "listed firms"
 
 
 @pytest.mark.parametrize(

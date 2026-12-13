@@ -248,19 +248,34 @@ def test_a_method_can_require_a_reason(
     choose(client, LEADS, KEEP)
 
 
-def test_public_data_needs_a_reason_to_change_or_accept(client: httpx.Client) -> None:
-    public: dict[str, JsonValue] = {
-        "channel": "handling",
-        "method": "public_data",
-        "reason": "the names of the firms we list",
-    }
-    refused = choose(client, NAME, public, 422)
-    assert refused["message"] == "a public_data handling needs a reason: say why it is safe"
-    choose(client, NAME, public, reasoning="the firms publish these names themselves")
+def test_public_data_s_reasoning_says_why_it_is_public(
+    client: httpx.Client, refine: Refine
+) -> None:
+    public: dict[str, JsonValue] = {"channel": "handling", "method": "public_data"}
+    needs = (
+        "public_data keeps real values because they are public, so its reasoning must say why"
+        " they are"
+    )
+    assert choose(client, NAME, public, 422)["message"] == needs
+    assert choose(client, NAME, public, 422, reasoning="  ")["message"] == needs
+    choose(client, NAME, public, reasoning="the firms   publish these names")
+    # The same choice with another reason is a change: the reason is what makes it safe.
+    choose(client, NAME, public, reasoning="the firms publish these names on their sites")
+    refused = choose(
+        client, NAME, public, 422, reasoning="the firms publish these names on their sites"
+    )
+    assert "already gives" in refused["message"]
+    blank = call(client, "/decisions", EMAIL, 422, subject=EMAIL, choice=public, reasoning=" ")
+    assert blank["message"] == needs
     proposal = propose(client, EMAIL, public)
     refused = call(client, f"/decisions/{proposal}/accept", EMAIL, 422)
-    assert "needs a reason" in refused["message"]
+    assert refused["message"] == needs
     call(client, f"/decisions/{proposal}/accept", EMAIL, reasoning="their published addresses")
+    amended = call(
+        client, f"/decisions/{proposal}/amend", EMAIL, 422, choice=public, reasoning="\n"
+    )
+    assert amended["message"] == needs
+    same_on_replay(refine)
 
 
 # Listing and undoing changes

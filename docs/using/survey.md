@@ -394,7 +394,7 @@ The work in that session runs in this order:
 3. Review each unreviewed handling decision, and answer each question about
    a column. Accept a decision to mark it reviewed, or supersede it with
    another rule, `keep_real`, `public_data` or `false_alarm`. Choose
-   `public_data`, with its reason, for real values that are public on
+   `public_data`, with a reason saying why, for real values that are public on
    purpose, such as the names and office numbers of the businesses a product
    lists: unlike `keep_real`, it tells the PII scan to accept what it finds
    there.

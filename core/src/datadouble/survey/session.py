@@ -81,6 +81,7 @@ from datadouble.survey.keys import (
 )
 from datadouble.survey.log import EVENTS, Survey, seed
 from datadouble.survey.model import (
+    PUBLIC_DATA_NEEDS_REASONING,
     Actor,
     ActorId,
     ActorKind,
@@ -156,6 +157,7 @@ from datadouble.survey.model import (
     Text,
     TriedRule,
     VerdictFact,
+    public_reason,
 )
 from datadouble.survey.render import render, spec_file
 from datadouble.survey.state import (
@@ -527,13 +529,31 @@ class RemovePattern(Decide):
 
 REASONED: frozenset[Method] = frozenset({Method.PUBLIC_DATA})
 """Handling methods a person gives a reason for, whatever the request: the reason is part of
-what makes the method safe to choose."""
+what makes the method safe to choose. A public data decision's reasoning is why its values
+are public, which rendering writes into the spec."""
 
 
 def _check_reason(choice: Choice, reasoning: str | None) -> None:
-    if reasoning is None and isinstance(choice, HandlingChoice) and choice.method in REASONED:
-        message = f"a {choice.method} handling needs a reason: say why it is safe"
+    """Refuse a request with no reasoning, or only whitespace, for a method that needs one."""
+    if (reasoning or "").strip():
+        return
+    if isinstance(choice, HandlingChoice) and choice.method in REASONED:
+        message = (
+            PUBLIC_DATA_NEEDS_REASONING
+            if choice.method is Method.PUBLIC_DATA
+            else f"a {choice.method} handling needs a reason: say why it is safe"
+        )
         raise RefusedError(message)
+
+
+def _same_choice(current: DecisionRecord, choice: Choice, reasoning: str | None) -> bool:
+    """Whether a change would give a subject what ``current`` already does.
+
+    Public data changes with its reasoning alone, since that is why its values are public.
+    """
+    return current.choice == choice and public_reason(choice, reasoning) == public_reason(
+        current.choice, current.reasoning
+    )
 
 
 class Propose(Note):
@@ -1221,6 +1241,7 @@ class Refine:
         or an owner, is written as a question to the locker instead.
         """
         with self._mutex:
+            _check_reason(request.choice, request.reasoning)
             self._check_ground(request.rests_on)
             self._check_hook_evidence(request.subject, request.evidence)
             channel = Channel(request.choice.channel)
@@ -1242,6 +1263,7 @@ class Refine:
         with self._mutex:
             record = self._decision(decision)
             self._unlocked(caller, record, "amend a decision")
+            _check_reason(request.choice, request.reasoning)
             self._check_ground(request.rests_on)
             self._check_hook_evidence(record.subject, request.evidence)
             event = DecisionAmended(
@@ -1311,7 +1333,7 @@ class Refine:
         rights.require(self.state, caller, key, Role.DECIDER, "change a decision")
         rights.unlocked(self.state, caller, key, channel, "change a decision")
         current = self.state.decision(subject, channel)
-        if current is not None and current.choice == choice:
+        if current is not None and _same_choice(current, choice, request.reasoning):
             message = (
                 f"decision {current.id} already gives {self.state.resolve(subject)} that"
                 f" {channel}; accept it again instead if it is stale"

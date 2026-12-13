@@ -1273,9 +1273,6 @@ function handlingForm(node, detail, live, proposal) {
         field("Where", el("input", { type: "text", focus: `where:${key}`, value: form.where, oninput: bind("where") }), "optional: only rows that match"),
       );
       break;
-    case "public_data":
-      fields.push(field("Why public", el("input", { type: "text", focus: `public:${key}`, value: form.reason, oninput: bind("reason") }), "kept beside the column in the spec"));
-      break;
     default:
       break;
   }
@@ -1284,7 +1281,7 @@ function handlingForm(node, detail, live, proposal) {
     type: "text",
     focus: draftKey,
     value: state.drafts.get(draftKey) ?? "",
-    placeholder: form.method === "public_data" ? "Required for public data" : "Optional",
+    placeholder: form.method === "public_data" ? "Why the values are public: the spec keeps it beside the column" : "Optional",
     oninput: (event) => state.drafts.set(draftKey, event.target.value),
   });
   const save = async () => {
@@ -1295,11 +1292,12 @@ function handlingForm(node, detail, live, proposal) {
     }
     const why = (state.drafts.get(draftKey) ?? "").trim();
     if (form.method === "public_data" && why === "") {
-      notify("Public data keeps real values, so it needs your reason as well as why they are public.", "warn");
+      notify("Public data keeps real values, so say why they are public: the spec keeps your reason beside the column.", "warn");
       focusLater(draftKey);
       return;
     }
-    if (live !== null && model.sameChoice(made.choice, live.choice)) {
+    // Public data changes with its reasoning alone, which the session compares.
+    if (live !== null && form.method !== "public_data" && model.sameChoice(made.choice, live.choice)) {
       notify("That is what the column already has.", "info");
       return;
     }

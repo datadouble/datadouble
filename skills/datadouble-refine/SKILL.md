@@ -231,11 +231,11 @@ A handling `method` is `fake`, `hash`, `scrub`, `null`, `format_preserving`,
 as `{"fixed": "0.0.0.0"}`, or `keep_real`, `public_data` or `false_alarm`,
 which take no rule. Only `expression` takes a `where`. `public_data` keeps
 real values that are public on purpose, such as the names or office phone
-numbers of the businesses a product lists, and needs a `reason` in the
-choice: `{"channel": "handling", "method": "public_data", "reason": "the
-firms we list, by the names they publish"}`. The session refuses it without
-one. The reason goes into the spec as a comment, so write it for the spec's
-reader. Cite the PII scan's findings as `{"scan": "personal-name"}` evidence
+numbers of the businesses a product lists. Its `reasoning` is why they
+are public, such as "the firms we list, by the names they publish", and the
+session refuses it without one. The reasoning goes into the spec as a
+comment, whole, so write it for the spec's reader and keep the evidence
+for `evidence`. Cite the PII scan's findings as `{"scan": "personal-name"}` evidence
 (any kind the scan reports): each becomes a `verify.pii_scan.allow` entry, so
 the build's scan accepts the column. `keep_real` renders no such entry, so a
 column the scan flags fails the build under it. Before proposing a rule for a column with JSON paths, or one whose

@@ -452,8 +452,11 @@ the current decision already says is refused.
 A reason is optional when a person changes, accepts or confirms a decision,
 since the choice often speaks for itself. A handling method can still
 require one, whatever the request, when choosing it is only safe for a
-stated reason. `public_data` does: changing to it, or accepting it, needs a
-`reasoning`, as well as the `reason` its choice carries into the spec.
+stated reason. `public_data` does: its reasoning says why the values are
+public, and rendering writes it into the spec, so proposing it, changing to
+it, amending it and accepting it all need a `reasoning` that isn't blank.
+A change to `public_data` with only a new `reasoning` is a change, since the
+reason is part of the decision.
 
 `POST /sizes` adds a size, and `POST /patterns` a table pattern, each as a
 change on its subject. Each refuses a size or pattern the survey already
