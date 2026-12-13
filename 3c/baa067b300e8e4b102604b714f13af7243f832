@@ -1,0 +1,69 @@
+CHANGELOG.md
+  s_41bda92defa539::t_6c0b7cecf502bb 18-22
+adapters/elasticsearch/src/datadouble_elasticsearch/working.py
+  s_41bda92defa539::t_d00b0fb7ceb6c5 28,31,34,211-232,234-238,241,244-245
+adapters/elasticsearch/tests/test_elasticsearch_conformance.py
+  s_41bda92defa539::t_c4d3422792623c 205-209
+adapters/elasticsearch/tests/test_elasticsearch_units.py
+  s_41bda92defa539::t_fe7649600a5320 21,53,340-354
+adapters/mongodb/src/datadouble_mongodb/working.py
+  s_41bda92defa539::t_ad4d5e6084689f 21,28,31,34,248-252,318-343
+adapters/mongodb/tests/test_filters.py
+  s_41bda92defa539::t_783a131a3c2956 19,34,188-196
+adapters/mongodb/tests/test_mongodb_conformance.py
+  s_41bda92defa539::t_e49dbd3baa010b 154-156
+adapters/mssql/src/datadouble_mssql/working.py
+  s_41bda92defa539::t_bfa2cb742e3ff6 93,136-141,144-145
+adapters/mssql/tests/test_mssql_conformance.py
+  s_41bda92defa539::t_35b55386855ef4 208-211
+adapters/mssql/tests/test_mssql_units.py
+  s_41bda92defa539::t_5f0c622cd3fd6d 275
+adapters/mysql/tests/test_mysql_conformance.py
+  s_41bda92defa539::t_c6aedef699bad1 221-224
+adapters/opensearch/tests/test_opensearch_conformance.py
+  s_41bda92defa539::t_6d7d0e95991e35 58-62
+adapters/oracle/tests/test_oracle_conformance.py
+  s_41bda92defa539::t_269bd317b99ca6 209-212
+adapters/postgres/tests/test_conformance.py
+  s_41bda92defa539::t_438940a840929c 222-238
+adapters/salesforce/tests/test_salesforce_conformance.py
+  s_41bda92defa539::t_55c5f98aa593ef 129-134
+conformance/src/datadouble_conformance/engine.py
+  s_41bda92defa539::t_460565c419a228 25,32,52,117-120,282-341,672,674-677,692-696,698-699,703-704,706-708
+core/src/datadouble/anonymize.py
+  s_41bda92defa539::t_212cd5f67d184f 57,118-120,123-127,285
+core/src/datadouble/fixed.py
+  s_41bda92defa539::t_8a4caff43a7175 1-181
+core/src/datadouble/planner.py
+  s_41bda92defa539::t_a5347a9a5e6d6f 37,59,1020-1021,1530-1531,1533-1535,1537-1539,1578
+core/src/datadouble/spec.py
+  s_41bda92defa539::t_827daa892ed9f7 562-570
+core/tests/test_fixed.py
+  s_41bda92defa539::t_c8dd8172414afe 1-140
+core/tests/test_planner.py
+  s_41bda92defa539::t_1c7b294896ae0b 691-750,790
+docs/anonymization.md
+  s_41bda92defa539::t_1c3d929280a4d8 69-71,640-667,671-672,675-679
+docs/decisions.md
+  s_41bda92defa539::t_2893db49763879 2932
+docs/using/spec-reference.md
+  s_41bda92defa539::t_60baded135f889 221
+skills/datadouble-spec/SKILL.md
+  s_41bda92defa539::t_39b1e99486cbbb 247-255
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.3",
+  "base_commit_sha": "3cbaa067b300e8e4b102604b714f13af7243f832",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
