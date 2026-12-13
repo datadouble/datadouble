@@ -933,12 +933,8 @@ export function describeFact(fact) {
       return `${fact.use} in ${fact.code} ${fact.path}${fact.line ? `:${fact.line}` : ""}`;
     case "rule_trial": {
       const parts = [`changed ${fact.changed} of ${fact.tried}`];
-      if (Object.keys(fact.errors ?? {}).length > 0) {
-        parts.push(`errors: ${counted(fact.errors)}`);
-      }
-      if (Object.keys(fact.left ?? {}).length > 0) {
-        parts.push(`scan still finds: ${counted(fact.left)}`);
-      }
+      parts.push(Object.keys(fact.errors ?? {}).length > 0 ? `errors: ${counted(fact.errors)}` : "no errors");
+      parts.push(Object.keys(fact.left ?? {}).length > 0 ? `scan still finds: ${counted(fact.left)}` : "the PII scan finds nothing left");
       return `rule trial: ${parts.join("; ")}`;
     }
     default:

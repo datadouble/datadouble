@@ -135,8 +135,11 @@ main:focus { outline: none; }
 .method span { font-size: 11.5px; color: var(--muted); }
 .method[aria-checked="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
 .method.sugg { border-color: var(--ai); }
+.method.sugg[aria-checked="true"] { border-color: var(--ink); }
 .method.sugg::after { content: "✦ suggested"; position: absolute; top: -9px; right: 6px; font-size: 10px; color: var(--ai); background: #fff; padding: 0 4px; }
 .field { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 8px; align-items: center; margin: 8px 0; }
+.field > span { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.field > span > input[type=text], .field > span > textarea { flex: 1 1 100%; }
 .field > label, .field > .label { color: var(--muted); font-size: 12.5px; }
 select, input[type=text], input[type=number], textarea { font: inherit; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; background: #fff; max-width: 100%; }
 textarea { width: 100%; min-height: 60px; }
@@ -164,6 +167,8 @@ details summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
 @media (prefers-reduced-motion: reduce) { .answer.running::before { animation: none; } }
 .answer.failed { border-color: var(--unresolved); }
 .made-up { font-style: italic; }
+ul.samples { list-style: none; margin: 6px 0 0; padding: 0; font-size: 12.5px; }
+ul.samples li { padding: 5px 0; border-bottom: 1px solid var(--line); }
 table.samples { border-collapse: collapse; width: 100%; font-size: 12.5px; }
 table.samples th { text-align: left; color: var(--muted); font-weight: 600; font-size: 11.5px; border-bottom: 1px solid var(--line); padding: 3px 6px; }
 table.samples td { padding: 3px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
@@ -245,6 +250,9 @@ h4 { margin: 18px 0 8px; font-size: 14px; }
 .drawer h3 { margin: 0 0 4px; }
 .change { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
 .change .when { color: var(--muted); font-size: 11.5px; grid-column: 1; }
+.matches { margin: 4px 0 0; padding-left: 18px; }
+.matches li { margin: 2px 0; }
+.change .why-not { grid-column: 1 / -1; color: var(--muted); font-size: 11.5px; }
 .change.undone .what { text-decoration: line-through; opacity: .6; }
 .modal-back { position: fixed; inset: 0; background: rgba(20,24,33,.45); display: flex; align-items: center; justify-content: center; z-index: 50; }
 .modal-back[hidden] { display: none; }

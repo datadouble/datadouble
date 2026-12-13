@@ -198,6 +198,16 @@ entry here says how to move to it.
   JavaScript tests with Node's own test runner (`make test-js`). The
   [refine session](https://datadouble.tightlinesoftware.com/using/refine/#web-view)
   page describes it.
+- **Generated screenshots of the web view**
+  ([#321](https://github.com/datadouble/datadouble/issues/321)).
+  `make screenshots` surveys an invented shop database with a stand-in
+  judge model, serves a refine session on it, drives the web view with
+  Playwright, and writes the documentation's images, annotated, to
+  `docs/assets/refine/`. Each image's state, crop and annotations are data
+  in `dev/screenshots/shots.py`, with annotations placed by element rather
+  than by pixel. The
+  [screenshots](https://datadouble.tightlinesoftware.com/project/screenshots/)
+  page says how to regenerate, change and add them.
 - **`datadouble refine mcp` and the `datadouble-refine` skill**
   ([#298](https://github.com/datadouble/datadouble/issues/298), decision 202).
   An MCP server over standard input and output wraps a refine session's

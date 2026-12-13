@@ -73,8 +73,10 @@ from datadouble.registry import Registry, RegistryError
 from datadouble.resolve import ResolveError, Resolver
 from datadouble.run import catalogs
 from datadouble.spec import (
+    ExpressionRule,
     FakerKind,
     FakerRule,
+    FixedRule,
     FormatPreservingOptions,
     FormatPreservingRule,
     HashOptions,
@@ -889,17 +891,24 @@ def describe_rule(rule: Rule) -> str:
     """A rule in words, such as ``faker `email```."""
     match rule:
         case FakerRule():
-            return f"faker `{rule.faker}`"
+            words = f"faker `{rule.faker}`"
         case FormatPreservingRule():
-            return "format_preserving" + (" (with luhn)" if rule.format_preserving.luhn else "")
+            luhn = " (with luhn)" if rule.format_preserving.luhn else ""
+            words = f"format_preserving{luhn}"
         case HashRule():
-            return "hash"
+            words = "hash"
         case ScrubRule():
-            return f"scrub `{', '.join(rule.scrub)}`"
+            words = f"scrub `{', '.join(rule.scrub)}`"
         case PathsRule():
-            return f"paths ({', '.join(f'`{p}`' for p in rule.paths)})"
+            words = f"paths ({', '.join(f'`{p}`' for p in rule.paths)})"
+        case FixedRule() if rule.fixed is not None:
+            value = rule.fixed if isinstance(rule.fixed, str) else json.dumps(rule.fixed)
+            words = f"fixed `{value}`"
+        case ExpressionRule():
+            words = "expression"
         case _:
-            return "null"
+            words = "null"
+    return words
 
 
 type _Kept = tuple[Brief, list[Row], dict[str, list[str]]]

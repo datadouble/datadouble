@@ -29,8 +29,10 @@ from datadouble.names import ColumnName, TableName
 from datadouble.planner import Capabilities
 from datadouble.registry import Registry
 from datadouble.spec import (
+    ExpressionRule,
     FakerKind,
     FakerRule,
+    FixedRule,
     FormatPreservingOptions,
     FormatPreservingRule,
     HashOptions,
@@ -842,6 +844,10 @@ def test_rules_fit_their_columns() -> None:
     luhn = FormatPreservingRule(format_preserving=FormatPreservingOptions(luhn=True))
     assert profiling.describe_rule(luhn) == "format_preserving (with luhn)"
     assert profiling.describe_rule(NullRule(null=NullOptions())) == "null"
+    assert profiling.describe_rule(FixedRule(fixed="redacted")) == "fixed `redacted`"
+    assert profiling.describe_rule(FixedRule(fixed=False)) == "fixed `false`"
+    assert profiling.describe_rule(FixedRule(fixed=None)) == "null"
+    assert profiling.describe_rule(ExpressionRule(expression="'x'")) == "expression"
 
 
 @pytest.mark.parametrize(

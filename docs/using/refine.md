@@ -1237,7 +1237,8 @@ a real value. Each request spends your [budget](#budgets).
 - **How does the code use it?** lists the places in each code base that
   read or write the column, scanning a code base first when it hasn't been.
 - **Try on sample**, in the handling form, runs the rule you are filling in
-  on the sample and shows what it would make.
+  on the sample and says, as counts, how many values it changed, how many
+  it failed on and why, and what the PII scan still finds in what it made.
 
 The box below the buttons takes a request in plain words, such as "fake
 these the same way as customers.email". The session's judge model turns it
@@ -1280,7 +1281,8 @@ stand-in throughout a sample.
 The grid scrolls both ways with its header fixed, and a header's edge drags
 to widen its column. Clicking a cell, or pressing Enter on it, shows its
 whole value beside the grid, a JSON document as a tree, and a cell a rule
-changes with its value before and after. The arrow keys move between cells
+changes with its value before and after, both as trees for a JSON
+document. The arrow keys move between cells
 and Escape closes the inspector. **Full width** gives the grid the whole
 page.
 
@@ -1323,7 +1325,8 @@ of the sizes it extends, so a seed a base size gives counts too.
 
 The **Table patterns** tab lists each pattern with its disposition, how many
 tables it matches and their newest write. While you type a new glob, it
-shows the tables it would match, exactly as a build matches them, and warns
+lists the tables it would match, exactly as a build matches them, each with
+its newest write, and warns
 about tables a spec keeps by name. **Suggest patterns for dead tables**
 looks for groups of tables with no write in a number of days and no use in
 any code base, and offers to propose a pattern for each.
