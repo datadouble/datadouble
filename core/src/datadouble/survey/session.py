@@ -118,6 +118,7 @@ from datadouble.survey.model import (
     DecisionRejected,
     DecisionStatus,
     DecisionSuperseded,
+    DecisionSupported,
     Disposition,
     DispositionChoice,
     DistinctFact,
@@ -1259,7 +1260,9 @@ class Refine:
         """Propose a decision on one of a subject's channels.
 
         A proposal where a lock holds the channel, from anyone but its locker
-        or an owner, is written as a question to the locker instead.
+        or an owner, is written as a question to the locker instead. One that
+        proposes exactly what an open proposal on the subject's channel does
+        supports that proposal instead of making a second one.
         """
         with self._mutex:
             _check_reason(request.choice, request.reasoning)
@@ -1269,6 +1272,9 @@ class Refine:
             lock = rights.holding(self.state, caller, request.subject, channel)
             if lock is not None:
                 return self._to_locker(caller, request, lock)
+            same = self._same_proposal(request.subject, request.choice)
+            if same is not None:
+                return self._support(caller, same, request)
             event = DecisionProposed(
                 actor=caller.actor,
                 subject=request.subject,
@@ -1278,6 +1284,31 @@ class Refine:
                 reasoning=request.reasoning,
             )
             return self._write(request.subject, request.if_version, event)
+
+    def _same_proposal(self, subject: SubjectKey, choice: Choice) -> DecisionRecord | None:
+        """The open proposal on the subject's channel that makes exactly ``choice``, if any."""
+        record = self.state.subject(subject)
+        for seq in () if record is None else record.decisions:
+            found = self.state.decisions[seq]
+            if found.status is DecisionStatus.PROPOSED and found.choice == choice:
+                return found
+        return None
+
+    def _support(self, caller: Caller, record: DecisionRecord, request: Propose) -> Written:
+        if caller.actor == record.proposed_by or caller.actor in record.supporters:
+            message = (
+                f"decision {record.id} already proposes this, as {caller.actor.id} proposed it;"
+                " amend it to change it"
+            )
+            raise RefusedError(message)
+        event = DecisionSupported(
+            actor=caller.actor,
+            subject=record.subject,
+            decision=record.id,
+            evidence=request.evidence,
+            reasoning=request.reasoning,
+        )
+        return self._write(request.subject, request.if_version, event)
 
     def amend(self, caller: Caller, decision: int, request: Amend) -> Written:
         """Change a proposed decision's choice before anyone accepts or rejects it."""

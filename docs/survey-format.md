@@ -200,6 +200,7 @@ decisions, and only the ones its policy makes.
 | `fact.remapped` | `fact` | A fact that belongs to another subject: the event's `subject`. |
 | `subject.renamed` | `old` | The subject's previous key, now an alias. |
 | `decision.proposed` | `choice`, `rests_on` | A proposed decision on one of the subject's channels. |
+| `decision.supported` | `decision` | Another actor proposed the same choice while the decision was open, and supports it. |
 | `decision.amended` | `decision`, `choice`, `rests_on` | A proposed decision's new choice. |
 | `decision.accepted` | `decision`, `undoes` | A decision accepted, or a stale one reaffirmed. With `undoes`, a superseded decision made current again by an undo. |
 | `decision.rejected` | `decision` | A proposed decision turned down. |

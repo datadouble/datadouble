@@ -954,6 +954,17 @@ class DecisionProposed(_About):
         return self
 
 
+class DecisionSupported(_About):
+    """Another actor proposes what an open proposal already proposes, so supports it.
+
+    A proposal identical to an open one on the same subject and channel is
+    written as this, not as a second proposal.
+    """
+
+    type: Literal["decision.supported"] = "decision.supported"
+    decision: Seq
+
+
 class DecisionAmended(_Reasoned):
     """A proposed decision's choice changes before anyone accepts or rejects it."""
 
@@ -1352,6 +1363,7 @@ type Event = Annotated[
     | FactRemapped
     | SubjectRenamed
     | DecisionProposed
+    | DecisionSupported
     | DecisionAmended
     | DecisionAccepted
     | DecisionRejected

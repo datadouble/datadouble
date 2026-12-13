@@ -376,7 +376,7 @@ optional where the body column says so; everywhere else it is required.
 
 | Endpoint | Body | Writes | Version of |
 | --- | --- | --- | --- |
-| `POST /decisions` | `subject`, `choice`, optional `rests_on` and `evidence` | `decision.proposed` | the subject |
+| `POST /decisions` | `subject`, `choice`, optional `rests_on` and `evidence` | `decision.proposed`, or `decision.supported` when an open proposal on the subject's channel makes the same choice | the subject |
 | `POST /decisions/{id}/amend` | `choice`, optional `rests_on` and `evidence` | `decision.amended` | the decision's subject |
 | `POST /decisions/{id}/accept` | optional `reasoning` | `decision.accepted` | the decision's subject |
 | `POST /decisions/{id}/confirm` | optional `reasoning` | `decision.confirmed` | the decision's subject |

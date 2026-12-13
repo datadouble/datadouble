@@ -20,6 +20,7 @@ export const EVENT_TYPES = [
   "fact.remapped",
   "subject.renamed",
   "decision.proposed",
+  "decision.supported",
   "decision.amended",
   "decision.accepted",
   "decision.rejected",
@@ -863,6 +864,16 @@ export function describeActor(actor) {
     return `${actor.id} (agent of ${actor.sponsor})`;
   }
   return `${actor.id} (${actor.kind})`;
+}
+
+/** Who else proposed a decision's choice while it was open, as a sentence; null for nobody. */
+export function describeSupporters(supporters) {
+  if (!supporters || supporters.length === 0) {
+    return null;
+  }
+  const names = supporters.map(describeActor);
+  const listed = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  return `Also proposed by ${listed}.`;
 }
 
 /** An ISO time as `YYYY-MM-DD HH:MM` in UTC, short enough for a row. */
