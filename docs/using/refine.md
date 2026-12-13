@@ -789,8 +789,8 @@ Every change a person made in the session can be undone, newest first.
 still be undone, and `POST /changes/{id}/undo` undoes one. Undo removes
 nothing from the log. It writes new events that put back what was there:
 the decision a change replaced is current again, exactly as it was, an
-acceptance becomes a supersession that leaves the subject unresolved, a
-rejection becomes a proposal again, and a confirmation is taken back. Only
+acceptance or a rejection of a proposal leaves it a proposal again, and a
+confirmation is taken back. Only
 the person who made a change, while they still decide at its subject, or the
 session's owner, can undo it, and a [lock](#locks) binds an undo as it binds
 the change. Adding and removing a [code base](#code) are changes too, which
@@ -822,7 +822,9 @@ A batch takes two separate actions, and a person ticks either or both:
   do with them, now as the person's decision.
 
 The batch covers every table, column and JSON path inside its scope, and
-the web view's name filter narrows it to what the tree shows. It leaves
+takes only what the Schema tree shows: the web view's name filter, the
+statuses it shows and its "changed since" filter narrow the batch as they
+narrow the tree, and the dialog says which apply. It leaves
 alone, and names in its preview, each subject with an open question or a
 stale decision, each where the person doesn't decide or a lock holds it,
 and each proposal it can't simply accept: one of several that compete for
@@ -835,7 +837,10 @@ they are.
 Before anything is written, the preview counts what each action would do
 by kind, such as `3 kept, 12 keep real, 4 hash`, and says how many of the
 decisions keep real values, so the person sees what they are agreeing to.
-A reason is optional and is kept on every decision.
+A reason is optional and is kept on every decision. The batch writes
+exactly what the preview showed. If anything changed in between, even
+something that only makes a subject wait, such as a table set back to
+being kept, the session refuses the batch and asks for a fresh preview.
 
 The session writes one event per subject, by the person, as a single
 acceptance or confirmation would: `decision.accepted` for a proposal,
@@ -843,9 +848,13 @@ acceptance or confirmation would: `decision.accepted` for a proposal,
 acceptance for an undecided table or column. Each event also names the
 batch, its scope and filter, so a subject's history tells "a person read
 this column" apart from "a person accepted the pass over this schema".
-Locks and stale flags work on each subject as they always do. The Changes
-drawer shows the batch as one change, and its undo takes back all of it at
-once, or nothing while anything in it has moved on since.
+Locks and stale flags work on each subject as they always do, and a column
+kept because the judge found nothing personal in it rests on that verdict,
+so a newer verdict flags the keep stale. The Changes drawer shows the batch
+as one change, and its undo takes back all of it at once, or nothing while
+anything in it has moved on since: each proposal it accepted waits as a
+proposal again, each confirmation is taken back, and each keep it made is
+gone.
 
 A database is a wide scope, so accepting one asks the person to type the
 database's name first, the way deleting a repository on a code host does,
@@ -857,6 +866,7 @@ refused. Through the API, such a scope needs `confirm` set to the
 database's name. Only a person accepts a batch. An agent may preview one
 (`dry_run`, or the `preview_batch` tool) and tell a person what it holds,
 as it may with a policy.
+
 ## Code bases {#code}
 
 Which tables and columns the application uses is the best evidence for what
@@ -960,7 +970,11 @@ A few things about policies aren't obvious:
   spec files holds a `keep_real` for every column no spec names, and a
   `keep` for every table, accepted by the owner. A policy decides over
   those, since nobody wrote a rule for them. What a spec does say, such as
-  a fake for `email`, the owner accepted as a rule, and it stays.
+  a fake for `email`, the owner accepted as a rule, and it stays. A
+  [batch](#batch) that keeps or confirms a `keep` or `keep_real` is silence
+  too: the person agreed with what a build would do, not with a rule for
+  the subject, so a policy still decides it. Any other choice a batch
+  accepts or confirms is the person's word.
 - **The first policy keeps a subject.** When two current policies select
   the same subject, the one that decided it first keeps it, so they don't
   undo each other. When that policy is superseded, the next fact about the

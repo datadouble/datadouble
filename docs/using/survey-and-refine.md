@@ -315,7 +315,8 @@ confirms, accepts and rejects.
 
 A database, schema or table row with proposals or unreviewed decisions
 inside it also has ✓…, **Accept…**. It previews a batch over everything
-inside the row that the name filter shows: how many proposals it would
+inside the row that the tree shows, with its name filter, status toggles
+and "changed since" filter, which the dialog names: how many proposals it would
 accept and how many unreviewed decisions it would confirm, counted by kind,
 how many of them keep real values, and what it skips, such as a column
 with an open question. Tick either side or both, add a reason if you like,

@@ -55,7 +55,7 @@ from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import IO, TYPE_CHECKING, Annotated, Protocol, Self
+from typing import IO, TYPE_CHECKING, Annotated, Literal, Protocol, Self
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
 
@@ -122,6 +122,7 @@ from datadouble.survey.model import (
     DecisionFlaggedStale,
     DecisionProposed,
     DecisionRejected,
+    DecisionReopened,
     DecisionStatus,
     DecisionSuperseded,
     DecisionSupported,
@@ -631,14 +632,25 @@ def _same_choice(current: DecisionRecord, choice: Choice, reasoning: str | None)
     )
 
 
+type ViewStatus = Literal[
+    "question", "stale", "proposed", "unresolved", "unreviewed", "accepted", "adopted", "excluded"
+]
+"""A status the Schema tree can show, as the web view names it."""
+
+type Changed = Literal["all", "session", "pull"]
+"""The web view's "changed since" filter: any time, since the session opened, or the last pull."""
+
+
 class AcceptBatch(_Request):
     """A batch: accept the proposals, confirm the unreviewed decisions, or both, inside a scope.
 
     ``scope`` is a database, schema or table key, or a glob of keys;
-    ``filter`` is the web view's name filter, which narrows it. ``dry_run``
-    only says what the batch would do. A database scope needs ``confirm`` set
-    to the database's name. ``seen`` is the event the caller's preview was of:
-    the batch is refused if something it would accept changed after it.
+    ``filter`` is the web view's name filter, ``show`` the statuses it shows
+    and ``changed`` its "changed since" filter, which narrow it as they narrow
+    the Schema tree. ``dry_run`` only says what the batch would do. A database
+    scope needs ``confirm`` set to the database's name. ``digest`` is the
+    preview's: the batch is refused if what it would write is no longer what
+    the preview showed.
     """
 
     scope: Annotated[str, Field(min_length=1, max_length=500)]
@@ -648,7 +660,9 @@ class AcceptBatch(_Request):
     reasoning: Reasoning | None = None
     dry_run: bool = False
     confirm: Annotated[str, Field(max_length=500)] | None = None
-    seen: Annotated[int, Field(ge=0)] | None = None
+    show: tuple[ViewStatus, ...] | None = None
+    changed: Changed = "all"
+    digest: Annotated[str, Field(max_length=64)] | None = None
 
     @property
     def narrowed(self) -> str | None:
@@ -1527,6 +1541,8 @@ class Refine:
                 case_sensitive=self.case_sensitive,
                 rewritten=frozenset(self.rewritten()),
                 check=self._check_disposition,
+                show=None if request.show is None else frozenset(request.show),
+                since=self._since(request.changed),
             )
             planned = batching.plan(self.state, asked)
             if request.dry_run:
@@ -1540,6 +1556,17 @@ class Refine:
                     self._batch_item(caller, item, batch, request.reasoning)
             written = Written(self.survey.events[before], tuple(self.survey.events[before + 1 :]))
             return Batched(planned, written)
+
+    def _since(self, changed: Changed) -> int | None:
+        """The event the "changed since" filter counts from; None for any time."""
+        match changed:
+            case "session":
+                session = self.state.session
+                return self.state.seq if session is None else session.opened
+            case "pull":
+                return 0 if self.last_pull is None else self.last_pull.seq
+            case _:
+                return None
 
     def _batch_items(
         self, caller: Caller, request: AcceptBatch, planned: batching.Plan
@@ -1576,17 +1603,10 @@ class Refine:
                 else "say what to accept: proposals, unreviewed decisions, or both"
             )
             raise RefusedError(message)
-        seen = request.seen
-        moved = sorted(
-            {
-                str(item.subject)
-                for item in items
-                if seen is not None and self.version(item.subject) > seen
-            }
-        )
-        if moved:
+        if request.digest is not None and request.digest != planned.digest:
             message = (
-                f"{', '.join(moved)} changed after the preview you saw; preview the batch again"
+                f"what a batch would write in {request.scope} is no longer what your preview"
+                " showed; something changed since, so preview the batch again"
             )
             raise RefusedError(message)
         return items
@@ -1602,6 +1622,7 @@ class Refine:
                     actor=actor,
                     subject=subject,
                     choice=item.choice,
+                    rests_on=item.rests_on,
                     reasoning=reasoning,
                     batch=batch,
                 )
@@ -1839,14 +1860,18 @@ class Refine:
                     record = self.state.decisions[back.decision]
                     self._check_disposition(record.subject, record.choice)
             before = len(self.survey.events)
+            current = set(self.state.current.values())
             with self.batched():
                 written = [
                     self._append(event)
                     for event in undoing(self.state, change, caller.actor, request.reasoning)
                 ]
-                # Once all are written, so a decision accepted again counts as current.
+                # Once all are written, so a decision accepted again counts as current. An
+                # acceptance undone leaves its decision proposed, no longer current.
                 for event in written:
-                    if isinstance(event, DecisionSuperseded):
+                    if isinstance(event, DecisionSuperseded | DecisionReopened) and (
+                        event.decision in current
+                    ):
                         self._flag(event.decision)
             return Written(self.survey.events[before], tuple(self.survey.events[before + 1 :]))
 
@@ -2684,7 +2709,11 @@ class Refine:
         Such a table was covered only through the pattern, so without one
         a build would copy it whole, which nobody chose.
         """
-        if record is None or record.status is not DecisionStatus.SUPERSEDED:
+        # A pattern no longer current: superseded, or proposed again by an undo.
+        if record is None or record.status not in {
+            DecisionStatus.SUPERSEDED,
+            DecisionStatus.PROPOSED,
+        }:
             return
         pattern = record.subject
         if not isinstance(pattern, PatternKey):

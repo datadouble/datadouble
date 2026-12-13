@@ -867,7 +867,9 @@ function nodeRow(row) {
  */
 async function openBatch(scope) {
   const filter = state.view.q.trim() === "" ? undefined : state.view.q.trim();
-  const preview = await post("accept", { scope, filter, dry_run: true });
+  // The batch takes what the tree shows: its statuses and "changed since" as well as its name filter.
+  const view = { show: [...state.view.show], changed: state.view.changed };
+  const preview = await post("accept", { scope, filter, ...view, dry_run: true });
   const plan = preview.plan;
   const ticks = { proposals: plan.proposals.count > 0, unreviewed: plan.unreviewed.count > 0 };
   const form = { reason: "", typed: "" };
@@ -878,7 +880,7 @@ async function openBatch(scope) {
     fill(modal);
     before?.focus();
   };
-  const accept = button("Accept", () => sendBatch(plan, ticks, form, close), { class: "btn primary" });
+  const accept = button("Accept", () => sendBatch(plan, view, ticks, form, close), { class: "btn primary" });
   const cancel = button("Cancel", close);
   const tally = el("p", { role: "status" });
   const update = () => {
@@ -901,7 +903,7 @@ async function openBatch(scope) {
       "div",
       { class: "modal", role: "dialog", "aria-modal": "true", "aria-labelledby": "batch-title", onkeydown: (event) => event.key === "Escape" && close() },
       el("h3", { id: "batch-title" }, `Accept what waits in ${scope}`),
-      plan.filter ? el("p", { class: "hint" }, `Only what the name filter ${plan.filter} shows.`) : null,
+      el("p", { class: "hint" }, model.describeBatchView(view, plan.filter)),
       side("proposals", `Accept ${plan.proposals.count} ${plan.proposals.count === 1 ? "proposal" : "proposals"}`, plan.proposals),
       side("unreviewed", `Confirm ${plan.unreviewed.count} unreviewed ${plan.unreviewed.count === 1 ? "decision" : "decisions"}`, plan.unreviewed),
       tally,
@@ -925,16 +927,17 @@ async function openBatch(scope) {
   cancel.focus();
 }
 
-async function sendBatch(plan, ticks, form, close) {
+async function sendBatch(plan, view, ticks, form, close) {
   try {
     const answer = await post("accept", {
       scope: plan.scope,
       filter: plan.filter ?? undefined,
+      ...view,
       proposals: ticks.proposals,
       unreviewed: ticks.unreviewed,
       reasoning: form.reason.trim() === "" ? undefined : form.reason.trim(),
       confirm: plan.confirm === null ? undefined : form.typed.trim(),
-      seen: plan.seq,
+      digest: plan.digest,
     });
     close();
     await loadAll();

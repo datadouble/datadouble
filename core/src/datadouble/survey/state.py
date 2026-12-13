@@ -190,6 +190,8 @@ class DecisionRecord:
     """Whether a person confirmed it in a session: adopted, or accepted by a session or agent."""
     supporters: tuple[Actor, ...] = ()
     """Who else proposed the same choice while it was open, in order."""
+    batched: bool = False
+    """Whether a person's batch, rather than a person reading it, accepted or confirmed it."""
 
     @property
     def channel(self) -> Channel:
@@ -234,18 +236,17 @@ class DecisionRecord:
     def binding(self) -> bool:
         """Whether a policy must leave it alone: a person proposed or decided it.
 
-        A decision a person confirmed is theirs too. A keep that drift or
-        adoption proposed for what a spec's silence says, ``keep_real`` or
-        ``keep``, is not binding even when a person accepted it: a policy may
-        decide what nobody wrote a rule for.
+        A decision a person confirmed is theirs too. A keep for what a spec's
+        silence says, ``keep_real`` or ``keep``, is not binding when drift or
+        adoption proposed it, or a batch made it a person's, even though a
+        person accepted it: a policy may decide what nobody wrote a rule for.
         """
         personal = self.confirmed or ActorKind.HUMAN in {
             self.proposed_by.kind,
             None if self.decided_by is None else self.decided_by.kind,
         }
-        return personal and not (
-            self.proposed_by.kind is ActorKind.UNKNOWN and self.choice in _SILENCE
-        )
+        silent = self.proposed_by.kind is ActorKind.UNKNOWN or self.batched
+        return personal and not (silent and self.choice in _SILENCE)
 
 
 @dataclass(slots=True)
@@ -1112,6 +1113,7 @@ class State:
             record.stale = ()
             record.adopted = adopted
             record.confirmed = False
+            record.batched = event.batch is not None
 
         return change
 
@@ -1190,6 +1192,7 @@ class State:
 
         def change() -> None:
             record.confirmed = confirming
+            record.batched = isinstance(event, DecisionConfirmed) and event.batch is not None
             record.version = event.seq
 
         return change
@@ -1197,11 +1200,20 @@ class State:
     def _reopened(self, event: DecisionReopened) -> _Change:
         record = self._decision(event, event.decision)
         self._check_person(event, "reopen")
-        if record.status is not DecisionStatus.REJECTED:
-            message = f"{record.named} is {record.status}; only a rejected decision can be reopened"
+        if record.status not in {DecisionStatus.REJECTED, DecisionStatus.ACCEPTED}:
+            message = (
+                f"{record.named} is {record.status}; only a rejected or accepted decision can"
+                " be reopened"
+            )
             raise RefusedError(message)
+        accepted = record.status is DecisionStatus.ACCEPTED
 
         def change() -> None:
+            if accepted:
+                # An undone acceptance: the decision is a proposal again, and nothing is current.
+                del self.current[record.subject, record.channel]
+                record.stale = ()
+                record.adopted = record.confirmed = record.batched = False
             record.status = DecisionStatus.PROPOSED
             record.decided_by = None
             record.version = event.seq

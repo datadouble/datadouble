@@ -13,8 +13,19 @@ import httpx
 import pytest
 from pydantic import JsonValue
 from starlette.requests import Request
-from test_survey_changes import R, call, changes, read, review, same_on_replay, undo, v
+from test_survey_changes import (
+    R,
+    call,
+    changes,
+    choose,
+    read,
+    review,
+    same_on_replay,
+    undo,
+    v,
+)
 from test_survey_mcp import AGENT, Tool, drive, tool_object
+from test_survey_policies import adopt, judged
 from test_survey_pull import running
 from test_survey_serve import served
 from test_survey_session import ANA, BEN, FAKE_EMAIL, MAPPER, NEW, NULLED, Rows
@@ -23,7 +34,7 @@ from datadouble.classify import Judged
 from datadouble.names import ColumnName
 from datadouble.survey import batch as batching
 from datadouble.survey.access import Grant
-from datadouble.survey.keys import ColumnKey, PathKey, SubjectKey, TableKey
+from datadouble.survey.keys import ColumnKey, PathKey, PolicyKey, SubjectKey, TableKey
 from datadouble.survey.log import replay
 from datadouble.survey.model import (
     Actor,
@@ -40,8 +51,10 @@ from datadouble.survey.model import (
     FactObserved,
     HandlingChoice,
     Method,
+    PolicyChoice,
     RelationsChoice,
     Role,
+    Selector,
     ShapeFact,
     VerdictFact,
 )
@@ -196,7 +209,7 @@ def test_a_batch_accepts_and_confirms_what_waits_in_a_database(
         unreviewed=True,
         confirm="crm",
         reasoning="read the pass",
-        seen=plan["seq"].n,
+        digest=plan["digest"].s,
     )
     first = written["change"].n
     events = [written["event"], *written["also"]]
@@ -231,7 +244,7 @@ def test_a_batch_accepts_and_confirms_what_waits_in_a_database(
     assert change["can_undo"].value is True
     undone = undo(client, first, "crm")
     assert [event["type"].value for event in [undone["event"], *undone["also"]]] == [
-        "decision.superseded",
+        "decision.reopened",
         "decision.superseded",
         "decision.unconfirmed",
         "decision.superseded",
@@ -241,6 +254,8 @@ def test_a_batch_accepts_and_confirms_what_waits_in_a_database(
     assert state.decisions[seeded["email"]].review is Review.UNREVIEWED
     assert state.decision(PHONE, Channel.HANDLING) is None
     assert state.decision(NAME, Channel.HANDLING) is None
+    # The proposal it accepted waits again, as it did before the batch.
+    assert state.decisions[seeded["name"]].status is DecisionStatus.PROPOSED
     (change,) = changes(client)
     assert change["why_not"] == "it was already undone"
     same_on_replay(refine)
@@ -433,17 +448,109 @@ def test_only_a_person_accepts_a_batch(refine: Refine) -> None:
         )
 
 
-def test_a_batch_is_refused_when_what_it_accepts_changed_after_the_preview(
+def test_a_batch_is_refused_when_what_it_would_write_changed_after_the_preview(
     client: httpx.Client, refine: Refine
 ) -> None:
     proposes(refine, MAPPER, NAME, NULLED)
     plan = accept(client, scope="crm.contacts", dry_run=True)["plan"]
     proposes(refine, MAPPER, EMAIL, FAKE_EMAIL)
-    refused = accept(client, 422, scope="crm.contacts", proposals=True, seen=plan["seq"].n)
+    refused = accept(client, 422, scope="crm.contacts", proposals=True, digest=plan["digest"].s)
     assert refused["message"] == (
-        f"{EMAIL} changed after the preview you saw; preview the batch again"
+        "what a batch would write in crm.contacts is no longer what your preview showed;"
+        " something changed since, so preview the batch again"
     )
     accept(client, scope="crm.contacts", proposals=True)
+
+
+def test_a_batch_is_refused_when_a_subject_waits_without_its_own_version_moving(
+    client: httpx.Client, refine: Refine
+) -> None:
+    verdict(refine, PHONE, Judged.NONE)
+    excluded: dict[str, JsonValue] = {"channel": "disposition", "disposition": "exclude"}
+    choose(client, str(CONTACTS), excluded)
+    plan = accept(client, scope="crm.contacts", dry_run=True)["plan"]
+    assert plan["unreviewed"]["count"] == 0
+    # Someone sets the table back to being kept: its phone column now waits for a keep,
+    # though nothing on the column itself moved.
+    (change,) = changes(client)
+    undo(client, change["id"].n, str(CONTACTS))
+    version = refine.version(PHONE)
+    again = accept(client, scope="crm.contacts", dry_run=True)["plan"]
+    assert subjects(again["unreviewed"]) == [(str(CONTACTS), "keep"), (str(PHONE), "keep")]
+    assert again["digest"] != plan["digest"]
+    accept(client, 422, scope="crm.contacts", unreviewed=True, digest=plan["digest"].s)
+    assert refine.version(PHONE) == version
+    accept(client, scope="crm.contacts", unreviewed=True, digest=again["digest"].s)
+
+
+def test_a_batch_keep_rests_on_the_verdict_it_follows(client: httpx.Client, refine: Refine) -> None:
+    read = verdict(refine, PHONE, Judged.NONE)
+    accept(client, scope="crm.contacts", unreviewed=True)
+    kept = refine.state.decision(PHONE, Channel.HANDLING)
+    assert kept is not None
+    assert kept.rests_on == (read,)
+    # A newer verdict makes the keep stale, as it does a keep a person chose on their own.
+    judged(refine, PHONE, Judged.EMAIL)
+    assert kept.stale == (read,)
+
+
+def test_a_policy_may_still_decide_what_a_batch_kept(client: httpx.Client, refine: Refine) -> None:
+    verdict(refine, PHONE, Judged.NONE)
+    session_accepts(refine, EMAIL, KEEP_REAL)
+    session_accepts(refine, NAME, NULLED)
+    accept(client, scope="crm.contacts", unreviewed=True)
+    state = refine.state
+    records = {
+        key: state.decision(key, channel)
+        for key, channel in (
+            (CONTACTS, Channel.DISPOSITION),
+            (PHONE, Channel.HANDLING),
+            (EMAIL, Channel.HANDLING),
+            (NAME, Channel.HANDLING),
+        )
+    }
+    # A keep a batch confirmed or chose is the silence a policy decides; any other choice binds.
+    assert {str(key): binding(record) for key, record in records.items() if record} == {
+        str(CONTACTS): False,
+        str(PHONE): False,
+        str(EMAIL): False,
+        str(NAME): True,
+    }
+    policy = PolicyKey("nulled")
+    nulls = PolicyChoice(
+        statement="Phones and emails are nulled.",
+        selector=Selector(columns=("phone", "email")),
+        decides=NULLED,
+    )
+    adopt(refine, policy, nulls)
+    for key in (PHONE, EMAIL):
+        decided = state.decision(key, Channel.HANDLING)
+        assert decided is not None
+        assert decided.policy == policy
+    # A person's own confirmation of a keep still binds it.
+    single = session_accepts(refine, SOURCE, KEEP_REAL)
+    call(client, f"/decisions/{single}/confirm", str(SOURCE))
+    assert binding(state.decisions[single])
+
+
+def test_a_batch_takes_only_what_the_view_shows(client: httpx.Client, refine: Refine) -> None:
+    seed(refine)
+    shown = accept(client, scope="crm", show=["proposed"], dry_run=True)["plan"]
+    assert subjects(shown["proposals"]) == [(str(NAME), "accept")]
+    assert v(shown["unreviewed"]["count"], shown["skipped"]) == (0, [])
+    # A table with no history of its own didn't change since the session opened.
+    since = accept(client, scope="crm", changed="session", dry_run=True)["plan"]
+    assert str(CONTACTS) not in [subject for subject, _ in subjects(since["unreviewed"])]
+    assert (str(EMAIL), "confirm") in subjects(since["unreviewed"])
+    # Before any pull, everything with history changed since the last one.
+    unpulled = accept(client, scope="crm", changed="pull", dry_run=True)["plan"]
+    assert subjects(unpulled["unreviewed"]) == subjects(since["unreviewed"])
+    refine.pull(ANA, record=True)
+    session_accepts(refine, NOTES, KEEP_REAL)
+    pulled = accept(client, scope="crm", changed="pull", dry_run=True)["plan"]
+    assert subjects(pulled["unreviewed"]) == [(str(NOTES), "confirm")]
+    assert pulled["proposals"]["count"] == 0
+    accept(client, 422, scope="crm", show=["nothing"], dry_run=True)
 
 
 def test_a_closed_session_writes_no_batch(refine: Refine) -> None:

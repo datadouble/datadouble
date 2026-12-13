@@ -1167,12 +1167,12 @@ class DecisionUnconfirmed(_About):
 
 
 class DecisionReopened(_About):
-    """An undo takes back a rejection: the decision is proposed again."""
+    """An undo takes back a rejection or an acceptance: the decision is proposed again."""
 
     type: Literal["decision.reopened"] = "decision.reopened"
     decision: Seq
     undoes: Seq
-    """The rejection this undoes."""
+    """The rejection or acceptance this undoes."""
 
 
 class DecisionFlaggedStale(_Reasoned):

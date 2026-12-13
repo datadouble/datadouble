@@ -341,8 +341,11 @@ def test_accepting_rejecting_and_superseding_are_undone(
         ("accept", email, "proposed"),
     ]
     by_kind = {(each["kind"].s, each["decision"].n): each["id"].n for each in changes(client)}
-    assert types(undo(client, by_kind["accept", email], EMAIL)) == ["decision.superseded"]
+    assert types(undo(client, by_kind["accept", email], EMAIL)) == ["decision.reopened"]
     assert current(client, EMAIL) == {}
+    # The proposal is back as it was, waiting to be accepted again.
+    returned = refine.state.decisions[email]
+    assert (returned.status, returned.decided_by) == (DecisionStatus.PROPOSED, None)
     assert types(undo(client, by_kind["reject", name], NAME)) == ["decision.reopened"]
     reopened = refine.state.decisions[name]
     assert (reopened.status, reopened.decided_by) == (DecisionStatus.PROPOSED, None)
@@ -494,7 +497,7 @@ def test_the_rules_for_undo_events(refine: Refine) -> None:
         append(DecisionAccepted(actor=actor, subject=email, decision=decision, undoes=1))
     with pytest.raises(RefusedError, match="isn't before it in the log"):
         append(DecisionAccepted(actor=actor, subject=email, decision=decision, undoes=99))
-    with pytest.raises(RefusedError, match="only a rejected decision can be reopened"):
+    with pytest.raises(RefusedError, match="only a rejected or accepted decision can be reopened"):
         append(DecisionReopened(actor=actor, subject=email, decision=decision, undoes=1))
     with pytest.raises(RefusedError, match="only a person can reopen a decision"):
         append(DecisionReopened(actor=ACTOR, subject=email, decision=decision, undoes=1))

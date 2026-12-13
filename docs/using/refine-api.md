@@ -509,12 +509,14 @@ Accepts what waits inside a table, schema or database at once, as one
 | --- | --- |
 | `scope` | A database (`crm`), schema (`crm.public`) or table key, or a glob of keys such as `crm.public.order*`. It holds every subject it names and everything inside them. |
 | `filter` | Optional: the web view's name filter, which narrows the batch to the keys it matches, as the Schema tree matches them. |
+| `show` | Optional: the statuses the Schema tree shows, such as `["proposed", "unreviewed"]`. The batch takes only subjects whose status is one of them. Default: every status. |
+| `changed` | Optional: the tree's "changed since" filter, `all` (the default), `session` (since the session opened) or `pull` (since the last pull). The batch takes only subjects that changed since then. |
 | `proposals` | Accept each open proposal. Default false. |
 | `unreviewed` | Confirm each decision the session or an agent accepted, and keep each undecided table, and each column the judge found nothing personal in, as a build would. Default false. |
 | `reasoning` | Optional; kept on every event the batch writes. |
 | `dry_run` | Only say what the batch would do. Default false. |
 | `confirm` | For a database scope, the database's name, which must match. |
-| `seen` | Optional: the `seq` of the preview the caller saw. The batch is refused with `422` if a subject it would write changed after it. |
+| `digest` | Optional: the preview's `plan.digest`. The batch is refused with `422` if what it would write is no longer what that preview showed. |
 
 A scope is a database scope when it names a database, or is a glob that
 reaches more than one schema, or more than one table in a survey with no
@@ -527,7 +529,8 @@ is refused with `422`.
 The answer holds `plan`, what the batch would do, and `dry_run`. `plan` has
 the `scope`, `filter`, `level` (`database`, `schema` or `table`), `confirm`
 (the name a database scope needs typed, or null), `seq` (the event it was
-planned at), `skipped` (each subject left alone, with `why` and `reason`),
+planned at), `digest` (a short hash of every subject, action and decision
+it would write, to send back with the write), `skipped` (each subject left alone, with `why` and `reason`),
 and two sides, `proposals` and `unreviewed`, each with its `count`, `kinds`
 (the count of each decision kind, such as `handling/keep_real`),
 `keeps_real` (how many keep real values) and `items` (each subject, its
@@ -568,7 +571,7 @@ carrying `undoes`, the change's number, that put back what was there:
 | Change | Undo writes |
 | --- | --- |
 | a change | `decision.superseded` for the new decision, and `decision.accepted` for the one it replaced, if any, which is then current again |
-| an acceptance of a proposal | `decision.superseded`, leaving the subject unresolved |
+| an acceptance of a proposal | `decision.reopened`, which makes the decision a proposal again, waiting as it did before |
 | a rejection | `decision.reopened`, which makes the decision a proposal again |
 | a supersession | `decision.accepted`, which makes the decision current again |
 | a confirmation | `decision.unconfirmed`, so the decision reads as `adopted`, or `unreviewed`, again |

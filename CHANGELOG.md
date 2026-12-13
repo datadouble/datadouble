@@ -43,10 +43,17 @@ entry here says how to move to it.
   confirms its unreviewed decisions, or both, in one batch (`POST /accept`,
   the MCP tool `preview_batch`). The preview counts what it would do by
   kind, says how many decisions keep real values, and names what it skips.
-  A whole database needs its name typed. Each subject's event names the
-  batch, and Changes undoes the batch whole (#337).
+  A whole database needs its name typed. The batch takes only what the
+  Schema tree shows, and writes only what its preview showed. Each
+  subject's event names the batch, and Changes undoes the batch whole
+  (#337).
 - Refine: `POST /decisions/{id}/confirm` also confirms a decision the session
   or an agent accepted, which then reads as reviewed and keeps its decider.
+
+### Changed
+
+- Refine: undoing an acceptance of a proposal returns it to proposed
+  (`decision.reopened`), as the docs said, rather than superseding it.
 
 ## [0.2.0] - 2026-12-13
 
