@@ -1117,16 +1117,16 @@ the session, and it never holds a token.
 
 ### Statuses {#web-unresolved}
 
-Every table and column has one status, shown as a colored stripe, an icon
-and a word, so color is never the only sign of it. They are, most urgent
-first:
+Every table and column has exactly one status, shown as a colored stripe,
+an icon and a word, so color is never the only sign of it. When more than
+one applies, the first in this list wins:
 
-- **Proposed** (◐): a proposal waits for a person.
-- **Unresolved** (⨯): the session counts the subject unresolved, as
-  `GET /subjects?unresolved=true` does, for a reason none of the other
-  statuses names. The page never decides this for itself.
 - **Question** (?): an open question.
 - **Stale** (⟳): an accepted decision rests on something that has changed.
+- **Proposed** (◐): a proposal waits for a person.
+- **Unresolved** (⨯): the session counts the subject unresolved, as
+  `GET /subjects?unresolved=true` does, for a reason none of the statuses
+  above names. The page never decides this for itself.
 - **Unreviewed** (◇): only an agent or the session accepted the current
   decision, or nobody decided and the row says what a build does instead.
 - **Accepted** (✓): a person decided it.
@@ -1134,15 +1134,16 @@ first:
   nobody has confirmed it yet.
 - **Excluded** (⊘): the column's table is excluded.
 
-The Unresolved toggle shows every subject the session counts unresolved,
-so it also shows those whose own status is Proposed, Question or Stale.
+The status toggles count rows by that one status, so their counts add up
+to the tables, columns and paths in the survey.
 
 A subject nobody decided blocks nothing, because a build already does
-something with it: it copies a table with no disposition (**Kept: no
-disposition yet**), and copies the real values of a column or JSON path of
-a kept table with no handling. The row says which, with what the judge made
-of it: **Kept real: the judge found nothing personal**, **Kept real: nobody
-has judged it yet**, or the kind the judge read it as. Its card offers
+something with it: it keeps a table with no disposition, and copies the
+real values of a column or JSON path of a kept table with no handling. Its
+row says so, as `keep · default` or `keep real · default`, or `keep real ·
+judge` when the judge found nothing personal in it. Its card says it in a
+sentence, such as **Kept real: the judge found nothing personal**, **Kept
+real: nobody has judged it yet**, or the kind the judge read it as, and offers
 **Confirm** where that is the likely answer, on a table and on a column the
 judge found nothing personal in, which records a decider's `keep` or
 `keep_real` as their own decision, and **Change** for the usual choices.
@@ -1169,9 +1170,13 @@ glob such as `orders.*` or `*email*` matches as a table pattern does.
 **Changed since** keeps what changed since the session opened or since the
 last pull.
 
-Each row says what its subject has now and, after an arrow, what a
-proposal would change it to. Its buttons do the common things without
-opening it: ✓ and ✕ accept or reject the newest proposal, ↳ answers a
+Each row says one thing: what a build will do with its subject, then who
+said so, such as `fake: email · ana@example.com`, `keep · spec` for a
+decision from the starting spec, `exclude · pattern tmp_*`, or `keep real ·
+survey` for what the survey proposed. An arrow appears only when an open
+proposal would change that, as in `keep → exclude`. Its buttons do the
+common things without opening it: ✓ confirms what the row says or accepts
+the proposal the arrow shows, ✕ rejects the newest proposal, ↳ answers a
 question, ✦ asks the judge to propose a handling for a column with none,
 and ✎ changes it. A row shows only the buttons your role there allows:
 anyone signed in asks, answers and proposes, so for a contributor ✎
