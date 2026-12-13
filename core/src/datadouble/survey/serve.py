@@ -1243,6 +1243,25 @@ class _Api:
             }
         return JSONResponse(body)
 
+    async def policies(self, request: Request, caller: Caller) -> Response:
+        del request, caller
+
+        def listed() -> list[JsonValue]:
+            # Read whole under the session's lock: a decision may change while it is listed.
+            with self.refine.reading():
+                return [
+                    {
+                        **_as_dict(_decision(record)),
+                        "matches": [str(key) for key in preview.matches],
+                        "held": [str(key) for key in preview.held],
+                        "decided": [str(key) for key in preview.decided],
+                    }
+                    for record, preview in self.refine.policies()
+                ]
+
+        body = await run_in_threadpool(listed)
+        return JSONResponse({"policies": body})
+
     async def log(self, request: Request, caller: Caller) -> Response:
         # Only a pull that asks counts as one, and never a HEAD, which reads nothing.
         record = request.method == "GET" and request.query_params.get("record") in _TRUE
@@ -1757,6 +1776,7 @@ def application(
         route("/survey/events.jsonl", api.log, get),
         route("/subjects", api.subjects, get),
         route("/subjects/{key:path}", api.subject, get),
+        route("/policies", api.policies, get),
         route("/events", api.events, get),
         route("/events/stream", api.stream, get),
         route("/decisions", api.propose, post),

@@ -53,6 +53,7 @@ from datadouble.survey.keys import (
     ColumnKey,
     PathKey,
     PatternKey,
+    PolicyKey,
     SizeKey,
     SourceKey,
     SubjectKey,
@@ -66,7 +67,16 @@ from datadouble.survey.profiling import Signal, ValueClass
 FORMAT_VERSION: Literal[1] = 1
 """The format this release writes, and the only one it reads."""
 
-_SUBJECT_TYPES = (SourceKey, TableKey, ColumnKey, PathKey, SizeKey, CodeKey, PatternKey)
+_SUBJECT_TYPES = (
+    SourceKey,
+    TableKey,
+    ColumnKey,
+    PathKey,
+    SizeKey,
+    CodeKey,
+    PatternKey,
+    PolicyKey,
+)
 
 
 class _Model(BaseModel):
@@ -196,6 +206,15 @@ EnvName = Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")]
 Revision = Annotated[str, Field(pattern=r"^[A-Za-z0-9._-]{1,64}$")]
 """A code base's revision, as its key writes it."""
 
+KeyGlob = Annotated[str, Field(min_length=1, max_length=500, pattern=r"^[^\x00-\x1f\x7f]+$")]
+"""A glob over subject keys, such as ``crm.*.email``, as a policy's selector writes it."""
+
+NameGlob = Annotated[str, Field(min_length=1, max_length=200, pattern=r"^[^\x00-\x1f\x7f]+$")]
+"""A glob over column names, such as ``*_email``, as a policy's selector writes it."""
+
+POLICY_PREFIX = "policy/"
+"""How a policy's actor id starts: ``policy/`` and the policy's name."""
+
 
 # Actors
 
@@ -208,12 +227,15 @@ class ActorKind(StrEnum):
     - ``session``: the session process itself, named ``session/<name>``.
     - ``unknown``: someone the survey can't name, such as whoever edited a
       spec by hand. Drift proposes its differences as this actor.
+    - ``policy``: a policy a person accepted, named ``policy/<name>``, deciding
+      the subjects it matches. The session writes its events.
     """
 
     HUMAN = "human"
     AGENT = "agent"
     SESSION = "session"
     UNKNOWN = "unknown"
+    POLICY = "policy"
 
 
 class Actor(_Model):
@@ -232,7 +254,12 @@ class Actor(_Model):
         if session != (self.kind is ActorKind.SESSION):
             message = "an actor's id starts with session/ exactly when its kind is session"
             raise ValueError(message)
-        if self.kind in {ActorKind.HUMAN, ActorKind.UNKNOWN} and (self.model or self.sponsor):
+        if self.id.startswith(POLICY_PREFIX) != (self.kind is ActorKind.POLICY):
+            message = "an actor's id starts with policy/ exactly when its kind is policy"
+            raise ValueError(message)
+        if self.kind in {ActorKind.HUMAN, ActorKind.UNKNOWN, ActorKind.POLICY} and (
+            self.model or self.sponsor
+        ):
             message = f"a {self.kind} actor has no model and no sponsor"
             raise ValueError(message)
         if self.kind is ActorKind.AGENT and not (self.model and self.sponsor):
@@ -538,6 +565,7 @@ class Channel(StrEnum):
     DISPOSITION = "disposition"
     HANDLING = "handling"
     RELATIONS = "relations"
+    POLICY = "policy"
 
 
 class Disposition(StrEnum):
@@ -675,8 +703,55 @@ class RelationsChoice(_Model):
     """The reference holds only for child rows that match this condition."""
 
 
+class Selector(_Model):
+    """Which subjects a policy decides: every condition it gives must hold.
+
+    ``subjects`` are globs over subject keys and ``columns`` globs over
+    column names; a subject matches when any one of a list's globs matches
+    it. ``verdicts`` are kinds a judge model may give: a subject matches
+    when its latest verdict that still holds is one of them.
+    """
+
+    subjects: tuple[KeyGlob, ...] = ()
+    columns: tuple[NameGlob, ...] = ()
+    verdicts: tuple[Judged, ...] = ()
+
+    @model_validator(mode="after")
+    def _selects(self) -> Self:
+        if not (self.subjects or self.columns or self.verdicts):
+            message = "a selector names subjects, columns or verdicts; an empty one selects all"
+            raise ValueError(message)
+        return self
+
+
+class PolicyChoice(_Model):
+    """A policy: a rule stated once, which subjects it selects, and what it decides for them."""
+
+    channel: Literal["policy"] = "policy"
+    statement: Annotated[str, Field(min_length=1, max_length=2000)]
+    """The rule in plain words, such as "Professionals' names stay real"."""
+    selector: Selector
+    decides: Annotated[HandlingChoice | DispositionChoice, Field(discriminator="channel")]
+    """The decision it makes for each subject it selects: a handling or a disposition."""
+
+    @model_validator(mode="after")
+    def _selects_what_it_decides(self) -> Self:
+        if isinstance(self.decides, DispositionChoice) and (
+            self.selector.columns or self.selector.verdicts
+        ):
+            message = (
+                "a policy that decides tables' disposition selects them by key only; columns"
+                " and verdicts select columns"
+            )
+            raise ValueError(message)
+        if isinstance(self.decides, HandlingChoice) and self.decides.where is not None:
+            message = "a policy's handling takes no where: it decides whole columns"
+            raise ValueError(message)
+        return self
+
+
 type Choice = Annotated[
-    SizesChoice | DispositionChoice | HandlingChoice | RelationsChoice,
+    SizesChoice | DispositionChoice | HandlingChoice | RelationsChoice | PolicyChoice,
     Field(discriminator="channel"),
 ]
 

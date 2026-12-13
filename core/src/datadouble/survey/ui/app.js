@@ -30,7 +30,7 @@ const state = {
   seq: 0,
   source: null,
   attempt: 0,
-  features: { hooks: null, code: null, policies: null, precedents: true, assistant: true },
+  features: { hooks: null, code: null, policies: null, assistant: true },
   access: null,
   budgets: null,
   changes: [],
@@ -42,7 +42,6 @@ const state = {
   answers: new Map(),
   running: new Map(),
   ended: new Set(),
-  precedents: new Map(),
   preview: null,
   consented: false,
   restartHelp: null,
@@ -1711,45 +1710,6 @@ async function codeUse(node, detail) {
   finishAnswer(entry, "done", lines);
 }
 
-function precedentsPanel(node) {
-  if (!state.features.precedents || (node.level !== "column" && node.level !== "path")) {
-    return null;
-  }
-  const key = node.key;
-  if (!state.precedents.has(key)) {
-    state.precedents.set(key, null);
-    optional(get, `precedents/${encodeURIComponent(key)}`)
-      .then((found) => {
-        if (found === null) {
-          state.features.precedents = false;
-        }
-        state.precedents.set(key, found?.precedents ?? []);
-        renderMain();
-      })
-      .catch(() => state.precedents.set(key, []));
-    return null;
-  }
-  const found = state.precedents.get(key);
-  if (found === null || found.length === 0) {
-    return null;
-  }
-  return el(
-    "div",
-    {},
-    el("h4", {}, "Other surveys"),
-    el("p", { class: "hint" }, "Decisions in other pipelines' surveys never decide anything here. Following one proposes the same choice, citing it."),
-    found.map((each) =>
-      el(
-        "div",
-        { class: "answer" },
-        el("b", {}, model.describeChoice(each.decision.choice)),
-        ` in ${each.survey} on ${each.subject}${each.verdict ? ` (judged ${each.verdict})` : ""}. `,
-        button("Follow", () => write("decisions", { subject: key, choice: each.decision.choice, evidence: each.evidence ? [each.evidence].flat() : [], reasoning: `As ${each.survey} decided for ${each.subject}` }, key, "Proposed the same choice"), { class: "btn small aibtn" }),
-      ),
-    ),
-  );
-}
-
 function answerLines(entry) {
   return entry.lines.map((line) => {
     if (typeof line === "string") {
@@ -1791,7 +1751,6 @@ function assistantCard(node, detail, buttons, extra = null) {
     el("h3", {}, "✦ Assistant"),
     el("div", { class: "actions", style: "margin-top:0" }, buttons),
     extra,
-    node ? precedentsPanel(node) : null,
     el(
       "div",
       { "aria-live": "polite" },

@@ -32,6 +32,9 @@ the caller last saw, and returns the event it wrote.
 - **Moving a survey in and out.** A session can start from a committed
   survey (:attr:`Options.survey`), whose log seeds the state directory, and
   :meth:`Refine.pull` hands out the log as written, for ``refine pull``.
+- **Policies.** When a person accepts a policy, the session decides every
+  subject it selects that no person decided, as the policy's own actor, and
+  goes on deciding subjects that come to match it (:mod:`datadouble.survey.policy`).
 """
 
 import dataclasses
@@ -56,6 +59,7 @@ from datadouble.catalog import Catalog
 from datadouble.classify import ClassifyError, HookReader, Judged
 from datadouble.names import ColumnName, SpecName
 from datadouble.survey import code as coding
+from datadouble.survey import policy as policing
 from datadouble.survey import rights, sql
 from datadouble.survey.adopt import Start, adopt, catalog_facts, table_keys
 from datadouble.survey.authority import LockRecord
@@ -68,7 +72,9 @@ from datadouble.survey.inquiries import Answer, InquiryError, Inside, ask, event
 from datadouble.survey.keys import (
     CodeKey,
     ColumnKey,
+    PathKey,
     PatternKey,
+    PolicyKey,
     SizeKey,
     SubjectKey,
     TableKey,
@@ -158,6 +164,7 @@ from datadouble.survey.state import (
     RefusedError,
     State,
     SurveyError,
+    policy_actor,
 )
 
 if TYPE_CHECKING:
@@ -173,6 +180,8 @@ SURVEY_ACTOR = Actor(id="session/survey", kind=ActorKind.SESSION)
 """Who a survey session writes as: its facts, decisions and questions, and its close."""
 
 _ACTORS = {SessionMode.REFINE: ACTOR, SessionMode.SURVEY: SURVEY_ACTOR}
+
+_LIVE = frozenset({DecisionStatus.PROPOSED, DecisionStatus.ACCEPTED})
 
 _INTERRUPTED = "the session stopped before the inquiry finished; ask it again to rerun it"
 _UNEXPECTED = (
@@ -761,6 +770,11 @@ def spec_files(directory: Path, survey: Survey) -> dict[str, str]:
     return found
 
 
+def _no_policies() -> tuple[tuple[int, ...], set[int]]:
+    """A new session's current policies, and the policies it asked about: none."""
+    return (), set()
+
+
 class Refine:
     """A refine session: a survey held open in a state directory, and its writes.
 
@@ -824,6 +838,8 @@ class Refine:
         """The judge model that plans the assistant's requests, if it can (``POST /assistant``)."""
         self.planner_model: str | None = None
         """The name of the model :attr:`planner` runs."""
+        # The current decision of each policy, and the superseded policies the session asked about.
+        self._policies, self._asked_policies = _no_policies()
         for event in self.survey.events:
             self._remember(event)
 
@@ -920,21 +936,7 @@ class Refine:
                     reasoning=f"{owner} started a {self.mode} session",
                 )
                 self._append(opened)
-            for record in self.state.running():
-                # A crash may have come between an answer's facts and their contradictions.
-                for seq in self._facts_of(record.id):
-                    self._contradict_older(seq, self.state.facts[seq].fact)
-                self._append(
-                    InquiryEnded(
-                        actor=self.actor,
-                        subject=record.subject,
-                        inquiry=record.id,
-                        outcome=InquiryOutcome.INTERRUPTED,
-                        reasoning=_INTERRUPTED,
-                    )
-                )
-            for cause in self._changed():
-                self._flag(cause)
+            self._resume()
             if catalog is not None:
                 try:
                     self._adopt(owner, catalog, specs)
@@ -951,6 +953,27 @@ class Refine:
             # A new survey reaches the disk only now, whole: a process that stopped before
             # this point left nothing, and the next one starts the survey over.
             self.survey.commit()
+
+    def _resume(self) -> None:
+        """Finish what a stopped process left: its inquiries, stale flags and policies."""
+        for record in self.state.running():
+            # A crash may have come between an answer's facts and their contradictions.
+            for seq in self._facts_of(record.id):
+                self._contradict_older(seq, self.state.facts[seq].fact)
+            self._append(
+                InquiryEnded(
+                    actor=self.actor,
+                    subject=record.subject,
+                    inquiry=record.id,
+                    outcome=InquiryOutcome.INTERRUPTED,
+                    reasoning=_INTERRUPTED,
+                )
+            )
+        for cause in self._changed():
+            self._flag(cause)
+        # A crash may have come partway through a policy's decisions.
+        for decision in self._policies:
+            self._enact(decision)
 
     def _adopt(self, owner: str, catalog: Catalog, specs: Mapping[str, str]) -> None:
         """Record the catalog, then take what the spec files say as the owner's decisions."""
@@ -1168,6 +1191,15 @@ class Refine:
             if own is not None or actor.startswith("session/"):
                 return own
             return budgets.get(None)
+
+    def policies(self) -> list[tuple[DecisionRecord, policing.Preview]]:
+        """Every live policy decision, and what it selects and decides now."""
+        with self._mutex:
+            return [
+                (record, policing.preview(self.state, record, case_sensitive=self.case_sensitive))
+                for record in self.state.decisions.values()
+                if record.channel is Channel.POLICY and record.status in _LIVE
+            ]
 
     def subscribe(self, wake: Callable[[], None]) -> Callable[[], None]:
         """Call ``wake`` after every event written, and when the session stops; returns undo."""
@@ -2005,6 +2037,8 @@ class Refine:
             match written:
                 case DecisionSuperseded():
                     self._flag(written.decision)
+                case DecisionAccepted() if written.decision in self._policies:
+                    self._enact(written.decision)
                 case _:
                     pass
             return Written(written, tuple(self.survey.events[before:]))
@@ -2016,6 +2050,8 @@ class Refine:
             # A claimant's own writes about a subject keep their claim on it alive.
             self.claims.touch(written.actor, self.state.resolve(written.subject))
         self._notify()
+        if isinstance(written, FactObserved):
+            self._police(written.subject)
         return written
 
     def _remember(self, event: Event) -> None:
@@ -2026,6 +2062,13 @@ class Refine:
                 self._flagged.add((event.decision, event.cause))
             case QuestionAsked(about=(decision, cause)) if event.actor.kind is ActorKind.SESSION:
                 self._asked.add((decision, cause))
+            case QuestionAsked(about=(cause,), subject=PolicyKey()) if (
+                event.actor.kind is ActorKind.SESSION
+            ):
+                self._asked_policies.add(cause)
+            case DecisionAccepted(subject=PolicyKey()) | DecisionSuperseded(subject=PolicyKey()):
+                current = self.state.current.items()
+                self._policies = tuple(seq for (_, on), seq in current if on is Channel.POLICY)
             case _:
                 pass
 
@@ -2094,16 +2137,21 @@ class Refine:
         return self.owner.id
 
     def _flag(self, cause: int) -> None:
-        """Flag every live decision that rests on ``cause`` stale, and ask its decider."""
+        """Flag every live decision that rests on ``cause`` stale, and ask its decider.
+
+        The decisions a policy made are asked about once, on the policy, rather
+        than one question each.
+        """
         fact = self.state.facts.get(cause)
+        record = self.state.decisions.get(cause)
         if fact is not None:
             how = f"fact {cause}, which event {fact.contradicted} contradicts"
         else:
-            record = self.state.decisions[cause]
             how = f"decision {cause}, which is no longer current"
-            if record.superseded_by is not None:
+            if record is not None and record.superseded_by is not None:
                 how += f" (decision {record.superseded_by} replaces it)"
-        for dependent in self.state.dependents(cause):
+        dependents = self.state.dependents(cause)
+        for dependent in dependents:
             pair = (dependent.id, cause)
             if pair not in self._flagged:
                 self._append(
@@ -2115,6 +2163,14 @@ class Refine:
                         reasoning=f"the decision rests on {how}",
                     )
                 )
+            if dependent.policy is not None:
+                if record is not None:
+                    continue
+                # A fact a policy's decision rests on changed: the policy decides again if
+                # the subject still fits it, and only otherwise is anyone asked.
+                self._police(dependent.subject)
+                if self.state.decisions[dependent.id].status is DecisionStatus.SUPERSEDED:
+                    continue
             if pair not in self._asked:
                 self._append(
                     QuestionAsked(
@@ -2129,6 +2185,121 @@ class Refine:
                         reasoning="a decision's ground changed, so its decider should look again",
                     )
                 )
+        made = [d for d in dependents if d.policy is not None]
+        if made and record is not None and cause not in self._asked_policies:
+            self._ask_policy(record, how, len(made))
+
+    def _ask_policy(self, record: DecisionRecord, how: str, count: int) -> None:
+        """Ask once about the decisions a policy made, when the policy they rest on changed."""
+        self._append(
+            QuestionAsked(
+                actor=self.actor,
+                subject=record.subject,
+                to=self._decider(record),
+                about=(record.id,),
+                question=(
+                    f"{count} decisions a policy made rest on {how}, and are flagged stale."
+                    " Accept the policy's replacement to decide them again, or accept or"
+                    " supersede each."
+                ),
+                reasoning="a policy changed, so the decisions it made should be looked at again",
+            )
+        )
+
+    # Policies
+
+    def _police(self, subject: SubjectKey) -> None:
+        """Let each current policy decide ``subject``, which a new fact may make it select."""
+        key = self.state.resolve(subject)
+        if not self._policies or not isinstance(key, TableKey | ColumnKey | PathKey):
+            return
+        for decision in self._policies:
+            record = self.state.decisions[decision]
+            _, choice = policing.rule_of(record)
+            target = policing.table_of(key) if choice.decides.channel == "disposition" else key
+            found = policing.selects(self.state, choice, target, case_sensitive=self.case_sensitive)
+            if found is not None:
+                self._decide_by(record, found)
+
+    def _enact(self, decision: int) -> None:
+        """Decide every subject the policy decision ``decision`` selects that no person decided."""
+        record = self.state.decisions[decision]
+        _, choice = policing.rule_of(record)
+        for key in list(policing.candidates(self.state, choice)):
+            found = policing.selects(self.state, choice, key, case_sensitive=self.case_sensitive)
+            if found is not None:
+                self._decide_by(record, found)
+
+    def _decide_by(self, policy: DecisionRecord, found: policing.Match) -> None:
+        """Make the policy's decision about the subject it selected, as the policy.
+
+        A subject a person proposed or made a decision for on the channel
+        keeps it, and so does one another current policy decided. A decision
+        this policy already made stands until something it rests on changes.
+        """
+        rule, choice = policing.rule_of(policy)
+        key, channel = found.subject, policing.channel_of(choice)
+        if policing.held(self.state, key, channel, rule) is not None:
+            return
+        actor = policy_actor(rule)
+        rests_on = (policy.id, *found.grounds)
+        current_id = self.state.current.get((key, channel))
+        current = None if current_id is None else self.state.decisions[current_id]
+        if (
+            current is not None
+            and current.choice == choice.decides
+            and current.rests_on[:1] == (policy.id,)
+            and not current.stale
+        ):
+            return
+        filed = self.state.subjects.get(key)
+        pending = next(
+            (
+                self.state.decisions[seq]
+                for seq in (filed.decisions if filed is not None else ())
+                if self.state.decisions[seq].status is DecisionStatus.PROPOSED
+                and self.state.decisions[seq].proposed_by == actor
+                and self.state.decisions[seq].rests_on == rests_on
+            ),
+            None,
+        )
+        proposed = (
+            pending.id
+            if pending is not None
+            else self._append(
+                DecisionProposed(
+                    actor=actor,
+                    subject=key,
+                    choice=choice.decides,
+                    rests_on=rests_on,
+                    evidence=(EventEvidence(event=policy.id),),
+                    reasoning=choice.statement,
+                )
+            ).seq
+        )
+        accepted_by = "a person" if policy.decided_by is None else policy.decided_by.id
+        if current is not None:
+            self._append(
+                DecisionSuperseded(
+                    actor=actor,
+                    subject=key,
+                    decision=current.id,
+                    by=proposed,
+                    reasoning=f"{rule} decides {key} now",
+                )
+            )
+            self._flag(current.id)
+        self._append(
+            DecisionAccepted(
+                actor=actor,
+                subject=key,
+                decision=proposed,
+                reasoning=(
+                    f"{rule} selects {key}, and {accepted_by} accepted the policy"
+                    f" (decision {policy.id})"
+                ),
+            )
+        )
 
     # Inquiries
 

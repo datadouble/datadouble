@@ -111,7 +111,8 @@ _Subject = Annotated[
         min_length=1,
         description="A subject key: a table (crm.contacts), a column (crm.contacts.email),"
         " a JSON path (crm.contacts.profile:$.address.city), a size (size/qa), a code base"
-        " (code/web-app@4f2a1c) or a table pattern a spec lists (pattern/tmp_*).",
+        " (code/web-app@4f2a1c), a table pattern a spec lists (pattern/tmp_*) or a policy"
+        " (policy/staff-names).",
     ),
 ]
 _Id = Annotated[int, Field(ge=1)]
@@ -145,7 +146,11 @@ _Choice = Annotated[
         ' that references another: {"channel": "relations", "parent": "crm.accounts.id"},'
         ' optionally with "when"; no parent says it references nothing. A size:'
         ' {"channel": "sizes", "seeds": {"crm.contacts": "created_at >= :as_of - INTERVAL'
-        ' 90 DAY"}}, optionally with "extends".',
+        ' 90 DAY"}}, optionally with "extends". A policy (policy/NAME), a rule that decides'
+        ' every subject it selects: {"channel": "policy", "statement": "Staff names stay'
+        ' real", "selector": {"columns": ["*_name"], "subjects": ["crm.staff.*"],'
+        ' "verdicts": ["person"]}, "decides": {"channel": "handling", "method":'
+        ' "keep_real"}}; every selector condition given must hold.',
     ),
 ]
 
@@ -318,6 +323,18 @@ class Tools:
         holds. Read this before proposing anything about the subject.
         """
         return self._call(_path("subjects", key))
+
+    def list_policies(self) -> dict[str, JsonValue]:
+        """Every policy proposed or accepted, with what it selects and decides now.
+
+        A policy is a decision on a policy/NAME subject: a statement in plain words, a
+        selector and the decision it makes. Once a person accepts it, the session decides
+        every subject in "matches" as the policy; "held" are subjects it selects that a
+        person decided, which it leaves alone, and "decided" those whose decision rests on
+        it. Propose a policy when one rule would settle many subjects; only a person
+        accepts one.
+        """
+        return self._call("/policies")
 
     def get_inquiry(
         self, inquiry: Annotated[_Id, Field(description="The inquiry's id.")]
@@ -726,6 +743,7 @@ def server(session: Session) -> MCPServer:
         tools.get_budgets,
         tools.list_subjects,
         tools.get_subject,
+        tools.list_policies,
         tools.get_inquiry,
         tools.get_access,
         tools.events_since,

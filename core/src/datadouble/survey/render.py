@@ -518,7 +518,7 @@ def emit(item: Item, indent: int) -> list[str]:
 
 
 def _line(record: DecisionRecord) -> str:
-    """A decision's reasoning on one line, with its id, and whether a person accepted it.
+    """A decision's reasoning on one line, with its id, and who accepted it.
 
     Public data says its reason instead, whole, so drift can read it back.
     """
@@ -532,7 +532,12 @@ def _line(record: DecisionRecord) -> str:
 
 
 def _cited(record: DecisionRecord) -> str:
-    """`` (decision 4)``, or `` (decision 4, unreviewed)`` until a person accepts it."""
+    """`` (decision 4)``, with ``, unreviewed`` until a person accepts it.
+
+    A decision a policy made names the policy instead: ``, by policy/staff-names``.
+    """
+    if record.policy is not None:
+        return f" (decision {record.id}, by {record.policy})"
     review = ", unreviewed" if record.review is Review.UNREVIEWED else ""
     return f" (decision {record.id}{review})"
 
@@ -1310,7 +1315,7 @@ _ORDERS: dict[tuple[str, ...], tuple[str, ...]] = {
     ("verify",): tuple(Verify.model_fields),
     ("verify", "pii_scan"): tuple(PiiScan.model_fields),
 }
-_RENDERED = re.compile(r"#.* \(decision \d+(?:, unreviewed)?\)")
+_RENDERED = re.compile(r"#.* \(decision \d+(?:, unreviewed|, by policy/[a-z0-9_-]+)?\)")
 # A plain key runs to its colon without backtracking; the spaces before the colon stay in
 # the group, and reading the key as YAML drops them.
 _KEY = re.compile(

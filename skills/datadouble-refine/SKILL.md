@@ -224,6 +224,7 @@ A `choice` names its channel:
 | `handling` | column, JSON path | `{"channel": "handling", "method": "fake", "rule": {"faker": "email"}}` |
 | `relations` | column | `{"channel": "relations", "parent": "crm.accounts.id"}`, optionally with `when`; no `parent` says it references nothing |
 | `sizes` | size, such as `size/qa` | `{"channel": "sizes", "seeds": {"crm.contacts": "created_at >= :as_of - INTERVAL 90 DAY"}}` |
+| `policy` | policy, such as `policy/staff-names` | `{"channel": "policy", "statement": "...", "selector": {...}, "decides": {...}}` (next section) |
 
 A handling `method` is `fake`, `hash`, `scrub`, `null`, `format_preserving`,
 `fixed` or `expression`, each with the spec's anonymization rule for it, such
@@ -267,6 +268,27 @@ its replacement. Then answer the question to say what you did.
 Reasoning is kept in the survey for good, and people read it in the pull
 request that commits the specs. Write it for them: what the facts say, what
 the code does with the column, and why this rule fits.
+
+### Policies: one rule for many subjects
+
+When the same reason settles many subjects, such as "staff names stay real:
+the company publishes them", propose a **policy** instead of one decision
+each (`docs/using/refine.md#policies`). Its `selector` takes `subjects`
+(globs over keys, such as `crm.staff*.*`), `columns` (globs over column
+names, such as `*_name`) and `verdicts` (judge kinds, such as `person`);
+every condition given must hold. `decides` is a handling or a disposition
+choice, and its `statement` becomes the reasoning of every decision it
+makes, so write it for the pull request's reader.
+
+Call `list_policies` after proposing: `matches` is what the policy would
+decide, and `held` what it leaves alone because a person decided it. Tell
+the person both, since accepting it decides every subject in `matches` at
+once, and keeps deciding new subjects that come to match. Only a person
+accepts a policy. A decision whose `decided_by` is a `policy` actor came
+from a policy. To change the rule, propose a new decision on the policy's
+subject, which the person supersedes the old one with. Propose against a
+single policy decision only when that subject is a real exception, and say
+why in your reasoning.
 
 ## When a write is refused
 

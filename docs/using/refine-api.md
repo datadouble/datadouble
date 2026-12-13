@@ -140,7 +140,7 @@ narrow the list:
   columns and their JSON paths.
 
 Each summary has the subject's `key`, its `kind` (`table`, `column`, `path`,
-`size`, `code` or `pattern`), its `parent`, `version` and `aliases`, its `fact_count`,
+`size`, `code`, `pattern` or `policy`), its `parent`, `version` and `aliases`, its `fact_count`,
 its `current` decision on each channel, the ids of its `proposed`, `stale`,
 `unreviewed` and `adopted` decisions, its open `questions`, its running `inquiries`,
 whether it is `unresolved`, the hooks that rewrite it as `rewritten_by`,
@@ -152,7 +152,7 @@ proposed and accepted ones, in brief:
 | `id`, `channel`, `status`, `choice` | The decision. |
 | `by` | Who last acted on it: whoever accepted it, or for a proposal, whoever proposed it. |
 | `at` | When that was: the time of the decision's last event. |
-| `reviewed` | Whether a person accepted it in a session, or confirmed it. |
+| `reviewed` | Whether a person accepted it in a session, or confirmed it, or a policy a person accepted made it. |
 | `review` | For an accepted decision, `reviewed`, `unreviewed` (a session accepted it) or `adopted` (its owner accepted it from a starting spec, and nobody has confirmed it yet); null for any other. |
 | `stale` | Whether something it rests on has changed. |
 
@@ -186,6 +186,20 @@ and `inquiries` list every one, open or not. An old key finds the subject
 under its new name. A table's `covered` is the table pattern it takes its
 disposition from, as in `GET /subjects`, or null. Its `claim` is the live
 [work claim](#claims) on the subject or on one that holds it, or null.
+
+### `GET /policies` {#get-policies}
+
+Every [policy](refine.md#policies) decision that is proposed or accepted,
+in full as `GET /subjects/{key}` gives a decision, with what it selects
+now:
+
+| Field | Holds |
+| --- | --- |
+| `matches` | The subjects it selects and decides, or would decide once accepted. |
+| `held` | The subjects it selects that it leaves alone: a person decided them, or another current policy did first. |
+| `decided` | The subjects whose live decision rests on it. |
+
+So a person sees what accepting a policy will do before accepting it.
 
 ### `GET /events?since=N&limit=M` {#get-events}
 
@@ -404,7 +418,9 @@ A decision's `choice` is one of the [decision channels](../survey-format.md#deci
 ```
 
 The [survey format](../survey-format.md) gives the rules each write follows.
-A decision can't rest on a contradicted fact or a superseded decision. Superseding a
+Accepting a policy also writes the decisions it makes, in the response's
+`also`. A decision can't rest on a contradicted fact or a superseded
+decision. Superseding a
 decision flags each live decision that rests on it stale and asks its decider
 about it, in the response's `also`.
 

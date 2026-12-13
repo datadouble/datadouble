@@ -174,10 +174,19 @@ above it: the decision's reasoning on one line, cut to 100 characters, and
 the decision's id. A `public_data` decision's comments give its reason
 instead, never cut, since drift reads it back. A decision only a session
 accepted says so, as in
-`(decision 12, unreviewed)`, until a person accepts it too. So a pull
-request that changes a spec shows why each changed line is there, and which
-lines no person has looked at. A person who changes a decision without
-giving a reason gets "no reason given" in its place.
+`(decision 12, unreviewed)`, until a person accepts it too. A person who
+changes a decision without giving a reason gets "no reason given" in its
+place. A decision a [policy](survey-format.md#policies) made names the
+policy, and its reasoning is the policy's statement:
+
+```yaml
+anonymize:
+  crm.staff:
+    # crm.staff.full_name keeps real values: Staff names stay real: the company publishes them. (decision 88, by policy/staff-names)
+```
+
+So a pull request that changes a spec shows why each changed line is there,
+which rule made it, and which lines no person has looked at.
 
 Rendering writes the comment where the entry is new or its value changed,
 and where a person or an agent gave the decision's reasoning. Drift's own
