@@ -162,11 +162,13 @@ a self-signed certificate, the fingerprint.
    its busiest child by time with its edges followed down. Each way has a
    ready `choice` and name per window, with rows and bytes. Propose from
    them rather than writing seeds by hand, and rest the proposal on the
-   way's `core` fact. The session ranks again when references, dispositions
-   or time columns change, and a proposal resting on the old ranking goes
-   stale. When a
-   table's time column is wrong (an import date, say), propose a `time`
-   decision on the table, citing what shows it.
+   way's `core` fact. The session ranks again when references,
+   dispositions, time columns or table names change, and a proposal resting
+   on the old ranking goes stale; new row counts alone don't. A table that
+   refers into the tree through a key of several columns gets no rows (the
+   way's `others`), so say so when you propose. When a table's time column
+   is wrong (an import date, say), propose a `time` decision on the table,
+   citing what shows it.
 10. **Catch up.** `events_since` with the last sequence number you saw shows
    what others did: proposals accepted or rejected, new questions, ended
    inquiries, locks placed and lifted. It stands in for the session's event

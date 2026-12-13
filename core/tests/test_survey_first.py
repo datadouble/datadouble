@@ -33,6 +33,7 @@ from datadouble.survey.log import EVENTS, Survey
 from datadouble.survey.model import (
     ActorKind,
     Channel,
+    CoreFact,
     CountFact,
     DecisionAccepted,
     Disposition,
@@ -866,8 +867,8 @@ def test_a_generated_columns_facts_ground_its_sources_rule(ran: Run) -> None:
     assert "(found in email_lower)" in (decided.reasoning or "")
 
 
-def test_what_the_survey_cant_seed_it_leaves_alone(
-    specs: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_table_that_refers_through_a_composite_key_gets_no_rows(
+    specs: Path, tmp_path: Path
 ) -> None:
     found = crm()
     links = table(
@@ -879,37 +880,82 @@ def test_what_the_survey_cant_seed_it_leaves_alone(
         ],
         namespace="crm",
     )
+    # groups has a child, but none with a time column to seed it by.
+    groups = table("groups", ["id"], namespace="crm")
+    members = table(
+        "members",
+        ["id", "group_id"],
+        references=[("member_group", ("group_id",), "groups", ("id",))],
+        namespace="crm",
+    )
     engine = ProfilingEngine(
-        catalog=found.model_copy(update={"tables": (*found.tables, links)}),
+        catalog=found.model_copy(update={"tables": (*found.tables, links, groups, members)}),
         source=FakeSource(rows={}),
         script=script(),
     )
-
-    def seeds(bundle: profiling.Bundle) -> tuple[profiling.SeedEstimate, ...]:
-        own = [s for s in bundle.seeds if s.seeding is Seeding.OWN]
-        return (*own, own[0].model_copy(update={"root": "crm.countries"}))
-
-    reshaped(monkeypatch, seeds=seeds)
+    # A size the pipeline's own specs already have isn't proposed again.
     (specs / "crm-contacts-30d.yml").write_text(
         BARE.replace("name: crm", "name: crm-contacts-30d"), encoding="utf-8"
     )
     response = surveyed(specs / "crm-qa.yml", engine, tmp_path / "state")
     assert isinstance(response, api.SurveyResponse)
     found_events, current = events(tmp_path / "state")
-    assert facts(found_events, column_of("links", "a"), ReferenceFact) == []
-    assert not [
-        e
-        for e in found_events
-        if isinstance(e, FactObserved)
-        and e.subject == key("countries")
-        and isinstance(e.fact, SeedFact)
+    assert facts(found_events, column_of("links", "a"), ReferenceFact) == [
+        ReferenceFact(
+            parent=column_of("contacts", "id"),
+            checked=0,
+            matched=0,
+            declared=True,
+            composite=True,
+        )
     ]
-    offered = [
-        r
+    (core,) = [
+        f
+        for f in facts(found_events, key("contacts"), CoreFact)
+        if isinstance(f, CoreFact) and f.role == "root"
+    ]
+    assert core.attached == (key("links"),)
+    (grouped,) = [
+        f for f in facts(found_events, key("groups"), CoreFact) if isinstance(f, CoreFact)
+    ]
+    assert grouped.busiest is None
+    offered = {
+        r.subject: r.choice
         for r in current.proposed()
         if r.proposed_by == SURVEY_ACTOR and isinstance(r.subject, SizeKey)
+    }
+    assert set(offered) == {SizeKey("contacts-by-activities-30d")}
+    choice = offered[SizeKey("contacts-by-activities-30d")]
+    assert isinstance(choice, SizesChoice)
+    assert choice.seeds["crm.links"] == "FALSE"
+    seeds = [f for f in facts(found_events, key("contacts"), SeedFact) if isinstance(f, SeedFact)]
+    assert seeds
+    assert all(
+        f.rows < 1000 + 50 + 500 + 200 + 10 + 10 for f in seeds if f.seeding is Seeding.CHILD
+    )
+
+
+def test_a_survey_with_no_window_to_seed_by_asks_which_sizes(
+    specs: Path, engine: ProfilingEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def untimed(bundle: profiling.Bundle) -> tuple[profiling.TableProfile, ...]:
+        # Time columns, but no window profiling could count.
+        return tuple(
+            t
+            if t.time is None
+            else t.model_copy(update={"time": t.time.model_copy(update={"windows": ()})})
+            for t in bundle.tables
+        )
+
+    reshaped(monkeypatch, tables=untimed)
+    response = surveyed(specs / "crm-qa.yml", engine, tmp_path / "state")
+    assert isinstance(response, api.SurveyResponse)
+    found_events, current = events(tmp_path / "state")
+    assert not [
+        r
+        for r in current.proposed()
+        if isinstance(r.subject, SizeKey) and r.proposed_by == SURVEY_ACTOR
     ]
-    assert offered == []
     question = next(
         e
         for e in found_events

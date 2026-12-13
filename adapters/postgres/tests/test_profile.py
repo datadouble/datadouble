@@ -27,7 +27,6 @@ from datadouble.engine import (
 from datadouble.names import ColumnName, TableName
 from datadouble.spec import parse_spec
 from datadouble.survey import profiling
-from datadouble.survey.roots import Seeding
 from datadouble_postgres import PostgresEngine
 from datadouble_postgres.introspect import introspect
 from datadouble_postgres.profile import PostgresProfile, prepare
@@ -133,20 +132,21 @@ def test_survey_profiles_a_postgres_source(prefix: str, tmp_path: Path) -> None:
     assert seeds[f"{prefix}_crm.public.contacts"] == (
         "\"created_at\" >= :as_of - interval '30 days'"
     )
-    # accounts is the core table, with no time column of its own: contacts, its busiest
-    # child, is counted by window, as the distinct accounts each window's contacts refer to.
-    assert [
-        (s.root, s.seeding, s.table, s.days, s.selected, s.estimated) for s in bundle.seeds
-    ] == [
+    # accounts is a core table with no time column of its own: profiling counts, per window,
+    # the distinct accounts that contacts, its child with an indexed time column, refer to.
+    counted = [
+        (c.parent, c.child, c.reference, c.column, c.days, c.parents) for c in bundle.parents
+    ]
+    assert counted == [
         (
             f"{prefix}_crm.public.accounts",
-            Seeding.CHILD,
             f"{prefix}_crm.public.contacts",
+            "account_id",
+            "created_at",
             days,
-            selected,
-            False,
+            parents,
         )
-        for days, selected in ((7, 6), (30, 20), (90, 20), (365, 20))
+        for days, parents in ((7, 6), (30, 20), (90, 20), (365, 20))
     ]
     assert bundle.skipped == ()
 

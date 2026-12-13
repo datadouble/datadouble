@@ -22,8 +22,9 @@ entry here says how to move to it.
 - **New survey facts and a new channel.** `time` records each table's time
   column and why it was picked, `core` the ranking, and `seed` each
   proposal's estimate per window. A `time` decision on a table changes its
-  time column. Declared single-column foreign keys are recorded as
-  `reference` facts. Older surveys load and render as before.
+  time column. Declared foreign keys are recorded as `reference` facts,
+  those of several columns marked `composite`. Older surveys load and
+  render as before.
 - **Sizes can follow edges.** A sizes decision takes an optional `follow`
   list, rendered as `subset.follow.down`. `POST /sizes` accepts it. Edges
   written by hand stay as they are for a size without its own.
@@ -32,8 +33,9 @@ entry here says how to move to it.
   another table. A table's details show its time column, and a person can
   change it there. `GET /core` and the `list_core_tables` MCP tool return
   the same, and the assistant reads it.
-- **A refine session ranks again** when references, dispositions or time
-  columns change, and flags proposals resting on the old ranking stale.
+- **A refine session ranks again** when references, dispositions, time
+  columns or table names change, and flags proposals resting on the old
+  ranking stale. New row counts alone don't.
 
 ## [0.2.0] - 2026-12-13
 

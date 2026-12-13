@@ -13,21 +13,33 @@ decisions whenever they change (:mod:`datadouble.survey.seeding`).
 
 The ranking works in three steps:
 
-1. **Lookups.** A small table that is rarely written and that two or more
-   tables reference, such as ``countries``, would rank first, since almost
-   everything descends from it. It is a lookup instead: a copy takes it whole
-   (``follow: all``), and the ranking leaves its references out.
+1. **Lookups.** A small table that two or more tables reference, such as
+   ``countries``, would rank first, since almost everything descends from it.
+   It is a lookup instead: a copy takes it whole (``follow: all``), and the
+   ranking leaves its references out. Small means light next to every table
+   that references it (at most :data:`LOOKUP_ROWS` rows, and
+   :data:`LOOKUP_RATIO` times fewer than each), or, for a table known not to
+   have been written for a year, fewer rows than each. A table whose last
+   write is unknown is not taken as unwritten: most engines don't say.
 2. **Candidates.** A table is a candidate core table when at least one table
-   descends from it through child edges, and no other table does it descend
-   from, outside a cycle through itself. Candidates rank by the rows of the
-   table and everything that descends from it, then by how many tables do.
+   descends from it through child edges, and it descends from no other table,
+   outside a cycle through itself, except tables light next to it: a small
+   parent such as ``plans`` never stops ``accounts`` from being one. A
+   candidate light next to a child that is a candidate itself is no
+   candidate: its child is the better start. Candidates rank by the rows of
+   the table and everything that descends from it, then by how many tables do.
 3. **Roots.** The first candidate is a core table, or root. A lower candidate
    is a root too when what descends from it, and nothing ranked above it,
    holds at least a tenth of every row, as ``vendors`` might beside
    ``customers``.
 
-:func:`estimate` says how big a copy seeded from a root would be, from how
-many of the root's rows the seed selects.
+Some references can't be followed down, such as a foreign key of several
+columns, yet a copy still takes the parents of the rows it copies through
+them. A table that refers to a candidate's tree that way, or descends from
+one that does, is **attached** to it. A size seeded from the candidate gives
+attached tables no rows, since copying one whole would bring back much of
+the tree. :func:`estimate` says how big such a copy would be, from how many
+of the root's rows the seed selects.
 """
 
 import math
@@ -39,6 +51,10 @@ from datadouble.names import ColumnName
 
 LOOKUP_CHILDREN = 2
 """A lookup is referenced by at least this many other tables."""
+LOOKUP_ROWS = 1000
+"""A table this small or smaller may be light next to the tables that reference it."""
+LOOKUP_RATIO = 10
+"""A table is light next to one that references it when it has this many times fewer rows."""
 ROOT_SHARE = 0.1
 """A lower candidate is a root when what descends only from it holds this share of rows."""
 CANDIDATES = 5
@@ -75,8 +91,8 @@ class Node:
     rows: int
     bytes: int
     time: ColumnName | None
-    recent: bool
-    """Whether rows are known to have been written within the last year."""
+    stale: bool = False
+    """Whether rows are known not to have been written for a year; unknown is not stale."""
 
 
 @dataclass(frozen=True, order=True, slots=True)
@@ -108,18 +124,20 @@ class Ranked:
     """The child edges a copy seeded from it follows down, so each row brings its history."""
     busiest: Link | None = None
     """The reference from its largest child table that has a time column, if any."""
+    attached: tuple[str, ...] = ()
+    """Tables outside its tree that refer to it through references a copy can't follow down."""
 
 
-def rank(nodes: Sequence[Node], links: Sequence[Link]) -> tuple[Ranked, ...]:
-    """The candidate core tables, best first, then the lookups, by name."""
+def rank(
+    nodes: Sequence[Node], links: Sequence[Link], attached: Sequence[Link] = ()
+) -> tuple[Ranked, ...]:
+    """The candidate core tables, best first, then the lookups, by name.
+
+    ``attached`` are references a copy can't follow down, such as foreign
+    keys of several columns: they rank nothing, but attach tables to trees.
+    """
     by_name = {node.name: node for node in nodes}
-    kept = sorted(
-        {
-            link
-            for link in links
-            if link.child in by_name and link.parent in by_name and link.child != link.parent
-        }
-    )
+    kept = _kept(by_name, links)
     lookups = _lookups(by_name, kept)
     edges = [link for link in kept if link.parent not in lookups and link.child not in lookups]
     below: dict[str, list[Link]] = {}
@@ -128,16 +146,35 @@ def rank(nodes: Sequence[Node], links: Sequence[Link]) -> tuple[Ranked, ...]:
         below.setdefault(link.parent, []).append(link)
         above.setdefault(link.child, set()).add(link.parent)
     total = sum(node.rows for node in nodes)
-    found: list[tuple[int, int, str, frozenset[str], tuple[Link, ...]]] = []
+    trees: dict[str, tuple[set[str], tuple[Link, ...]]] = {}
     for name in sorted(by_name):
         if name in lookups:
             continue
         reached, down = _descendants(name, below)
-        if not reached or not above.get(name, set()) <= reached | {name}:
-            continue
-        rows = sum(by_name[table].rows for table in reached | {name})
-        found.append((-rows, -len(reached), name, frozenset(reached), down))
-    found.sort()
+        heavy = {p for p in above.get(name, set()) if not _light(by_name[p], by_name[name])}
+        if reached and heavy <= reached | {name}:
+            trees[name] = (reached, down)
+    # A candidate light next to a child that is a candidate leaves the ranking to the child.
+    passed = {
+        name
+        for name in trees
+        if any(
+            link.child in trees and _light(by_name[name], by_name[link.child])
+            for link in below.get(name, ())
+        )
+    }
+    found = sorted(
+        (
+            -sum(by_name[table].rows for table in reached | {name}),
+            -len(reached),
+            name,
+            frozenset(reached),
+            down,
+        )
+        for name, (reached, down) in trees.items()
+        if name not in passed
+    )
+    others = _kept(by_name, attached)
     ranked: list[Ranked] = []
     covered: set[str] = set()
     for place, (rows, _, name, under, down) in enumerate(found[:CANDIDATES], start=1):
@@ -157,9 +194,10 @@ def rank(nodes: Sequence[Node], links: Sequence[Link]) -> tuple[Ranked, ...]:
                 share=_share(-rows, total),
                 down=down,
                 busiest=_busiest(name, below, by_name),
+                attached=_attached(tree, [*edges, *others], lookups),
             )
         )
-    for name in sorted(lookups):
+    for name in sorted(lookups | passed):
         node = by_name[name]
         children = {link.child for link in kept if link.parent == name}
         ranked.append(
@@ -176,25 +214,61 @@ def rank(nodes: Sequence[Node], links: Sequence[Link]) -> tuple[Ranked, ...]:
     return tuple(ranked)
 
 
+def _kept(by_name: Mapping[str, Node], links: Sequence[Link]) -> list[Link]:
+    """The links between two different tables of the graph, in order."""
+    return sorted(
+        {
+            link
+            for link in links
+            if link.child in by_name and link.parent in by_name and link.child != link.parent
+        }
+    )
+
+
+def _light(parent: Node, child: Node) -> bool:
+    """Whether ``parent`` is small next to ``child``, as a lookup is next to what uses it."""
+    return parent.rows <= LOOKUP_ROWS and parent.rows * LOOKUP_RATIO <= child.rows
+
+
+def _attached(
+    tree: frozenset[str], links: Sequence[Link], lookups: frozenset[str]
+) -> tuple[str, ...]:
+    """The tables outside ``tree`` that refer into it, directly or through each other."""
+    below: dict[str, set[str]] = {}
+    for link in links:
+        below.setdefault(link.parent, set()).add(link.child)
+    reached: set[str] = set()
+    queue = list(tree)
+    while queue:
+        for child in below.get(queue.pop(), ()):
+            if child not in tree and child not in reached and child not in lookups:
+                reached.add(child)
+                queue.append(child)
+    return tuple(sorted(reached))
+
+
 def _share(rows: int, total: int) -> float:
     return 0.0 if total == 0 else round(rows / total, 4)
 
 
 def _lookups(by_name: Mapping[str, Node], links: Sequence[Link]) -> frozenset[str]:
-    """Small tables, not written for a year, that several other tables reference.
+    """Small tables that several other tables reference.
 
-    Small means fewer rows than every table that references it.
+    Small means light next to every table that references it, or, for a
+    table known not to have been written for a year, fewer rows than each.
     """
     children: dict[str, set[str]] = {}
     for link in links:
         children.setdefault(link.parent, set()).add(link.child)
-    return frozenset(
-        name
-        for name, referencing in children.items()
-        if len(referencing) >= LOOKUP_CHILDREN
-        and not by_name[name].recent
-        and all(by_name[name].rows < by_name[child].rows for child in referencing)
-    )
+    found: set[str] = set()
+    for name, referencing in children.items():
+        node = by_name[name]
+        users = [by_name[child] for child in referencing]
+        light = all(_light(node, child) for child in users)
+        smaller = node.stale and all(node.rows < child.rows for child in users)
+        if len(referencing) >= LOOKUP_CHILDREN and (light or smaller):
+            found.add(name)
+    return frozenset(found)
 
 
 def _descendants(
@@ -234,7 +308,8 @@ def estimate(nodes: Sequence[Node], ranked: Ranked, selected: int) -> tuple[int,
     """Rows and bytes of a copy that keeps ``selected`` of the root's rows and their history.
 
     The root's descendants keep the same share of their rows as the root
-    does, as if each root row had as many descendants as any other. Every
+    does, as if each root row had as many descendants as any other. Its
+    attached tables keep none, as the size's seeds give them none. Every
     other kept table is copied whole.
     """
     by_name = {node.name: node for node in nodes}
@@ -242,8 +317,9 @@ def estimate(nodes: Sequence[Node], ranked: Ranked, selected: int) -> tuple[int,
     tree = {ranked.table} | {link.child for link in ranked.down}
     share = 1.0 if root.rows == 0 else min(1.0, selected / root.rows)
     rows = size = 0
+    empty = set(ranked.attached)
     for node in nodes:
-        kept = share if node.name in tree else 1.0
+        kept = share if node.name in tree else 0.0 if node.name in empty else 1.0
         rows += round(node.rows * kept)
         size += round(node.bytes * kept)
     return rows, size

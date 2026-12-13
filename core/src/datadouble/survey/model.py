@@ -181,9 +181,10 @@ Condition = Annotated[str, Field(min_length=1, max_length=4000)]
 
 TablePattern = Annotated[str, Field(min_length=1, max_length=500, pattern=r"^\S+$")]
 
+"""A table name or a glob, as a spec's seeds name tables."""
+
 FollowEdge = Annotated[str, Field(min_length=1, max_length=1000, pattern=r"^[^\r\n]+$")]
 """A child edge as ``subset.follow.down`` writes it: ``parent -> child.column``."""
-"""A table name or a glob, as a spec's seeds name tables."""
 
 ModelName = Annotated[str, Field(pattern=r"^[A-Za-z0-9._:/@+-]{1,200}$")]
 """A model's name, as the machine's model list gives it."""
@@ -486,6 +487,12 @@ class ReferenceFact(_Model):
     matched: Count
     declared: bool = False
     """Whether the schema declares the reference."""
+    composite: bool = False
+    """Whether the declared reference has several columns, of which the subject is the first.
+
+    A copy takes the parents of the rows it copies through such a reference,
+    but can't follow it down from a parent to its children.
+    """
 
 
 class TimeFact(_Model):
@@ -532,6 +539,8 @@ class CoreFact(_Model):
     """The child edges a size seeded from the table follows down."""
     busiest: ColumnRef | None = None
     """The column of its largest time-stamped child that references it."""
+    attached: tuple[TableRef, ...] = ()
+    """Tables outside its tree that refer into it through references a copy can't follow down."""
 
 
 class SeedFact(_Model):
