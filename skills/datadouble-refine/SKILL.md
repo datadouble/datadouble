@@ -321,6 +321,22 @@ subject, which the person supersedes the old one with. Propose against a
 single policy decision only when that subject is a real exception, and say
 why in your reasoning.
 
+## Handing a person a batch
+
+When a table, schema or database holds many proposals and unreviewed
+decisions the facts settle, a person can accept them all at once with
+**Accept…** in the web view (a batch). `preview_batch` with the scope (a
+database, schema or table key, or a glob) shows what that would do without
+writing anything: `proposals` and `unreviewed` each count their decisions by
+kind and say how many keep real values (`keeps_real`), and `skipped` names
+what the batch leaves alone and why, such as an open question, a stale
+decision, competing proposals, or a column that needs a handling chosen.
+Only a person accepts a batch. Tell the person what the preview holds,
+especially the real values it keeps and what it skips, and settle the
+skipped subjects one by one. A whole database also needs its name typed.
+Events a batch wrote carry a `batch` field with its scope: a person
+accepted the pass over that scope, not each subject on its own.
+
 ## When a write is refused
 
 - **`stale_version` (409):** someone wrote about the subject after you read

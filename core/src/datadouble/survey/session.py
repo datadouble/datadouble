@@ -35,6 +35,9 @@ the caller last saw, and returns the event it wrote.
 - **Policies.** When a person accepts a policy, the session decides every
   subject it selects that no person decided, as the policy's own actor, and
   goes on deciding subjects that come to match it (:mod:`datadouble.survey.policy`).
+- **Batches.** A person accepts what waits inside a table, schema or
+  database at once (:meth:`Refine.accept_batch`, :mod:`datadouble.survey.batch`):
+  one event per subject, each naming the batch, and one change to undo.
 """
 
 import dataclasses
@@ -59,6 +62,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, m
 from datadouble.catalog import Catalog
 from datadouble.classify import ClassifyError, HookReader, Judged
 from datadouble.names import ColumnName, SpecName
+from datadouble.survey import batch as batching
 from datadouble.survey import code as coding
 from datadouble.survey import patterns, rights, seeding, sql
 from datadouble.survey import policy as policing
@@ -95,6 +99,7 @@ from datadouble.survey.model import (
     ActorId,
     ActorKind,
     AgentGranted,
+    Batch,
     Budget,
     BudgetSet,
     Channel,
@@ -624,6 +629,39 @@ def _same_choice(current: DecisionRecord, choice: Choice, reasoning: str | None)
     return current.choice == choice and public_reason(choice, reasoning) == public_reason(
         current.choice, current.reasoning
     )
+
+
+class AcceptBatch(_Request):
+    """A batch: accept the proposals, confirm the unreviewed decisions, or both, inside a scope.
+
+    ``scope`` is a database, schema or table key, or a glob of keys;
+    ``filter`` is the web view's name filter, which narrows it. ``dry_run``
+    only says what the batch would do. A database scope needs ``confirm`` set
+    to the database's name. ``seen`` is the event the caller's preview was of:
+    the batch is refused if something it would accept changed after it.
+    """
+
+    scope: Annotated[str, Field(min_length=1, max_length=500)]
+    filter: Annotated[str, Field(max_length=500)] | None = None
+    proposals: bool = False
+    unreviewed: bool = False
+    reasoning: Reasoning | None = None
+    dry_run: bool = False
+    confirm: Annotated[str, Field(max_length=500)] | None = None
+    seen: Annotated[int, Field(ge=0)] | None = None
+
+    @property
+    def narrowed(self) -> str | None:
+        """The name filter, or None when it is empty."""
+        return (self.filter or "").strip() or None
+
+
+@dataclass(frozen=True, slots=True)
+class Batched:
+    """What a batch would do, and what it wrote unless it was a dry run."""
+
+    plan: batching.Plan
+    written: Written | None
 
 
 class Propose(Note):
@@ -1461,7 +1499,7 @@ class Refine:
                 raise RefusedError(message)
 
     def confirm(self, caller: Caller, decision: int, request: Decide) -> Written:
-        """Confirm a decision adopted from a starting spec: a person says it looks right."""
+        """Confirm a decision adopted from a starting spec, or one a session or agent accepted."""
         with self._mutex:
             record = self._decision(decision)
             rights.require(self.state, caller, record.subject, Role.DECIDER, "confirm a decision")
@@ -1472,6 +1510,121 @@ class Refine:
                 reasoning=request.reasoning,
             )
             return self._write(record.subject, request.if_version, event)
+
+    def accept_batch(self, caller: Caller, request: AcceptBatch) -> Batched:
+        """Accept what waits inside a scope at once, or with ``dry_run`` say what that would do.
+
+        Only a person accepts a batch; anyone may preview one. Each subject
+        gets the event a single acceptance or confirmation would write, by the
+        person, naming the batch, so the batch is one change to undo.
+        """
+        with self._mutex:
+            asked = batching.Asked(
+                scope=request.scope,
+                filter=request.narrowed,
+                caller=caller,
+                reasoning=request.reasoning,
+                case_sensitive=self.case_sensitive,
+                rewritten=frozenset(self.rewritten()),
+                check=self._check_disposition,
+            )
+            planned = batching.plan(self.state, asked)
+            if request.dry_run:
+                return Batched(planned, None)
+            self._writable()
+            items = self._batch_items(caller, request, planned)
+            batch = Batch(first=self.state.seq + 1, scope=request.scope, filter=request.narrowed)
+            before = len(self.survey.events)
+            with self.batched():
+                for item in items:
+                    self._batch_item(caller, item, batch, request.reasoning)
+            written = Written(self.survey.events[before], tuple(self.survey.events[before + 1 :]))
+            return Batched(planned, written)
+
+    def _batch_items(
+        self, caller: Caller, request: AcceptBatch, planned: batching.Plan
+    ) -> list[batching.Item]:
+        """What a batch writes, once it is sure the caller may write it."""
+        if caller.actor.kind is not ActorKind.HUMAN:
+            message = (
+                f"{caller.actor.id} may only preview a batch (dry_run); agents propose, and"
+                " people accept"
+            )
+            raise rights.ForbiddenError(message)
+        if planned.name is not None and request.confirm != planned.name:
+            message = (
+                f"{request.scope} covers a whole database; type its name, {planned.name}, as"
+                " confirm to accept it"
+            )
+            raise RefusedError(message)
+        items = [
+            *(planned.proposals if request.proposals else ()),
+            *(planned.unreviewed if request.unreviewed else ()),
+        ]
+        if not items:
+            wanted = " or ".join(
+                word
+                for word, given in (
+                    ("proposals", request.proposals),
+                    ("unreviewed decisions", request.unreviewed),
+                )
+                if given
+            )
+            message = (
+                f"nothing inside {request.scope} waits as {wanted} a batch accepts"
+                if wanted
+                else "say what to accept: proposals, unreviewed decisions, or both"
+            )
+            raise RefusedError(message)
+        seen = request.seen
+        moved = sorted(
+            {
+                str(item.subject)
+                for item in items
+                if seen is not None and self.version(item.subject) > seen
+            }
+        )
+        if moved:
+            message = (
+                f"{', '.join(moved)} changed after the preview you saw; preview the batch again"
+            )
+            raise RefusedError(message)
+        return items
+
+    def _batch_item(
+        self, caller: Caller, item: batching.Item, batch: Batch, reasoning: str | None
+    ) -> None:
+        """Write one subject's part of a batch, as the person."""
+        actor, subject = caller.actor, item.subject
+        if item.decision is None:
+            proposed = self._append(
+                DecisionProposed(
+                    actor=actor,
+                    subject=subject,
+                    choice=item.choice,
+                    reasoning=reasoning,
+                    batch=batch,
+                )
+            )
+            decision = proposed.seq
+        elif item.action is batching.Action.CONFIRM:
+            self._append(
+                DecisionConfirmed(
+                    actor=actor,
+                    subject=subject,
+                    decision=item.decision,
+                    reasoning=reasoning,
+                    batch=batch,
+                )
+            )
+            return
+        else:
+            decision = item.decision
+        self._append(
+            DecisionAccepted(
+                actor=actor, subject=subject, decision=decision, reasoning=reasoning, batch=batch
+            )
+        )
 
     def choose(self, caller: Caller, request: Choose) -> Written:
         """Give a subject a new decision, accepted at once in place of its current one, if any.
@@ -1635,8 +1788,12 @@ class Refine:
         """Refuse an undo by someone who no longer decides there, or whom a lock binds.
 
         The session's owner undoes anyone's change; its maker undoes it while
-        they still decide at its subject.
+        they still decide at its subject, or at each subject of a batch.
         """
+        for item in change.items:
+            self._may_undo(caller, item)
+        if change.items:
+            return
         subject, channel = slot(self.state, change)
         if channel is None:
             rights.require(self.state, caller, None, Role.OWNER, "undo a code base's change")
@@ -1650,7 +1807,9 @@ class Refine:
 
         Only the person who made the change, while they decide there, or the
         session's owner, can undo it, and only while no later change on its
-        subject and channel stands and no lock binds the caller there.
+        subject and channel stands and no lock binds the caller there. A
+        batch is about many subjects, so its undo checks no ``if_version``:
+        it is refused instead when anything in it moved on.
         """
         with self._mutex:
             self._writable()
@@ -1666,8 +1825,9 @@ class Refine:
                 )
                 raise rights.ForbiddenError(message)
             self._may_undo(caller, change)
-            subject, _ = slot(self.state, change)
-            self._check_version(subject, request.if_version)
+            if not change.items:
+                subject, _ = slot(self.state, change)
+                self._check_version(subject, request.if_version)
             reason = why_not(self.state, change, found)
             if reason is not None:
                 message = f"the change can't be undone: {reason}"

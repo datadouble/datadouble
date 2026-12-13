@@ -1583,3 +1583,65 @@ test("core tables group their ways to seed, and a window moves", () => {
   });
   assert.deepEqual(model.rewindow({ name: "x", choice: {} }, 7), { name: "x", choice: { seeds: {} } });
 });
+
+// Accept… over a table, schema or database
+
+test("a database, schema or table row offers Accept… when something below it waits", () => {
+  const tree = model.buildTree([summary("crm.public.contacts.email", "column", "crm.public.contacts", { proposals: [{ channel: "handling", method: "null" }] })], 3);
+  const database = tree.root.children[0];
+  const schema = database.children[0];
+  const table = schema.children[0];
+  const column = table.children[0];
+  assert.deepEqual([database, schema, table, column].map(model.batchScope), ["crm", "crm.public", "crm.public.contacts", null]);
+  assert.equal(model.offersBatch(database, "decider"), true);
+  assert.equal(model.offersBatch(table, "contributor"), true);
+  assert.equal(model.offersBatch(table, null), false);
+  assert.equal(model.offersBatch(column, "owner"), false);
+  const quiet = model.buildTree([summary("crm.public.contacts", "table", null, { decided: { disposition: HUMAN } })], 3).root.children[0];
+  assert.equal(model.offersBatch(quiet, "owner"), false);
+});
+
+test("a batch's preview is counted in words", () => {
+  assert.equal(model.describeKind("handling/keep_real"), "keep real");
+  assert.equal(model.describeKind("disposition/structure_only"), "kept without its rows");
+  assert.equal(model.describeKind("relations"), "relations");
+  assert.equal(model.describeKinds({ "disposition/keep": 2, "handling/null": 1 }), "2 kept, 1 null");
+  assert.equal(
+    model.describeSkipped([
+      { subject: "a", why: "question" },
+      { subject: "b", why: "question" },
+      { subject: "c", why: "needs_handling" },
+      { subject: "d", why: "something_new" },
+    ]),
+    "2 with an open question, 1 that need a handling chosen, 1 something new",
+  );
+  assert.equal(model.describeSkipped([]), "");
+});
+
+test("a batch's Accept works once something is ticked and a database is named", () => {
+  const plan = { confirm: null, proposals: { count: 2, keeps_real: 1 }, unreviewed: { count: 3, keeps_real: 2 } };
+  assert.deepEqual(model.batchChoice(plan, { proposals: true, unreviewed: true }), { count: 5, keepsReal: 3, ready: true });
+  assert.deepEqual(model.batchChoice(plan, { proposals: false, unreviewed: true }), { count: 3, keepsReal: 2, ready: true });
+  assert.deepEqual(model.batchChoice(plan, { proposals: false, unreviewed: false }), { count: 0, keepsReal: 0, ready: false });
+  const database = { ...plan, confirm: "crm" };
+  assert.equal(model.batchChoice(database, { proposals: true, unreviewed: false }, "cr").ready, false);
+  assert.equal(model.batchChoice(database, { proposals: true, unreviewed: false }, " crm ").ready, true);
+});
+
+test("Changes shows a batch as one entry, and a batch in a subject's history", () => {
+  const batch = (counts, filter = null) => model.describeChange({ kind: "batch", subject: "crm.public", choice: null, before: "waiting", replaced: null, batch: { accepted: 0, confirmed: 0, kept: 0, filter, ...counts } });
+  assert.deepEqual(batch({ accepted: 1, confirmed: 2, kept: 3 }), {
+    text: "Accepted 1 proposal, confirmed 2, kept 3 as a build does in crm.public",
+    note: "undo takes back all of it",
+  });
+  assert.equal(batch({ accepted: 4 }, "orders*").text, "Accepted 4 proposals in crm.public (filter orders*)");
+  assert.equal(batch({ confirmed: 1 }).text, "Confirmed 1 in crm.public");
+  const confirm = model.describeChange({ kind: "confirm", subject: "crm.a.b", choice: { channel: "handling", method: "keep_real" }, before: "unreviewed", replaced: null });
+  assert.equal(confirm.note, "undo makes it unreviewed again");
+  const who = { id: "ana", kind: "human" };
+  const scope = { first: 9, scope: "crm.public" };
+  assert.equal(model.describeEvent({ type: "decision.confirmed", actor: who, decision: 4, batch: scope }).text, "ana confirmed a decision in a batch over crm.public");
+  assert.equal(model.describeEvent({ type: "decision.accepted", actor: who, decision: 4, batch: { ...scope, filter: "ord*" } }).text, "ana accepted a decision in a batch over crm.public (filter ord*)");
+  assert.equal(model.describeEvent({ type: "decision.proposed", actor: who, choice: { channel: "disposition", disposition: "keep" }, batch: scope }).text, "ana chose keep in a batch over crm.public");
+  assert.equal(model.describeEvent({ type: "decision.accepted", actor: who, decision: 4 }).text, "ana accepted a decision");
+});

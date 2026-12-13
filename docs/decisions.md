@@ -3043,6 +3043,20 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 
 **Why:** A size per time window cut every table on its own clock. Its copies broke references, and its numbers said little about the copy people wanted, so the survey asked people to replace them anyway. Real sizes start from the table the data hangs off and follow references down, which needs the reference graph the survey already has. Ranking from the graph finds that table without a person naming it, and counting while profiling gives the estimate a person needs to pick a window. Which table and how far back depends on who uses the copy, so the survey proposes and a person decides. Running the same function in the refine session keeps the answer current as people fix references and time columns, without a new survey.
 
+### 337. A person accepts what waits in a table, schema or database at once, as one batch {#decision-337}
+
+**Decided:** A refine session accepts a batch over a scope: a database, schema or table key, or a glob of keys, narrowed by the web view's name filter (`POST /accept`, the web view's **Accept…**). The [refine session](using/refine.md#batch) and [API](using/refine-api.md#post-accept) pages document it.
+
+- **Two actions, either or both.** Accepting proposals accepts each subject's open proposal, whoever made it. Confirming unreviewed decisions confirms each decision a session or an agent accepted, and keeps each undecided table, and each column the judge found nothing personal in, as a build would.
+- **Confirming is a review, not a change.** `decision.confirmed`, which confirmed only adopted decisions, also confirms a session's or an agent's acceptance. The decision keeps its decider, reads as reviewed, and counts as a person's for policies; `decision.unconfirmed` takes it back.
+- **One event per subject, naming the batch.** Each is the person's, as a single acceptance or confirmation would be, with an optional `batch` field: its first event, scope and filter. A survey without the field reads as before.
+- **What it skips, it names.** Subjects with an open question or a stale decision, subjects the person doesn't decide or a lock holds, competing proposals, proposals that would replace a decision, `public_data` with no reason, keeps a pattern overrides, and columns that need a handling chosen.
+- **A database takes its name.** A database scope, or a glob that reaches more than one schema, needs the database's name typed (`confirm`); a glob over more than one database is refused.
+- **One change, undone whole.** Changes lists the batch as one change; its undo takes back every part of it, or is refused while anything in it moved on.
+- **Only a person accepts one.** Anyone, agents included, may preview a batch with `dry_run`.
+
+**Why:** After a survey of a large database most subjects wait for a click, and a click per row buys no more review than one over a table the person has read. Writing one event per subject keeps history, locks, stale flags and rendering working as they do, and naming the batch keeps "a person read this column" apart from "a person accepted the pass over this schema". Confirming rather than accepting again keeps the decider on record and gives the confirmation an undo, which an acceptance of an accepted decision has never had. Typing the name for a whole database adds a pause where one click would decide the most.
+
 ## Open
 
 No questions are open at present.

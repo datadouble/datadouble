@@ -52,6 +52,7 @@ from starlette.responses import (
 )
 from starlette.routing import Route
 
+from datadouble.survey import batch as batching
 from datadouble.survey import rights, seeding
 from datadouble.survey.access import (
     AuthError,
@@ -78,6 +79,7 @@ from datadouble.survey.keys import (
 )
 from datadouble.survey.model import (
     ActorKind,
+    Batch,
     Channel,
     CodeUseFact,
     DecisionStatus,
@@ -95,6 +97,7 @@ from datadouble.survey.preview import Previews, Values, asked
 from datadouble.survey.render import RenderError, SpecFileError
 from datadouble.survey.session import (
     SURVEY_ACTOR,
+    AcceptBatch,
     AddCode,
     AddPattern,
     AddSize,
@@ -1525,6 +1528,15 @@ class _Api:
         body = await self._body(request, Decide)
         return await self._wrote(lambda: self.refine.accept(caller, seq, body))
 
+    async def accept_batch(self, request: Request, caller: Caller) -> Response:
+        body = await self._body(request, AcceptBatch)
+        batched = await run_in_threadpool(self.refine.accept_batch, caller, body)
+        answer: dict[str, JsonValue] = {"plan": _plan(batched.plan), "dry_run": body.dry_run}
+        if batched.written is not None:
+            answer |= _as_dict(_written(self.refine, batched.written))
+            answer["change"] = batched.written.event.seq
+        return JSONResponse(answer)
+
     async def confirm(self, request: Request, caller: Caller) -> Response:
         seq = self._number(request, "id")
         body = await self._body(request, Decide)
@@ -1696,14 +1708,87 @@ class _Api:
         return JSONResponse(answer)
 
 
+def _item(item: batching.Item) -> JsonValue:
+    return {
+        "subject": str(item.subject),
+        "action": str(item.action),
+        "decision": item.decision,
+        "choice": _dump(item.choice),
+        "kind": item.kind,
+        "keeps_real": item.keeps_real,
+    }
+
+
+def _items(items: list[batching.Item]) -> JsonValue:
+    """One side of a batch: its items, their count by kind, and how many keep real values."""
+    kinds: dict[str, int] = {}
+    for item in items:
+        kinds[item.kind] = kinds.get(item.kind, 0) + 1
+    return {
+        "count": len(items),
+        "kinds": dict(sorted(kinds.items())),
+        "keeps_real": sum(1 for item in items if item.keeps_real),
+        "items": [_item(item) for item in items],
+    }
+
+
+def _plan(found: batching.Plan) -> JsonValue:
+    """What a batch would do: its scope, what it accepts and confirms, and what it skips."""
+    return {
+        "scope": found.scope,
+        "filter": found.filter,
+        "level": str(found.level),
+        "confirm": found.name,
+        "seq": found.seq,
+        "proposals": _items(found.proposals),
+        "unreviewed": _items(found.unreviewed),
+        "skipped": [
+            {"subject": str(skip.subject), "why": str(skip.why), "reason": skip.reason}
+            for skip in found.skipped
+        ],
+    }
+
+
+def _batch_change(state: State, change: Change, batch: Batch) -> JsonValue:
+    """What a batch did to each subject, and how many of each."""
+    items: list[JsonValue] = []
+    counts = {"accept": 0, "confirm": 0, "keep": 0}
+    for item in change.items:
+        record = state.decisions[item.decision or item.id]
+        kind = {"change": "keep"}.get(str(item.kind), str(item.kind))
+        counts[kind] += 1
+        items.append(
+            {
+                "kind": kind,
+                "subject": str(record.subject),
+                "channel": str(record.channel),
+                "decision": record.id,
+                "choice": _dump(record.choice),
+            }
+        )
+    return {
+        "scope": batch.scope,
+        "filter": batch.filter,
+        "accepted": counts["accept"],
+        "confirmed": counts["confirm"],
+        "kept": counts["keep"],
+        "items": items,
+    }
+
+
 def _change(state: State, change: Change, why: str | None) -> JsonValue:
     """A change in ``GET /changes``: what it did, what it replaced, and whether it can be undone.
 
     A code base's change names the code base at the revision it added or
-    removed, with no channel, decision or choice.
+    removed, with no channel, decision or choice. A batch names its scope,
+    with what it did to each subject under ``batch``.
     """
     replaced = None if change.replaced is None else state.decisions[change.replaced]
-    if change.decision is None:
+    batch: JsonValue = None
+    if change.batch is not None:
+        subject, channel, decision, choice = change.batch.scope, None, None, None
+        batch = _batch_change(state, change, change.batch)
+    elif change.decision is None:
         subject, channel, decision, choice = str(change.code), None, None, None
     else:
         record = state.decisions[change.decision]
@@ -1726,6 +1811,7 @@ def _change(state: State, change: Change, why: str | None) -> JsonValue:
         "undone_by": change.undone,
         "can_undo": why is None,
         "why_not": why,
+        "batch": batch,
     }
 
 
@@ -1812,6 +1898,7 @@ def application(
         route("/decisions/{id}/amend", api.amend, post),
         route("/decisions/{id}/accept", api.accept, post),
         route("/decisions/{id}/confirm", api.confirm, post),
+        route("/accept", api.accept_batch, post),
         route("/decisions/{id}/reject", api.reject, post),
         route("/decisions/{id}/supersede", api.supersede, post),
         route("/questions", api.ask, post),

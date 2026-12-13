@@ -19,13 +19,15 @@ each carrying ``undoes``, the change's number:
 - a rejection: ``decision.reopened``, which makes the decision a proposal again;
 - a supersession: the decision accepted again, as it was;
 - a confirmation: ``decision.unconfirmed``;
+- a batch, a person's acceptance of what waits inside a scope: the undo of
+  each acceptance, confirmation and keep in it, all at once;
 - an addition of a code base: ``code.removed``, and its uses contradicted;
 - a removal of a code base: ``code.added`` at the revision it left, with the
   uses it had observed again.
 
 A change can't be undone once it has been, nor while a later change on the
 same subject and channel, or the same code base, stands: that one is undone
-first. Accepting a
+first. A batch is undone whole or not at all. Accepting a
 decision that was already accepted, to reaffirm it or review a session's
 acceptance, can't be undone.
 """
@@ -40,6 +42,7 @@ from datadouble.survey.keys import CodeKey, SizeKey, SubjectKey
 from datadouble.survey.model import (
     Actor,
     ActorKind,
+    Batch,
     Channel,
     CodeAdded,
     CodeRemoved,
@@ -73,6 +76,8 @@ class ChangeKind(StrEnum):
     ADD_CODE = "add_code"
     """Added a code base, with the uses a scan of it found."""
     REMOVE_CODE = "remove_code"
+    BATCH = "batch"
+    """Accepted proposals, confirmed decisions and kept undecided subjects inside a scope."""
 
 
 _BEFORE = {
@@ -82,6 +87,7 @@ _BEFORE = {
     ChangeKind.CONFIRM: "adopted",
     ChangeKind.ADD_CODE: "absent",
     ChangeKind.REMOVE_CODE: "present",
+    ChangeKind.BATCH: "waiting",
 }
 
 
@@ -105,6 +111,12 @@ class Change:
     """For an acceptance, whether the decision was already accepted before it."""
     code: CodeKey | None = None
     """For a code base's change, the code base at the revision it added or removed."""
+    unreviewed: bool = False
+    """For a confirmation, whether it confirmed a decision a session or an agent accepted."""
+    batch: Batch | None = None
+    """For a batch, what it covered."""
+    items: tuple["Change", ...] = ()
+    """For a batch, the change it made to each subject: an acceptance, confirmation or change."""
 
     @property
     def before(self) -> str:
@@ -113,7 +125,16 @@ class Change:
             return "unresolved" if self.replaced is None else "accepted"
         if self.again:
             return "accepted"
+        if self.unreviewed:
+            return "unreviewed"
         return _BEFORE[self.kind]
+
+
+def _batch(event: Event) -> Batch | None:
+    """The batch an event was part of; None for any other event."""
+    if isinstance(event, DecisionProposed | DecisionAccepted | DecisionConfirmed):
+        return event.batch
+    return None
 
 
 def _undoes(event: Event) -> int | None:
@@ -158,22 +179,69 @@ def changes(state: State, events: Sequence[Event]) -> list[Change]:
             )
         ):
             undoes = _undoes(event)
-            if undoes is None:
-                made = _one(event, events, index, accepted)
-            else:
+            batch = _batch(event)
+            if undoes is not None:
                 undone.setdefault(undoes, event.seq)
+            elif batch is not None:
+                made = _batched(state, event, batch, events, index)
+            else:
+                made = _one(state, event, events, index, accepted)
         if made is None:
             if isinstance(event, DecisionAccepted):
                 accepted.add(event.decision)
             continue
         found.append(made)
         index += len(made.events) - 1
-        if made.kind in {ChangeKind.ACCEPT, ChangeKind.CHANGE}:
-            accepted.add(_decided(made))
+        for each in made.items or (made,):
+            if each.kind in {ChangeKind.ACCEPT, ChangeKind.CHANGE}:
+                accepted.add(_decided(each))
     return [dataclasses.replace(change, undone=undone.get(change.id)) for change in found]
 
 
-def _one(event: Event, events: Sequence[Event], after: int, accepted: set[int]) -> Change | None:
+def _batched(
+    state: State, event: Event, batch: Batch, events: Sequence[Event], after: int
+) -> Change:
+    """A batch: ``event`` and the events after it that name the same batch, by the same person.
+
+    A batch's events are written together, so they follow one another
+    directly. A keep is a proposal followed by its acceptance.
+    """
+    written = [event]
+    for found in events[after:]:
+        if found.actor != event.actor or _batch(found) != batch:
+            break
+        written.append(found)
+    items: list[Change] = []
+    for each in written:
+        at, actor = each.at, each.actor
+        match each:
+            case DecisionProposed():
+                pair = (each.seq, each.seq + 1)
+                items.append(Change(each.seq, ChangeKind.CHANGE, actor, at, each.seq, None, pair))
+            case DecisionConfirmed():
+                items.append(_confirmation(state, each))
+            case DecisionAccepted() if not items or items[-1].decision != each.decision:
+                kind = ChangeKind.ACCEPT
+                items.append(Change(each.seq, kind, actor, at, each.decision, None, (each.seq,)))
+            case _:
+                pass
+    seqs = tuple(each.seq for each in written)
+    return Change(
+        event.seq,
+        ChangeKind.BATCH,
+        event.actor,
+        event.at,
+        None,
+        None,
+        seqs,
+        batch=batch,
+        items=tuple(items),
+    )
+
+
+def _one(
+    state: State, event: Event, events: Sequence[Event], after: int, accepted: set[int]
+) -> Change | None:
     """The change ``event`` starts, reading the events after it for a change's others."""
     at, actor = event.at, event.actor
     match event:
@@ -190,12 +258,21 @@ def _one(event: Event, events: Sequence[Event], after: int, accepted: set[int]) 
         case DecisionSuperseded():
             kind = ChangeKind.SUPERSEDE
         case DecisionConfirmed():
-            kind = ChangeKind.CONFIRM
+            return _confirmation(state, event)
         case CodeAdded(subject=CodeKey() as code) | CodeRemoved(subject=CodeKey() as code):
             return _coded(event, code, events, after)
         case _:
             return None
     return Change(event.seq, kind, actor, at, event.decision, None, (event.seq,))
+
+
+def _confirmation(state: State, event: DecisionConfirmed) -> Change:
+    """A confirmation, of a decision adopted from a starting spec or one no person accepted."""
+    unreviewed = not state.decisions[event.decision].adopted
+    kind, seq = ChangeKind.CONFIRM, event.seq
+    return Change(
+        seq, kind, event.actor, event.at, event.decision, None, (seq,), unreviewed=unreviewed
+    )
 
 
 def _changed(proposed: DecisionProposed, events: Sequence[Event], after: int) -> Change | None:
@@ -270,7 +347,16 @@ def _decided(change: Change) -> int:
 
 
 def _same(state: State, one: Change, other: Change) -> bool:
-    """Whether two changes are on one subject and channel, or one code base."""
+    """Whether two changes are on one subject and channel, or one code base.
+
+    A batch is on every subject and channel its items are.
+    """
+    if one.items or other.items:
+        return any(
+            _same(state, mine, theirs)
+            for mine in one.items or (one,)
+            for theirs in other.items or (other,)
+        )
     if one.code is not None or other.code is not None:
         return one.code is not None and other.code is not None and one.code.name == other.code.name
     return slot(state, one) == slot(state, other)
@@ -292,7 +378,8 @@ def why_not(state: State, change: Change, found: Sequence[Change]) -> str | None
         )
     for later in found:
         if later.id > change.id and later.undone is None and _same(state, change, later):
-            subject, channel = slot(state, change)
+            mine = next(each for each in change.items or (change,) if _same(state, each, later))
+            subject, channel = slot(state, mine)
             where = (
                 f"code base {subject.name}"
                 if isinstance(subject, CodeKey)
@@ -304,7 +391,11 @@ def why_not(state: State, change: Change, found: Sequence[Change]) -> str | None
             )
     if change.code is not None:
         return _code_drifted(state, change, change.code)
-    return _decision_drifted(state, change)
+    for each in change.items:
+        problem = _decision_drifted(state, each)
+        if problem is not None:
+            return f"on {slot(state, each)[0]}, {problem}"
+    return None if change.items else _decision_drifted(state, change)
 
 
 def _decision_drifted(state: State, change: Change) -> str | None:
@@ -344,25 +435,38 @@ def _drifted(change: Change, record: DecisionRecord, held: int | None) -> str | 
         return None if held == record.id else f"is {record.status}, not current"
     if kind is ChangeKind.CONFIRM and record.status is not DecisionStatus.ACCEPTED:
         return f"is {record.status}"
+    if kind is ChangeKind.CONFIRM and not record.confirmed:
+        return "was accepted again"
     if kind is ChangeKind.SUPERSEDE and held is not None:
         return "was replaced by a newer one"
     return None
 
 
+type Undoing = DecisionSuperseded | DecisionAccepted | DecisionReopened | DecisionUnconfirmed
+"""An event an undo writes for a decision's change."""
+
+
 def undoing(
-    state: State, change: Change, actor: Actor, reasoning: str | None
-) -> list[DecisionSuperseded | DecisionAccepted | DecisionReopened | DecisionUnconfirmed]:
+    state: State, change: Change, actor: Actor, reasoning: str | None, undoes: int | None = None
+) -> list[Undoing]:
     """The events that undo a decision's ``change``, which :func:`why_not` allows, as ``actor``.
 
+    A batch's undo undoes each of its items, every event naming the batch.
+    ``undoes`` is the change the events name, when it isn't ``change`` itself.
     A code base's change is undone by the session, which scans and records its uses.
     """
+    if change.items:
+        return [
+            event
+            for each in change.items
+            for event in undoing(state, each, actor, reasoning, change.id)
+        ]
     record = state.decisions[_decided(change)]
-    subject, seq, decision = record.subject, change.id, record.id
+    subject, decision = record.subject, record.id
+    seq = change.id if undoes is None else undoes
     match change.kind:
         case ChangeKind.CHANGE | ChangeKind.ACCEPT:
-            written: list[
-                DecisionSuperseded | DecisionAccepted | DecisionReopened | DecisionUnconfirmed
-            ] = [
+            written: list[Undoing] = [
                 DecisionSuperseded(
                     actor=actor, subject=subject, decision=decision, undoes=seq, reasoning=reasoning
                 )
