@@ -77,7 +77,7 @@ of 1280 pixels, in the light color scheme.
 | `code-tab.png` | Code, with one code base scanned | The code base's location, pinned commit, paths and uses, and its coverage: kept tables no code reads, and excluded tables some code does |
 | `column-detail.png` | Schema, `customers.email` selected, its handling being changed | Facts as chips, the handling grid with `fake` chosen and the faker kind `email`, the judge's suggestion outlined, and the assistant panel |
 | `column-change.gif` | Schema, `customers.notes`, choosing a handling | `scrub` chosen in the grid, `person` ticked beside `email` and `phone_number`, and a reason typed |
-| `column-public-data.png` | Schema, `vendors.contact_phone`, choosing `public_data` | The `public_data` cell chosen, with why the values are public filled in |
+| `column-public-data.png` | Schema, `vendors.contact_phone`, choosing `public_data` | The `public_data` cell chosen, and the decision's Reason box, which `public_data` requires, saying why the values are public |
 | `column-kept.png` | Schema, the JSON path `events.payload:$.action`, which the judge found nothing personal in and nobody has decided | The path reads as Unreviewed with what a build does with it, and Confirm records it as a person's `keep_real` |
 | `changes-undo.gif` | The Changes drawer, after several changes | Changes newest first, each with what it replaced; one Undo waits because a later change touched the same subject, and undoing the newest frees it |
 | `assistant-synthetic-values.png` | `customers.notes`, after **Show synthetic values** | Several invented notes, each with how many sampled values it was checked against |
@@ -86,8 +86,14 @@ of 1280 pixels, in the light color scheme.
 | `preview-inspector.png` | The row preview of `events`, with the inspector open on a `payload` cell | The JSON document as a tree, before and after the proposed rule on `$.user.email` |
 | `preview-real-consent.gif` | The row preview of `customers`, switching Values to Real | The dialog asking the owner to affirm that the browser is inside the privacy boundary, then the real rows under their red bar |
 | `sizes-tab.png` | Sizes, with `7d` picked, after **Estimate this size** | The sizes with what they extend, their windows and seeds, and the estimate's rows per seed table |
-| `sources-tab.png` | Sources | The source `app` and its connection variable `SHOP_DSN`, set on the server |
+| `sources-tab.png` | Sources | The source `app` and its connection variable `SHOP_DSN` by name, marked set, never its value, beside the note that sources come from the spec the session started with |
 | `hooks-tab.png` | Hooks | The hook's stage and SQL, its check naming the undeclared column, and the proposal to turn its constant update into a `fixed` rule |
+
+`column-public-data.png` waits on a change to the handling form: `public_data`
+is losing its separate Why public field, so the decision's Reason box is the
+explanation. Until that change is in, the image still shows the empty Why
+public field above the filled Reason box. Regenerate it once the change is
+in.
 
 ## Annotations {#annotations}
 

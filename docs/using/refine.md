@@ -1199,8 +1199,10 @@ What the details offer depends on your role at the subject. Someone who
   anyone who proposed the same choice since, as its supporters. Rejecting
   needs a reason, which the proposer reads; accepting doesn't.
 - **Looks right** on a decision adopted from a starting spec, which
-  [confirms](#change) it, and **Accept again** on one that is stale or that
-  only an agent or the session accepted.
+  [confirms](#change) it, **Confirm** on one that only an agent or the
+  survey accepted, which makes it your decision, and **Accept again** on one
+  that is stale. The line under the handling says who accepted it, in plain
+  words such as "Accepted by the survey".
 - **Change**, which opens the handling form: the ten methods as cards, the
   rule's settings for the one picked, and an optional reason, except for
   `public_data`, which needs one: it says why the values are public, and the

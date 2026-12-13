@@ -894,15 +894,25 @@ export function passMoving(pass) {
   return pass !== null && pass !== undefined && ["starting", "running", "waiting for the judge"].includes(pass.state);
 }
 
-/** An actor as a person reads it: its id, and its kind unless it is a person. */
+/**
+ * An actor in plain words: a person by their name, an agent with the person
+ * it acts for, the survey and the refine session by what they are, and
+ * someone the survey can't name, such as a hand edit to a spec, as such.
+ */
 export function describeActor(actor) {
-  if (actor.kind === "human") {
-    return actor.id;
+  switch (actor.kind) {
+    case "human":
+      return actor.id;
+    case "agent":
+      return `the agent ${actor.id}, acting for ${actor.sponsor}`;
+    case "session": {
+      const name = actor.id.replace(/^session\//, "");
+      const what = { survey: "the survey", refine: "the refine session" }[name] ?? `the ${name} session`;
+      return actor.model ? `${what}'s judge` : what;
+    }
+    default:
+      return "someone the survey can't name, such as a hand edit to the spec";
   }
-  if (actor.kind === "agent") {
-    return `${actor.id} (agent of ${actor.sponsor})`;
-  }
-  return `${actor.id} (${actor.kind})`;
 }
 
 /** Who else proposed a decision's choice while it was open, as a sentence; null for nobody. */

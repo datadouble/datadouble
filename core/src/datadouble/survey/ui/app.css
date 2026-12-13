@@ -140,6 +140,7 @@ main:focus { outline: none; }
 .field { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 8px; align-items: center; margin: 8px 0; }
 .field > span { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .field > span > input[type=text], .field > span > textarea { flex: 1 1 100%; }
+.field > span > .hint { flex: 1 1 0; min-width: 0; }
 .field > label, .field > .label { color: var(--muted); font-size: 12.5px; }
 select, input[type=text], input[type=number], textarea { font: inherit; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; background: #fff; max-width: 100%; }
 textarea { width: 100%; min-height: 60px; }

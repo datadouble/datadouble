@@ -202,7 +202,7 @@ SHOTS: list[Shot] = [
             ("click", cell("Public data")),
             (
                 "type",
-                field("Why public"),
+                field("Reason"),
                 "Office numbers of the businesses we list, shown on every product page.",
             ),
         ],
@@ -211,7 +211,7 @@ SHOTS: list[Shot] = [
         "height": 860,
         "marks": [
             {"box": cell("Public data"), "label": "Chosen", "side": "right"},
-            {"box": field("Why public"), "label": "Why it is public", "side": "right"},
+            {"box": field("Reason"), "label": "Required: why it is public", "side": "right"},
         ],
     },
     {
