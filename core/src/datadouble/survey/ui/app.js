@@ -890,7 +890,7 @@ function rowAction(node, action) {
       proposeHandling(node);
       break;
     case "confirm":
-      confirmKept(node);
+      confirmKept(node).catch(shown("Couldn't confirm"));
       break;
     case "answer":
       go({ subject: node.key });
@@ -927,7 +927,7 @@ function keptActions(node, key) {
   return el(
     "div",
     { class: "actions" },
-    decides(key) ? button("✓ Confirm", () => confirmKept(node), { class: "btn primary", title: node.level === "table" ? "Decide to keep it" : "Decide to keep its real values" }) : null,
+    decides(key) ? button("✓ Confirm", () => confirmKept(node).catch(shown("Couldn't confirm")), { class: "btn primary", title: node.level === "table" ? "Decide to keep it" : "Decide to keep its real values" }) : null,
     button("✎ Change", () => {
       state.editing.add(key);
       renderMain();
