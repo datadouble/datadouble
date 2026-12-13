@@ -262,6 +262,7 @@ def test_the_server_has_no_tools_for_what_only_people_do() -> None:
         "list_changes",
         "list_claims",
         "list_code_bases",
+        "list_core_tables",
         "list_hooks",
         "list_policies",
         "list_subjects",
@@ -284,6 +285,7 @@ def test_the_server_has_no_tools_for_what_only_people_do() -> None:
         "list_changes",
         "list_claims",
         "list_code_bases",
+        "list_core_tables",
         "list_hooks",
         "list_policies",
         "list_subjects",
@@ -357,6 +359,7 @@ def test_questions_code_and_refusals_through_the_tools(tmp_path: Path) -> None:
             )
         )
         assert tool_object(await call("list_hooks", {})) == {"hooks": []}
+        assert tool_object(await call("list_core_tables", {})) == {"ranking": [], "ways": []}
         bases = tool_object(await call("list_code_bases", {}))
         assert _get(bases, "code", 0, "key") == "code/web-app@4f2a1c"
         coded = tool_object(

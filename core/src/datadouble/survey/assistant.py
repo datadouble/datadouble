@@ -33,7 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter, Valid
 
 from datadouble.classify import ClassifyError, Judged
 from datadouble.spec import FakerKind, ScrubKind
-from datadouble.survey import rights
+from datadouble.survey import rights, seeding
 from datadouble.survey.budgets import Spend
 from datadouble.survey.changes import Change, changes, slot
 from datadouble.survey.keys import (
@@ -215,7 +215,11 @@ Paths and their bodies:
 - patterns: add a table pattern. glob, disposition (exclude or
   structure_only). patterns/remove: glob.
 - sizes: add a size. name, optional extends, optional seeds (a table name or
-  glob, to the condition its seed rows match). sizes/remove: name.
+  glob, to the condition its seed rows match), optional follow (child edges,
+  each "parent -> child.column"). sizes/remove: name. To seed a size from a
+  core table, take a window from core_tables.ways: its name, and its choice's
+  extends, seeds and follow. A window with no estimate ("rows" null) can still
+  be proposed; say it is not estimated.
 
 A choice is one of:
 - {{"channel": "handling", "method": METHOD, "rule": RULE}} for a column or a
@@ -233,6 +237,8 @@ A choice is one of:
   {_names([d.value for d in Disposition])}}} for a table.
 - {{"channel": "relations", "parent": COLUMN_KEY or null}} for a column that
   references another.
+- {{"channel": "time", "column": COLUMN or null}} for a table: the column
+  that says when its rows were written, which seeds by time use.
 
 To do as another subject does, copy its choice from the decisions you are
 shown. If the request needs nothing written, or these calls can't do it,
@@ -428,6 +434,7 @@ def brief(state: State, caller: Caller, role: Role, asked: Assist, found: Sequen
         "named_in_request": _mentioned(state, request, subject),
         "your_changes": [_change(state, change) for change in own[:CHANGES_SHOWN]],
         "sizes": list[JsonValue](sizes),
+        "core_tables": seeding.as_json(state),
         "patterns": list[JsonValue](patterns),
         "tables": [str(table) for table in tables[:TABLES_SHOWN]],
         "tables_left_out": max(len(tables) - TABLES_SHOWN, 0),

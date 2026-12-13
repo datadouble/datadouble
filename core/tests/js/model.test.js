@@ -713,6 +713,10 @@ test("choices read as a few words", () => {
     [{ channel: "sizes", seeds: { "crm.a": "id < 10" }, extends: "qa" }, "1 seed, extends qa"],
     [{ channel: "sizes", seeds: { "crm.a": "true", "crm.b": "true" } }, "2 seeds"],
     [{ channel: "sizes" }, "0 seeds"],
+    [{ channel: "sizes", seeds: { "*": "TRUE" }, follow: ["a -> b.c"] }, "1 seed, follows 1 edge down"],
+    [{ channel: "sizes", seeds: {}, follow: ["a -> b.c", "b -> d.e"] }, "0 seeds, follows 2 edges down"],
+    [{ channel: "time", column: "created_at" }, "time column created_at"],
+    [{ channel: "time" }, "no time column"],
     [{ channel: "policy", statement: "Fake every email." }, "Fake every email."],
     [{ channel: "other" }, "other"],
   ];
@@ -744,6 +748,18 @@ test("facts read as counts and shapes", () => {
     ],
     [{ fact: "reference", parent: "crm.a.id", checked: 5, matched: 5, declared: true }, "5 of 5 match crm.a.id (declared)"],
     [{ fact: "reference", parent: "crm.a.id", checked: 5, matched: 4 }, "4 of 5 match crm.a.id"],
+    [{ fact: "reference", parent: "crm.a.id", checked: 0, matched: 0, declared: true }, "declared reference to crm.a.id"],
+    [{ fact: "time", column: "at", indexed: true, named: true, newest: "2026-12-01T00:00:00Z" }, "time column at: indexed, named like a time, newest 2026-12-01"],
+    [{ fact: "time", column: "at" }, "time column at: the only time column read"],
+    [{ fact: "core", role: "root", rank: 1, tables: 3, rows: 900, share: 0.854 }, "core table, rank 1: 3 tables and 85% of rows descend from it"],
+    [{ fact: "core", role: "candidate", rank: 2, tables: 1, rows: 9, share: 0.01 }, "core table candidate, rank 2: 1 table and 1% of rows descend from it"],
+    [{ fact: "core", role: "lookup", referenced_by: 4, tables: 0 }, "lookup that 4 tables refer to: copied whole, not a core table"],
+    [{ fact: "core", role: "none", tables: 0 }, "not a core table"],
+    [
+      { fact: "seed", seeding: "own", table: "crm.a", column: "at", days: 30, selected: 10, rows: 40, bytes: 400, estimated: true },
+      "seeding crm.a on at over 30 days selects about 10 rows, 40 rows and 400 bytes in all",
+    ],
+    [{ fact: "seed", seeding: "child", table: "crm.b", column: "at", days: 7, selected: 1, rows: 2, bytes: 3 }, "seeding crm.b on at over 7 days selects 1 rows, 2 rows and 3 bytes in all"],
     [{ fact: "code_use", code: "code/web@abc", path: "app.rb", line: 3, use: "read" }, "read in code/web@abc app.rb:3"],
     [{ fact: "code_use", code: "code/web@abc", path: "app.rb", use: "join" }, "join in code/web@abc app.rb"],
     [{ fact: "rule_trial", tried: 5, changed: 4, errors: { engine: 1 }, left: { email: 1 } }, "rule trial: changed 4 of 5; errors: engine 1; scan still finds: email 1"],
@@ -1522,4 +1538,48 @@ test("a proposal's supporters are named after its proposer", () => {
   assert.equal(model.describeSupporters(undefined), null);
   assert.equal(model.describeSupporters([ben]), "Also proposed by ben@example.com.");
   assert.equal(model.describeSupporters([ben, bot, ben]), "Also proposed by ben@example.com, the agent mapper acting for ana@example.com and ben@example.com.");
+});
+
+test("a table's time column says why the survey picked it, or who decided it", () => {
+  const records = [
+    { id: 1, contradicted: false, fact: { fact: "time", column: "old" } },
+    { id: 3, contradicted: true, fact: { fact: "time", column: "gone" } },
+    { id: 2, contradicted: false, fact: { fact: "time", column: "created_at", indexed: true } },
+    { id: 4, contradicted: false, fact: { fact: "volume", rows: 1 } },
+  ];
+  const fact = model.timeFact(records);
+  assert.equal(fact.column, "created_at");
+  assert.equal(model.timeFact([]), null);
+  assert.equal(model.describeTime(fact, null), "created_at, which the survey picked: indexed.");
+  assert.equal(model.describeTime(fact, { choice: { channel: "time", column: "signed_up" }, by: { id: "ana" } }), "signed_up, as ana decided.");
+  assert.equal(model.describeTime(null, { choice: { channel: "time" } }), "None: a person decided no column says when a row was made.");
+  assert.deepEqual(model.factChips([records[2]]), [{ kind: "time", text: "time: created_at (indexed)" }]);
+});
+
+test("core tables group their ways to seed, and a window moves", () => {
+  const window = {
+    days: 30,
+    name: "contacts-30d",
+    choice: { extends: "all", seeds: { "crm.contacts": "created_at >= :as_of - INTERVAL '30 days'", "crm.notes": "FALSE" }, follow: ["crm.contacts -> crm.notes.contact_id"] },
+  };
+  const core = {
+    ranking: [
+      { table: "crm.contacts", role: "root", rank: 1, tables: 1, share: 0.9 },
+      { table: "crm.countries", role: "lookup", referenced_by: 3, tables: 0 },
+    ],
+    ways: [
+      { root: "crm.contacts", seeding: "own", table: "crm.contacts", column: "created_at", follow: [], windows: [window] },
+      { root: "crm.contacts", seeding: "child", table: "crm.notes", column: "at", follow: [], windows: [] },
+    ],
+  };
+  const tables = model.coreTables(core);
+  assert.deepEqual(tables.map((entry) => [entry.table, entry.ways.length]), [["crm.contacts", 2], ["crm.countries", 0]]);
+  assert.deepEqual(model.coreTables(null), []);
+  assert.equal(model.describeWay(core.ways[0]), "Seed crm.contacts on its own time column, created_at");
+  assert.equal(model.describeWay(core.ways[1]), "Seed crm.notes, its busiest child, on at, and follow crm.contacts's edges down");
+  assert.deepEqual(model.rewindow(window, 7), {
+    name: "contacts-7d",
+    choice: { extends: "all", seeds: { "crm.contacts": "created_at >= :as_of - INTERVAL '7 days'", "crm.notes": "FALSE" }, follow: ["crm.contacts -> crm.notes.contact_id"] },
+  });
+  assert.deepEqual(model.rewindow({ name: "x", choice: {} }, 7), { name: "x", choice: { seeds: {} } });
 });

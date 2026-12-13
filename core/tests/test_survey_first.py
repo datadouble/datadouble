@@ -25,7 +25,7 @@ from datadouble.names import ColumnName, SpecName
 from datadouble.outcome import ExitCode, Outcome
 from datadouble.planner import Capabilities
 from datadouble.registry import Registry
-from datadouble.spec import ImageFormat, Spec, load_spec
+from datadouble.spec import ImageFormat, Spec
 from datadouble.survey import first, profiling, render
 from datadouble.survey import session as sessions
 from datadouble.survey.keys import ColumnKey, PathKey, SizeKey, TableKey
@@ -35,7 +35,6 @@ from datadouble.survey.model import (
     Channel,
     CountFact,
     DecisionAccepted,
-    DecisionStatus,
     Disposition,
     DispositionChoice,
     Event,
@@ -45,6 +44,7 @@ from datadouble.survey.model import (
     QuestionAsked,
     ReferenceFact,
     RelationsChoice,
+    SeedFact,
     SessionClosed,
     SessionMode,
     SessionOpened,
@@ -55,6 +55,7 @@ from datadouble.survey.model import (
     VerdictFact,
     VolumeFact,
 )
+from datadouble.survey.roots import Seeding
 from datadouble.survey.session import (
     ACTOR,
     SURVEY_ACTOR,
@@ -162,13 +163,7 @@ def test_the_survey_opens_and_closes_its_own_session(ran: Run) -> None:
     assert response.outcome is Outcome.WARNING
     assert any(item.startswith("sampling crm.tickets") for item in response.skipped)
     assert response.seq == current.seq == found[-1].seq
-    assert sorted(Path(f).name for f in response.files) == [
-        "crm-30d.yml",
-        "crm-365d.yml",
-        "crm-7d.yml",
-        "crm-90d.yml",
-        "crm-all.yml",
-    ]
+    assert sorted(Path(f).name for f in response.files) == ["crm-all.yml"]
     opened = found[0]
     assert isinstance(opened, SessionOpened)
     assert (opened.actor, opened.mode, opened.owner) == (
@@ -180,7 +175,7 @@ def test_the_survey_opens_and_closes_its_own_session(ran: Run) -> None:
     assert found[-1].actor == SURVEY_ACTOR
     assert current.session is None
     rendered = {e.spec for e in found if isinstance(e, SpecRendered)}
-    assert rendered == {SpecName(f"crm-{s}") for s in ("all", "7d", "30d", "90d", "365d")}
+    assert rendered == {SpecName("crm-all")}
     others = {e.actor.kind for e in found if e.actor != SURVEY_ACTOR}
     assert others == {ActorKind.UNKNOWN}
 
@@ -235,13 +230,24 @@ def test_the_survey_accepts_its_own_decisions_unreviewed(ran: Run) -> None:
     assert owner.choice.parent == key("owners", "id")
     assert current.decision(key("tickets", "contactId"), Channel.RELATIONS) is None
     sizes = {r.subject: r.choice for r in current.accepted(Channel.SIZES)}
-    assert sizes[SizeKey("all")] == SizesChoice(seeds={"*": "TRUE"})
-    seven = sizes[SizeKey("7d")]
-    assert isinstance(seven, SizesChoice)
-    assert seven.extends == "all"
-    assert "*" not in seven.seeds
-    assert seven.seeds["crm.contacts"] == "created_at >= :as_of - 7d"
-    assert all(r.status is DecisionStatus.ACCEPTED for r in current.accepted(Channel.SIZES))
+    assert sizes == {SizeKey("all"): SizesChoice(seeds={"*": "TRUE"})}
+    offered = {
+        r.subject: r.choice
+        for r in current.proposed()
+        if r.proposed_by == SURVEY_ACTOR and isinstance(r.subject, SizeKey)
+    }
+    assert offered == {
+        SizeKey("contacts-30d"): SizesChoice(
+            extends="all",
+            seeds={"crm.contacts": "created_at >= :as_of - 30d", "crm.activities": "FALSE"},
+            follow=("crm.contacts -> crm.activities.id",),
+        ),
+        SizeKey("contacts-by-activities-30d"): SizesChoice(
+            extends="all",
+            seeds={"crm.activities": "happened >= :as_of - 30d", "crm.contacts": "FALSE"},
+            follow=("crm.contacts -> crm.activities.id",),
+        ),
+    }
 
 
 def test_the_survey_asks_what_it_cannot_decide(ran: Run) -> None:
@@ -250,7 +256,11 @@ def test_the_survey_asks_what_it_cannot_decide(ran: Run) -> None:
     assert key("subscribers", "email") in subjects
     assert key("countries") in subjects
     sizes_question = next(q for q in asked if q.subject is None)
-    assert "crm-all, crm-7d" in sizes_question.question
+    assert sizes_question.question.startswith(
+        "crm.contacts looks like a core table: 1 table and 85% of rows descend from it."
+    )
+    assert "contacts-by-activities-30d: the crm.contacts rows that" in sizes_question.question
+    assert "rendered only crm-all" in sizes_question.question
     assert ran.response.questions == len(asked)
 
 
@@ -264,10 +274,7 @@ def test_the_survey_renders_the_specs(ran: Run) -> None:
     assert "unreviewed" in (specs / "crm-all.yml").read_text(encoding="utf-8")
     assert "crm.test_runs" in base["exclude"]
     assert "crm.audit_log" in base["exclude"]
-    week = yaml.safe_load((specs / "crm-7d.yml").read_text(encoding="utf-8"))
-    assert week["extends"] == "crm-all.yml"
-    assert "sources" not in week
-    assert load_spec(specs / "crm-7d.yml").sources
+    assert sorted(path.name for path in specs.iterdir()) == ["crm-all.yml", "crm-qa.yml"]
     assert (specs / "crm-qa.yml").read_text(encoding="utf-8") == QA
 
 
@@ -292,7 +299,7 @@ def test_a_bare_spec_starts_a_pipeline(engine: ProfilingEngine, tmp_path: Path) 
     assert isinstance(response, api.SurveyResponse)
     assert response.outcome is Outcome.SUCCESS
     assert response.skipped == ()
-    assert sorted(Path(f).name for f in response.files) == ["crm-7d.yml", "crm-all.yml"]
+    assert sorted(Path(f).name for f in response.files) == ["crm-all.yml"]
     found, current = events(tmp_path / "state")
     assert all(e.actor == SURVEY_ACTOR for e in found)
     email = current.decision(contacts("email"), Channel.HANDLING)
@@ -331,8 +338,16 @@ def test_a_hand_written_all_size_keeps_the_survey_out_of_sizes(
     assert current.accepted(Channel.SIZES) == []
     question = next(e for e in found if isinstance(e, QuestionAsked) and e.subject is None)
     assert "already have a size named all" in question.question
-    (ours,) = [r for r in current.proposed() if r.proposed_by == SURVEY_ACTOR]
+    (ours,) = [
+        r
+        for r in current.proposed()
+        if r.proposed_by == SURVEY_ACTOR and r.subject == SizeKey("all")
+    ]
     assert ours.choice == SizesChoice(seeds={"*": "TRUE"})
+    seeded = current.decision(SizeKey("contacts-30d"), Channel.SIZES)
+    assert seeded is None
+    offered = [r for r in current.proposed() if r.subject == SizeKey("contacts-30d")]
+    assert [r.choice.extends for r in offered if isinstance(r.choice, SizesChoice)] == [None]
     (asked,) = owner_questions(found, SizeKey("all"))
     assert ours.id in asked.about
 
@@ -435,7 +450,8 @@ def test_command_line(
     lines = stdout.getvalue().splitlines()
     assert lines[0].startswith(f"survey of crm in {state}: ")
     assert "decisions accepted (unreviewed)" in lines[0]
-    assert f"  wrote {specs / 'crm-30d.yml'}" in lines
+    assert f"  wrote {specs / 'crm-all.yml'}" in lines
+    assert f"  wrote {specs / 'crm-30d.yml'}" not in lines
     assert any(line.startswith("warning: sampling crm.tickets") for line in lines)
     assert engine.script is not None
     assert "timeout 5" in engine.script.asked
@@ -601,7 +617,7 @@ def test_hand_written_choices_the_survey_agrees_with_are_accepted(
     )
     response = surveyed(base, engine, tmp_path / "state")
     assert isinstance(response, api.SurveyResponse)
-    assert "crm-7d.yml" in {Path(f).name for f in response.files}
+    assert {Path(f).name for f in response.files} == {"crm-all.yml"}
     found, current = events(tmp_path / "state")
     for subject, channel in (
         (key("test_runs"), Channel.DISPOSITION),
@@ -823,7 +839,7 @@ def test_a_survey_that_fails_once_started_says_to_start_again(
 
     def second_fails(self: render.RenderedSpec, existing: str | None = None) -> str:
         calls.append(self.name)
-        if len(calls) == 2:
+        if len(calls) == 1:
             message = "unrenderable"
             raise render.RenderError(message)
         return real(self, existing)
@@ -833,34 +849,6 @@ def test_a_survey_that_fails_once_started_says_to_start_again(
     assert isinstance(response, api.ErrorResponse)
     assert "delete" in response.message
     assert list(out.iterdir()) == []
-
-
-def test_a_window_seeds_tables_whose_exclude_isnt_accepted(
-    engine: ProfilingEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def cut(bundle: profiling.Bundle) -> tuple[profiling.SizeEstimate, ...]:
-        return tuple(
-            size
-            if size.days is None
-            else size.model_copy(update={"seeds": {**size.seeds, "crm.test_runs": "id > 0"}})
-            for size in bundle.sizes
-        )
-
-    reshaped(monkeypatch, sizes=cut)
-    specs = tmp_path / "specs"
-    specs.mkdir()
-    spec = specs / "crm-qa.yml"
-    spec.write_text(
-        BARE.replace("name: crm", "name: crm-qa") + "structure_only: [crm.test_runs]\n",
-        encoding="utf-8",
-    )
-    assert isinstance(surveyed(spec, engine, tmp_path / "state", windows=(7,)), api.SurveyResponse)
-    _, current = events(tmp_path / "state")
-    assert current.decision(key("test_runs"), Channel.DISPOSITION) is None
-    week = current.decision(SizeKey("7d"), Channel.SIZES)
-    assert week is not None
-    assert isinstance(week.choice, SizesChoice)
-    assert week.choice.seeds["crm.test_runs"] == "id > 0"
 
 
 def test_a_generated_columns_facts_ground_its_sources_rule(ran: Run) -> None:
@@ -876,3 +864,59 @@ def test_a_generated_columns_facts_ground_its_sources_rule(ran: Run) -> None:
     assert email in grounds.values()
     assert lower in grounds.values()
     assert "(found in email_lower)" in (decided.reasoning or "")
+
+
+def test_what_the_survey_cant_seed_it_leaves_alone(
+    specs: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = crm()
+    links = table(
+        "links",
+        ["id", "a", "b"],
+        references=[
+            ("ab", ("a", "b"), "contacts", ("id", "email")),
+            ("gone", ("a",), "nowhere", ("id",)),
+        ],
+        namespace="crm",
+    )
+    engine = ProfilingEngine(
+        catalog=found.model_copy(update={"tables": (*found.tables, links)}),
+        source=FakeSource(rows={}),
+        script=script(),
+    )
+
+    def seeds(bundle: profiling.Bundle) -> tuple[profiling.SeedEstimate, ...]:
+        own = [s for s in bundle.seeds if s.seeding is Seeding.OWN]
+        return (*own, own[0].model_copy(update={"root": "crm.countries"}))
+
+    reshaped(monkeypatch, seeds=seeds)
+    (specs / "crm-contacts-30d.yml").write_text(
+        BARE.replace("name: crm", "name: crm-contacts-30d"), encoding="utf-8"
+    )
+    response = surveyed(specs / "crm-qa.yml", engine, tmp_path / "state")
+    assert isinstance(response, api.SurveyResponse)
+    found_events, current = events(tmp_path / "state")
+    assert facts(found_events, column_of("links", "a"), ReferenceFact) == []
+    assert not [
+        e
+        for e in found_events
+        if isinstance(e, FactObserved)
+        and e.subject == key("countries")
+        and isinstance(e.fact, SeedFact)
+    ]
+    offered = [
+        r
+        for r in current.proposed()
+        if r.proposed_by == SURVEY_ACTOR and isinstance(r.subject, SizeKey)
+    ]
+    assert offered == []
+    question = next(
+        e
+        for e in found_events
+        if isinstance(e, QuestionAsked) and e.subject is None and e.actor == SURVEY_ACTOR
+    )
+    assert question.question.startswith("The survey proposed no size seeded from a core table.")
+    declared = facts(found_events, column_of("activities", "id"), ReferenceFact)
+    assert declared == [
+        ReferenceFact(parent=column_of("contacts", "id"), checked=0, matched=0, declared=True)
+    ]

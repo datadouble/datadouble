@@ -10,6 +10,31 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+### Sizes start from the core table
+
+- **A survey writes only `<pipeline>-all.yml`.** It no longer writes a size
+  per time window. It ranks the tables by how many rows descend from each,
+  finds the core table, and proposes sizes seeded from it, such as
+  `contacts-30d`, for a person to accept. Each proposal seeds the core
+  table, or its busiest child, by a time window and follows the core
+  table's edges down with `subset.follow.down`. `--windows` now sets the
+  windows each proposal is estimated at.
+- **New survey facts and a new channel.** `time` records each table's time
+  column and why it was picked, `core` the ranking, and `seed` each
+  proposal's estimate per window. A `time` decision on a table changes its
+  time column. Declared single-column foreign keys are recorded as
+  `reference` facts. Older surveys load and render as before.
+- **Sizes can follow edges.** A sizes decision takes an optional `follow`
+  list, rendered as `subset.follow.down`. `POST /sizes` accepts it. Edges
+  written by hand stay as they are for a size without its own.
+- **The Sizes tab shows the core tables.** It lists the ranking and each way
+  to seed with its estimates, to accept, move to another window, or add for
+  another table. A table's details show its time column, and a person can
+  change it there. `GET /core` and the `list_core_tables` MCP tool return
+  the same, and the assistant reads it.
+- **A refine session ranks again** when references, dispositions or time
+  columns change, and flags proposals resting on the old ranking stale.
+
 ## [0.2.0] - 2026-12-13
 
 0.2.0 makes surveys and refine sessions the way to write a spec. A

@@ -290,6 +290,26 @@ class MysqlProfile:
         found = self.fetch(statement, (*moments, min(moments)), f"counting rows of {table}")
         return tuple(int(str(value)) for value in found[0])
 
+    def parents_since(
+        self,
+        table: TableName,
+        column: ColumnName,
+        reference: ColumnName,
+        cutoffs: tuple[dt.datetime, ...],
+    ) -> tuple[int, ...]:
+        """Distinct references at or after each cutoff, compared in UTC, in one range scan."""
+        counts = ", ".join(
+            f"COUNT(DISTINCT CASE WHEN {quote(column)} >= %s THEN {quote(reference)} END)"
+            for _ in cutoffs
+        )
+        statement = compose(
+            "SELECT {} FROM {} WHERE {} >= %s", counts, qualified(table), quote(column)
+        )
+        moments = tuple(c.astimezone(dt.UTC).replace(tzinfo=None) for c in cutoffs)
+        action = f"counting {table}'s parents by window"
+        found = self.fetch(statement, (*moments, min(moments)), action)
+        return tuple(int(str(value)) for value in found[0])
+
     def newest(self, table: TableName, column: ColumnName) -> dt.datetime | None:
         """The latest value of ``column``, taken as UTC."""
         statement = compose("SELECT MAX({}) FROM {}", quote(column), qualified(table))

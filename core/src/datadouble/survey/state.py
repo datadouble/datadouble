@@ -348,6 +348,7 @@ _SUBJECTS: dict[Channel, tuple[type, ...]] = {
     Channel.HANDLING: (ColumnKey, PathKey),
     Channel.RELATIONS: (ColumnKey,),
     Channel.POLICY: (PolicyKey,),
+    Channel.TIME: (TableKey,),
 }
 
 _FACT_SUBJECTS: dict[str, tuple[type, ...]] = {
@@ -362,6 +363,9 @@ _FACT_SUBJECTS: dict[str, tuple[type, ...]] = {
     "reference": (ColumnKey,),
     "code_use": (TableKey, ColumnKey, PathKey),
     "rule_trial": (ColumnKey, PathKey),
+    "time": (TableKey,),
+    "core": (TableKey,),
+    "seed": (TableKey,),
 }
 
 _INQUIRY_SUBJECTS: dict[InquiryKind, tuple[type, ...]] = {

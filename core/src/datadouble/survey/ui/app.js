@@ -46,6 +46,10 @@ const state = {
   consented: false,
   restartHelp: null,
   sizeForm: null,
+  core: null,
+  coreSeq: -1,
+  coreLoading: false,
+  coreDays: new Map(),
   patternForm: { glob: "", disposition: "exclude", reason: "", found: null, refused: null },
   patternMatches: new Map(),
   deadDays: 365,
@@ -1071,7 +1075,7 @@ function tableDetail(node, detail) {
     el(
       "div",
       { class: "cols2" },
-      el("div", {}, dispositionCard(node, detail), questionsCard(node, detail), decisionsCard(node, detail), historyCard(detail)),
+      el("div", {}, dispositionCard(node, detail), timeCard(node, detail), questionsCard(node, detail), decisionsCard(node, detail), historyCard(detail)),
       el("div", {}, assistantCard(node, detail, [button("How does the code use it?", () => codeUse(node, detail), { class: "btn aibtn" })])),
     ),
   ];
@@ -1443,6 +1447,45 @@ function dispositionCard(node, detail) {
           el("div", { class: "actions" }, button(decidesHere ? "Save disposition" : "Propose", save, { class: "btn primary" }), state.editing.has(key) ? button("Cancel", () => { state.editing.delete(key); renderMain(); }) : null),
         )
       : null,
+  );
+}
+
+// A table's time column
+
+function timeCard(node, detail) {
+  const key = node.key;
+  const fact = model.timeFact(detail?.facts ?? []);
+  const live = model.currentLive(state.summaries.get(key) ?? null, "time");
+  if (fact === null && live === null) {
+    return null;
+  }
+  const draftKey = `time:${key}`;
+  const decidesHere = decides(key);
+  const save = async () => {
+    const column = (state.drafts.get(draftKey) ?? "").trim();
+    const choice = { channel: "time", ...(column === "" ? {} : { column }) };
+    const body = { subject: key, choice, reasoning: column === "" ? "The table has no time column to seed by" : `Seed ${key} by ${column}` };
+    const answer = decidesHere
+      ? await write("changes", body, key, column === "" ? `${key} has no time column` : `Set ${key}'s time column to ${column}`)
+      : await write("decisions", body, key, `Proposed a time column for ${key}`);
+    if (answer !== null) {
+      state.drafts.delete(draftKey);
+      renderMain();
+    }
+  };
+  return el(
+    "section",
+    { class: "card", "aria-label": "Time column" },
+    el("h3", {}, "Time column"),
+    el("p", {}, model.describeTime(fact, live)),
+    el("p", { class: "hint" }, "Seeded sizes select this table's rows by this column, and their estimates count by it. Change it if another column says better when a row was made; leave it empty if no column does."),
+    el(
+      "div",
+      { class: "field" },
+      el("label", { for: `time-${key}` }, "Column"),
+      el("input", { id: `time-${key}`, type: "text", class: "mono", focus: draftKey, value: state.drafts.get(draftKey) ?? live?.choice.column ?? fact?.column ?? "", oninput: (event) => state.drafts.set(draftKey, event.target.value) }),
+    ),
+    el("div", { class: "actions" }, button(decidesHere ? "Save time column" : "Propose", () => save().catch(shown("Couldn't change the time column")), { class: "btn primary" })),
   );
 }
 
@@ -2359,6 +2402,7 @@ function sizesTab() {
         el(
           "div",
           {},
+          coreCard(sizes),
           sizes.length === 0
             ? el("p", { class: "hint" }, "The survey has no sizes yet.")
             : el(
@@ -2377,6 +2421,91 @@ function sizesTab() {
       ),
     ),
   ];
+}
+
+async function loadCore() {
+  if (state.coreLoading) {
+    return;
+  }
+  state.coreLoading = true;
+  const seq = state.seq;
+  try {
+    state.core = await get("core");
+    state.coreSeq = seq;
+    renderMain();
+  } finally {
+    state.coreLoading = false;
+  }
+}
+
+function coreCard(sizes) {
+  if (state.coreSeq !== state.seq) {
+    loadCore().catch(shown("Couldn't read the core tables"));
+  }
+  const tables = model.coreTables(state.core);
+  return el(
+    "section",
+    { class: "card", "aria-label": "Core tables" },
+    el("h3", {}, "Core tables"),
+    tables.length === 0
+      ? el("p", { class: "hint" }, state.core === null ? "Reading the core tables..." : "The survey found no core table: no table has rows that descend from it. Add a size by hand below.")
+      : [
+          el("p", { class: "hint" }, "A core table is one most other tables descend from. A smaller size seeds it, or its busiest child, by a time window and follows its edges down; lookups many tables refer to are copied whole. The survey wrote only the size all and proposes the rest: accept one, change its window, or pick another core table."),
+          tables.map((entry) => coreEntry(entry, sizes)),
+        ],
+  );
+}
+
+function coreEntry(entry, sizes) {
+  return el(
+    "div",
+    { class: "core" },
+    el("p", {}, el("b", {}, entry.table), " ", model.describeCore(entry)),
+    entry.ways.map((way) =>
+      el(
+        "div",
+        { class: "way" },
+        el("h4", {}, model.describeWay(way)),
+        way.follow.length > 0 ? el("p", { class: "hint mono" }, `follow down: ${way.follow.join(", ")}`) : null,
+        way.windows.length === 0
+          ? el("p", { class: "hint" }, "Profiling counted no window for this way.")
+          : el("table", { class: "grid" }, el("tr", {}, ["Size", "Estimate", ""].map((title) => el("th", { scope: "col" }, title))), way.windows.map((window) => coreWindow(window, sizes))),
+      ),
+    ),
+  );
+}
+
+function coreWindow(window, sizes) {
+  const size = sizes.find((each) => each.name === window.name) ?? null;
+  const daysKey = window.name;
+  const add = async (name, choice) => {
+    await write("sizes", { name, seeds: choice.seeds, ...(choice.extends ? { extends: choice.extends } : {}), ...(choice.follow ? { follow: choice.follow } : {}) }, `size/${name}`, `Added the size ${name}`);
+  };
+  const otherWindow = async () => {
+    const days = Number(state.coreDays.get(daysKey) ?? "");
+    if (!Number.isInteger(days) || days < 1) {
+      notify("The window is a whole number of days.", "warn");
+      return;
+    }
+    const moved = model.rewindow(window, days);
+    await add(moved.name, moved.choice);
+  };
+  const actions = [];
+  if (size?.proposal && decides(size.key)) {
+    actions.push(button("Accept", () => decide(size.proposal, "accept", size.key, "").catch(shown("Couldn't accept")), { class: "btn small primary" }));
+  } else if (size === null && decides("size/")) {
+    actions.push(button("Add", () => add(window.name, window.choice).catch(shown("Couldn't add the size")), { class: "btn small" }));
+  }
+  const other = decides("size/")
+    ? el(
+        "div",
+        { style: "display:flex;gap:4px;align-items:center;margin-top:4px;white-space:nowrap" },
+        el("input", { type: "number", min: 1, style: "width:56px", "aria-label": "Another window, in days", value: state.coreDays.get(daysKey) ?? "", oninput: (event) => state.coreDays.set(daysKey, event.target.value) }),
+        button("days instead", () => otherWindow().catch(shown("Couldn't add the size")), { class: "btn small" }),
+      )
+    : null;
+  const status = size === null ? null : model.statusOf({ reasons: [], summary: size.summary, parent: null, level: "size", covered: null });
+  return el("tr", {}, el("td", {}, el("b", {}, window.name), " ", status ? pill(status) : null), el("td", {}, window.described), el("td", {}, actions, other));
 }
 
 function sizeRow(size) {
@@ -2422,6 +2551,7 @@ function editSize(size, mode) {
     extends: choice.extends ?? "",
     seeds: Object.entries(choice.seeds ?? {}).map(([table, condition]) => [table, condition]),
     window: String(model.windowOf(choice.seeds) ?? ""),
+    follow: [...(choice.follow ?? [])],
   };
   renderMain();
 }
@@ -2442,10 +2572,11 @@ function sizeEditor(form, sizes) {
       notify("Name the size first.", "warn");
       return;
     }
-    const choice = { channel: "sizes", seeds: seeds(), ...(form.extends ? { extends: form.extends } : {}) };
+    const follow = (form.follow ?? []).length > 0 ? { follow: form.follow } : {};
+    const choice = { channel: "sizes", seeds: seeds(), ...(form.extends ? { extends: form.extends } : {}), ...follow };
     const answer =
       form.mode === "new"
-        ? await write("sizes", { name, seeds: choice.seeds, ...(form.extends ? { extends: form.extends } : {}) }, `size/${name}`, `Added the size ${name}`)
+        ? await write("sizes", { name, seeds: choice.seeds, ...(form.extends ? { extends: form.extends } : {}), ...follow }, `size/${name}`, `Added the size ${name}`)
         : await write("changes", { subject: `size/${name}`, choice }, `size/${name}`, `Changed the size ${name}`);
     if (answer !== null) {
       state.sizeForm = null;
@@ -2497,6 +2628,9 @@ function sizeEditor(form, sizes) {
         ),
       ),
     ),
+    (form.follow ?? []).length > 0
+      ? el("p", { class: "hint mono" }, `follow down: ${form.follow.join(", ")}`)
+      : null,
     el(
       "div",
       { class: "actions" },

@@ -60,7 +60,7 @@ from datadouble.catalog import Catalog
 from datadouble.classify import ClassifyError, HookReader, Judged
 from datadouble.names import ColumnName, SpecName
 from datadouble.survey import code as coding
-from datadouble.survey import patterns, rights, sql
+from datadouble.survey import patterns, rights, seeding, sql
 from datadouble.survey import policy as policing
 from datadouble.survey.adopt import Start, adopt, catalog_facts, table_keys
 from datadouble.survey.authority import LockRecord
@@ -109,6 +109,7 @@ from datadouble.survey.model import (
     CodeUseFact,
     ColumnRef,
     Condition,
+    CoreFact,
     CountFact,
     DecisionAccepted,
     DecisionAmended,
@@ -129,6 +130,7 @@ from datadouble.survey.model import (
     Fact,
     FactContradicted,
     FactObserved,
+    FollowEdge,
     GitRef,
     GrantRevoked,
     HandlingChoice,
@@ -155,6 +157,7 @@ from datadouble.survey.model import (
     RoleGranted,
     RuleTrialFact,
     Scope,
+    SeedFact,
     Seq,
     SessionClosed,
     SessionMode,
@@ -165,6 +168,7 @@ from datadouble.survey.model import (
     Subject,
     TablePattern,
     Text,
+    TimeFact,
     TriedRule,
     VerdictFact,
     public_reason,
@@ -495,19 +499,29 @@ type _Question = tuple[str, object, object]
 
 def _question_of(fact: Fact) -> _Question | None:
     """What question a fact answers, so a newer answer can contradict it; None if none can."""
+    asks: tuple[object, object]
     match fact:
         case CountFact():
-            return ("count", fact.condition, None)
-        case ShapeFact() | DistinctFact():
-            return (fact.fact, None, None)
+            asks = (fact.condition, None)
+        case ShapeFact() | DistinctFact() | TimeFact() | CoreFact():
+            asks = (None, None)
         case VerdictFact() | LabelFact():
-            return (fact.fact, fact.model, None)
+            asks = (fact.model, None)
         case ReferenceFact():
-            return ("reference", str(fact.parent), None)
+            asks = (str(fact.parent), None)
         case RuleTrialFact():
-            return ("rule_trial", fact.rule.model_dump_json(), fact.where)
+            asks = (fact.rule.model_dump_json(), fact.where)
+        case SeedFact():
+            asks = (fact.seeding, fact.days)
         case _:
             return None
+    return (fact.fact, asks[0], asks[1])
+
+
+_RANKED_FACTS = frozenset({"volume", "reference", "time"})
+"""The facts the ranking of core tables reads."""
+_RANKED_CHANNELS = frozenset({Channel.RELATIONS, Channel.TIME, Channel.DISPOSITION})
+"""The decisions it reads."""
 
 
 # Requests: what each write takes. The API reads them from JSON bodies.
@@ -550,6 +564,8 @@ class AddSize(Decide):
     name: SizeName
     extends: SizeName | None = None
     seeds: dict[TablePattern, Condition] = Field(default_factory=dict[TablePattern, Condition])
+    follow: tuple[FollowEdge, ...] | None = None
+    """The child edges the size follows down, as ``subset.follow.down`` writes them."""
 
 
 class RemoveSize(Decide):
@@ -1536,7 +1552,7 @@ class Refine:
             if extends is not None and self.state.decision(SizeKey(extends), Channel.SIZES) is None:
                 message = f"{key} can't extend size/{extends}, which the survey doesn't have"
                 raise RefusedError(message)
-            choice = SizesChoice(extends=extends, seeds=request.seeds)
+            choice = SizesChoice(extends=extends, seeds=request.seeds, follow=request.follow)
             return self._choose(caller, key, choice, request)
 
     def remove_size(self, caller: Caller, request: RemoveSize) -> Written:
@@ -2309,7 +2325,42 @@ class Refine:
             self._police(written.subject)
         if isinstance(written, DecisionAccepted) and self._disposing.open:
             self._disposed()
+        if self.mode is not SessionMode.SURVEY and self._ranks(written):
+            self._rank(written)
         return written
+
+    def _ranks(self, event: Event) -> bool:
+        """Whether ``event`` changes what the ranking of core tables reads."""
+        match event:
+            case FactObserved() | FactContradicted():
+                seq = event.seq if isinstance(event, FactObserved) else event.fact
+                return self.state.facts[seq].fact.fact in _RANKED_FACTS
+            case DecisionAccepted() | DecisionSuperseded():
+                return self.state.decisions[event.decision].channel in _RANKED_CHANNELS
+            case _:
+                return False
+
+    def _rank(self, cause: Event) -> None:
+        """Rank the core tables again, and write each ``core`` fact that changed.
+
+        A changed fact contradicts the one before it, which flags the sizes
+        proposed from it stale, as any contradicted fact does.
+        """
+        found = seeding.changed(self.state, case_sensitive=self.case_sensitive)
+        for key, fact in sorted(found.items()):
+            written = self._append(
+                FactObserved(
+                    actor=self.actor,
+                    subject=key,
+                    fact=fact,
+                    evidence=(EventEvidence(event=cause.seq),),
+                    reasoning=(
+                        "the session ranked the core tables again, because what the ranking"
+                        " reads changed"
+                    ),
+                )
+            )
+            self._contradict_older(written.seq, fact)
 
     def _remember(self, event: Event) -> None:
         if event.subject is None:

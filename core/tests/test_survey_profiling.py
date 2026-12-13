@@ -242,6 +242,8 @@ class Script:
         default_factory=dict[tuple[TableName, ColumnName], list[str] | None]
     )
     """A sparse column's top-up; None times out."""
+    parents: dict[TableName, int | None] = field(default_factory=dict[TableName, int | None])
+    """Distinct references since any cutoff, per child table; None times out."""
 
 
 def slow(what: str) -> NoReturn:
@@ -280,6 +282,19 @@ class ScriptedProfile:
         counted = self.script.counts.get(table)
         if counted is None:
             slow("counting")
+        return (counted,) * len(cutoffs)
+
+    def parents_since(
+        self,
+        table: TableName,
+        column: ColumnName,
+        reference: ColumnName,
+        cutoffs: tuple[dt.datetime, ...],
+    ) -> tuple[int, ...]:
+        self.script.asked.append(f"parents {table}.{reference} by {column}")
+        counted = self.script.parents.get(table)
+        if counted is None:
+            slow("counting parents")
         return (counted,) * len(cutoffs)
 
     def newest(self, table: TableName, column: ColumnName) -> dt.datetime | None:

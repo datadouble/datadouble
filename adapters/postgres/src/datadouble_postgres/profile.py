@@ -267,6 +267,29 @@ class PostgresProfile:
         found = self.fetch(database_of(table), statement, params, f"counting rows of {table}")
         return tuple(int(str(value)) for value in found[0])
 
+    def parents_since(
+        self,
+        table: TableName,
+        column: ColumnName,
+        reference: ColumnName,
+        cutoffs: tuple[dt.datetime, ...],
+    ) -> tuple[int, ...]:
+        """Distinct references at or after each cutoff, in one range scan from the earliest."""
+        name = sql.Identifier(column)
+        counts = sql.SQL(", ").join(
+            sql.SQL("count(DISTINCT {}) FILTER (WHERE {} >= %s)").format(
+                sql.Identifier(reference), name
+            )
+            for _ in cutoffs
+        )
+        statement = sql.SQL("SELECT {} FROM {} WHERE {} >= %s").format(
+            counts, unqualified(table), name
+        )
+        params = (*cutoffs, min(cutoffs))
+        action = f"counting {table}'s parents by window"
+        found = self.fetch(database_of(table), statement, params, action)
+        return tuple(int(str(value)) for value in found[0])
+
     def newest(self, table: TableName, column: ColumnName) -> dt.datetime | None:
         """The latest value of ``column``."""
         statement = sql.SQL("SELECT max({0}) FILTER (WHERE isfinite({0})) FROM {1}").format(

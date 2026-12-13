@@ -3031,6 +3031,18 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 
 **Why:** Refining a large survey takes many small, similar writes, and finding the right button and rule for each is slow for someone new to the survey. A model can turn "fake these like `customers.email`" into those writes, but a model that wrote by itself would need rights no person granted it, and would skip the checks every write passes. Planning in the session and acting in the browser keeps the model's part a suggestion, keeps every write the act of the person who confirmed it, and needs no new rules about what the assistant may do.
 
+### 336. A survey finds the core table and proposes sizes seeded from it {#decision-336}
+
+**Decided:** A survey ranks candidate core tables from its facts and decisions, writes only the size `all`, and proposes smaller sizes seeded from each core table for a person to accept. [Sizes](using/survey.md#sizes) documents it.
+
+- **One ranking, run twice.** A pure function ranks tables by the rows, then the tables, that descend from them through child edges, over declared references, inferred references that hold, and accepted relations decisions. More than one table can be a core table. Small, rarely written tables that many tables refer to are lookups, copied whole. The survey runs it while profiling, to know which child to count, and again on the survey's state to record `core` facts. A refine session runs it again whenever a fact or decision it reads changes. A changed answer contradicts the old `core` facts, so what rests on them is flagged stale the usual way.
+- **Two ways per core table.** Seed the core table on its own time column, or seed its busiest time-stamped child and follow the core table's child edges down. Each way extends `all`, seeds the rest of the core table's tree with `FALSE`, and carries its `subset.follow.down` edges in a new, optional `follow` field of the sizes decision.
+- **Estimates are facts, sizes are proposals.** Profiling counts each way at each `--windows` window, while it has the source open, and records `seed` facts. The survey proposes one size per way at its default window and accepts none.
+- **The time column is visible and decidable.** Each table's chosen time column is a `time` fact with why it was chosen, and a `time` decision on the table overrides it for the ways and their conditions.
+- **Additive format.** The new facts, the `time` channel and the `follow` field have defaults, so a survey written before them loads, replays and renders the same specs. A size whose decision has no edges leaves `subset.follow` to the spec file.
+
+**Why:** A size per time window cut every table on its own clock. Its copies broke references, and its numbers said little about the copy people wanted, so the survey asked people to replace them anyway. Real sizes start from the table the data hangs off and follow references down, which needs the reference graph the survey already has. Ranking from the graph finds that table without a person naming it, and counting while profiling gives the estimate a person needs to pick a window. Which table and how far back depends on who uses the copy, so the survey proposes and a person decides. Running the same function in the refine session keeps the answer current as people fix references and time columns, without a new survey.
+
 ## Open
 
 No questions are open at present.

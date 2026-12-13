@@ -191,6 +191,16 @@ class MeteredProfile:
         """Counts only; no rows."""
         return self.inner.counts_since(table, column, cutoffs)
 
+    def parents_since(
+        self,
+        table: TableName,
+        column: ColumnName,
+        reference: ColumnName,
+        cutoffs: tuple[dt.datetime, ...],
+    ) -> tuple[int, ...]:
+        """Counts only; no rows."""
+        return self.inner.parents_since(table, column, reference, cutoffs)
+
     def newest(self, table: TableName, column: ColumnName) -> dt.datetime | None:
         """One value's time, read from an index; no rows."""
         return self.inner.newest(table, column)

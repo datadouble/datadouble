@@ -38,7 +38,7 @@ from pydantic import (
 from datadouble.catalog import ColumnKind, Limit
 from datadouble.classify import REASON_LENGTH, Judged, Kind
 from datadouble.locales import Detector
-from datadouble.names import FileDigest, SpecName, check_name
+from datadouble.names import ColumnName, FileDigest, SpecName, check_name
 from datadouble.spec import (
     ExpressionRule,
     FakerRule,
@@ -61,8 +61,10 @@ from datadouble.survey.keys import (
     TableKey,
     column_key,
     parse_key,
+    table_key,
 )
 from datadouble.survey.profiling import Signal, ValueClass
+from datadouble.survey.roots import CoreRole, Seeding
 
 FORMAT_VERSION: Literal[1] = 1
 """The format this release writes, and the only one it reads."""
@@ -120,6 +122,15 @@ def _column(value: object) -> ColumnKey:
     raise SubjectKeyError(message)
 
 
+def _table(value: object) -> TableKey:
+    if isinstance(value, TableKey):
+        return value
+    if isinstance(value, str):
+        return table_key(value)
+    message = f"a table key is a string, not {type(value).__name__}"
+    raise SubjectKeyError(message)
+
+
 def _code(value: object) -> CodeKey:
     if isinstance(value, CodeKey):
         return value
@@ -140,6 +151,9 @@ Subject = Annotated[SubjectKey, PlainValidator(_subject), PlainSerializer(str, r
 
 ColumnRef = Annotated[ColumnKey, PlainValidator(_column), PlainSerializer(str, return_type=str)]
 """A column key, written as a string."""
+
+TableRef = Annotated[TableKey, PlainValidator(_table), PlainSerializer(str, return_type=str)]
+"""A table key, written as a string."""
 
 CodeRef = Annotated[CodeKey, PlainValidator(_code), PlainSerializer(str, return_type=str)]
 """A code base key, written as a string."""
@@ -166,6 +180,9 @@ Condition = Annotated[str, Field(min_length=1, max_length=4000)]
 """A condition in the engine's own query language, written by an actor."""
 
 TablePattern = Annotated[str, Field(min_length=1, max_length=500, pattern=r"^\S+$")]
+
+FollowEdge = Annotated[str, Field(min_length=1, max_length=1000, pattern=r"^[^\r\n]+$")]
+"""A child edge as ``subset.follow.down`` writes it: ``parent -> child.column``."""
 """A table name or a glob, as a spec's seeds name tables."""
 
 ModelName = Annotated[str, Field(pattern=r"^[A-Za-z0-9._:/@+-]{1,200}$")]
@@ -471,6 +488,72 @@ class ReferenceFact(_Model):
     """Whether the schema declares the reference."""
 
 
+class TimeFact(_Model):
+    """The column that best says when a table's rows were written, and why it was chosen.
+
+    Profiling chooses a date or time column whose name doesn't suggest
+    personal data, such as ``dob``: one that leads an index first, then one
+    whose name says when a row was written, such as ``created_at``.
+    """
+
+    fact: Literal["time"] = "time"
+    column: ColumnName
+    indexed: bool = False
+    """Whether the column leads an index, so a window's rows are counted, not estimated."""
+    named: bool = False
+    """Whether its name says when a row was written or changed."""
+    newest: dt.datetime | None = None
+    """The newest value, to the day."""
+
+
+class Down(_Model):
+    """A child edge a copy follows down: from a parent table to a child table's column."""
+
+    parent: TableRef
+    child: ColumnRef
+
+
+class CoreFact(_Model):
+    """Where a table ranks as a core table, which the rest of the database descends from."""
+
+    fact: Literal["core"] = "core"
+    role: CoreRole
+    rank: Annotated[int, Field(ge=1)] | None = None
+    """1 for the best candidate; none for a lookup."""
+    tables: Count = 0
+    """Tables that descend from it through child edges."""
+    rows: Count = 0
+    """Rows of the table and of every table that descends from it; a lookup's own rows."""
+    share: Share = 0
+    """``rows`` as a share of every kept table's rows."""
+    referenced_by: Count = 0
+    """Tables that reference a lookup."""
+    down: tuple[Down, ...] = ()
+    """The child edges a size seeded from the table follows down."""
+    busiest: ColumnRef | None = None
+    """The column of its largest time-stamped child that references it."""
+
+
+class SeedFact(_Model):
+    """Roughly how big a copy seeded from a core table is, for one way and one time window."""
+
+    fact: Literal["seed"] = "seed"
+    seeding: Seeding
+    table: TableRef
+    """The seeded table: the core table, or its busiest child."""
+    column: ColumnName
+    """The seeded table's time column."""
+    days: Annotated[int, Field(ge=1)]
+    condition: Condition
+    """The seed's condition, as the spec writes it."""
+    selected: Count
+    """The core table's rows the seed selects."""
+    rows: Count
+    bytes: Count
+    estimated: bool = False
+    """Whether ``selected`` was estimated rather than counted."""
+
+
 class CodeUseFact(_Model):
     """A place where code uses the subject."""
 
@@ -556,7 +639,10 @@ type Fact = Annotated[
     | ExampleFact
     | ReferenceFact
     | CodeUseFact
-    | RuleTrialFact,
+    | RuleTrialFact
+    | TimeFact
+    | CoreFact
+    | SeedFact,
     Field(discriminator="fact"),
 ]
 
@@ -572,6 +658,7 @@ class Channel(StrEnum):
     HANDLING = "handling"
     RELATIONS = "relations"
     POLICY = "policy"
+    TIME = "time"
 
 
 class Disposition(StrEnum):
@@ -621,6 +708,9 @@ class SizesChoice(_Model):
     channel: Literal["sizes"] = "sizes"
     extends: SizeName | None = None
     seeds: dict[TablePattern, Condition] = Field(default_factory=dict[TablePattern, Condition])
+    follow: tuple[FollowEdge, ...] | None = None
+    """The child edges the size follows down, as ``subset.follow.down`` writes them. Without
+    them, the spec file's own ``subset.follow`` stays as written."""
 
 
 class DispositionChoice(_Model):
@@ -711,6 +801,13 @@ class RelationsChoice(_Model):
     """The reference holds only for child rows that match this condition."""
 
 
+class TimeChoice(_Model):
+    """The table's time column, which seeds and estimates by time use; none says it has none."""
+
+    channel: Literal["time"] = "time"
+    column: ColumnName | None = None
+
+
 class Selector(_Model):
     """Which subjects a policy decides: every condition it gives must hold.
 
@@ -759,7 +856,7 @@ class PolicyChoice(_Model):
 
 
 type Choice = Annotated[
-    SizesChoice | DispositionChoice | HandlingChoice | RelationsChoice | PolicyChoice,
+    SizesChoice | DispositionChoice | HandlingChoice | RelationsChoice | PolicyChoice | TimeChoice,
     Field(discriminator="channel"),
 ]
 
@@ -810,8 +907,8 @@ def _decision_kind(value: object) -> DecisionKind:
         return DecisionKind(found, _VARIANTS[found](variant))
     except (KeyError, ValueError):
         message = (
-            f"{value!r} is not a decision kind: a channel (sizes, disposition, handling or"
-            " relations), or handling/METHOD or disposition/DISPOSITION, such as"
+            f"{value!r} is not a decision kind: a channel (sizes, disposition, handling,"
+            " relations or time), or handling/METHOD or disposition/DISPOSITION, such as"
             " handling/false_alarm"
         )
         raise ValueError(message) from None

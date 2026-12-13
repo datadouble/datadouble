@@ -52,7 +52,7 @@ from starlette.responses import (
 )
 from starlette.routing import Route
 
-from datadouble.survey import rights
+from datadouble.survey import rights, seeding
 from datadouble.survey.access import (
     AuthError,
     Authorize,
@@ -1590,6 +1590,12 @@ class _Api:
         body = await self._body(request, Decide)
         return await self._wrote(lambda: self.refine.undo(caller, seq, body))
 
+    async def core(self, request: Request, caller: Caller) -> Response:
+        del request, caller
+        with self.refine.reading() as state:
+            body = seeding.as_json(state)
+        return JSONResponse(body)
+
     async def add_size(self, request: Request, caller: Caller) -> Response:
         body = await self._body(request, AddSize)
         return await self._wrote(lambda: self.refine.add_size(caller, body))
@@ -1838,6 +1844,7 @@ def application(
         route("/changes", api.changes, get),
         route("/changes/{id}/undo", api.undo, post),
         route("/sizes", api.add_size, post),
+        route("/core", api.core, get),
         route("/sizes/remove", api.remove_size, post),
         route("/patterns", api.add_pattern, post),
         route("/patterns/remove", api.remove_pattern, post),

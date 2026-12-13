@@ -261,6 +261,15 @@ def column_key(text: str) -> ColumnKey:
     return ColumnKey(TableKey(parts[:-1]), ColumnName(parts[-1]))
 
 
+def table_key(text: str) -> TableKey:
+    """Parse a table key, such as ``crm.contacts``, with however many parts it has."""
+    parts, rest = _parts(text)
+    if rest:
+        message = f"{text!r} is not a table key: write the table's parts, joined with dots"
+        raise SubjectKeyError(message)
+    return TableKey(parts)
+
+
 def parse_key(text: str, table_parts: int) -> SubjectKey:
     """Parse a subject key, for a source whose table names have ``table_parts`` parts."""
     prefixed = _prefixed(text)
