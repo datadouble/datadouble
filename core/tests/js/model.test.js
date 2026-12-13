@@ -872,6 +872,42 @@ test(
   },
 );
 
+test("the path to a subject names its table's source only when asked, and only when known", () => {
+  const tree = model.buildTree(
+    [
+      summary("crm.contacts", "table", null, { source: "billing" }),
+      summary("crm.contacts.email", "column", "crm.contacts"),
+      summary("crm.leads.id", "column", "crm.leads"),
+    ],
+    2,
+  );
+  const email = tree.nodes.get("crm.contacts.email");
+  assert.deepEqual(model.crumbs(email), ["crm", "contacts"]);
+  assert.deepEqual(model.crumbs(email, true), ["billing", "crm", "contacts"]);
+  assert.deepEqual(model.crumbs(tree.nodes.get("crm.contacts"), true), ["billing", "crm"]);
+  // A table whose source the session hasn't learned shows without one.
+  assert.deepEqual(model.crumbs(tree.nodes.get("crm.leads.id"), true), ["crm", "leads"]);
+  // A database is above every table, so it has no source of its own.
+  assert.deepEqual(model.crumbs(tree.nodes.get("crm.contacts").parent, true), []);
+});
+
+test("a proposed handling says why: the judge's verdict and why that kind gets it", () => {
+  const verdict = { id: 41, fact: { fact: "verdict", kind: "free_text", confidence: 0.875, agreed: 2, calls: 3, model: "judge-small" } };
+  const choice = model.suggestHandling("free_text", "notes");
+  assert.equal(
+    model.whySuggested(verdict, choice),
+    "The judge model judge-small reads the column as free text, 88% sure; 2 of 3 calls agreed (fact 41)." +
+      " Free text can mention anyone, so a scrub replaces the emails, phone numbers, names and addresses it finds and keeps the rest." +
+      ` Proposed: ${model.describeChoice(choice)}.`,
+  );
+  const none = { id: 7, fact: { fact: "verdict", kind: "none", confidence: 1, agreed: 3, calls: 3, model: "judge-small" } };
+  assert.match(model.whySuggested(none, { channel: "handling", method: "keep_real" }), /holds nothing personal, so its real values can be kept\. Proposed: keep real\.$/);
+  for (const kind of ["person", "email", "phone_number", "address", "national_id", "payment_card", "date_of_birth", "ip_address", "credential"]) {
+    const each = { id: 1, fact: { ...verdict.fact, kind } };
+    assert.doesNotMatch(model.whySuggested(each, model.suggestHandling(kind)), /holds nothing personal/);
+  }
+});
+
 test("a verdict suggests a handling, narrowed by the column's name", () => {
   const fake = (faker) => ({ channel: "handling", method: "fake", rule: { faker } });
   assert.deepEqual(model.suggestHandling("person"), fake("name"));

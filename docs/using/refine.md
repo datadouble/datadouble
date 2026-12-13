@@ -1054,7 +1054,11 @@ answer. A node's children appear a hundred at a time, so a survey
 of thousands of columns opens as fast as a small one. The arrow keys move
 through the tree, and right and left open and close a node.
 
-Clicking a subject opens its details on the right: its facts as counts and
+Clicking a subject opens its details on the right, under the path to it:
+its database, schema and table, and first, when the spec has more than one
+source, the source that holds the table. The session reads the sources'
+catalogs to learn that once it starts, so for a moment, or if a source
+can't be reached, the path has no source. The details show its facts as counts and
 shapes, its handling or disposition, its questions, every decision with its
 reasoning and evidence, and its history. A banner says when someone has
 [claimed](#claims) it, and when a [lock](#locks) holds it.
@@ -1100,8 +1104,10 @@ a real value. Each request spends your [budget](#budgets).
 
 - **Propose a handling** asks for a verdict on the column, then proposes
   the handling that verdict suggests, resting on it, for a person to accept
-  or reject. When the verdict fits the current handling, it says so and
-  proposes nothing.
+  or reject. The proposal's reasoning says why, beside it: which model read
+  the column as what kind, how sure it was and how many of its calls
+  agreed, and why that kind gets that handling. When the verdict suggests
+  the current handling, it says so and proposes nothing.
 - **Show synthetic values** asks the judge for a few examples of what the
   column holds, checked against the sampled values' shape, and shows them
   marked as made up, with how many sampled values each was checked against.

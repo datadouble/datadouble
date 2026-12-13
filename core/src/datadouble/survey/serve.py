@@ -507,7 +507,7 @@ def _summary(
     currents: _Currents,
     when: Callable[[int], str],
     rewritten: _Rewritten,
-) -> JsonValue:
+) -> dict[str, JsonValue]:
     decisions = [state.decisions[seq] for seq in record.decisions]
     current = currents.get(record.key, {})
     return {
@@ -1263,7 +1263,10 @@ class _Api:
                 record for record in state.walk() if under is None or _within(record.key, under)
             ]
             found = [
-                _summary(state, record, currents, self._when, rewritten)
+                {
+                    **_summary(state, record, currents, self._when, rewritten),
+                    "source": self.refine.source_of(record.key),
+                }
                 for record in inside
                 if not unresolved or _unresolved(state, record)
             ]
@@ -1302,7 +1305,12 @@ class _Api:
                 )
             body: JsonValue = {
                 **_as_dict(
-                    _summary(state, record, _current_of(state, record), self._when, rewritten)
+                    {
+                        **_summary(
+                            state, record, _current_of(state, record), self._when, rewritten
+                        ),
+                        "source": self.refine.source_of(record.key),
+                    }
                 ),
                 "covered": _coverage(covered),
                 "claim": claim,

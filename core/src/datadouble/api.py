@@ -1365,6 +1365,30 @@ def _catalog_of(spec: Spec, registry: Registry) -> Callable[[], Catalog]:
     return read
 
 
+def _learn_sources(
+    refine: refining.Refine, spec: Spec, registry: Registry, note: Callable[[str], None]
+) -> None:
+    """Tell the session which source holds each table, so the web view can name it.
+
+    A spec with one source needs no connection for that (:meth:`Refine.source_of`).
+    With several, a thread reads their catalogs while the session serves;
+    until it has, and if it fails, tables have no source.
+    """
+    if len(spec.sources) == 1:
+        return
+
+    def learn() -> None:
+        try:
+            refine.table_sources = sourcing.table_sources(
+                spec, registry, refine.state.header.table_parts
+            )
+        except (EngineError, SurveyError, OSError) as error:
+            # An engine's errors are safe to show; tables are left without a source.
+            note(f"the sources' catalogs couldn't be read, so tables name no source: {error}")
+
+    threading.Thread(target=learn, name="table-sources", daemon=True).start()
+
+
 def _sources(
     refine: refining.Refine,
     spec: Spec,
@@ -1447,6 +1471,7 @@ def _refine_serve(
         refine.restart_help = restart_help
         if spec is not None:
             refine.variables = sourcing.connection_variables(spec)
+            _learn_sources(refine, spec, registry, note)
         judging = None
         if spec is not None:
             judging = _sources(refine, spec, registry, (request, stack), note)

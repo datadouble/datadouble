@@ -144,7 +144,8 @@ Each summary has the subject's `key`, its `kind` (`table`, `column`, `path`,
 its `current` decision on each channel, the ids of its `proposed`, `stale`,
 `unreviewed` and `adopted` decisions, its open `questions`, its running `inquiries`,
 whether it is `unresolved`, the hooks that rewrite it as `rewritten_by`,
-and its `live` decisions, the proposed and accepted ones, in brief:
+for a table the `source` that holds it, and its `live` decisions, the
+proposed and accepted ones, in brief:
 
 | Field | Holds |
 | --- | --- |
@@ -161,6 +162,11 @@ the pattern's key, its `glob`, its `disposition` and the pattern's
 `decision`. A table a spec excludes only by a pattern has no decision of its
 own, and this is how a client knows it is decided. The session matches
 patterns with its spec's `case_sensitive` setting.
+
+A table's `source` is the name of the spec's source that holds it. A spec
+with one source holds every table there. With several, the session reads
+their catalogs once it starts, and `source` is `null` until it has, and for
+good if a source can't be reached. It is `null` for every other subject.
 
 A column an `after_transform` hook declares in its `rewrites` is handled by
 that hook, and `rewritten_by` lists each such hook in the order they run:

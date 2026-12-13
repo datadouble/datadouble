@@ -22,7 +22,13 @@ from datadouble.runtime import ContainerRuntime
 from datadouble.spec import Locale, Spec, parse_spec
 from datadouble.survey.inquiries import InquiryError, shape
 from datadouble.survey.keys import ColumnKey, PathKey, SizeKey, TableKey
-from datadouble.survey.source import SpecSource, read_catalog, start_judge, table_of
+from datadouble.survey.source import (
+    SpecSource,
+    read_catalog,
+    start_judge,
+    table_of,
+    table_sources,
+)
 from datadouble.survey.state import SurveyError
 from fake_engine import FakeEngine, FakeRuntime, FakeSession
 from fakes import FakeSource
@@ -230,6 +236,15 @@ def test_the_catalog_is_every_sources_merged() -> None:
         str(table.name) for table in CATALOG.tables
     ]
     assert found.opened == ["primary", "archive", "closed archive", "closed primary"]
+
+
+def test_each_table_is_named_with_the_source_that_holds_it() -> None:
+    found = engine()
+    named = table_sources(spec(), Registry(engines={"fake": lambda: found}, stores={}), 2)
+    assert named == {TableKey(table.name.parts[-2:]): "archive" for table in CATALOG.tables}
+    assert CONTACTS in named
+    # A survey whose keys have more parts than the tables' names names none of them.
+    assert table_sources(spec(), Registry(engines={"fake": lambda: found}, stores={}), 4) == {}
 
 
 def test_a_database_two_sources_hold_is_refused() -> None:

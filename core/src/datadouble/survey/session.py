@@ -47,6 +47,7 @@ from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import IO, TYPE_CHECKING, Annotated, Protocol, Self
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
@@ -766,6 +767,9 @@ class Refine:
     Use :meth:`start`. Every method is safe to call from any thread.
     """
 
+    table_sources: Mapping[TableKey, str] = MappingProxyType({})
+    """The source that holds each table, once the session has read its sources' catalogs."""
+
     def __init__(
         self,
         held: tuple[Path, Survey, SessionLock],
@@ -1017,6 +1021,14 @@ class Refine:
         """What the judge model made of each hook the parser couldn't read, so far."""
         with self._mutex:
             return dict(self._readings)
+
+    def source_of(self, key: SubjectKey) -> str | None:
+        """The name of the source that holds a table, or None for another subject or if unknown."""
+        if not isinstance(key, TableKey):
+            return None
+        # A spec with one source holds every table there, so it needs no catalog for that.
+        only = next(iter(self.variables)) if len(self.variables) == 1 else None
+        return self.table_sources.get(key, only)
 
     def read_hooks(self, reader: HookReader, model: str | None) -> None:
         """Have the judge model read each ``after_transform`` hook the parser couldn't.
