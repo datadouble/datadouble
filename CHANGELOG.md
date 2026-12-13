@@ -156,11 +156,8 @@ entry here says how to move to it.
   It shows the survey as one tree of databases, schemas, tables, columns and
   JSON paths. Each node shows its decisions, who made them and when, and
   opens to their reasoning and evidence, its facts as counts and shapes, its
-  questions and its audit trail. Toggles show or hide each level and show
-  only what is unresolved, a filter finds what no person has reviewed or what
-  changed since the session opened or the last pull, and both are kept in
-  the address so a view can be shared. A person with the owner's role
-  accepts and rejects proposals from it, each with a reason. A Sign out
+  questions and its audit trail, and what it shows is kept in the address
+  so a view can be shared. A Sign out
   button ends the browser's sign-in, and when a sign-in ends for any reason
   the page says so and stops rather than reconnect. The page is
   plain HTML, CSS and JavaScript modules in the core package, loads nothing
@@ -358,6 +355,30 @@ entry here says how to move to it.
   it used, and the MCP server's `get_budgets` passes it on. The
   [refine session](https://datadouble.tightlinesoftware.com/using/refine/#budgets)
   page describes them.
+- **The web view decides, previews and asks the assistant**
+  ([#316](https://github.com/datadouble/datadouble/issues/316),
+  [#320](https://github.com/datadouble/datadouble/issues/320),
+  [#307](https://github.com/datadouble/datadouble/issues/307),
+  [#317](https://github.com/datadouble/datadouble/issues/317)).
+  The page has tabs for the schema, sources, sizes, table patterns and,
+  when the session has them, code and hooks, each with how many of its
+  subjects wait for a person. Every subject has one status, shown by color,
+  icon and word, and chips choose which statuses the schema tree shows; a
+  name filter takes globs. Whoever decides at a subject accepts, rejects,
+  changes, confirms and locks from the page, and a contributor proposes;
+  every change can be undone from its message or from the Changes drawer.
+  The row preview is a grid with a fixed header, resizable columns, an
+  inspector for whole values and JSON, and keyboard navigation, and it asks
+  before the first real values each time the page loads. An assistant
+  panel proposes a handling from a verdict, shows checked synthetic
+  examples, says how code uses a column, estimates sizes and suggests
+  patterns for dead tables. `POST /assistant` turns a request in plain
+  words into a plan of the same API calls, using the session's judge model
+  and never a value; the page shows the plan and sends it, as the person,
+  only once they confirm. The Access drawer shows claims, budgets, roles,
+  agents' grants and locks, and lets an owner change them. The
+  [refine session](https://datadouble.tightlinesoftware.com/using/refine/#web-view)
+  page describes it.
 ### Changed
 
 - **`datadouble survey` replaces `datadouble discover`**
