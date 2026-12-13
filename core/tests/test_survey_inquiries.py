@@ -119,20 +119,22 @@ CONTACT_EMAIL = PathKey(PROFILE, "$.contact.email")
 LEAD_PHONE = PathKey(PAYLOAD, "$.phone")
 
 # Distinctive values: none of them may appear in any answer, or in the events an answer makes.
+# They are made-up names no fake draws from its lists, since a stand-in or fake that happened
+# to share one would look like a leak.
 
 PEOPLE = [
     ("Zebediah", "Quarrington"),
-    ("Philippa", "Vantongeren"),
-    ("Octavius", "Brannigan"),
-    ("Marisol", "Fitzwilliam"),
-    ("Thaddeus", "Okonkwo"),
-    ("Ingeborg", "Lindqvist"),
-    ("Leopoldo", "Castellanos"),
-    ("Wilhelmina", "Abernathy"),
-    ("Cornelius", "Pemberton"),
-    ("Anastasia", "Volkonsky"),
-    ("Bartholomew", "Featherstone"),
-    ("Genevieve", "Montgomery"),
+    ("Philomesta", "Vantongeren"),
+    ("Octaviel", "Brannigan"),
+    ("Marisolde", "Fitzwilliam"),
+    ("Thadderick", "Okonkwesi"),
+    ("Ingebrette", "Lindqvarra"),
+    ("Leopardo", "Castellanzo"),
+    ("Wilhelmetta", "Abernathby"),
+    ("Corneliath", "Pemberton"),
+    ("Anastarnia", "Volkonsky"),
+    ("Bartholdric", "Featherstone"),
+    ("Genevrielle", "Montgomeran"),
 ]
 
 
