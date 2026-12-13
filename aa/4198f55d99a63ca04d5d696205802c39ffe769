@@ -1,0 +1,122 @@
+CHANGELOG.md
+  s_41bda92defa539::t_6c47c46879404d 201-210
+  s_41bda92defa539::t_28b532b9a03d26 211-219
+  s_41bda92defa539::t_60308de7f9713a 454-469
+Makefile
+  s_41bda92defa539::t_dda7968180309d 4,220-229
+core/src/datadouble/survey/profiling.py
+  s_41bda92defa539::t_d9774dee9de682 76,79,894,896-897,899,901,903-908,910-911
+core/src/datadouble/survey/ui/app.css
+  s_41bda92defa539::t_014e260c853fe9 141,144-145,175-176,258-260
+  s_41bda92defa539::t_cd72147a24103b 146
+  s_41bda92defa539::t_b8f82fb0088351 113
+  s_41bda92defa539::t_2f0828e885bfb0 114
+core/src/datadouble/survey/ui/app.js
+  s_41bda92defa539::t_acbfb39fa35a63 1783,1785,2092-2096,2714,2716,2718-2725,3035-3039,3041
+  s_41bda92defa539::t_da3b71a973acfd 844,892-894,913-938,1177-1180,1188,1383,1411,1414
+  s_41bda92defa539::t_95d1d3b1f0968c 1156,1174
+  s_41bda92defa539::t_02c269fe6aa2ad 1063
+  s_41bda92defa539::t_ff22ed8c637e9b 603,1322-1323,1363,1971
+  s_41bda92defa539::t_44006a2d7f74cb 825
+  s_41bda92defa539::t_c6f0fe01d93c80 700,723
+core/src/datadouble/survey/ui/model.js
+  s_41bda92defa539::t_b9048b980933b9 1048-1049
+  s_41bda92defa539::t_c77e7f42c38362 218,302-305,324-357,368,411-413,418-420,446-448,542-543,691,696,800,802-803,883-887
+  s_41bda92defa539::t_3cc5b1c42345e9 960-964,966-969,971-977
+  s_41bda92defa539::t_3643efd58aac25 366-367,377,408-410,616,790-796,798-801,804-809,813-815,817-821,823-825,827-838,848-852,854-855,857,877-878
+  s_41bda92defa539::t_04b599bc5a2a39 715-724,750-754
+  s_41bda92defa539::t_45ca7ef6f72d31 810-812,822,826,839-847,853,856,858
+  s_41bda92defa539::t_c31351c5ceacf7 621-625,691-707
+core/tests/js/model.test.js
+  s_41bda92defa539::t_4ea7fc94a77a81 750
+  s_41bda92defa539::t_2e370825070700 191,193-194,196-200,206-241,243-244,246-247,253-256,258-259,261-263,310-311,314,332-334,406-407,436-437,450,452-453,456,462
+  s_41bda92defa539::t_b0b51728e34cbe 853-856,858
+  s_41bda92defa539::t_8690b41a5dd013 242,245,248,257,260,291-301,324,335-337,460-461,587,594,596,661,668-669,671-674,1488
+  s_41bda92defa539::t_86ee201d0f432e 264-274
+  s_41bda92defa539::t_642770a380734f 249-252,408,440,659-660,662-667,670
+  s_41bda92defa539::t_e3a6a18202d012 275-290
+core/tests/test_survey_profiling.py
+  s_41bda92defa539::t_1e60cc580a4e5d 32,35,846-849
+dev/screenshots/generate.py
+  s_41bda92defa539::t_02b4471f6d9b78 1-356,363-479,482-484,495-497,505-507,514-520,522-527,532,540-621
+  s_41bda92defa539::t_d234d1744268b5 357-362,485-486,488-489
+dev/screenshots/model.py
+  s_41bda92defa539::t_cc7147b0d81f4e 1-21,38,42-104,112-113,115-158
+dev/screenshots/shop.sql
+  s_41bda92defa539::t_fe7022a470e4aa 1-193
+dev/screenshots/shots.py
+  s_41bda92defa539::t_d8b5098f295539 1-63,66-79,81-129,131-133,136-138,140-142,144-193,210-219,221-228,256-268,280-353,355-370,410-447
+  s_41bda92defa539::t_bc69ba7affa112 130,143,236-257
+  s_41bda92defa539::t_b66cdf4e6f31e0 139
+  s_41bda92defa539::t_1c1db10f3d04bc 80,220,229-233
+  s_41bda92defa539::t_7052853da7c6ce 64-65,134-135
+docs/project/screenshots.md
+  s_41bda92defa539::t_1cff1ddf9b08c9 1-74,76-79,82-87,90,92-130,135-143
+  s_41bda92defa539::t_df2a3e30ebb550 81
+  s_41bda92defa539::t_805f229b94ea1e 80,91
+  s_41bda92defa539::t_3943037b14cc3d 75
+  s_41bda92defa539::t_53528fb4c8b1c1 131-132
+  s_41bda92defa539::t_475ebb6fa44695 1-5,9,13,16,18,23,29,39,71-73
+docs/using/refine.md
+  s_41bda92defa539::t_b95376c5cd271b 1285-1286,1329-1330,1373-1374
+  s_41bda92defa539::t_f482d1834144d8 1144,1157-1158,1168-1178,1240-1241,1243-1244
+  s_41bda92defa539::t_5ff7ff30d53280 1232-1235
+  s_41bda92defa539::t_d0322afc0f9af6 1133-1135,1139-1142,1159-1161,1166-1167,1194-1200
+  s_41bda92defa539::t_9d5130675aa3c9 1117-1125
+  s_41bda92defa539::t_c8ea16d9478d30 1162-1165
+  s_41bda92defa539::t_f6e5db5a1c68c4 1150-1156
+pyproject.toml
+  s_41bda92defa539::t_05b3f59a444cca 107,124-131
+uv.lock
+  s_41bda92defa539::t_7455aed7c9a40d 800-803,843-846,892-948,1481-1561
+zensical.toml
+  s_41bda92defa539::t_38e80b237d5edc 66
+  s_41bda92defa539::t_69925cef4a0a90 19-23,25,31,37-56,63
+core/src/datadouble/survey/serve.py
+  s_41bda92defa539::t_bb8eda62c7401a 90,465-474,542,602
+core/tests/js/fixtures.js
+  s_41bda92defa539::t_f8fb26a892fb70 34,77
+  s_41bda92defa539::t_3ba5c6d5d4823f 35,76
+core/tests/test_survey_changes.py
+  s_41bda92defa539::t_f1ce75513ee2d3 24,45,52,641-663
+docs/using/refine-api.md
+  s_41bda92defa539::t_cae8143ccc6ccd 146-148
+README.md
+  s_41bda92defa539::t_f83e2e0dc592ac 7-63,65-113,138-154,181-190,192,202
+docs/architecture.md
+  s_41bda92defa539::t_97aba774dff2e4 6-7,42-59
+docs/concepts.md
+  s_41bda92defa539::t_8e66827eed146b 1-393
+docs/index.md
+  s_41bda92defa539::t_68da1b432c7513 11,14-97,99-173,180-181
+docs/llms.txt
+  s_41bda92defa539::t_61eb1ea69aacde 1-41
+docs/using/index.md
+  s_41bda92defa539::t_21e750d55c0c97 1,3-5,7-11,13,15-17,21-25,27,30-32,37-38,42-43,49-56
+docs/using/quickstart.md
+  s_41bda92defa539::t_58e98af3bc9fc2 22-28,665-666
+docs/using/survey-and-refine.md
+  s_41bda92defa539::t_24cb09206d8cb5 1-686
+skills/datadouble-pipeline/SKILL.md
+  s_41bda92defa539::t_458ffc1ccfc28c 84-85
+skills/datadouble-refine/SKILL.md
+  s_41bda92defa539::t_a93e4d2affbf81 17-20
+skills/datadouble-survey/SKILL.md
+  s_41bda92defa539::t_53aaecf5c30dbb 19-22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.3",
+  "base_commit_sha": "aa4198f55d99a63ca04d5d696205802c39ffe769",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
