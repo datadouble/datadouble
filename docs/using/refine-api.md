@@ -496,7 +496,7 @@ reads them from the log, so a restart keeps them.
 | `replaced` | For a change that replaced a decision, that decision's id and choice; otherwise null. |
 | `events` | The sequence numbers of the events it wrote. |
 | `undone_by` | The first event of its undo, once it is undone; otherwise null. |
-| `can_undo`, `why_not` | Whether the caller can undo it now, and if not, why. |
+| `can_undo`, `why_not` | Whether the caller can undo it now, and if not, why, in plain words that name who and when rather than event or decision numbers, such as "a later change on crm.contacts.email handling, by ana@example.com at 2026-12-11 10:05 UTC, came after it; undo that first". |
 
 ### `POST /changes/{id}/undo` {#post-undo}
 

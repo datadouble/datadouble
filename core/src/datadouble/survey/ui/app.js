@@ -1514,11 +1514,21 @@ function questionsCard(node, detail) {
   );
 }
 
+/** Plain words for something the survey numbered, with the number kept in a tooltip. */
+function traced(described) {
+  return el("span", { class: "traced", title: described.title }, described.text);
+}
+
+function tracedList(items) {
+  return items.map((item, index) => [index > 0 ? "; " : "", traced(item)]);
+}
+
 function decisionsCard(node, detail) {
   const key = node.key;
   if (detail.decisions.length === 0) {
     return null;
   }
+  const context = model.contextOf(detail);
   return el(
     "details",
     { class: "card" },
@@ -1527,7 +1537,7 @@ function decisionsCard(node, detail) {
       el(
         "div",
         { class: "decision" },
-        el("div", {}, el("b", {}, `#${decision.id} ${decision.channel}: ${model.describeChoice(decision.choice)}`), ` · ${decision.status}${decision.review ? `, ${decision.review}` : ""}`),
+        el("div", {}, el("b", { title: `decision ${decision.id}` }, `${decision.channel}: ${model.describeChoice(decision.choice)}`), ` · ${decision.status}${decision.review ? `, ${decision.review}` : ""}`),
         el(
           "div",
           { class: "hint" },
@@ -1536,14 +1546,15 @@ function decisionsCard(node, detail) {
           decision.decided_by ? `; ${decision.status === "rejected" ? "rejected" : "accepted"} by ${model.describeActor(decision.decided_by)}${decision.decided_by.kind === "agent" ? " under an owner's grant, so unreviewed until a person accepts it again" : ""}` : "",
         ),
         decision.reasoning ? el("div", {}, decision.reasoning) : null,
-        decision.stale.length > 0 ? el("div", {}, pill("stale", `⟳ rests on ${decision.stale.join(", ")}, which changed`)) : null,
-        decision.evidence.length > 0 ? el("div", { class: "hint" }, `Evidence: ${decision.evidence.map(model.describeEvidence).join("; ")}`) : null,
+        decision.stale.length > 0 ? el("div", {}, pill("stale", "⟳ rests on something that changed: "), tracedList(decision.stale.map((seq) => model.describeSeq(seq, context)))) : null,
+        decision.evidence.length > 0 ? el("div", { class: "hint" }, "Evidence: ", tracedList(decision.evidence.map((item) => model.describeEvidence(item, context)))) : null,
       ),
     ),
   );
 }
 
 function historyCard(detail) {
+  const context = model.contextOf(detail);
   return el(
     "details",
     { class: "card" },
@@ -1555,7 +1566,8 @@ function historyCard(detail) {
         el(
           "li",
           {},
-          `#${event.seq} ${model.shortTime(event.at)} · ${event.type} by ${model.describeActor(event.actor)}`,
+          `${model.shortTime(event.at)} · `,
+          traced(model.describeEvent(event, context)),
           event.reasoning ? el("div", { class: "reasoning" }, event.reasoning) : null,
         ),
       ),
@@ -2946,7 +2958,7 @@ function hooksTab() {
                 el(
                   "div",
                   { class: "hh" },
-                  el("span", { class: "num" }, `#${hook.number}`),
+                  el("span", { class: "num", title: "The order it runs in" }, `${hook.number}.`),
                   el("span", {}, hook.name ?? "unnamed hook"),
                   el("span", { class: "spacer" }),
                   (hook.rewrites ?? []).length === 0 ? el("span", { class: "pill" }, "rewrites nothing") : [el("span", { class: "hint" }, "rewrites "), (hook.rewritten ?? hook.rewrites).map((key, index) => [index > 0 ? ", " : "", subjectLink(key)])],
@@ -2971,7 +2983,7 @@ function hooksTab() {
 function explainHook(hook) {
   const key = `tab:${state.view.tab}`;
   const sql = hook.sql.length > 1500 ? `${hook.sql.slice(0, 1500)}…` : hook.sql;
-  ask(null, key, `Explain hook ${hook.number}${hook.name ? ` (${hook.name})` : ""}, which declares it rewrites ${(hook.rewrites ?? []).join(", ") || "nothing"}. Its SQL:\n${sql}`).catch(shown("The assistant couldn't answer"));
+  ask(null, key, `Explain the hook ${hook.name ? `"${hook.name}"` : `that runs ${hook.number} in its stage`}, which declares it rewrites ${(hook.rewrites ?? []).join(", ") || "nothing"}. Its SQL:\n${sql}`).catch(shown("The assistant couldn't answer"));
 }
 
 // The Changes drawer
@@ -3140,7 +3152,7 @@ function accessDrawer() {
       el(
         "li",
         {},
-        `🔒 ${lock.subject ?? (lock.decision ? `decision ${lock.decision}` : `policy ${lock.policy}`)} · ${model.describeActor(lock.by)}${lock.agents ? " (an agent's)" : ""}: ${lock.reasoning} `,
+        `🔒 ${lock.subject ?? (lock.decision ? "a decision" : `policy ${lock.policy}`)} · ${model.describeActor(lock.by)}${lock.agents ? " (an agent's)" : ""}: ${lock.reasoning} `,
         canLift(lock) ? button("Lift", () => liftLock(lock, lock.subject), { class: "btn small" }) : null,
       ),
     ),

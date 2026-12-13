@@ -27,6 +27,7 @@ code, .mono, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; 
 .skip:focus { left: 8px; }
 .muted, .hint { color: var(--muted); }
 .hint { font-size: 12px; }
+.traced[title]:not([title=""]) { text-decoration: underline dotted; text-underline-offset: 2px; }
 [hidden] { display: none !important; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 

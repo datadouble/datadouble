@@ -10,6 +10,7 @@ by a ``file://`` URL, so no test reaches the network.
 import dataclasses
 import json
 import os
+import re
 import subprocess
 from collections.abc import Iterator, Mapping
 from pathlib import Path
@@ -528,7 +529,7 @@ def test_adding_and_removing_a_code_base_are_changes_undo_takes_back(
     assert not (refine.directory / "code" / "web-app.git").exists()
     assert _changed(refine, change.id) == (
         dataclasses.replace(change, undone=undone.event.seq),
-        f"event {undone.event.seq} already undid it",
+        "it was already undone",
     )
     # A removal is undone too: the code base comes back where and as it was read,
     # at the revision it left, with its uses.
@@ -537,8 +538,10 @@ def test_adding_and_removing_a_code_base_are_changes_undo_takes_back(
         ANA, "web-app", Note(reasoning="r", if_version=refine.version(key))
     )
     blocked = _changed(refine, again.event.seq)[1]
-    assert (
-        blocked == f"change {removed.event.seq} came after it on code base web-app; undo that first"
+    assert re.fullmatch(
+        f"a later change on code base web-app, by {ANA.actor.id} at "
+        r"\d{4}-\d\d-\d\d \d\d:\d\d UTC, came after it; undo that first",
+        blocked or "",
     )
     gone, why = _changed(refine, removed.event.seq)
     assert (gone.kind, gone.before, gone.events, why) == (

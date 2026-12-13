@@ -1145,18 +1145,97 @@ export function describeCoverage(covered) {
     return null;
   }
   const what = covered.disposition === "exclude" ? "Excluded" : "Copied without rows (structure_only)";
-  return `${what} by the table pattern ${covered.glob} (${covered.pattern}, decision ${covered.decision})`;
+  return `${what} by the table pattern ${covered.glob}`;
 }
 
-/** One piece of evidence: another event, a place in code, or a scan finding's count. */
-export function describeEvidence(item) {
+/** A fact in a phrase a person reads, such as "judge read it as free text, 0.62". */
+export function plainFact(fact) {
+  switch (fact.fact) {
+    case "verdict":
+      return `judge read it as ${fact.kind === "none" ? "nothing personal" : fact.kind.replaceAll("_", " ")}, ${fact.confidence}`;
+    case "shape":
+      return `profile: ${fact.sampled} sampled, ${fact.nulls} null`;
+    default:
+      return `${fact.fact}: ${describeFact(fact)}`;
+  }
+}
+
+/**
+ * What the page knows about a subject's events, facts and decisions, by
+ * number, from GET /subjects/{key}, so it can say what a number refers to.
+ */
+export function contextOf(detail) {
+  return {
+    events: new Map((detail?.events ?? []).map((event) => [event.seq, event])),
+    facts: new Map((detail?.facts ?? []).map((fact) => [fact.id, fact])),
+    decisions: new Map((detail?.decisions ?? []).map((decision) => [decision.id, decision])),
+  };
+}
+
+function choiceOf(id, context) {
+  const decision = context?.decisions.get(id);
+  return decision ? describeChoice(decision.choice) : "a decision";
+}
+
+/**
+ * An event in plain words, such as "ana accepted fake: email": who did what,
+ * never the event's number, which `title` keeps for anyone tracing it.
+ */
+export function describeEvent(event, context = null) {
+  const who = shortActor(event.actor);
+  const phrase = {
+    "fact.observed": () => (event.fact ? `${who} recorded "${plainFact(event.fact)}"` : `${who} recorded a fact`),
+    "fact.contradicted": () => `${who} marked an older fact as no longer holding`,
+    "fact.remapped": () => `${who} moved a fact to this name`,
+    "subject.renamed": () => `${who} renamed it from ${event.old}`,
+    "decision.proposed": () => `${who} proposed ${describeChoice(event.choice)}`,
+    "decision.supported": () => `${who} supported ${choiceOf(event.decision, context)}`,
+    "decision.amended": () => `${who} amended a proposal to ${describeChoice(event.choice)}`,
+    "decision.accepted": () => `${who} accepted ${choiceOf(event.decision, context)}`,
+    "decision.rejected": () => `${who} rejected ${choiceOf(event.decision, context)}`,
+    "decision.superseded": () => `${who} removed ${choiceOf(event.decision, context)}`,
+    "decision.flagged_stale": () => `${who} marked ${choiceOf(event.decision, context)} stale`,
+    "decision.confirmed": () => `${who} confirmed ${choiceOf(event.decision, context)}`,
+    "decision.unconfirmed": () => `${who} took back confirming ${choiceOf(event.decision, context)}`,
+    "decision.reopened": () => `${who} reopened ${choiceOf(event.decision, context)}`,
+    "question.asked": () => `${who} asked: ${event.question}`,
+    "question.answered": () => `${who} answered: ${event.answer}`,
+    "question.withdrawn": () => `${who} withdrew a question`,
+    "code.added": () => `${who} added the code base`,
+    "code.updated": () => `${who} read the code base again`,
+    "code.removed": () => `${who} removed the code base`,
+    "inquiry.asked": () => `${who} asked the session to look into it`,
+    "inquiry.ended": () => `the inquiry ${event.outcome ?? "ended"}`,
+  }[event.type];
+  return { text: phrase ? phrase() : `${who}: ${event.type.replace(".", " ")}`, title: `event ${event.seq}` };
+}
+
+/**
+ * One piece of evidence in plain words: the fact or event it points to, as
+ * far as the page knows it, a place in code, or a scan finding's count. The
+ * number stays in `title`, for anyone tracing it.
+ */
+export function describeEvidence(item, context = null) {
   if (item.event !== undefined) {
-    return `event ${item.event}`;
+    return describeSeq(item.event, context);
   }
   if (item.code !== undefined) {
-    return `${item.code} ${item.path}${item.line ? `:${item.line}` : ""}`;
+    return { text: `${item.code} ${item.path}${item.line ? `:${item.line}` : ""}`, title: "" };
   }
-  return `scan ${item.scan}${item.found === undefined ? "" : `, ${item.found} found`}`;
+  return { text: `scan ${item.scan}${item.found === undefined ? "" : `, ${item.found} found`}`, title: "" };
+}
+
+/** What an event number refers to: a fact or an event of the subject, or something elsewhere. */
+export function describeSeq(seq, context = null) {
+  const fact = context?.facts.get(seq);
+  if (fact) {
+    return { text: plainFact(fact.fact), title: `fact ${seq}` };
+  }
+  const event = context?.events.get(seq);
+  if (event) {
+    return describeEvent(event, context);
+  }
+  return { text: "something recorded elsewhere in the survey", title: `event ${seq}` };
 }
 
 /**

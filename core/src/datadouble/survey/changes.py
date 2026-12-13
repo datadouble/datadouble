@@ -276,12 +276,14 @@ def _same(state: State, one: Change, other: Change) -> bool:
 
 
 def why_not(state: State, change: Change, found: Sequence[Change]) -> str | None:
-    """Why ``change`` can't be undone now, or None when it can.
+    """Why ``change`` can't be undone now, in plain words, or None when it can.
 
-    ``found`` is every change of the session, as :func:`changes` gives them.
+    ``found`` is every change of the session, as :func:`changes` gives them. The
+    words name who and when rather than event or decision numbers, which a
+    person reading them can't use; the change's own fields carry the numbers.
     """
     if change.undone is not None:
-        return f"event {change.undone} already undid it"
+        return "it was already undone"
     if change.kind is ChangeKind.ACCEPT and change.again:
         return (
             "it accepted a decision that was already accepted, which can't be undone;"
@@ -295,7 +297,11 @@ def why_not(state: State, change: Change, found: Sequence[Change]) -> str | None
                 if isinstance(subject, CodeKey)
                 else f"{subject} {channel}"
             )
-            return f"change {later.id} came after it on {where}; undo that first"
+            when = later.at.astimezone(dt.UTC).strftime("%Y-%m-%d %H:%M")
+            return (
+                f"a later change on {where}, by {later.actor.id} at {when} UTC,"
+                " came after it; undo that first"
+            )
     if change.code is not None:
         return _code_drifted(state, change, change.code)
     return _decision_drifted(state, change)
@@ -308,7 +314,7 @@ def _decision_drifted(state: State, change: Change) -> str | None:
     held = state.current.get((where[0], record.channel))
     problem = _drifted(change, record, held)
     if problem is not None:
-        return f"since then, decision {record.id} {problem}"
+        return f"since then, the decision it made {problem}"
     if change.kind in {ChangeKind.CHANGE, ChangeKind.ACCEPT} and change.replaced is None:
         subject = record.subject
         if isinstance(subject, SizeKey) and (sizes := extending(state, subject.name)):
@@ -339,7 +345,7 @@ def _drifted(change: Change, record: DecisionRecord, held: int | None) -> str | 
     if kind is ChangeKind.CONFIRM and record.status is not DecisionStatus.ACCEPTED:
         return f"is {record.status}"
     if kind is ChangeKind.SUPERSEDE and held is not None:
-        return f"was replaced: decision {held} is current"
+        return "was replaced by a newer one"
     return None
 
 

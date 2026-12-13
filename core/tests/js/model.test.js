@@ -438,8 +438,8 @@ test("a table a pattern covers takes the pattern's disposition, the stronger of 
   assert.equal(model.dispositionOf(nodes.get("crm.plain")), undefined);
   assert.equal(nodes.has("crm.gone"), false);
   assert.deepEqual(model.rowSummary(nodes.get("crm.log_plain")), { text: "structure only", by: "pattern log_*", warn: false, proposed: null, pattern: "log_*" });
-  assert.equal(model.describeCoverage(exclude), "Excluded by the table pattern temp_* (pattern/temp_*, decision 4)");
-  assert.equal(model.describeCoverage(structure), "Copied without rows (structure_only) by the table pattern log_* (pattern/log_*, decision 5)");
+  assert.equal(model.describeCoverage(exclude), "Excluded by the table pattern temp_*");
+  assert.equal(model.describeCoverage(structure), "Copied without rows (structure_only) by the table pattern log_*");
   assert.equal(model.describeCoverage(null), null);
   assert.equal(model.describeCoverage(undefined), null);
 });
@@ -799,12 +799,56 @@ test("fact chips show the newest live fact of each kind and how much code uses t
   ]);
 });
 
+test("every event reads as who did what, never as a number", () => {
+  const choice = { channel: "handling", method: "fake", rule: { faker: "email" } };
+  const context = model.contextOf({ decisions: [{ id: 3, choice }] });
+  const fields = {
+    "fact.observed": { fact: { fact: "shape", sampled: 240, nulls: 60 } },
+    "subject.renamed": { old: "crm.people" },
+    "decision.proposed": { choice },
+    "decision.amended": { decision: 3, choice },
+    "question.asked": { question: "Is it public?" },
+    "question.answered": { question: 5, answer: "Yes" },
+    "inquiry.ended": { inquiry: 6, outcome: "answered" },
+  };
+  const bare = /#\d|\b(event|fact|decision|change|question|inquiry) \d/;
+  for (const type of model.EVENT_TYPES) {
+    const described = model.describeEvent({ seq: 77, type, actor: HUMAN, decision: 3, ...(fields[type] ?? {}) }, context);
+    assert.doesNotMatch(described.text, bare, type);
+    assert.equal(described.title, "event 77");
+  }
+  assert.equal(model.describeEvent({ seq: 1, type: "decision.accepted", actor: SESSION, decision: 3 }, context).text, "survey accepted fake: email");
+  assert.equal(model.describeEvent({ seq: 1, type: "fact.observed", actor: SESSION, fact: { fact: "shape", sampled: 240, nulls: 60 } }).text, "survey recorded \"profile: 240 sampled, 60 null\"");
+  assert.equal(model.describeEvent({ seq: 1, type: "decision.accepted", actor: HUMAN, decision: 99 }).text, "ana@example.com accepted a decision");
+});
+
+test("the page's own text shows no bare fact, event or decision numbers", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("../../src/datadouble/survey/ui/app.js", import.meta.url), "utf8");
+  // A number may sit in a tooltip, a request path or a focus key, never in text a reader sees.
+  const shown = source
+    .split("\n")
+    .map((line) => line.replace(/(title|focus|"aria-label"|tip): `[^`]*`/g, "").replace(/`[a-z]+\/\$\{[^`]*`/g, ""))
+    .join("\n");
+  assert.doesNotMatch(shown, /`#\$\{/);
+  assert.doesNotMatch(shown, /\b(event|fact|decision|change|question|inquiry) \$\{[a-z.]*(id|seq|event|decision)\}/);
+});
+
 test("evidence, actors and times read as words", () => {
-  assert.equal(model.describeEvidence({ event: 4 }), "event 4");
-  assert.equal(model.describeEvidence({ code: "code/web@abc", path: "a.rb", line: 2 }), "code/web@abc a.rb:2");
-  assert.equal(model.describeEvidence({ code: "code/web@abc", path: "a.rb" }), "code/web@abc a.rb");
-  assert.equal(model.describeEvidence({ scan: "email", found: 3 }), "scan email, 3 found");
-  assert.equal(model.describeEvidence({ scan: "email" }), "scan email");
+  const context = model.contextOf({
+    events: [{ seq: 4, type: "decision.accepted", actor: HUMAN, decision: 3 }],
+    facts: [{ id: 2, fact: { fact: "verdict", kind: "free_text", confidence: 0.62, agreed: 1, calls: 1, model: "judge" } }],
+    decisions: [{ id: 3, choice: { channel: "handling", method: "fake", rule: { faker: "email" } } }],
+  });
+  assert.deepEqual(model.describeEvidence({ event: 4 }, context), { text: "ana@example.com accepted fake: email", title: "event 4" });
+  assert.deepEqual(model.describeEvidence({ event: 2 }, context), { text: "judge read it as free text, 0.62", title: "fact 2" });
+  assert.deepEqual(model.describeEvidence({ event: 9 }), { text: "something recorded elsewhere in the survey", title: "event 9" });
+  assert.equal(model.describeEvidence({ code: "code/web@abc", path: "a.rb", line: 2 }).text, "code/web@abc a.rb:2");
+  assert.equal(model.describeEvidence({ code: "code/web@abc", path: "a.rb" }).text, "code/web@abc a.rb");
+  assert.equal(model.describeEvidence({ scan: "email", found: 3 }).text, "scan email, 3 found");
+  assert.equal(model.describeEvidence({ scan: "email" }).text, "scan email");
+  assert.equal(model.plainFact({ fact: "shape", sampled: 240, nulls: 60 }), "profile: 240 sampled, 60 null");
+  assert.equal(model.plainFact({ fact: "verdict", kind: "none", confidence: 0.9 }), "judge read it as nothing personal, 0.9");
   assert.equal(model.describeActor(HUMAN), "ana@example.com");
   assert.equal(model.describeActor(SESSION), "the survey");
   assert.equal(model.describeActor({ ...SESSION, model: "judge" }), "the survey's judge");

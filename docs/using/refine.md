@@ -1208,7 +1208,11 @@ source, the source that holds the table. The session reads the sources'
 catalogs to learn that once it starts, so for a moment, or if a source
 can't be reached, the path has no source. The details show its facts as counts and
 shapes, its handling or disposition, its questions, every decision with its
-reasoning and evidence, and its history. A banner says when someone has
+reasoning and evidence, and its history. Evidence and history say what
+each fact or event was in plain words, such as "judge read it as free text,
+0.62", "profile: 240 sampled, 60 null" or "ana@example.com accepted fake:
+email". Their numbers, which the API and the event log use, show only when
+you hover over the dotted underline. A banner says when someone has
 [claimed](#claims) it, and when a [lock](#locks) holds it.
 
 ### Deciding {#web-decide}

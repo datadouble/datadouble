@@ -301,11 +301,10 @@ def test_changes_are_undone_newest_first(client: httpx.Client, refine: Refine) -
     assert newest["events"] == [second, second + 1, second + 2]
     assert v(newest["can_undo"], newest["undone_by"]) == (True, None)
     assert v(oldest["before"], oldest["can_undo"]) == ("unresolved", False)
-    assert (
-        oldest["why_not"] == f"change {second} came after it on {EMAIL} handling; undo that first"
-    )
+    assert oldest["why_not"].s.startswith(f"a later change on {EMAIL} handling, by ")
+    assert oldest["why_not"].s.endswith(" UTC, came after it; undo that first")
     refused = undo(client, first, EMAIL, 422)
-    assert refused["message"].s.startswith(f"change {first} can't be undone: change {second}")
+    assert refused["message"].s.startswith("the change can't be undone: a later change on ")
     undone = undo(client, second, EMAIL)
     assert types(undone) == ["decision.superseded", "decision.accepted"]
     assert undone["event"]["undoes"] == second
@@ -313,7 +312,7 @@ def test_changes_are_undone_newest_first(client: httpx.Client, refine: Refine) -
     assert current(client, EMAIL) == {"handling": first}
     newest, oldest = changes(client)
     assert v(newest["undone_by"], newest["can_undo"]) == (undone["event"]["seq"], False)
-    assert newest["why_not"] == f"event {undone['event']['seq']} already undid it"
+    assert newest["why_not"] == "it was already undone"
     assert oldest["can_undo"]
     undo(client, second, EMAIL, 422)
     undo(client, first, EMAIL)
@@ -369,15 +368,13 @@ def test_a_session_moving_a_decision_on_blocks_its_undo(
         DecisionSuperseded(actor=ACTOR, subject=TableKey(("crm", "leads")), decision=leads)
     )
     (accepted,) = changes(client)
-    assert accepted["why_not"] == f"since then, decision {leads} is superseded, not current"
+    assert accepted["why_not"] == "since then, the decision it made is superseded, not current"
     email = choose(client, EMAIL, FAKE)["event"]["seq"].n
     call(client, f"/decisions/{email}/supersede", EMAIL, reasoning="not sure")
     other = propose(client, EMAIL, NULL)
     refine.record(DecisionAccepted(actor=ACTOR, subject=column(EMAIL), decision=other))
     removed = changes(client)[0]
-    assert removed["why_not"] == (
-        f"since then, decision {email} was replaced: decision {other} is current"
-    )
+    assert removed["why_not"] == "since then, the decision it made was replaced by a newer one"
     # A person accepting a session's acceptance reviews it, which can't be undone.
     call(client, f"/decisions/{other}/accept", EMAIL)
     reviewed = changes(client)[0]
@@ -468,13 +465,13 @@ def test_an_adopted_decision_is_confirmed_and_unconfirmed(adopted: Refine) -> No
         undone = [
             c for c in changes(client) if c["kind"] == "confirm" and c["undone_by"].value is None
         ]
-        assert undone[0]["why_not"].s.startswith(f"change {made} came after it")
+        assert undone[0]["why_not"].s.startswith(f"a later change on {key} ")
         undo(client, made, key)
         adopted.record(DecisionSuperseded(actor=ACTOR, subject=email, decision=record.id))
         undone = [
             c for c in changes(client) if c["kind"] == "confirm" and c["undone_by"].value is None
         ]
-        assert undone[0]["why_not"] == f"since then, decision {record.id} is superseded"
+        assert undone[0]["why_not"] == "since then, the decision it made is superseded"
     same_on_replay(adopted)
 
 

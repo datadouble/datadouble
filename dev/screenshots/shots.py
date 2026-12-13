@@ -365,6 +365,28 @@ SHOTS: list[Shot] = [
         ],
     },
     {
+        "name": "column-history.png",
+        "steps": [
+            ("open", f"s={EMAIL}"),
+            ("click", f"{DETAIL} summary:has-text('All decisions')"),
+            ("click", f"{DETAIL} summary:has-text('History')"),
+            ("wait", f"{DETAIL} .trail li"),
+        ],
+        "viewport": 1400,
+        "crop": [
+            f"{DETAIL} details:has(summary:has-text('All decisions'))",
+            f"{DETAIL} details:has(summary:has-text('History'))",
+        ],
+        "marks": [
+            {
+                "box": f"{DETAIL} .trail",
+                "label": "History in words",
+                "side": "right",
+                "gutter": True,
+            },
+        ],
+    },
+    {
         "name": "sizes-tab.png",
         "steps": [
             ("open", "tab=sizes"),
