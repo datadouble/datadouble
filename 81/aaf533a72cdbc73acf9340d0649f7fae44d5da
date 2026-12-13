@@ -1,0 +1,23 @@
+CHANGELOG.md
+  s_41bda92defa539::t_d8b45b214d5b7c 60-64
+adapters/mongodb/pyproject.toml
+  s_41bda92defa539::t_b805262d003130 14
+uv.lock
+  s_41bda92defa539::t_e9871a5abab1d0 632,1780,1785,1787-1836
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.3",
+  "base_commit_sha": "81aaf533a72cdbc73acf9340d0649f7fae44d5da",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
