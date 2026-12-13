@@ -57,6 +57,11 @@ entry here says how to move to it.
 - Refine: undoing an acceptance of a proposal returns it to proposed
   (`decision.reopened`), as the docs said, rather than superseding it.
 
+### Security
+
+- The MongoDB adapter needs pymongo 4.20.3 or later, which fixes
+  SNYK-PYTHON-PYMONGO-24357064.
+
 ## [0.2.0] - 2026-12-13
 
 0.2.0 makes surveys and refine sessions the way to write a spec. A
