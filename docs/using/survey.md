@@ -510,6 +510,10 @@ small, read-only and limited in time:
   runs past it, or fails, for example on a table the account can't read, is
   skipped. The survey lists it among the skipped queries with the reason and
   carries on, and the outcome is `warning`.
+- A Salesforce GET that times out, such as describing an object, is sent
+  again up to twice more, while its time limit allows. A stalled request is
+  often answered at once when sent again. Requests that change something,
+  such as starting a Bulk API job, are never sent again.
 - Table sizes and row estimates come from the engine's statistics, without
   reading rows. On MySQL, `information_schema` is read fresh from the
   storage engine, rather than from its cache.

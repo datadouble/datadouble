@@ -65,6 +65,11 @@ entry here says how to move to it.
 
 ### Fixed
 
+- **A Salesforce request that stalls once no longer fails a survey or a
+  build** ([#373](https://github.com/datadouble/datadouble/issues/373)).
+  A GET that times out, such as an object's describe, is sent again up to
+  twice more, while its time limit allows. Requests that change something
+  aren't sent again.
 - **With Person Accounts on, a read-only Salesforce user's copies keep
   `Account.Name`** ([#367](https://github.com/datadouble/datadouble/issues/367),
   decision 347). The catalog kept a compound field only when the describe
