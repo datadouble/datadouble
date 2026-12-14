@@ -3098,6 +3098,8 @@ Amends [decision 111](#decision-111).
 
 **Why:** Record type Ids are per org, so a loader putting an image's records into a sandbox or scratch org couldn't map `RecordTypeId` to anything, and every record would get the default record type. Page layouts, picklists and automation often depend on record types, so the copy would behave differently from production. The object and developer name identify a record type across orgs. Record types are configuration, not records, so they belong beside the records rather than among them.
 
+*Amended by [decision 348](#decision-348).*
+
 ### 342. A container without a command runs its image's entrypoint {#decision-342}
 
 **Decided:** A `Container` with an empty `command` runs its image's own entrypoint and arguments. Docker leaves out `--entrypoint`; Kubernetes already leaves the pod's `command` empty, which means the same. The default span-model image, `ghcr.io/datadouble/span-model:latest`, is not published yet: the docs say to build it from `images/span-model`. Publishing it is a release task, outside this change.
@@ -3147,6 +3149,14 @@ A `Requirement` has an optional `version_from`, for when the source won't say th
 **Why:** Decision 338 kept a compound field when the describe called it `createable`. That flag answers for the connecting user, and a read-only user gets false for every field, so `Account.Name` was dropped from every account again, business accounts included. On a scratch org with Person Accounts on, the describe gave `compoundFieldName: "Name"` for `Account.Name` and none for `Contact.Name`, for an administrator and for a read-only user alike. The Tooling API's `FieldDefinition.IsCompound`, which a read-only user can read, can't tell them apart: it is true for both. The object's `nameField` can't either, since both are their objects' name fields.
 
 Amends [decision 338](#decision-338).
+
+### 348. Salesforce images name a record type's namespace too {#decision-348}
+
+**Decided:** A Salesforce extract reads each record type's `NamespacePrefix` with its `Id`, `SobjectType` and `DeveloperName`, and `objects.json`'s `record_types` carry it as `namespace`: the managed package's prefix, or null for the org's own. A loader maps a `RecordTypeId` to the target org's record type of the same object, namespace and developer name. An image without `namespace` still reads, its record types taken as the org's own.
+
+**Why:** A managed package's record type and one the org defines can have the same developer name on the same object, so object and developer name alone could map a record to the wrong record type.
+
+Amends [decision 341](#decision-341).
 
 ## Open
 

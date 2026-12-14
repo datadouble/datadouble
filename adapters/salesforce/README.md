@@ -217,11 +217,14 @@ must match the list, or the catalog fails.
 ## Images
 
 Each image's `objects.json` lists the record types of its objects, as
-`record_types`: each one's Id in the source org, its object and its
-developer name. Records keep the source's `RecordTypeId`, which means
-nothing in another org, so a loader maps each Id to the target org's record
-type of the same object and developer name. Record types are configuration,
-read once during the extract and never anonymized or subset.
+`record_types`: each one's Id in the source org, its object, its developer
+name, and the namespace of the managed package it comes from (`namespace`,
+null for the org's own). Records keep the source's `RecordTypeId`, which
+means nothing in another org, so a loader maps each Id to the target org's
+record type of the same object, namespace and developer name. A package's
+record type and the org's own can share a developer name, so the namespace
+is needed to tell them apart. Record types are configuration, read once
+during the extract and never anonymized or subset.
 
 Images are `logical` only. `fetch` stages them on the non-production side, with
 the same signature and hash checks as other engines' images: `fetch.format`
