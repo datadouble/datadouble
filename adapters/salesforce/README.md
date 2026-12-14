@@ -19,6 +19,8 @@ sources:
       api_version: "62.0"                         # the default
       objects: [Account, Contact, Opportunity, "Acme__*"]   # optional
       hidden: [Contact.Pronouns]                  # optional: fields copies may go without
+      package_versions:                           # optional: for a user who can't list
+        acme: "1.4.0"                             # the installed packages
 subset:
   seeds:
     Account: "Industry = 'Technology' AND CreatedDate <= :as_of"   # SOQL; :as_of is the anchor
@@ -46,6 +48,9 @@ permission sets need:
   says which objects can be created and lists every field of each object;
 - read access, and View All, on the objects to copy, and read access to
   their fields.
+
+Listing the installed packages needs more, which the adapter does without:
+see [Requirements](#requirements).
 
 To try the adapter with your own login, log in with the Salesforce CLI and
 read the token and instance URL from it:
@@ -177,12 +182,36 @@ slowly the org answers:
 
 ## Requirements
 
-The adapter reports each installed package (`InstalledSubscriberPackage`) as
-a `package` requirement, by namespace, at its version. Copies are local
-databases that hold a package's objects and fields as ordinary tables and
-columns, so they need none of them; the build does not check them, and the
-lock records them so strict mode notices a package installed, removed or
-upgraded.
+The adapter reports each installed package as a `package` requirement, by
+namespace, at its version. Copies are local databases that hold a package's
+objects and fields as ordinary tables and columns, so they need none of them.
+The build doesn't check them. The lock records them, so strict mode notices a
+package installed, removed or upgraded.
+
+The list comes from the Tooling API's `InstalledSubscriberPackage`, which only
+a user with View All Data or Download AppExchange Packages can query. Both
+bring many other permissions with them, which a read-only user shouldn't
+have. For a user without them, Salesforce refuses the query (`INVALID_TYPE`),
+and the adapter reports instead the namespace prefixes it finds on the
+catalog's objects and fields, such as `acme` in `acme__Score__c`. It can't
+read their versions, and the lock says so: each one's `version_from` is
+`unknown`. Packages without a namespace don't show this way.
+
+The spec can give the versions, by namespace:
+
+```yaml
+sources:
+  app:
+    engine: salesforce
+    connection:
+      package_versions:
+        acme: "1.4.0"
+```
+
+The lock then records them with `version_from: spec`. A namespace listed
+there counts as an installed package even if no object or field in the
+catalog shows it. For a user who can list the packages, `package_versions`
+must match the list, or the catalog fails.
 
 ## Images
 

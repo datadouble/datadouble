@@ -69,7 +69,7 @@ class FakeUser(StrEnum):
     ADMIN = "admin"
     """May create every object and set every field that can be."""
     READ_ONLY = "read-only"
-    """May read every object, and create or set nothing."""
+    """May read every object, create or set nothing, and not list the installed packages."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -473,7 +473,11 @@ class FakeTransport(httpx.BaseTransport):
                 for o in self._named(soql)
             ]
             return httpx.Response(200, json=self._page(version, str(uuid.uuid4()), entities, 0))
-        if "installedsubscriberpackage" not in soql.lower():
+        # Only View All Data or Download AppExchange Packages shows the installed packages.
+        if (
+            "installedsubscriberpackage" not in soql.lower()
+            or self.org.user() is not FakeUser.ADMIN
+        ):
             return _failure(400, "INVALID_TYPE")
         return httpx.Response(200, json=self._packages())
 

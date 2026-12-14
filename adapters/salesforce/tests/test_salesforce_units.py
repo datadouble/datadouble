@@ -14,7 +14,15 @@ from typing import TYPE_CHECKING
 import httpx
 import pytest
 
-from datadouble.catalog import Catalog, Column, ColumnKind, RequirementKind, Table
+from datadouble.catalog import (
+    Catalog,
+    Column,
+    ColumnKind,
+    Requirement,
+    RequirementKind,
+    Table,
+    VersionFrom,
+)
 from datadouble.engine import (
     Described,
     EngineError,
@@ -93,6 +101,7 @@ from datadouble_salesforce.org import (
     ObjectDescription,
     ObjectSummary,
     Record,
+    RefusedError,
     RestOrg,
 )
 from datadouble_salesforce.profile import SalesforceProfile
@@ -114,6 +123,7 @@ from datadouble_salesforce.source import (
     hidden_fields,
     kind,
     matches,
+    namespace,
     typed,
     unfit,
 )
@@ -698,6 +708,73 @@ def test_packages_without_a_namespace(tmp_path: Path) -> None:
     with _org(tmp_path / "org.sqlite") as org:
         requirements = SalesforceSource(org, "62.0", ()).catalog().requirements
     assert [(r.name, r.version) for r in requirements] == [("Unmanaged Things", "2.0.0")]
+
+
+def test_a_user_who_cant_list_packages_gets_their_namespaces(tmp_path: Path) -> None:
+    fake = sample_org(tmp_path / "org.sqlite")
+    fake.connect_as(FakeUser.READ_ONLY)
+    unknown = Requirement(
+        kind=RequirementKind.PACKAGE, name="dd_ratings", version_from=VersionFrom.UNKNOWN
+    )
+    with _org(tmp_path / "org.sqlite") as client:
+        with pytest.raises(EngineError, match="INVALID_TYPE"):
+            list(
+                client.tooling_query(
+                    "SELECT SubscriberPackage.Name FROM InstalledSubscriberPackage"
+                )
+            )
+        assert SalesforceSource(client, "62.0", ()).catalog().requirements == (unknown,)
+        # The spec can give the versions, and name packages no object or field shows.
+        given = SalesforceSource(
+            client, "62.0", (), package_versions={"dd_ratings": "1.4.0", "acme": "2.0.1"}
+        ).catalog()
+        # Only objects and fields in the catalog count.
+        narrowed = SalesforceSource(client, "62.0", ("Account",)).catalog()
+    assert given.requirements == (
+        Requirement(
+            kind=RequirementKind.PACKAGE,
+            name="acme",
+            version="2.0.1",
+            version_from=VersionFrom.SPEC,
+        ),
+        unknown.model_copy(update={"version": "1.4.0", "version_from": VersionFrom.SPEC}),
+    )
+    assert narrowed.requirements == ()
+    assert namespace("dd_ratings__Score__c") == "dd_ratings"
+    assert namespace("Score__c") is None
+    assert namespace("Account") is None
+
+
+def test_package_versions_must_agree_with_the_listed_packages(tmp_path: Path) -> None:
+    sample_org(tmp_path / "org.sqlite")
+    with _org(tmp_path / "org.sqlite") as client:
+        agreed = SalesforceSource(client, "62.0", (), package_versions={"dd_ratings": "1.4.0"})
+        assert agreed.catalog().requirements == (
+            Requirement(kind=RequirementKind.PACKAGE, name="dd_ratings", version="1.4.0"),
+        )
+        wrong = {"dd_ratings": "1.5.0", "acme": "1.0.0"}
+        with pytest.raises(EngineError) as failure:
+            SalesforceSource(client, "62.0", (), package_versions=wrong).catalog()
+    assert str(failure.value) == (
+        "sources.<name>.connection.package_versions disagrees with the org's installed"
+        " packages: acme is not installed; dd_ratings is at version 1.4.0, not 1.5.0"
+    )
+
+
+def test_other_refusals_of_the_package_list_fail(tmp_path: Path) -> None:
+    sample_org(tmp_path / "org.sqlite")
+    fake = FakeTransport(FakeOrg(tmp_path / "org.sqlite"))
+
+    def refusing(request: httpx.Request) -> httpx.Response:
+        if "InstalledSubscriberPackage" in request.url.params.get("q", ""):
+            return httpx.Response(403, json=[{"errorCode": "INSUFFICIENT_ACCESS"}])
+        return fake.handle_request(request)
+
+    with (
+        _org(tmp_path / "org.sqlite", httpx.MockTransport(refusing)) as client,
+        pytest.raises(RefusedError, match="HTTP 403: INSUFFICIENT_ACCESS"),
+    ):
+        SalesforceSource(client, "62.0", ("Account",)).catalog()
 
 
 # The engine
