@@ -136,8 +136,9 @@ ignores case.
 
 ## Survey
 
-`datadouble survey` profiles an org through the REST API, with each request
-limited to `--timeout` seconds:
+`datadouble survey` profiles an org through the REST API. Each request, or
+query with all its pages, is limited to `--timeout` seconds in all, however
+slowly the org answers:
 
 - Record counts come from the org's stored counts (`/limits/recordCount`),
   which lag by up to a day. Salesforce gives no sizes.
