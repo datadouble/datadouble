@@ -42,6 +42,15 @@ entry here says how to move to it.
 
 ### Added
 
+- **Surveys profile Salesforce sources**
+  ([#352](https://github.com/datadouble/datadouble/issues/352), decision 343).
+  A survey reads record counts, samples each object's newest records and
+  counts time windows on `CreatedDate`, all through bounded REST queries.
+  Each field's label, help text and picklist values go to the judging model,
+  and a field whose name says nothing takes the name hints of its label.
+  Salesforce seeds and `when` clauses also accept `:as_of - 30 days`. A
+  refine session's inquiries aren't supported for Salesforce yet.
+
 - **Salesforce images name their record types**
   ([#356](https://github.com/datadouble/datadouble/issues/356), decision 341).
   Records keep the source org's `RecordTypeId`, which means nothing in another

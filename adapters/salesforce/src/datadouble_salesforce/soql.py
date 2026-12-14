@@ -4,7 +4,8 @@
 """SOQL: rendering the core's subset conditions, and translating queries to SQLite.
 
 Seeds, ``when`` clauses and assertions are SOQL; ``:as_of`` in them stands for
-the plan's anchor time, a datetime literal. Strategy B's value sets become
+the plan's anchor time, a datetime literal, and ``:as_of - 30 days`` for the
+literal 30 days before it, since SOQL has no date arithmetic. Strategy B's value sets become
 ``IN`` lists. Salesforce cannot evaluate another object's selection inside a
 query in general (semi-joins allow one level, without ``OR``), so strategy A is
 not offered.
@@ -39,7 +40,8 @@ from datadouble.subset import (
     ValuesIn,
 )
 
-AS_OF = re.compile(r":as_of\b")
+AS_OF = re.compile(r":as_of\b(?:\s*-\s*(?P<days>\d+)\s+days?\b)?")
+"""``:as_of``, or ``:as_of - N days``."""
 
 REST_LIMIT = 10_000
 """Characters of SOQL in a REST query, whose text goes in the URL."""
@@ -108,6 +110,12 @@ def _combined(condition: AnyOf | AllOf, as_of: dt.datetime) -> str | None:
     return (" OR " if isinstance(condition, AnyOf) else " AND ").join(texts)
 
 
+def anchored(found: re.Match[str], as_of: dt.datetime) -> str:
+    """The literal an ``:as_of`` reference stands for."""
+    days = int(found["days"] or 0)
+    return datetime_literal(as_of - dt.timedelta(days=days))
+
+
 def where(condition: Condition, as_of: dt.datetime) -> str | None:
     """The ``WHERE`` clause's text for a condition, or None for every row."""
     text: str | None = None
@@ -118,7 +126,7 @@ def where(condition: Condition, as_of: dt.datetime) -> str | None:
             # Every record has an Id.
             text = "Id = null"
         case Predicate(predicate):
-            text = AS_OF.sub(datetime_literal(as_of), predicate)
+            text = AS_OF.sub(lambda found: anchored(found, as_of), predicate)
         case ValuesIn():
             text = _values(condition)
         case AnyNull(columns):

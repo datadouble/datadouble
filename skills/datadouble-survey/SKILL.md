@@ -100,7 +100,7 @@ sets `exclude`, `structure_only`, `anonymize`, `subset.seeds` or
 `verify.pii_scan.allow`, since those settings would be lost. Tell the person
 which, and the fix the message names.
 
-Surveys support MySQL and PostgreSQL; other engines fail with
+Surveys support MySQL, PostgreSQL and Salesforce; other engines fail with
 `survey_failed`. Fall back to `datadouble lock` and the lock's table and
 column names. A run with outcome `warning` skipped queries that failed or
 ran past `--timeout`, each printed with its reason; the affected numbers are

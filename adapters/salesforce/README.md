@@ -120,7 +120,9 @@ since the plan.
 
 ## Subsets
 
-Seeds and `when` clauses are SOQL conditions. Subsets use the keys strategy:
+Seeds and `when` clauses are SOQL conditions. `:as_of` in them is the plan's
+anchor time, and `:as_of - 30 days` the time 30 days before it: the adapter
+replaces both with datetime literals, since SOQL has no date arithmetic. Subsets use the keys strategy:
 Salesforce's semi-joins go only one level deep and cannot be combined with
 `OR`, so nested selections are not offered. Long `IN` lists are split across
 queries, and records chosen twice are written once.
@@ -131,6 +133,27 @@ expression rules and hooks are not offered. Assertions are SOQL, run against
 a restored copy: one object, plain fields, comparisons, `LIKE`, `IN`, `AND`,
 `OR`, `NOT`, `ORDER BY` and `LIMIT`. As in Salesforce, comparing text
 ignores case.
+
+## Survey
+
+`datadouble survey` profiles an org through the REST API, with each request
+limited to `--timeout` seconds:
+
+- Record counts come from the org's stored counts (`/limits/recordCount`),
+  which lag by up to a day. Salesforce gives no sizes.
+- An object no bigger than the sample is read whole. A bigger one is read as
+  its newest records by `CreatedDate`, or its first by `Id` without it.
+- Time windows are counted on `CreatedDate` and `SystemModstamp`, which
+  Salesforce indexes on every object, with `COUNT()` queries. Their seeds
+  read `CreatedDate >= :as_of - 30 days`.
+- Each field's label, help text and active picklist values go to the model
+  that judges the object. A field whose API name suggests nothing takes the
+  name hints of its label, so `Partner__c` labelled "Spouse Name" is flagged
+  as a name.
+- The parents each window's records reference are counted with
+  `COUNT_DISTINCT()`, one query per window.
+- A refine session's inquiries aren't supported for Salesforce yet: they fail
+  saying so, and the survey's own facts stand.
 
 ## Requirements
 

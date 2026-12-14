@@ -45,6 +45,7 @@ from pydantic import JsonValue, TypeAdapter, ValidationError
 from datadouble.classify import (
     REASON_LENGTH,
     Brief,
+    BriefColumn,
     ClassifyError,
     Judge,
     Judged,
@@ -69,8 +70,10 @@ data about a living person that could identify them, alone or with other
 columns. You get the table's schema, a sample of its rows and, for columns
 that were mostly empty in the sample, more of their values.
 
-Judge every column, from its name, its type and its values together. For a
-JSON column, also judge each of the JSON paths listed for it. Give each one
+Judge every column, from its name, its type and its values together. Some
+columns also have a label, a description or the values they allow, as the
+database records them: use those too. For a JSON column, also judge each of
+the JSON paths listed for it. Give each one
 kind:
 
 - person: a person's name, or a username or handle that names a person.
@@ -167,15 +170,29 @@ def _max_tokens(brief: Brief) -> int:
     return _TOKENS_SPARE + _TOKENS_PER_VERDICT * entries
 
 
+def _column(column: BriefColumn) -> dict[str, object]:
+    """A column of the brief, with its notes only when the engine recorded any."""
+    found: dict[str, object] = {
+        "name": column.name,
+        "type": column.type,
+        "nullable": column.nullable,
+        "json_paths": list(column.paths),
+    }
+    if column.label is not None:
+        found["label"] = column.label
+    if column.description is not None:
+        found["description"] = column.description
+    if column.values:
+        found["allowed_values"] = list(column.values)
+    return found
+
+
 def _question(brief: Brief, rows: Sequence[Row], more: Mapping[str, Sequence[str]]) -> str:
     table = {
         "table": brief.table,
         "primary_key": list(brief.primary_key),
         "references": list(brief.references),
-        "columns": [
-            {"name": c.name, "type": c.type, "nullable": c.nullable, "json_paths": list(c.paths)}
-            for c in brief.columns
-        ],
+        "columns": [_column(c) for c in brief.columns],
         "rows": [dict(row) for row in rows],
         "more_values_of_sparse_columns": {name: list(values) for name, values in more.items()},
     }

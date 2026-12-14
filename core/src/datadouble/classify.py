@@ -255,12 +255,19 @@ PERSONAL = frozenset(Judged) - {Judged.LOCATION, Judged.NONE}
 
 @dataclass(frozen=True, slots=True)
 class BriefColumn:
-    """One column as the judge sees it: its schema, and the JSON paths profiling found in it."""
+    """One column as the judge sees it: its schema, and the JSON paths profiling found in it.
+
+    Engines that record them add the column's label, its description and the
+    values it allows (:class:`datadouble.engine.ColumnNotes`).
+    """
 
     name: str
     type: str
     nullable: bool
     paths: tuple[str, ...] = ()
+    label: str | None = None
+    description: str | None = None
+    values: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

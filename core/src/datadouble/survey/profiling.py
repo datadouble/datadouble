@@ -56,6 +56,8 @@ from datadouble.classify import (
     unquoted,
 )
 from datadouble.engine import (
+    ColumnNotes,
+    Described,
     EngineError,
     Profile,
     Profiling,
@@ -103,6 +105,7 @@ CHILD_COUNTS = 3
 _JSON_PATHS = 200
 _JSON_DEPTH = 8
 _SHORT_TEXT = 32
+_LABEL_WORDS = re.compile(r"[^0-9A-Za-z]+")
 _HIGH_SHARE = 0.01
 LABEL_SCORE = 0.8
 """A model label makes a column a high gap only if its best score reaches this..."""
@@ -1062,6 +1065,8 @@ class _Run:
         self._judging = threading.Lock()
         self.kept: dict[str, _Kept] = {}
         self.unlisted: dict[str, dict[ColumnName, ColumnProfile]] = {}
+        self.notes: dict[TableName, Mapping[ColumnName, ColumnNotes]] = {}
+        """Each copied table's column notes, from engines that record them."""
         self.judged = 0
         self.calls = 0
         self.failed_in_a_row = 0
@@ -1129,6 +1134,8 @@ class _Run:
         time = None
         if chosen is not None and treatment is Treatment.COPIED:
             time = self._time(profile, table.name, chosen, stats, values[chosen.name])
+        if treatment is Treatment.COPIED:
+            self.notes[table.name] = self._notes(profile, table)
         newest = time.newest if time else None
         written = stats.written if stats else None
         known = [moment for moment in (newest, written) if moment is not None]
@@ -1148,6 +1155,16 @@ class _Run:
             clutter=clutter(table.name),
             stale=stale,
         )
+
+    def _notes(self, profile: Profile, table: Table) -> Mapping[ColumnName, ColumnNotes]:
+        """The labels, help text and allowed values the engine records for the table's columns."""
+        if not isinstance(profile, Described):
+            return {}
+        try:
+            return profile.notes(table.name)
+        except EngineError as error:
+            self._skip(f"reading the labels of {table.name}", error)
+            return {}
 
     def _top_up(
         self,
@@ -1197,6 +1214,11 @@ class _Run:
             textual = column.kind in {ColumnKind.JSON, ColumnKind.TEXT}
             paths = json_paths(texts) if textual else ()
             named = hints(column.name, column.kind)
+            noted = self.notes.get(table.name, {}).get(column.name)
+            label = noted.label if noted else None
+            if not named and label:
+                # A label such as "Date of Birth" names what a field like DOB__c holds.
+                named = hints(_LABEL_WORDS.sub("_", label), column.kind)
             queued = self._queue(table.name, column.name, texts, budget) if textual else 0
             budget -= queued
             profiled = ColumnProfile(
@@ -1232,11 +1254,18 @@ class _Run:
         """What the judge will read of a table: its schema, rows and top-ups, values cut short."""
         size = self.options.judge_characters
         paths = {c.column: tuple(p.path for p in c.json_paths) for c in profiled}
+        notes = self.notes.get(table.name, {})
         brief = Brief(
             table=str(table.name),
             columns=tuple(
                 BriefColumn(
-                    name=str(c.name), type=c.type, nullable=c.nullable, paths=paths.get(c.name, ())
+                    name=str(c.name),
+                    type=c.type,
+                    nullable=c.nullable,
+                    paths=paths.get(c.name, ()),
+                    label=notes[c.name].label if c.name in notes else None,
+                    description=notes[c.name].description if c.name in notes else None,
+                    values=notes[c.name].values if c.name in notes else (),
                 )
                 for c in columns
             ),
@@ -2252,7 +2281,7 @@ def _sessions(
         if not isinstance(session, Profiling):
             message = (
                 f"survey is not supported for {spec.engine} sources yet; it profiles"
-                " MySQL and PostgreSQL"
+                " MySQL, PostgreSQL and Salesforce"
             )
             raise ProfilingError(message)
         sessions[name] = session

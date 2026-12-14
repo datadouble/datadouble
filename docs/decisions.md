@@ -3102,6 +3102,20 @@ Amends [decision 111](#decision-111).
 
 **Why:** The built-in classifier's container names no command, because the image's entrypoint starts the server. The Docker runtime took the command's first word as the entrypoint, so a survey with the built-in model failed before starting it, whatever image it named.
 
+### 343. A survey profiles Salesforce, and reads labels where engines record them {#decision-343}
+
+**Decided:** The Salesforce adapter implements the survey's profiling over the REST API.
+
+- Each request is limited to the survey's per-query time, and one that runs past it is skipped.
+- Record counts come from `/limits/recordCount`. Samples are the newest records by `CreatedDate`, or the first by `Id`, since Salesforce has no random sampling. A sample with more fields than fit in one query is read in parts joined on `Id`.
+- `CreatedDate` and `SystemModstamp` are the indexed time fields, counted with `COUNT()` queries. The parents each window references are counted with `COUNT_DISTINCT()`, one query per window.
+- Seeds and `when` clauses take `:as_of - N days`, which the adapter replaces with a datetime literal, since SOQL has no date arithmetic. The survey's proposed sizes use it.
+- The profile doesn't answer a refine session's inquiries (`Inquiring`) yet: they take conditions in the engine's own language, run against a sample, and SOQL's subset needs its own design.
+
+An engine's profile may also give column notes (`Described`): a label, help text and allowed values per column. The survey sends them to the judging model with the table's schema. A column whose name gives no hints takes the hints of its label. Salesforce gives each field's label, help text and active picklist values. Notes are metadata, not records: they go only where the schema goes.
+
+**Why:** Without a survey, a Salesforce spec's rules were written by hand from the field list, and verify's pattern scan finds phones and emails, not names, addresses, birthdates or free text. A field's API name, such as `Partner__c`, often says less than its label, so labels make the name hints and the model's judgement useful on custom fields. This was first written for `discover`, which 0.2.0 replaced with `survey`.
+
 ## Open
 
 No questions are open at present.

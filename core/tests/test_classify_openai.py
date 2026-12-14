@@ -152,6 +152,31 @@ def test_the_judge_sends_the_schema_and_rows_and_keeps_kinds() -> None:
     assert llm.keys == ["Bearer sk-test"]
 
 
+def test_the_question_carries_column_notes_when_there_are_any() -> None:
+    llm = Llm()
+    noted = BriefColumn(
+        name="dob",
+        type="date",
+        nullable=True,
+        label="Date of Birth",
+        description="As the contact gave it.",
+        values=("x",),
+    )
+    brief = Brief(table="crm.contacts", columns=(*BRIEF.columns, noted))
+    _judge(llm).judge(brief, ROWS, {})
+    question = json.loads(json.loads(llm.bodies[0])["messages"][1]["content"])
+    assert question["columns"][3] == {
+        "name": "dob",
+        "type": "date",
+        "nullable": True,
+        "json_paths": [],
+        "label": "Date of Birth",
+        "description": "As the contact gave it.",
+        "allowed_values": ["x"],
+    }
+    assert "label" not in question["columns"][1]
+
+
 def test_without_a_key_no_authorization_is_sent() -> None:
     llm = Llm()
     _judge(llm).judge(BRIEF, ROWS, {})
