@@ -61,7 +61,7 @@ invented data. No screenshot shows a real person's data.
   marked with `DATADOUBLE_BOUNDARY=inside`. The survey and the refine
   session read real data, so both run there. A read replica of production
   is the best source, since the survey's queries, though small, add load.
-  Surveys support MySQL and PostgreSQL sources.
+  Surveys support MySQL, PostgreSQL and Salesforce sources.
 - **A judge model, if you can.** A generative model inside the boundary
   reads each table and says which columns hold personal data, and catches
   what patterns can't, such as a name in a column called `contact`. Without

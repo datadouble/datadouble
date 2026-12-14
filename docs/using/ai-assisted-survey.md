@@ -407,8 +407,8 @@ a column's name doesn't tell you what it holds.
   didn't judge.
 - **It doesn't decide.** Every rule the survey accepts stays unreviewed
   until a person accepts it.
-- **It covers what a survey covers.** Surveys profile MySQL and PostgreSQL
-  sources today.
+- **It covers what a survey covers.** Surveys profile MySQL, PostgreSQL and
+  Salesforce sources today.
 - **It takes time and model capacity.** A survey runs once, when a pipeline
   starts. After that, `verdict` inquiries judge the columns a schema change
   adds.

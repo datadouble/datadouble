@@ -539,6 +539,30 @@ class Inquiring(Profile, Protocol):
         ...
 
 
+class ColumnNotes(_Model):
+    """What an engine records about a column for the people who use it, besides its name and type.
+
+    A survey gives them to the model that judges the column, and takes
+    name hints from the label when the name itself suggests nothing.
+    """
+
+    label: str | None = None
+    """The column's display name, such as ``Date of Birth`` for ``DOB__c``."""
+    description: str | None = None
+    """Help text or a comment, describing what the column holds."""
+    values: tuple[str, ...] = ()
+    """The values the column allows, such as a picklist's."""
+
+
+@runtime_checkable
+class Described(Protocol):
+    """A :class:`Profile` of an engine that records labels or help text for columns."""
+
+    def notes(self, table: TableName) -> Mapping[ColumnName, ColumnNotes]:
+        """The notes of ``table``'s columns that have any."""
+        ...
+
+
 @runtime_checkable
 class Profiling(Protocol):
     """A source session that ``datadouble survey`` can profile."""
