@@ -80,6 +80,8 @@ class FakeField:
     """Its help text."""
     picklist: tuple[str, ...] = ()
     """The values a picklist allows."""
+    restricted: bool = True
+    """Whether a picklist takes only its values; an unrestricted one takes any text."""
     createable: bool = True
     """Whether a record's value can be set when it is created."""
 
@@ -116,7 +118,7 @@ class FakeOrg:
                     object TEXT COLLATE NOCASE, name TEXT, type TEXT, nillable INTEGER,
                     reference_to TEXT, position INTEGER, hidden INTEGER, internal INTEGER,
                     calculated INTEGER, auto_number INTEGER, compound_field_name TEXT,
-                    label TEXT, help TEXT, picklist TEXT, createable INTEGER);
+                    label TEXT, help TEXT, picklist TEXT, createable INTEGER, restricted INTEGER);
                 CREATE TABLE IF NOT EXISTS _packages (namespace TEXT, name TEXT, version TEXT);
                 """
             )
@@ -154,7 +156,7 @@ class FakeOrg:
                 "SELECT COUNT(*) FROM _fields WHERE object = ?", (object_name,)
             ).fetchone()[0]
             connection.execute(
-                "INSERT INTO _fields VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO _fields VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     object_name,
                     added.name,
@@ -171,6 +173,7 @@ class FakeOrg:
                     added.help,
                     json.dumps(added.picklist),
                     added.createable,
+                    added.restricted,
                 ),
             )
             if added.name != "Id":
@@ -203,7 +206,8 @@ class FakeOrg:
             rows = connection.execute("SELECT * FROM _objects ORDER BY name").fetchall()
             fields = connection.execute(
                 "SELECT object, name, type, nillable, reference_to, hidden, internal,"
-                " calculated, auto_number, compound_field_name, label, help, picklist, createable"
+                " calculated, auto_number, compound_field_name, label, help, picklist, createable,"
+                " restricted"
                 " FROM _fields ORDER BY position"
             ).fetchall()
         by_object: dict[str, list[FakeField]] = {}
@@ -222,6 +226,7 @@ class FakeOrg:
             help_text,
             picklist,
             createable,
+            restricted,
         ) in fields:
             by_object.setdefault(str(object_name).lower(), []).append(
                 FakeField(
@@ -238,6 +243,7 @@ class FakeOrg:
                     help=None if help_text is None else str(help_text),
                     picklist=tuple(json.loads(str(picklist))),
                     createable=bool(createable),
+                    restricted=bool(restricted),
                 )
             )
         return [
@@ -477,6 +483,7 @@ class FakeTransport(httpx.BaseTransport):
                     "label": f.label or f.name,
                     "inlineHelpText": f.help,
                     "picklistValues": [{"value": v, "active": True} for v in f.picklist],
+                    "restrictedPicklist": f.restricted and f.type in {"picklist", "multipicklist"},
                     "filterable": f.type != "textarea",
                     "createable": f.createable,
                 }

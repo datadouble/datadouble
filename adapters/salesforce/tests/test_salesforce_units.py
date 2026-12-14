@@ -1081,11 +1081,9 @@ def test_the_profile(org: RestOrg, monkeypatch: pytest.MonkeyPatch) -> None:
         )
         # Derived fields are not in the catalog, so they have no notes either.
         assert ColumnName("Name") not in notes
-        assert profile.notes(ACCOUNT)[ColumnName("Industry")].values == (
-            "Technology",
-            "Retail",
-            "Energy",
-        )
+        industry = profile.notes(ACCOUNT)[ColumnName("Industry")]
+        assert (industry.values, industry.listed) == (("Technology", "Retail", "Energy"), True)
+        assert not partner.listed
         # A sample with more fields than fit in one query is read in parts.
         everything = tuple(c.name for c in source.catalog().tables[2].columns)
         assert source.catalog().tables[2].name == CONTACT
@@ -1116,7 +1114,7 @@ def test_a_survey_profiles_an_org(tmp_path: Path) -> None:
         "    engine: salesforce\n"
         "    connection:\n"
         f"      fake: {tmp_path / 'org.sqlite'}\n"
-        "      objects: [Account, Contact]\n"
+        "      objects: [Account, Contact, Opportunity]\n"
         "store:\n"
         "  - filesystem:\n"
         f"      path: {tmp_path / 'store'}\n"
@@ -1130,6 +1128,8 @@ def test_a_survey_profiles_an_org(tmp_path: Path) -> None:
     columns = {c.column: c for c in contacts.columns}
     # Partner__c says nothing by its name; its label says it holds a name.
     assert columns[ColumnName("Partner__c")].hints == (Hint.NAME,)
+    # A stage, chosen from a picklist, holds no name, whatever its field is called.
+    assert "StageName" not in {c.column for c in tables["Opportunity"].columns}
     assert not found.bundle.skipped
 
 
@@ -1144,6 +1144,33 @@ class _Answering(RestOrg):
         yield from super().query(soql)
         if " IN (" in soql:
             yield self.extra
+
+
+def test_only_a_restricted_picklist_is_listed(tmp_path: Path) -> None:
+    # An unrestricted picklist takes any text through the API, so it can hold people's
+    # names, and the survey must still read hints from its name and label.
+    fake = sample_org(tmp_path / "org.sqlite")
+    fake.add_field(
+        "Contact",
+        FakeField(
+            "Referring_Physician__c",
+            "picklist",
+            picklist=("Dr. Example",),
+            restricted=False,
+            label="Referring Physician Name",
+        ),
+    )
+    with _org(tmp_path / "org.sqlite") as client:
+        catalog = SalesforceSource(client, "62.0", ("Account", "Contact")).catalog()
+        profile = SalesforceProfile(client, catalog)
+        physician = profile.notes(CONTACT)[ColumnName("Referring_Physician__c")]
+        industry = profile.notes(ACCOUNT)[ColumnName("Industry")]
+    assert (physician.label, physician.listed) == ("Referring Physician Name", False)
+    assert industry.listed
+    unrestricted = FieldDescription.model_validate(
+        {"name": "Kind", "type": "multipicklist", "restrictedPicklist": False}
+    )
+    assert profile_module.notes(unrestricted) is None
 
 
 def test_profiling_reads_odd_values_and_answers(tmp_path: Path) -> None:

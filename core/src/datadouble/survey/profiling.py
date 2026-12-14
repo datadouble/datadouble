@@ -1213,9 +1213,10 @@ class _Run:
                 counted.update(signals(text))
             textual = column.kind in {ColumnKind.JSON, ColumnKind.TEXT}
             paths = json_paths(texts) if textual else ()
-            named = hints(column.name, column.kind)
             noted = self.notes.get(table.name, {}).get(column.name)
-            label = noted.label if noted else None
+            # A value chosen from a list, such as a picklist's, is nobody's name.
+            named = () if noted and noted.listed else hints(column.name, column.kind)
+            label = noted.label if noted and not noted.listed else None
             if not named and label:
                 # A label such as "Date of Birth" names what a field like DOB__c holds.
                 named = hints(_LABEL_WORDS.sub("_", label), column.kind)
