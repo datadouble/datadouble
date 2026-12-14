@@ -170,16 +170,26 @@ class Org(Protocol):
         ...
 
 
-def _failure(response: httpx.Response, action: str) -> EngineError:
-    """An error naming Salesforce's error codes, not its messages, which can quote data."""
+class RefusedError(EngineError):
+    """Salesforce answered a request with an error: its HTTP status and error codes."""
+
+    def __init__(self, action: str, status: int, codes: tuple[str, ...]) -> None:
+        """Say that ``action`` failed, naming the codes, not the messages, which can quote data."""
+        detail = f": {', '.join(codes)}" if codes else ""
+        super().__init__(f"{action} failed with HTTP {status}{detail}")
+        self.status = status
+        self.codes = codes
+
+
+def _failure(response: httpx.Response, action: str) -> RefusedError:
+    """The error Salesforce's answer gives."""
     try:
         codes = sorted(
             {failure.error_code for failure in _FAILURES.validate_json(response.content)}
         )
     except ValidationError:
         codes = []
-    detail = f": {', '.join(codes)}" if codes else ""
-    return EngineError(f"{action} failed with HTTP {response.status_code}{detail}")
+    return RefusedError(action, response.status_code, tuple(codes))
 
 
 class RestOrg:
