@@ -143,6 +143,9 @@ limited to `--timeout` seconds:
   which lag by up to a day. Salesforce gives no sizes.
 - An object no bigger than the sample is read whole. A bigger one is read as
   its newest records by `CreatedDate`, or its first by `Id` without it.
+  When an object has more fields than fit in one query, the first query
+  chooses the records and the rest read them by `Id`. A record deleted in
+  between is left out of the sample.
 - Time windows are counted on `CreatedDate` and `SystemModstamp`, which
   Salesforce indexes on every object, with `COUNT()` queries. Their seeds
   read `CreatedDate >= :as_of - 30 days`.

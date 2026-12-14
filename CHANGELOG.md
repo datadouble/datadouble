@@ -51,7 +51,10 @@ entry here says how to move to it.
   Each field's label, help text and picklist values go to the judging model,
   and a field whose name says nothing takes the name hints of its label.
   Salesforce seeds and `when` clauses also accept `:as_of - 30 days`. A
-  refine session's inquiries aren't supported for Salesforce yet.
+  refine session's inquiries aren't supported for Salesforce yet. An object
+  with more fields than fit in one query is sampled in parts, and the later
+  parts read the first part's records by `Id`
+  ([#360](https://github.com/datadouble/datadouble/issues/360)).
 
 - **Salesforce images name their record types**
   ([#356](https://github.com/datadouble/datadouble/issues/356), decision 341).
