@@ -64,6 +64,13 @@ entry here says how to move to it.
 
 ### Fixed
 
+- **With Person Accounts on, a read-only Salesforce user's copies keep
+  `Account.Name`** ([#367](https://github.com/datadouble/datadouble/issues/367),
+  decision 347). The catalog kept a compound field only when the describe
+  said the connecting user could set it, so for a read-only user it dropped
+  `Account.Name` from every account. It now keeps a compound field that
+  names itself as its compound, as `Account.Name` does for every user.
+
 - **A Salesforce user who can't list the installed packages can lock and
   survey** ([#366](https://github.com/datadouble/datadouble/issues/366),
   decision 346). Listing packages needs View All Data or Download AppExchange
