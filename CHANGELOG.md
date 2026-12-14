@@ -59,6 +59,14 @@ entry here says how to move to it.
 
 ### Fixed
 
+- **Surveys read the same Salesforce records in every part of a wide
+  sample** ([#360](https://github.com/datadouble/datadouble/issues/360),
+  decision 343). An object with more fields than fit in one query is sampled
+  in parts. Each part repeated the sample's order and limit, so a record added
+  or deleted in between could shift the parts, leaving records with values
+  missing. The later parts now read the first part's records by `Id`, and a
+  record deleted in between is dropped.
+
 - **A survey can start the built-in span model with the Docker runtime**
   ([#357](https://github.com/datadouble/datadouble/issues/357), decision 342).
   The runtime failed on any container that named no command, as the span

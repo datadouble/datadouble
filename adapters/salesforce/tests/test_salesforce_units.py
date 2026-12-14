@@ -1092,6 +1092,35 @@ def test_the_profile(org: RestOrg, monkeypatch: pytest.MonkeyPatch) -> None:
         assert profile.sample(CONTACT, everything, 60, 60) == whole_contacts
 
 
+def test_a_wide_sample_reads_the_same_records_in_every_part(
+    org: RestOrg, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = SalesforceSource(org, "62.0", ("Account", "Contact")).catalog()
+    contacts = catalog.table(CONTACT)
+    assert contacts is not None
+    everything = tuple(c.name for c in contacts.columns)
+    queries: list[str] = []
+    reading = org.query
+    newest = next(iter(reading("SELECT Id FROM Contact ORDER BY CreatedDate DESC LIMIT 1")))
+    gone = str(newest["Id"])
+    at_once = SalesforceProfile(org, catalog).sample(CONTACT, everything, 10, None)
+
+    def vanishing(soql: str) -> Iterator[Record]:
+        """The newest contact is deleted once the first part has been read."""
+        queries.append(soql)
+        return (r for r in reading(soql) if len(queries) == 1 or r["Id"] != gone)
+
+    monkeypatch.setattr(org, "query", vanishing)
+    monkeypatch.setattr(profile_module, "REST_LIMIT", 400)
+    sample = SalesforceProfile(org, catalog).sample(CONTACT, everything, 10, None)
+    # The first part chose the newest ten; the others read those ten by Id.
+    assert len(queries) > 1
+    assert all(" WHERE Id IN (" in q and "LIMIT" not in q for q in queries[1:])
+    at = everything.index(ColumnName("Id"))
+    assert sample.rows == [row for row in at_once.rows if row[at] != gone]
+    assert len(sample.rows) == 9
+
+
 def test_profiling_is_time_limited() -> None:
     def slow(request: httpx.Request) -> httpx.Response:
         message = "slow"
@@ -1168,6 +1197,29 @@ def test_profiling_reads_odd_values_and_answers(tmp_path: Path) -> None:
         # A parent record without the key holds none of the values.
         answering = SalesforceProfile(_Answering(client, {"Name": "No key"}), catalog)
         assert answering.matched(CONTACT, account_id, ACCOUNT, ColumnName("Id"), 5) == (5, 5)
+
+
+def test_a_wide_sample_reads_by_id_only_the_records_it_chose(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = sample_org(tmp_path / "org.sqlite")
+    fake.add_object("Empty__c", (FakeField(f"Field{n:02d}__c") for n in range(20)), custom=True)
+    empty = TableName.of("Empty__c")
+    monkeypatch.setattr(profile_module, "REST_LIMIT", 400)
+    with _org(tmp_path / "org.sqlite") as client:
+        catalog = SalesforceSource(client, "62.0", ("Contact", "Empty__c")).catalog()
+        wide = catalog.table(empty)
+        contacts = catalog.table(CONTACT)
+        assert wide is not None
+        assert contacts is not None
+        # An object without records has none for the later parts to read.
+        columns = tuple(c.name for c in wide.columns)
+        assert SalesforceProfile(client, catalog).sample(empty, columns, 5, 0).rows == []
+        # A record the first part didn't choose is left out, even if Salesforce sends it.
+        everything = tuple(c.name for c in contacts.columns)
+        chosen = SalesforceProfile(client, catalog).sample(CONTACT, everything, 5, None)
+        answering = SalesforceProfile(_Answering(client, {"Id": "003000000000999AAA"}), catalog)
+        assert answering.sample(CONTACT, everything, 5, None) == chosen
 
 
 # The seed data for a development org
