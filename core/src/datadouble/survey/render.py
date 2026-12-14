@@ -146,6 +146,22 @@ def size_of(pipeline: str, name: object) -> str | None:
         return None
 
 
+def misnamed(pipeline: str, file: str, document: Mapping[str, JsonValue]) -> str | None:
+    """Why drift can't read a pipeline's spec file ``file``, or None if it can.
+
+    Drift reads a file only when its ``name`` is the spec its file name
+    holds, ``<pipeline>-<size>``, so it can tell which size the file is.
+    """
+    name = document.get("name")
+    size = size_of(pipeline, name)
+    if size is not None and spec_file(spec_name(pipeline, size)) == file:
+        return None
+    return (
+        f"{file} holds the spec {name!r}; a survey renders the size <size> of pipeline"
+        f" {pipeline} as {pipeline}-<size>.yml, so it can't tell which size this file is"
+    )
+
+
 def table_name(key: TableKey) -> str:
     """A table's name as a spec writes it: its parts joined with dots.
 
@@ -1000,18 +1016,36 @@ class RenderedSpec:
         arranged = Section(tuple(entry for _, entry in ranked), section.sequence)
         return replace(item, value=arranged)
 
-    def text(self, existing: str | None = None) -> str:
+    def _read(self, existing: str | None, *, own: bool) -> dict[str, JsonValue]:
+        """The settings of the text rendering writes into; refuses a file of another spec's."""
+        origin = spec_file(self.name)
+        if existing is None:
+            return {}
+        document = read_document(existing, origin)
+        if own and document and document.get("name") != self.name:
+            message = (
+                f"{origin} holds the spec {document.get('name')!r}, not {self.name}, so the"
+                " survey can't read what it says, and rendering would lose it; rename the"
+                f" file, or set its name to {self.name}"
+            )
+            raise RenderError(message)
+        return document
+
+    def text(self, existing: str | None = None, *, own: bool = True) -> str:
         """The spec file's text: ``existing`` with the owned settings rendered, the rest as it was.
 
         With no existing file, the text holds only the owned settings. A size
         that extends another is then a complete spec; a size that doesn't
         still needs its sources and the rest written by hand. The file keeps
         its line endings, LF or CRLF.
+
+        ``existing`` is the spec's own file unless ``own`` is False, when it
+        is another spec's text to start from. Its own file, unless empty, must
+        hold the spec by name: drift reads no other, so rendering over it would
+        lose what it says without anyone deciding to.
         """
         origin = spec_file(self.name)
-        document: dict[str, JsonValue] = {}
-        if existing is not None:
-            document = read_document(existing, origin)
+        document = self._read(existing, own=own)
         edits = tuple(
             (path, None if item is None else self._arrange(item, lookup(document, path), path[:-1]))
             for path, item in self.edits(document)

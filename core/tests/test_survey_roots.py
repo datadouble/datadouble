@@ -685,7 +685,7 @@ def test_a_seeded_size_extends_all_and_renders_its_edges(refine: Refine) -> None
         rendered = render.render(state)
         files = {
             render.spec_file(name): spec.text(
-                "name: x\nsources: {}\n" if spec.extends is None else None
+                "name: x\nsources: {}\n" if spec.extends is None else None, own=False
             )
             for name, spec in rendered.items()
         }

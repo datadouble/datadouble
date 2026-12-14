@@ -3158,6 +3158,16 @@ Amends [decision 338](#decision-338).
 
 Amends [decision 341](#decision-341).
 
+### 371. Nothing renders over a spec file that drift can't read {#decision-371}
+
+**Decided:** A pipeline's spec file whose `name` isn't the spec its file name gives, such as `crm-all.yml` with `name: patest`, is one drift can't read. Rendering never writes over it, and a survey refuses it before it profiles. [Rendering](survey-rendering.md#writing) and [the survey](using/survey.md#existing-specs) document it.
+
+- **Rendering fails and names the file.** A size's own file must hold the spec by name, or be empty, wherever the specs render: a survey, a refine session and a pull. Nothing is written, and the error says to rename the file or set its `name`. The text a survey starts a new size from, the `--spec`'s, is another spec's and isn't checked.
+- **A survey refuses before profiling.** It refuses a `--spec` among the pipeline's files whose `name` doesn't match, and a `<pipeline>-all.yml` whose `name` doesn't match, since it always renders the size `all`. Other misnamed files stay a question from drift, as in a refine session.
+- **Covered means drift read it.** Profiling counts the `--spec`'s rules as covering their columns, and suggests no rules there. That holds only because drift proposes those rules, so a `--spec` drift can't read never reaches profiling.
+
+**Why:** A survey of a Salesforce org lost hand-written `faker` rules on name columns. The `--spec` passed the check for owned settings because it was named like one of the pipeline's files. Drift only asked whether to rename it, profiling took its rules as covered, and rendering wrote size `all` over it without them. Verify's pattern scan doesn't catch names, so a build would have copied real ones. Drift can't tell which size such a file is, so no rendering can merge into it safely. Failing keeps the rule that a hand edit is never undone without a person deciding to, as rendering already does for a subject with [an open proposal](survey-rendering.md#open).
+
 ## Open
 
 No questions are open at present.

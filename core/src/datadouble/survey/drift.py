@@ -70,13 +70,13 @@ from datadouble.survey.render import (
     known_tables,
     listed,
     lookup,
+    misnamed,
     owned_table,
     public_reasons,
     read_document,
     scan_kinds,
     settled,
     size_of,
-    spec_file,
     spelled_twice,
     strings,
     table_key,
@@ -505,14 +505,10 @@ def drift(state: State, files: Mapping[str, str]) -> list[Drift]:
     documents = {file: read_document(text, file) for file, text in sorted(files.items())}
     sizes: dict[str, str] = {}
     for file, document in documents.items():
+        unread = misnamed(pipeline, file, document)
         size = size_of(pipeline, document.get("name"))
-        if size is None or spec_file(f"{pipeline}-{size}") != file:
-            run.ask(
-                None,
-                f"{file} holds the spec {document.get('name')!r}; a survey renders the size"
-                f" <size> of pipeline {pipeline} as {pipeline}-<size>.yml, so it can't tell"
-                " which size this file is. Should it be renamed?",
-            )
+        if unread is not None or size is None:
+            run.ask(None, f"{unread}. Should it be renamed?")
         else:
             sizes[file] = size
     roots: list[tuple[str, Mapping[str, JsonValue]]] = []

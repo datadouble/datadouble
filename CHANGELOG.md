@@ -70,6 +70,14 @@ entry here says how to move to it.
 
 ### Fixed
 
+- **A survey no longer loses the rules of a spec file whose `name` doesn't
+  match the file** ([#371](https://github.com/datadouble/datadouble/issues/371)).
+  With `crm-all.yml` saying `name: patest`, the survey counted the file's
+  rules as covered, proposed none of its own for those columns, and rendered
+  `crm-all.yml` without them. A survey now refuses such a `--spec`, or such a
+  `<pipeline>-all.yml`, before it profiles. Rendering, in a survey, a refine
+  session or a pull, refuses to write over a file that holds another spec's
+  name. Rename the file, or set its `name` to the size it holds.
 - **A Salesforce request that stalls once no longer fails a survey or a
   build** ([#373](https://github.com/datadouble/datadouble/issues/373)).
   A GET that times out, such as an object's describe, is sent again up to

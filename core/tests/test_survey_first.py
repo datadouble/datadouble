@@ -966,3 +966,44 @@ def test_a_survey_with_no_window_to_seed_by_asks_which_sizes(
     assert declared == [
         ReferenceFact(parent=column_of("contacts", "id"), checked=0, matched=0, declared=True)
     ]
+
+
+NAMED = """\
+anonymize:
+  crm.contacts:
+    first_name:
+      faker: first_name
+  crm.accounts:
+    name:
+      faker: name
+"""
+"""Hand-written rules on name columns, which verify's pattern scan doesn't catch."""
+
+
+def test_a_spec_file_drift_cannot_read_is_refused(engine: ProfilingEngine, tmp_path: Path) -> None:
+    specs = tmp_path / "specs"
+    specs.mkdir()
+    misnamed = specs / "crm-all.yml"
+    written = BARE.replace("name: crm", "name: patest") + NAMED
+    misnamed.write_text(written, encoding="utf-8")
+    # As the --spec, its rules would count as covered; as the file of size all, the survey
+    # would render over it. Either way the rules would go without anyone deciding.
+    outside = tmp_path / "crm.yml"
+    outside.write_text(BARE, encoding="utf-8")
+    for spec in (misnamed, outside):
+        response = surveyed(spec, engine, tmp_path / "state", specs=specs)
+        assert isinstance(response, api.ErrorResponse)
+        assert response.error is api.ErrorCode.SURVEY_FAILED
+        assert response.message.startswith("crm-all.yml holds the spec 'patest';")
+        assert response.message.endswith("rename the file, or set its name to the size it holds")
+        assert not (tmp_path / "state").exists()
+        assert misnamed.read_text(encoding="utf-8") == written
+        assert yaml.safe_load(misnamed.read_text(encoding="utf-8"))["anonymize"] == {
+            "crm.contacts": {"first_name": {"faker": "first_name"}},
+            "crm.accounts": {"name": {"faker": "name"}},
+        }
+    misnamed.write_text("- not a spec\n", encoding="utf-8")
+    response = surveyed(outside, engine, tmp_path / "state", specs=specs)
+    assert isinstance(response, api.ErrorResponse)
+    assert response.error is api.ErrorCode.SURVEY_FAILED
+    assert response.message == "crm-all.yml is not a mapping of spec settings"
