@@ -52,6 +52,8 @@ _VERSION_PATH = re.compile(r"^/services/data/v(?P<version>\d+\.\d+)(?P<rest>/.*)
 _FIELD_DEFINITIONS = re.compile(r"^SELECT .* FROM FieldDefinition WHERE ", re.IGNORECASE)
 _FIELD_PERMISSIONS = re.compile(r"^SELECT .* FROM FieldPermissions WHERE ", re.IGNORECASE)
 _QUOTED = re.compile(r"'([^']*)'")
+_COUNT = re.compile(r"^SELECT COUNT\(\) FROM ", re.IGNORECASE)
+_COUNT_DISTINCT = re.compile(r"^SELECT COUNT_DISTINCT\((\w+)\) FROM ", re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +74,12 @@ class FakeField:
     """Numbered by the org when a record is created."""
     compound_field_name: str | None = None
     """The compound field this field is part of."""
+    label: str | None = None
+    """Its label; the describe gives its name when there is none."""
+    help: str | None = None
+    """Its help text."""
+    picklist: tuple[str, ...] = ()
+    """The values a picklist allows."""
     createable: bool = True
     """Whether a record's value can be set when it is created."""
 
@@ -108,7 +116,7 @@ class FakeOrg:
                     object TEXT COLLATE NOCASE, name TEXT, type TEXT, nillable INTEGER,
                     reference_to TEXT, position INTEGER, hidden INTEGER, internal INTEGER,
                     calculated INTEGER, auto_number INTEGER, compound_field_name TEXT,
-                    createable INTEGER);
+                    label TEXT, help TEXT, picklist TEXT, createable INTEGER);
                 CREATE TABLE IF NOT EXISTS _packages (namespace TEXT, name TEXT, version TEXT);
                 """
             )
@@ -146,7 +154,7 @@ class FakeOrg:
                 "SELECT COUNT(*) FROM _fields WHERE object = ?", (object_name,)
             ).fetchone()[0]
             connection.execute(
-                "INSERT INTO _fields VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO _fields VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     object_name,
                     added.name,
@@ -159,6 +167,9 @@ class FakeOrg:
                     added.calculated,
                     added.auto_number,
                     added.compound_field_name,
+                    added.label,
+                    added.help,
+                    json.dumps(added.picklist),
                     added.createable,
                 ),
             )
@@ -192,7 +203,7 @@ class FakeOrg:
             rows = connection.execute("SELECT * FROM _objects ORDER BY name").fetchall()
             fields = connection.execute(
                 "SELECT object, name, type, nillable, reference_to, hidden, internal,"
-                " calculated, auto_number, compound_field_name, createable"
+                " calculated, auto_number, compound_field_name, label, help, picklist, createable"
                 " FROM _fields ORDER BY position"
             ).fetchall()
         by_object: dict[str, list[FakeField]] = {}
@@ -207,6 +218,9 @@ class FakeOrg:
             calculated,
             auto_number,
             compound,
+            label,
+            help_text,
+            picklist,
             createable,
         ) in fields:
             by_object.setdefault(str(object_name).lower(), []).append(
@@ -220,6 +234,9 @@ class FakeOrg:
                     calculated=bool(calculated),
                     auto_number=bool(auto_number),
                     compound_field_name=None if compound is None else str(compound),
+                    label=None if label is None else str(label),
+                    help=None if help_text is None else str(help_text),
+                    picklist=tuple(json.loads(str(picklist))),
                     createable=bool(createable),
                 )
             )
@@ -266,6 +283,20 @@ class FakeOrg:
             }
             for row in rows
         ]
+
+    def count_distinct(self, query: str) -> int:
+        """The number a ``SELECT COUNT_DISTINCT(field) FROM ...`` query returns."""
+        found = _COUNT_DISTINCT.match(query)
+        if found is None:
+            message = "not a COUNT_DISTINCT() query"
+            raise SoqlError(message)
+        _, rows = self.run(_COUNT_DISTINCT.sub(f"SELECT {found[1]} FROM ", query, count=1))
+        return len({str(row[found[1]]) for row in rows if row.get(found[1]) is not None})
+
+    def count(self, query: str) -> int:
+        """The number a ``SELECT COUNT() FROM ...`` query returns."""
+        _, rows = self.run(_COUNT.sub("SELECT Id FROM ", query, count=1))
+        return len(rows)
 
     def packages(self) -> list[tuple[str, str, str]]:
         """The installed packages: namespace, name and version."""
@@ -354,8 +385,10 @@ class FakeTransport(httpx.BaseTransport):
                 answer = {"sobjects": self._summaries()}
             case "GET", ["sobjects", name, "describe"]:
                 answer = self._describe(name)
+            case "GET", ["limits", "recordCount"]:
+                answer = {"sObjects": self._counts(query["sObjects"].split(","))}
             case "GET", ["query"]:
-                answer = self._page(version, str(uuid.uuid4()), self._query(query["q"]), 0)
+                answer = self._rest_query(version, query["q"])
             case "GET", ["query", cursor]:
                 key, offset = cursor.rsplit("-", 1)
                 answer = self._page(version, key, self._cursors[key], int(offset))
@@ -377,6 +410,18 @@ class FakeTransport(httpx.BaseTransport):
                 raise KeyError(rest)
         return httpx.Response(200, json=answer)
 
+    def _rest_query(self, version: str, soql: str) -> JsonValue:
+        """The first page of a REST query's records, or a ``COUNT()`` query's number."""
+        if _COUNT.match(soql):
+            return {"totalSize": self.org.count(soql), "done": True, "records": []}
+        if _COUNT_DISTINCT.match(soql):
+            aggregate: dict[str, JsonValue] = {
+                "attributes": {"type": "AggregateResult"},
+                "expr0": self.org.count_distinct(soql),
+            }
+            return {"totalSize": 1, "done": True, "records": [aggregate]}
+        return self._page(version, str(uuid.uuid4()), self._query(soql), 0)
+
     def _query(self, soql: str) -> list[dict[str, JsonValue]]:
         if _FIELD_PERMISSIONS.match(soql):
             return self._granted(soql)
@@ -391,6 +436,16 @@ class FakeTransport(httpx.BaseTransport):
         if "installedsubscriberpackage" not in soql.lower():
             return _failure(400, "INVALID_TYPE")
         return httpx.Response(200, json=self._packages())
+
+    def _counts(self, names: list[str]) -> list[JsonValue]:
+        """Each named object's record count."""
+        found: list[JsonValue] = []
+        for name in names:
+            listed = self.org.object(name)
+            found.append(
+                {"name": listed.name, "count": self.org.count(f"SELECT COUNT() FROM {name}")}
+            )
+        return found
 
     def _summaries(self) -> list[JsonValue]:
         return [
@@ -419,6 +474,10 @@ class FakeTransport(httpx.BaseTransport):
                     "calculated": f.calculated,
                     "autoNumber": f.auto_number,
                     "compoundFieldName": f.compound_field_name,
+                    "label": f.label or f.name,
+                    "inlineHelpText": f.help,
+                    "picklistValues": [{"value": v, "active": True} for v in f.picklist],
+                    "filterable": f.type != "textarea",
                     "createable": f.createable,
                 }
                 for f in found.fields
@@ -512,7 +571,8 @@ def sample_org(path: Path) -> FakeOrg:
     """A small fake org with made-up records, for tests and demonstrations.
 
     Accounts (some with parent accounts), their contacts, opportunities and
-    cases; fields the org derives (a contact's compound ``Name`` and formula
+    cases; a custom field whose label, not its name, says it holds a name;
+    fields the org derives (a contact's compound ``Name`` and formula
     ``Greeting__c``, a case's auto-numbered ``CaseNumber``, and its
     ``ContactEmail``, which mirrors its contact's), which the
     catalog leaves out; tasks whose references are
@@ -527,7 +587,7 @@ def sample_org(path: Path) -> FakeOrg:
         "Account",
         (
             FakeField("Name", nillable=False, compound_field_name="Name"),
-            FakeField("Industry", "picklist"),
+            FakeField("Industry", "picklist", picklist=_INDUSTRIES),
             FakeField("Phone", "phone"),
             FakeField("Website", "url"),
             FakeField("AnnualRevenue", "currency"),
@@ -559,6 +619,11 @@ def sample_org(path: Path) -> FakeOrg:
             FakeField("LastName", nillable=False, compound_field_name="Name"),
             FakeField("Name", nillable=False, createable=False),
             FakeField("Greeting__c", calculated=True),
+            FakeField(
+                "Partner__c",
+                label="Spouse Name",
+                help="Who to invite with the contact to events.",
+            ),
             FakeField("Email", "email"),
             FakeField("Phone", "phone"),
             FakeField("Birthdate", "date"),
@@ -650,6 +715,7 @@ def sample_org(path: Path) -> FakeOrg:
                     "LastName": last,
                     "Name": f"{first} {last}",
                     "Greeting__c": f"Dear {first}",
+                    "Partner__c": f"{_FIRST[(number + 3) % 8]} {last}" if number % 2 else None,
                     "Email": emails[-1],
                     "Phone": f"312-555-01{number % 100:02d}",
                     "Birthdate": f"19{60 + number % 30}-0{1 + number % 9}-1{number % 10}",

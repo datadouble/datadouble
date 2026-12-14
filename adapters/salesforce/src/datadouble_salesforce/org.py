@@ -22,9 +22,11 @@ from urllib.parse import quote
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter, ValidationError
 
-from datadouble.engine import EngineError
+from datadouble.engine import EngineError, ProfileTimeoutError
 
 DEFAULT_API_VERSION = "62.0"
+_COUNTED = 100
+"""Objects one record count request names."""
 _PAGE = 50_000
 """Records per page of a Bulk API export's results."""
 
@@ -45,6 +47,13 @@ class ObjectSummary(_Model):
     replicateable: bool = False
 
 
+class PicklistValue(_Model):
+    """One value a picklist field allows."""
+
+    value: str
+    active: bool = True
+
+
 class FieldDescription(_Model):
     """One field of an object."""
 
@@ -53,6 +62,11 @@ class FieldDescription(_Model):
     createable: bool = False
     """Whether a record's value can be set when it is created; False when absent, so
     a compound field the describe doesn't say is settable counts as derived."""
+    label: str | None = None
+    inline_help_text: str | None = Field(default=None, alias="inlineHelpText")
+    picklist_values: tuple[PicklistValue, ...] = Field(default=(), alias="picklistValues")
+    filterable: bool = True
+    """Whether a query's ``WHERE`` can name the field; long text fields can't be."""
     nillable: bool = True
     reference_to: tuple[str, ...] = Field(default=(), alias="referenceTo")
     calculated: bool = False
@@ -74,11 +88,21 @@ class _Objects(_Model):
     sobjects: tuple[ObjectSummary, ...]
 
 
+class _Count(_Model):
+    name: str
+    count: int
+
+
+class _Counts(_Model):
+    objects: tuple[_Count, ...] = Field(alias="sObjects")
+
+
 class _Version(_Model):
     version: str
 
 
 class _Page(_Model):
+    total_size: int = Field(default=0, alias="totalSize")
     done: bool
     records: tuple[dict[str, JsonValue], ...]
     next_records_url: str | None = Field(default=None, alias="nextRecordsUrl")
@@ -118,6 +142,18 @@ class Org(Protocol):
         """The records a REST API query returns, with their fields as JSON values."""
         ...
 
+    def count(self, soql: str) -> int:
+        """The number a ``SELECT COUNT() FROM ...`` query returns."""
+        ...
+
+    def record_counts(self, names: tuple[str, ...]) -> dict[str, int]:
+        """The org's stored record counts of the objects that have one; they lag by up to a day."""
+        ...
+
+    def limited(self, seconds: int) -> "Org":
+        """The same org, each request failing with ProfileTimeoutError after ``seconds``."""
+        ...
+
     def tooling_query(self, soql: str) -> Iterator[Record]:
         """The records a Tooling API query returns."""
         ...
@@ -147,16 +183,34 @@ class RestOrg:
         client: httpx.Client,
         api_version: str = DEFAULT_API_VERSION,
         poll_seconds: float = 2.0,
+        timeout: int | None = None,
     ) -> None:
-        """Send requests through ``client``, whose base URL is the org's instance URL."""
+        """Send requests through ``client``, whose base URL is the org's instance URL.
+
+        With ``timeout``, a request that takes longer raises ProfileTimeoutError.
+        """
         self.client = client
         self.api_version = api_version
         self.base = f"/services/data/v{api_version}"
         self.poll_seconds = poll_seconds
+        self.timeout = timeout
+
+    def limited(self, seconds: int) -> "RestOrg":
+        """The same org, each request failing with ProfileTimeoutError after ``seconds``."""
+        return RestOrg(self.client, self.api_version, self.poll_seconds, timeout=seconds)
 
     def _send(self, method: str, url: str, action: str, json: JsonValue = None) -> httpx.Response:
         try:
-            response = self.client.request(method, url, json=json)
+            if self.timeout is None:
+                response = self.client.request(method, url, json=json)
+            else:
+                response = self.client.request(method, url, json=json, timeout=self.timeout)
+        except httpx.TimeoutException as error:
+            if self.timeout is not None:
+                message = f"{action} ran past the time limit"
+                raise ProfileTimeoutError(message) from None
+            message = f"{action} failed: {type(error).__name__}"
+            raise EngineError(message) from None
         except httpx.HTTPError as error:
             message = f"{action} failed: {type(error).__name__}"
             raise EngineError(message) from None
@@ -192,6 +246,25 @@ class RestOrg:
     def query(self, soql: str) -> Iterator[Record]:
         """The records a REST API query returns."""
         return self._pages(f"{self.base}/query/?q={quote(soql)}", "querying")
+
+    def count(self, soql: str) -> int:
+        """The number a ``SELECT COUNT() FROM ...`` query returns."""
+        response = self._send("GET", f"{self.base}/query/?q={quote(soql)}", "counting")
+        return _Page.model_validate_json(response.content).total_size
+
+    def record_counts(self, names: tuple[str, ...]) -> dict[str, int]:
+        """The org's stored record counts of the objects that have one."""
+        found: dict[str, int] = {}
+        for start in range(0, len(names), _COUNTED):
+            listed = quote(",".join(names[start : start + _COUNTED]))
+            response = self._send(
+                "GET",
+                f"{self.base}/limits/recordCount?sObjects={listed}",
+                "reading record counts",
+            )
+            counts = _Counts.model_validate_json(response.content).objects
+            found.update((c.name, c.count) for c in counts)
+        return found
 
     def tooling_query(self, soql: str) -> Iterator[Record]:
         """The records a Tooling API query returns."""

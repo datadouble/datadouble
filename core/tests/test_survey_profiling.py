@@ -15,6 +15,8 @@ from pydantic import JsonValue
 from datadouble import api
 from datadouble.catalog import Catalog, Column, ColumnKind, Table
 from datadouble.engine import (
+    ColumnNotes,
+    Described,
     Profile,
     ProfileTimeoutError,
     Profiling,
@@ -244,6 +246,10 @@ class Script:
     """A sparse column's top-up; None times out."""
     parents: dict[TableName, int | None] = field(default_factory=dict[TableName, int | None])
     """Distinct references since any cutoff, per child table; None times out."""
+    notes: dict[TableName, dict[ColumnName, ColumnNotes] | None] = field(
+        default_factory=dict[TableName, dict[ColumnName, ColumnNotes] | None]
+    )
+    """Column notes per table; None times out."""
 
 
 def slow(what: str) -> NoReturn:
@@ -316,6 +322,17 @@ class ScriptedProfile:
 
 
 @dataclass
+class DescribedProfile(ScriptedProfile):
+    """A profile of an engine that records column notes."""
+
+    def notes(self, table: TableName) -> Mapping[ColumnName, ColumnNotes]:
+        found = self.script.notes.get(table, {})
+        if found is None:
+            slow(f"reading the labels of {table}")
+        return found
+
+
+@dataclass
 class ProfilingSession(FakeSession):
     script: Script | None = None
 
@@ -323,7 +340,8 @@ class ProfilingSession(FakeSession):
     def profile(self, timeout: int) -> Generator[Profile]:
         assert self.script is not None
         self.script.asked.append(f"timeout {timeout}")
-        yield ScriptedProfile(self.script)
+        # Only a script with notes is of an engine that records them.
+        yield (DescribedProfile if self.script.notes else ScriptedProfile)(self.script)
         self.script.asked.append("profiling ended")
 
 
@@ -586,6 +604,26 @@ def test_gaps(spec_file: Path, registry: Registry) -> None:
     assert ("plans", "meta") not in gaps
     assert gaps["subscribers", "email"].recommendation.startswith("a key column takes no rule")
     assert ("audit_log", "email") not in gaps
+
+
+def test_labels_hint_at_what_columns_hold(
+    spec_file: Path, registry: Registry, engine: ProfilingEngine
+) -> None:
+    scripted = engine.script
+    assert scripted is not None
+    scripted.notes[name("contacts")] = {
+        ColumnName("notes"): ColumnNotes(label="Home Phone"),
+        ColumnName("email"): ColumnNotes(label="Spouse Name"),
+    }
+    scripted.notes[name("accounts")] = None
+    bundle = run(spec_file, registry).bundle
+    columns = {c.column: c for c in by_table(bundle)["contacts"].columns}
+    # A label speaks only for a column whose name suggests nothing.
+    assert columns[ColumnName("notes")].hints == (Hint.PHONE,)
+    assert columns[ColumnName("email")].hints == (Hint.EMAIL,)
+    assert "reading the labels of crm.accounts skipped: reading the labels" in "\n".join(
+        bundle.skipped
+    )
 
 
 def test_references_suggestions_and_sizes(
@@ -940,4 +978,6 @@ def test_protocols() -> None:
     session = ProfilingSession(ProfilingEngine(catalog=crm(), source=FakeSource(rows={})))
     assert isinstance(session, Profiling)
     profile: Profile = ScriptedProfile(script())
+    assert not isinstance(profile, Described)
+    assert isinstance(DescribedProfile(script()), Described)
     assert profile.since(ColumnName("c"), 7) == "c >= :as_of - 7d"

@@ -121,7 +121,8 @@ skipped because it failed or ran past the time limit (see [load](#load)),
 and `success` otherwise. The command line prints each skipped query as a
 warning.
 
-Surveys support MySQL and PostgreSQL sources. Other engines fail with
+Surveys support MySQL, PostgreSQL and Salesforce sources. Salesforce
+sources don't take a refine session's inquiries yet. Other engines fail with
 `survey_failed`, saying the survey is not supported for them yet.
 
 ### A pipeline that already has specs {#existing-specs}
@@ -328,7 +329,9 @@ plus IPv4 addresses outside the documentation ranges. Column names are
 checked for hints, such as `first_name`, `dob` or `password`. Hints apply
 to text and other non-numeric columns. Booleans and numbers take none, so
 `email_verified` is not an email column, and dates and times take only
-birth-date hints.
+birth-date hints. On engines that record a label for each column, such as
+Salesforce, a column whose name suggests nothing takes the hints of its
+label: a field `DOB__c` labelled "Date of Birth" is a birth date.
 
 A finding is `high` when sampled values matched a detector: any card or
 Social Security number, or detector matches of any kind in at least 1% of
@@ -373,7 +376,8 @@ survey and verify use](choosing-models.md) how to list one.
 
 **With a generative model** (kind `openai`), the survey judges each copied
 table whole. After the last query, it sends the model the table's schema
-(column names, types, keys and references), its sampled rows, with each
+(column names, types, keys and references, and, where the engine records
+them, each column's label, help text and allowed values), its sampled rows, with each
 value cut to 500 characters, and more values of its sparse columns (see
 [Load on the source](#load)). The model answers for each column, and each
 JSON path in one, with a kind (`person`, `email`, `phone_number`, `address`,
@@ -499,7 +503,8 @@ small, read-only and limited in time:
 
 - Every connection is set read-only before the first query.
 - Each query may run `--timeout` seconds (30 by default). PostgreSQL enforces
-  it with `statement_timeout`, MySQL with `max_execution_time`. A query that
+  it with `statement_timeout`, MySQL with `max_execution_time`, and
+  Salesforce as a time limit on each REST request. A query that
   runs past it, or fails, for example on a table the account can't read, is
   skipped. The survey lists it among the skipped queries with the reason and
   carries on, and the outcome is `warning`.
@@ -516,7 +521,10 @@ small, read-only and limited in time:
   the key, each an index seek, so old rows are sampled as much as new ones.
   Without an integer key the sample is the newest rows by the key, and
   without a key the first rows the server returns, so the older rows of
-  those tables may hold what the sample missed.
+  those tables may hold what the sample missed. Salesforce has no random
+  sampling, so an object no bigger than the sample is read whole, and a
+  bigger one as its newest records by `CreatedDate`, or its first by `Id`
+  without it.
 - A text or JSON column with fewer than 20 non-empty values in the sample is
   topped up with up to 50 of its own non-empty values, read from a random
   point of the key (MySQL) or a larger page sample (PostgreSQL), for up to

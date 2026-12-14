@@ -48,11 +48,20 @@ from datadouble.catalog import (
     RequirementKind,
     Table,
 )
-from datadouble.engine import EngineError, ExtractResult, Snapshot, TableCount, Tooling, outermost
+from datadouble.engine import (
+    EngineError,
+    ExtractResult,
+    Profile,
+    Snapshot,
+    TableCount,
+    Tooling,
+    outermost,
+)
 from datadouble.names import ColumnName, EngineName, TableName
 from datadouble.planner import Plan
 from datadouble.subset import Condition, KeyTuple, NoRows
 from datadouble_salesforce.org import ObjectDescription, ObjectSummary, Org
+from datadouble_salesforce.profile import SalesforceProfile
 from datadouble_salesforce.soql import BULK_LIMIT, REST_LIMIT, literal, wheres
 
 ENGINE = EngineName("salesforce")
@@ -521,6 +530,11 @@ class SalesforceSource:
     def catalog(self) -> Catalog:
         """Introspect the org."""
         return introspect(self.org, self.patterns, self.hidden)
+
+    @contextmanager
+    def profile(self, timeout: int) -> Generator[Profile]:
+        """Profile for a survey: read-only queries, each limited to ``timeout`` seconds."""
+        yield SalesforceProfile(self.org.limited(timeout), self.catalog())
 
     @contextmanager
     def snapshot(self, as_of: dt.datetime) -> Generator[Snapshot]:

@@ -15,7 +15,14 @@ import httpx
 import pytest
 
 from datadouble.catalog import Catalog, Column, ColumnKind, RequirementKind, Table
-from datadouble.engine import EngineError, Tooling, Transformation
+from datadouble.engine import (
+    Described,
+    EngineError,
+    ProfileTimeoutError,
+    SampleMethod,
+    Tooling,
+    Transformation,
+)
 from datadouble.locales import packs
 from datadouble.names import ColumnName, ColumnRef, EngineName, GroupName, SourceName, TableName
 from datadouble.pii import Detectors
@@ -56,8 +63,11 @@ from datadouble.subset import (
     SelectedBy,
     ValuesIn,
 )
+from datadouble.survey.profiling import Hint, profile
+from datadouble.survey.profiling import Options as ProfilingOptions
 from datadouble_salesforce import FAKE_URL, SalesforceEngine
 from datadouble_salesforce import engine as engine_entry
+from datadouble_salesforce import profile as profile_module
 from datadouble_salesforce import record as recorder
 from datadouble_salesforce import source as source_module
 from datadouble_salesforce.cassettes import (
@@ -77,7 +87,14 @@ from datadouble_salesforce.fake import (
     add_person_accounts,
     sample_org,
 )
-from datadouble_salesforce.org import ObjectDescription, ObjectSummary, RestOrg
+from datadouble_salesforce.org import (
+    FieldDescription,
+    ObjectDescription,
+    ObjectSummary,
+    Record,
+    RestOrg,
+)
+from datadouble_salesforce.profile import SalesforceProfile
 from datadouble_salesforce.soql import (
     SoqlError,
     datetime_literal,
@@ -182,6 +199,15 @@ def test_conditions_render_as_soql() -> None:
         where(SelectedBy((ColumnName("A"),), ACCOUNT, (ColumnName("Id"),)), AS_OF)
     with pytest.raises(EngineError, match="no SOQL literal"):
         where(ValuesIn((ColumnName("Id"),), frozenset({(b"x",)})), AS_OF)
+
+
+def test_the_anchor_can_be_moved_back_by_days() -> None:
+    assert where(Predicate("CreatedDate >= :as_of - 30 days"), AS_OF) == (
+        "CreatedDate >= 2025-12-03T03:04:05.006Z"
+    )
+    assert where(Predicate("A >= :as_of-1 day AND B <= :as_of"), AS_OF) == (
+        "A >= 2026-01-01T03:04:05.006Z AND B <= 2026-01-02T03:04:05.006Z"
+    )
 
 
 def test_long_conditions_are_split() -> None:
@@ -984,6 +1010,164 @@ def test_the_extract(tmp_path: Path, org: RestOrg, monkeypatch: pytest.MonkeyPat
         pytest.raises(EngineError, match="Contact's fields changed"),
     ):
         snapshot.extract(planned, selections, tmp_path / "again", tooling)
+
+
+# Profiling for a survey
+
+
+def test_the_profile(org: RestOrg, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = SalesforceSource(org, "62.0", ("Account", "Contact", "Case", "Opportunity"))
+    created = dt.datetime(2024, 1, 1, tzinfo=dt.UTC)
+    opportunity = TableName.of("Opportunity")
+    case = TableName.of("Case")
+    with source.profile(30) as profile:
+        stats = {s.table.name: s for s in profile.stats()}
+        assert {name: s.rows for name, s in stats.items()} == {
+            "Account": 30,
+            "Case": 25,
+            "Contact": 60,
+            "Opportunity": 40,
+        }
+        assert stats["Contact"].indexed == (ColumnName("CreatedDate"),)
+        assert stats["Opportunity"].indexed == ()
+        columns = (ColumnName("FirstName"), ColumnName("Id"), ColumnName("HasOptedOutOfEmail"))
+        newest = profile.sample(CONTACT, columns, 3, 60)
+        assert newest.method is SampleMethod.NEWEST
+        assert [row[1] for row in newest.rows] == [f"003{n:012d}AAA" for n in (60, 59, 58)]
+        assert newest.rows[0][2] in {"true", "false"}
+        whole = profile.sample(ACCOUNT, (ColumnName("Name"),), 50, 30)
+        assert (whole.method, len(whole.rows)) == (SampleMethod.WHOLE, 30)
+        first = profile.sample(opportunity, (ColumnName("Amount"),), 5, None)
+        assert (first.method, first.rows[0]) == (SampleMethod.FIRST, ("1500.25",))
+        # Only odd-numbered contacts have a partner: the newest four of them.
+        assert profile.present(CONTACT, ColumnName("Partner__c"), 4, 60) == [
+            "Frances Thompson",
+            "Barbara Thompson",
+            "Alan Allen",
+            "Ada Allen",
+        ]
+        # Long text can't be filtered on, so empty values are dropped after reading.
+        assert len(profile.present(case, ColumnName("Description"), 3, 25)) == 3
+        assert profile.counts_since(
+            CONTACT, ColumnName("CreatedDate"), (created + dt.timedelta(hours=30), created)
+        ) == (30, 60)
+        assert profile.newest(CONTACT, ColumnName("CreatedDate")) == created + dt.timedelta(
+            hours=59
+        )
+        with pytest.raises(EngineError, match=r"Case\.Subject does not hold times"):
+            profile.newest(case, ColumnName("Subject"))
+        assert profile.matched(case, ColumnName("AccountId"), ACCOUNT, ColumnName("Id"), 5) == (
+            5,
+            5,
+        )
+        assert profile.matched(CONTACT, ColumnName("Partner__c"), ACCOUNT, ColumnName("Id"), 5) == (
+            5,
+            0,
+        )
+        assert profile.since(ColumnName("CreatedDate"), 30) == "CreatedDate >= :as_of - 30 days"
+        # Contacts reference accounts by number % 30, and every tenth has none.
+        assert profile.parents_since(
+            CONTACT,
+            ColumnName("CreatedDate"),
+            ColumnName("AccountId"),
+            (created, created + dt.timedelta(hours=45)),
+        ) == (27, 14)
+        assert isinstance(profile, Described)
+        notes = profile.notes(CONTACT)
+        partner = notes[ColumnName("Partner__c")]
+        assert (partner.label, partner.description) == (
+            "Spouse Name",
+            "Who to invite with the contact to events.",
+        )
+        # Derived fields are not in the catalog, so they have no notes either.
+        assert ColumnName("Name") not in notes
+        assert profile.notes(ACCOUNT)[ColumnName("Industry")].values == (
+            "Technology",
+            "Retail",
+            "Energy",
+        )
+        # A sample with more fields than fit in one query is read in parts.
+        everything = tuple(c.name for c in source.catalog().tables[2].columns)
+        assert source.catalog().tables[2].name == CONTACT
+        whole_contacts = profile.sample(CONTACT, everything, 60, 60)
+        monkeypatch.setattr(profile_module, "REST_LIMIT", 120)
+        assert profile.sample(CONTACT, everything, 60, 60) == whole_contacts
+
+
+def test_profiling_is_time_limited() -> None:
+    def slow(request: httpx.Request) -> httpx.Response:
+        message = "slow"
+        raise httpx.ReadTimeout(message, request=request)
+
+    with _org(Path("unused"), httpx.MockTransport(slow)) as client:
+        with pytest.raises(ProfileTimeoutError, match="querying ran past the time limit"):
+            list(client.limited(5).query("SELECT Id FROM Account"))
+        with pytest.raises(EngineError, match="querying failed: ReadTimeout") as failure:
+            list(client.query("SELECT Id FROM Account"))
+        assert not isinstance(failure.value, ProfileTimeoutError)
+
+
+def test_a_survey_profiles_an_org(tmp_path: Path) -> None:
+    sample_org(tmp_path / "org.sqlite")
+    spec = parse_spec(
+        "name: crm\n"
+        "sources:\n"
+        "  app:\n"
+        "    engine: salesforce\n"
+        "    connection:\n"
+        f"      fake: {tmp_path / 'org.sqlite'}\n"
+        "      objects: [Account, Contact]\n"
+        "store:\n"
+        "  - filesystem:\n"
+        f"      path: {tmp_path / 'store'}\n"
+    )
+    found = profile(spec, installed(), ProfilingOptions(work=tmp_path / "work"))
+    tables = {t.table: t for t in found.bundle.tables}
+    contacts = tables["Contact"]
+    assert (contacts.rows, contacts.sampled, contacts.sampling) == (60, 60, SampleMethod.WHOLE)
+    assert contacts.time is not None
+    assert contacts.time.column == "CreatedDate"
+    columns = {c.column: c for c in contacts.columns}
+    # Partner__c says nothing by its name; its label says it holds a name.
+    assert columns[ColumnName("Partner__c")].hints == (Hint.NAME,)
+    assert not found.bundle.skipped
+
+
+class _Answering(RestOrg):
+    """An org whose queries by key also answer with a record they didn't ask for."""
+
+    def __init__(self, org: RestOrg, extra: Record) -> None:
+        super().__init__(org.client, poll_seconds=0.0)
+        self.extra = extra
+
+    def query(self, soql: str) -> Iterator[Record]:
+        yield from super().query(soql)
+        if " IN (" in soql:
+            yield self.extra
+
+
+def test_profiling_reads_odd_values_and_answers(tmp_path: Path) -> None:
+    assert profile_module.text({"a": 1}) == '{"a": 1}'
+    assert profile_module.text(["é"]) == '["é"]'
+    plain = FieldDescription.model_validate({"name": "Code", "type": "string"})
+    assert profile_module.notes(plain) is None
+    fake = sample_org(tmp_path / "org.sqlite")
+    with pytest.raises(SoqlError, match=r"not a COUNT_DISTINCT\(\) query"):
+        fake.count_distinct("SELECT Id FROM Contact")
+    fake.add_field("Contact", FakeField("Nickname"))
+    nickname = ColumnName("Nickname")
+    with _org(tmp_path / "org.sqlite") as client:
+        catalog = SalesforceSource(client, "62.0", ("Account", "Contact")).catalog()
+        profile = SalesforceProfile(client, catalog)
+        # A column no record fills has no newest value, and nothing to match.
+        assert profile.newest(CONTACT, nickname) is None
+        assert profile.matched(CONTACT, nickname, ACCOUNT, ColumnName("Id"), 5) == (0, 0)
+        # Fewer distinct values than asked for: 54 contacts refer to 27 accounts.
+        account_id = ColumnName("AccountId")
+        assert profile.matched(CONTACT, account_id, ACCOUNT, ColumnName("Id"), 100) == (27, 27)
+        # A parent record without the key holds none of the values.
+        answering = SalesforceProfile(_Answering(client, {"Name": "No key"}), catalog)
+        assert answering.matched(CONTACT, account_id, ACCOUNT, ColumnName("Id"), 5) == (5, 5)
 
 
 # The seed data for a development org

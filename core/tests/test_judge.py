@@ -33,7 +33,7 @@ from datadouble.classify import (
     judged,
     unquoted,
 )
-from datadouble.engine import SampleMethod
+from datadouble.engine import ColumnNotes, SampleMethod
 from datadouble.names import ColumnName, TableName
 from datadouble.planner import Capabilities
 from datadouble.registry import Registry
@@ -265,10 +265,12 @@ def run(
     characters: int = 500,
     concurrency: int = 1,
     entries: int = 40,
+    notes: Mapping[TableName, dict[ColumnName, ColumnNotes]] | None = None,
 ) -> tuple[profiling.Profiled, list[str]]:
     scripted = script()
     scripted.methods.update(methods or {})
     scripted.present.update(present or {})
+    scripted.notes.update(notes or {})
     capabilities = Capabilities(
         formats=(ImageFormat.PHYSICAL,), expressions=True, nested=True, json_text=True
     )
@@ -583,6 +585,24 @@ def test_a_wide_table_is_judged_in_parts_with_its_own_values(tmp_path: Path) -> 
     assert "survey: judging crm.contacts in" in stream.getvalue()
     first = _columns(found.bundle, "crm.contacts")["first_name"].verdicts[0]
     assert (first.kind, first.agreed, first.calls) == (Judged.PERSON, 1, 1)
+
+
+def test_the_brief_carries_the_engines_column_notes(tmp_path: Path) -> None:
+    judge = FakeJudge(answers=ANSWERS)
+    noted = ColumnNotes(label="Home Phone", description="Where to call.", values=("a", "b"))
+    run(tmp_path, judge, notes={name("contacts"): {ColumnName("notes"): noted}})
+    (brief,) = [b for b in judge.briefs if b.table == "crm.contacts"]
+    columns = {c.name: c for c in brief.columns}
+    assert (columns["notes"].label, columns["notes"].description) == (
+        "Home Phone",
+        "Where to call.",
+    )
+    assert columns["notes"].values == ("a", "b")
+    assert (columns["email"].label, columns["email"].description, columns["email"].values) == (
+        None,
+        None,
+        (),
+    )
 
 
 def test_a_column_with_paths_starts_a_part_when_its_first_path_wont_fit() -> None:
