@@ -629,7 +629,8 @@ def sample_org(path: Path) -> FakeOrg:
     ``Greeting__c``, a case's auto-numbered ``CaseNumber``, and its
     ``ContactEmail``, which mirrors its contact's), which the
     catalog leaves out; tasks whose references are
-    polymorphic; leads; record types of accounts and leads; history and
+    polymorphic; leads; record types of accounts and leads, one of them the
+    managed package's, with the same developer name as the org's; history and
     non-queryable objects the catalog leaves out; and a managed package,
     ``dd_ratings``, whose object rates accounts. Phone numbers are in the
     fictional 555-01xx range and email addresses at example.com.
@@ -657,7 +658,11 @@ def sample_org(path: Path) -> FakeOrg:
     # through the data APIs, so the catalog leaves it out.
     org.add_object(
         "RecordType",
-        (FakeField("SobjectType", nillable=False), FakeField("DeveloperName", nillable=False)),
+        (
+            FakeField("SobjectType", nillable=False),
+            FakeField("NamespacePrefix"),
+            FakeField("DeveloperName", nillable=False),
+        ),
         createable=False,
     )
     record_types = {
@@ -665,6 +670,11 @@ def sample_org(path: Path) -> FakeOrg:
         for name in ("Customer", "Partner")
     }
     org.insert("RecordType", {"SobjectType": "Lead", "DeveloperName": "Inbound"})
+    # The managed package's own, which shares a developer name with the org's.
+    org.insert(
+        "RecordType",
+        {"SobjectType": "Account", "NamespacePrefix": "dd_ratings", "DeveloperName": "Partner"},
+    )
     org.add_object(
         "Contact",
         (
