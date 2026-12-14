@@ -650,7 +650,8 @@ class RenderedSpec:
     size: str
     extends: SpecName | None
     """The spec this size narrows, whose other settings it inherits."""
-    seeds: Item
+    seeds: Item | None
+    """The size's seeds; None, for an open size, leaves them as written."""
     table_parts: int
     follow: Item | None = None
     """The child edges the size follows down; None leaves ``subset.follow`` as written."""
@@ -663,6 +664,9 @@ class RenderedSpec:
     """Each column's reference, as a ``subset.virtual_fks`` entry."""
     held: frozenset[SubjectKey] = frozenset()
     """Subjects with an open proposal or question, whose written entries stay as written."""
+    recorded: frozenset[SubjectKey] = frozenset()
+    """Subjects with any decision or question in the survey. A written rule or listed table
+    with none is a hand edit drift hasn't read, which :meth:`unread` names."""
     settled: frozenset[SubjectKey] = frozenset()
     """Subjects a person decided after the last question about them, which the decision answers."""
     aliases: Mapping[SubjectKey, SubjectKey] = field(default_factory=dict[SubjectKey, SubjectKey])
@@ -671,6 +675,10 @@ class RenderedSpec:
     """The survey's tables by spec name, for names whose parts hold dots."""
     replaced: tuple[str, ...] = ()
     """Hook statements that accepted rules replace, which rendering takes out of their hooks."""
+    open: bool = False
+    """The size has an open proposal or question and no accepted decision. It renders only
+    into its file, which keeps its ``extends``, seeds and ``subset.follow`` as written, and
+    narrows another size when it says ``extends``."""
 
     def _resolve(self, key: SubjectKey) -> SubjectKey:
         return resolve_key(key, self.aliases)
@@ -678,6 +686,17 @@ class RenderedSpec:
     def _holds(self, key: SubjectKey) -> bool:
         """Whether an open proposal or question is about ``key`` itself."""
         return self._resolve(key) in self.held
+
+    def _unrecorded(self, key: SubjectKey) -> bool:
+        """Whether the survey has no decision or question about ``key``, or inside a column.
+
+        A table that holds a column doesn't count: a table's disposition says nothing
+        about its columns' rules.
+        """
+        found = self._resolve(key)
+        if not isinstance(found, ColumnKey):
+            return found not in self.recorded
+        return not any(within(subject, found) for subject in self.recorded)
 
     def _holds_rule(self, key: SubjectKey) -> bool:
         """Whether one is open about a column or JSON path, or anything inside it or holding it.
@@ -690,28 +709,68 @@ class RenderedSpec:
             for held in self.held
         )
 
+    def _root(self, document: Mapping[str, JsonValue]) -> bool:
+        """Whether the file extends no other size, so it holds the shared settings."""
+        return lookup(document, (EXTENDS,)) is None if self.open else self.extends is None
+
+    def unread(self, existing: str) -> tuple[str, ...]:
+        """What rendering would take out of ``existing`` that the survey has never seen.
+
+        A column's rule under ``anonymize``, or a table in ``exclude`` or
+        ``structure_only``, whose subject has no decision or question at all. Drift
+        proposes every entry of a file it reads, so such an entry is a hand edit made
+        since, and taking it out would undo it without anyone deciding to.
+        """
+        document = read_document(existing, spec_file(self.name))
+        if not self._root(document):
+            return ()
+        found: list[str] = []
+        for setting in ("exclude", "structure_only"):
+            for name in strings(document.get(setting)):
+                table = listed(name, self.table_parts, self.known)
+                if table is not None and self._unrecorded(table):
+                    found.append(f"{setting} {name}")
+        written = lookup(document, ("anonymize",))
+        for name, columns in written.items() if isinstance(written, dict) else ():
+            table = owned_table(name, columns, self.table_parts, self.known)
+            if table is None or not isinstance(columns, dict):
+                continue
+            found.extend(
+                f"anonymize {name}.{column}"
+                for column in columns
+                if self._unrecorded(ColumnKey(table, ColumnName(column)))
+            )
+        return tuple(found)
+
     def edits(self, document: Mapping[str, JsonValue]) -> tuple[Edit, ...]:
         """What the survey sets in a spec file whose settings are ``document``."""
-        root = self.extends is None
+        root = self._root(document)
+        sized: tuple[Edit, ...] = (
+            *(() if self.seeds is None else ((("subset", "seeds"), self.seeds),)),
+            *(() if self.follow is None else ((("subset", "follow", "down"), self.follow),)),
+        )
         owned: tuple[Edit, ...] = (
             (("exclude",), self._list("exclude", self.exclude, document) if root else None),
             (
                 ("structure_only",),
                 self._list("structure_only", self.structure_only, document) if root else None,
             ),
-            (("subset", "seeds"), self.seeds),
-            *(() if self.follow is None else ((("subset", "follow", "down"), self.follow),)),
+            *sized,
             (("subset", "virtual_fks"), self._virtual(document) if root else None),
             (("anonymize",), self._anonymize(document) if root else None),
             (("verify", "pii_scan", "allow"), self._allow(document) if root else None),
         )
-        if not root and self._holds(SizeKey(self.size)):
+        if not root and (self.open or self._holds(SizeKey(self.size))):
             owned = tuple(
                 edit for edit in owned if edit[0][0] == "subset" and edit[0][1] != "virtual_fks"
             )
         hooks = self._hooks(document)
+        if self.open:
+            kept: tuple[Edit, ...] = ()  # the file's own extends stays as written
+        else:
+            kept = (((EXTENDS,), None if root else Item(EXTENDS, spec_file(str(self.extends)))),)
         return (
-            ((EXTENDS,), None if root else Item(EXTENDS, spec_file(str(self.extends)))),
+            *kept,
             (("name",), Item("name", self.name)),
             *owned,
             *(() if hooks is None else (hooks,)),
@@ -1020,6 +1079,12 @@ class RenderedSpec:
         """The settings of the text rendering writes into; refuses a file of another spec's."""
         origin = spec_file(self.name)
         if existing is None:
+            if self.open:
+                message = (
+                    f"{origin}: size {self.size} has no accepted decision, so it renders only"
+                    " into its file, and there is none"
+                )
+                raise RenderError(message)
             return {}
         document = read_document(existing, origin)
         if own and document and document.get("name") != self.name:
@@ -1152,7 +1217,12 @@ def settled(state: State) -> frozenset[SubjectKey]:
 
 
 def render(state: State) -> dict[SpecName, RenderedSpec]:
-    """Every spec of the survey's pipeline, by name, from its accepted decisions."""
+    """Every spec of the survey's pipeline, by name, from its accepted decisions.
+
+    A size with an open proposal or question and no accepted decision renders
+    too, as an open spec: only into its file, if it has one, whose own
+    ``extends``, seeds and ``subset.follow`` stay as written.
+    """
     pipeline = state.header.pipeline
     sizes = {
         record.subject.name: (record, record.choice)
@@ -1174,6 +1244,14 @@ def render(state: State) -> dict[SpecName, RenderedSpec]:
         ]
     )
     aliases, known = state.aliases, known_tables(state)
+    recorded = frozenset(
+        resolve_key(subject, aliases)
+        for subject in (
+            *(record.subject for record in state.decisions.values()),
+            *(record.subject for record in state.questions.values()),
+        )
+        if subject is not None
+    )
     replaced = replaced_statements(state)
     rendered: dict[SpecName, RenderedSpec] = {}
     for size, (record, choice) in sorted(sizes.items()):
@@ -1194,12 +1272,34 @@ def render(state: State) -> dict[SpecName, RenderedSpec]:
             allow=allow if shared else (),
             relations=relations if shared else (),
             held=held,
+            recorded=recorded,
             settled=done,
             aliases=aliases,
             known=known,
             replaced=replaced,
         )
-    return rendered
+    for size in sorted({key.name for key in held if isinstance(key, SizeKey)} - sizes.keys()):
+        name = spec_name(pipeline, size)
+        rendered[name] = RenderedSpec(
+            name=name,
+            size=size,
+            extends=None,
+            seeds=None,
+            table_parts=state.header.table_parts,
+            exclude=dispositions[Disposition.EXCLUDE],
+            structure_only=dispositions[Disposition.STRUCTURE_ONLY],
+            anonymize=anonymize,
+            allow=allow,
+            relations=relations,
+            held=held,
+            recorded=recorded,
+            settled=done,
+            aliases=aliases,
+            known=known,
+            replaced=replaced,
+            open=True,
+        )
+    return dict(sorted(rendered.items()))
 
 
 def _check_chain(

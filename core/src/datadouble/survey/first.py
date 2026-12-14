@@ -295,6 +295,8 @@ def _render(
     outputs: list[tuple[SpecName, str]] = []
     for name, spec in rendered.items():
         existing = files.get(render.spec_file(name))
+        if existing is None and spec.open:
+            continue
         if existing is None and spec.extends is None:
             outputs.append((name, spec.text(text, own=False)))
         else:
@@ -793,7 +795,9 @@ class Recorder:
             f" The survey rendered only {pipeline}-{ALL}, which copies every table whole."
             if decided
             else f" The pipeline's own specs already have a size named {ALL} that differs, so"
-            " the survey proposed its own beside it, asked which it should be, and rendered none."
+            " the survey proposed its own beside it and asked which it should be. Until someone"
+            f" decides, {pipeline}-{ALL} keeps its own seeds, and the decisions the survey"
+            " accepted render into it."
         )
         if not offered:
             self._ask(

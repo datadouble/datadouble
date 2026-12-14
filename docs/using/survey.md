@@ -136,7 +136,8 @@ same choice the survey would, the survey accepts it, unreviewed like its own
 decisions. Where they differ, the survey proposes its own choice without
 accepting it, and asks you, as the survey's owner, which it should be. The
 question names both choices, their reasoning, and the facts each rests on.
-Rendering keeps what the files say until someone decides.
+Rendering keeps what the files say about each open subject until someone
+decides, and renders the survey's accepted decisions around it.
 
 The survey does the same whenever it can't accept what it found: when it
 infers two parents for one column, the second is a proposal and a question,
@@ -221,8 +222,8 @@ smaller one that people build every day. The survey writes the first and
 proposes the second.
 
 `all` seeds `"*": "TRUE"`, so every table is copied whole. The survey
-accepts it and renders it to `<pipeline>-all.yml`. It is the only spec a
-survey writes.
+accepts it and renders it to `<pipeline>-all.yml`. It is the only new spec
+file a survey writes.
 
 A smaller size works best when it starts from the table most other tables
 hang off, such as `contacts` in a CRM or `customers` in a shop. It takes the
@@ -313,8 +314,10 @@ follow, its busiest child and its attached tables. New row counts alone,
 such as those a judge pass reads, change none of it.
 
 When the pipeline's own specs already have a size named `all` that seeds
-anything other than `'*': 'TRUE'`, the survey proposes its own beside it,
-asks which it should be, and renders none.
+anything other than `'*': 'TRUE'`, the survey proposes its own beside it
+and asks which it should be. Until someone decides, `<pipeline>-all.yml`
+keeps its own seeds, and the decisions the survey accepted, such as its
+rules and exclusions, render into it.
 
 ### The rendered specs {#specs}
 
@@ -323,6 +326,14 @@ each to `<pipeline>-<size>.yml` in the specs directory, as
 [rendering](../survey-rendering.md) describes. A spec file that exists keeps
 every line the survey doesn't own. A new `all` spec starts from `--spec`'s
 text, so it keeps the sources and everything else the survey doesn't own.
+
+The survey also renders into each existing spec file whose size is still
+open: one with a proposal or question about the size and no accepted
+decision. That is a size drift proposed from its file, which the survey
+doesn't accept, or a size whose seeds differ from the survey's. Such a file
+keeps its own `extends`, seeds and `subset.follow`, and takes the
+dispositions, rules and references the survey accepted (see
+[while a decision is open](../survey-rendering.md#open)).
 Each rendered line has a comment with its
 decision's reasoning, so a reviewer reading the specs sees why each setting
 is there.

@@ -806,6 +806,43 @@ def test_entries_the_survey_cannot_hold_stay_as_written(survey: Survey) -> None:
     }
 
 
+def test_unread_names_entries_the_survey_has_never_seen(survey: Survey) -> None:
+    sized(survey)
+    decide(survey, AUDIT, DispositionChoice(disposition=Disposition.EXCLUDE))
+    decide(survey, EMAIL, FAKE_EMAIL)
+    written = (
+        "name: crm-qa\n"
+        "exclude:\n"
+        "  - crm.audit_log\n"
+        "  - crm.sessions\n"
+        "  - archived_sessions\n"
+        "structure_only:\n"
+        "  - crm.audit_log\n"
+        "  - crm.events\n"
+        "anonymize:\n"
+        "  tickets:\n"
+        "    body:\n"
+        "      scrub:\n"
+        "        - email\n"
+        "  crm.contacts:\n"
+        "    email:\n"
+        "      faker: email\n"
+        "    nickname:\n"
+        "      faker: first_name\n"
+    )
+    spec = render(survey.state)[CRM_QA]
+    # Short names and tables the survey can't hold stay as written, so they aren't named.
+    assert spec.unread(written) == (
+        "exclude crm.sessions",
+        "structure_only crm.events",
+        "anonymize crm.contacts.nickname",
+    )
+    # A narrower size keeps its own settings, so nothing in it is taken out.
+    decide(survey, SizeKey("dev"), SizesChoice(extends="qa", seeds={"crm.contacts": "id < 5"}))
+    narrower = "extends: crm-qa.yml\nname: crm-dev\n" + written.removeprefix("name: crm-qa\n")
+    assert render(survey.state)[SpecName("crm-dev")].unread(narrower) == ()
+
+
 def test_a_file_keeps_its_line_endings_and_its_own_comments(survey: Survey) -> None:
     sized(survey)
     decide(survey, AUDIT, DispositionChoice(disposition=Disposition.EXCLUDE))
@@ -1005,6 +1042,52 @@ def test_a_file_that_holds_another_spec_is_not_rendered_over(survey: Survey) -> 
     started = yaml.safe_load(render(survey.state)[CRM_QA].text("name: crm\n", own=False))
     assert started["name"] == "crm-qa"
     assert started["anonymize"] == {"crm.contacts": {"email": {"faker": "email"}}}
+
+
+def test_an_open_size_keeps_its_own_seeds_and_takes_accepted_decisions(survey: Survey) -> None:
+    decide(survey, AUDIT, DispositionChoice(disposition=Disposition.EXCLUDE))
+    decide(survey, EMAIL, FAKE_EMAIL)
+    written = (
+        "name: crm-qa\n"
+        "subset:\n"
+        "  seeds:\n"
+        "    crm.contacts: id < 100\n"
+        "  follow:\n"
+        "    down:\n"
+        "      - crm.contacts -> crm.leads\n"
+    )
+    for event in drift(survey.state, {"crm-qa.yml": written}):
+        survey.append(event)
+    # The survey's own size differs, so neither is accepted, and the owner is asked.
+    _propose(survey, SizeKey("qa"), SizesChoice(seeds={"*": "TRUE"}))
+    survey.append(QuestionAsked(actor=ANA, subject=SizeKey("qa"), question="Which seeds?"))
+    spec = render(survey.state)[CRM_QA]
+    assert spec.open
+    document = yaml.safe_load(spec.text(written))
+    assert document["subset"]["seeds"] == {"crm.contacts": "id < 100"}
+    assert document["subset"]["follow"] == {"down": ["crm.contacts -> crm.leads"]}
+    assert document["exclude"] == ["crm.audit_log"]
+    assert document["anonymize"] == {"crm.contacts": {"email": {"faker": "email"}}}
+    # An open size has no file of its own to start from, so it renders only into one.
+    with pytest.raises(RenderError, match="size qa has no accepted decision"):
+        spec.text()
+
+
+def test_an_open_size_that_extends_another_keeps_its_file(survey: Survey) -> None:
+    sized(survey, "qa")
+    decide(survey, EMAIL, FAKE_EMAIL)
+    written = (
+        "extends: crm-qa.yml\n"
+        "name: crm-dev\n"
+        "anonymize:\n"
+        "  crm.contacts:\n"
+        "    notes:\n"
+        "      hash: {}\n"
+    )
+    _propose(survey, SizeKey("dev"), SizesChoice(extends="qa", seeds={"crm.contacts": "id < 5"}))
+    spec = render(survey.state)[CRM_DEV]
+    assert spec.open
+    assert spec.text(written) == written
 
 
 def test_names_and_entries_the_survey_reads() -> None:
