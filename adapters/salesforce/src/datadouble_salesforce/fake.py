@@ -6,7 +6,8 @@
 A spec reaches it with ``connection: {fake: /path/to/org.sqlite}``, so tests,
 demonstrations and the conformance suite run the whole adapter, its HTTP
 client included, without an org. :class:`FakeOrg` builds the file: objects and
-their fields, records, and installed packages. :class:`FakeTransport` answers
+their fields, records, installed packages, and the connecting user, an
+administrator or a read-only user (:class:`FakeUser`). :class:`FakeTransport` answers
 ``httpx`` requests from it, as Salesforce would: the API versions, the object
 list, describes, REST and Tooling queries with paging, and Bulk API 2.0 query
 jobs, whose status reads ``InProgress`` once before ``JobComplete``.
@@ -27,6 +28,7 @@ import uuid
 from collections.abc import Generator, Iterable, Mapping
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
+from enum import StrEnum
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -51,9 +53,23 @@ _PREFIXES = {
 _VERSION_PATH = re.compile(r"^/services/data/v(?P<version>\d+\.\d+)(?P<rest>/.*)$")
 _FIELD_DEFINITIONS = re.compile(r"^SELECT .* FROM FieldDefinition WHERE ", re.IGNORECASE)
 _FIELD_PERMISSIONS = re.compile(r"^SELECT .* FROM FieldPermissions WHERE ", re.IGNORECASE)
+_ENTITY_DEFINITIONS = re.compile(r"^SELECT .* FROM EntityDefinition WHERE ", re.IGNORECASE)
 _QUOTED = re.compile(r"'([^']*)'")
 _COUNT = re.compile(r"^SELECT COUNT\(\) FROM ", re.IGNORECASE)
 _COUNT_DISTINCT = re.compile(r"^SELECT COUNT_DISTINCT\((\w+)\) FROM ", re.IGNORECASE)
+
+
+class FakeUser(StrEnum):
+    """Who the fake's requests come from.
+
+    Salesforce's describes answer for the user who asks: ``createable`` says
+    whether that user may create an object's records or set a field.
+    """
+
+    ADMIN = "admin"
+    """May create every object and set every field that can be."""
+    READ_ONLY = "read-only"
+    """May read every object, and create or set nothing."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,7 +99,7 @@ class FakeField:
     restricted: bool = True
     """Whether a picklist takes only its values; an unrestricted one takes any text."""
     createable: bool = True
-    """Whether a record's value can be set when it is created."""
+    """Whether a record's value can be set when it is created, by a user who may set it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +109,7 @@ class _Object:
     custom: bool
     queryable: bool
     createable: bool
+    """Whether anyone may create its records: Salesforce's ``IsEverCreatable``."""
     fields: tuple[FakeField, ...]
 
 
@@ -120,6 +137,7 @@ class FakeOrg:
                     calculated INTEGER, auto_number INTEGER, compound_field_name TEXT,
                     label TEXT, help TEXT, picklist TEXT, createable INTEGER, restricted INTEGER);
                 CREATE TABLE IF NOT EXISTS _packages (namespace TEXT, name TEXT, version TEXT);
+                CREATE TABLE IF NOT EXISTS _user (user TEXT);
                 """
             )
 
@@ -137,7 +155,11 @@ class FakeOrg:
         queryable: bool = True,
         createable: bool = True,
     ) -> None:
-        """Add an object, with an ``Id`` field before ``fields``."""
+        """Add an object, with an ``Id`` field before ``fields``.
+
+        ``createable`` says whether anyone may create its records. Every
+        object can be replicated, as most are in an org.
+        """
         with self._connect() as connection:
             count = connection.execute("SELECT COUNT(*) FROM _objects").fetchone()[0]
             prefix = _PREFIXES.get(name, f"a{count:02d}")
@@ -199,6 +221,18 @@ class FakeOrg:
         """Record an installed package."""
         with self._connect() as connection:
             connection.execute("INSERT INTO _packages VALUES (?, ?, ?)", (namespace, name, version))
+
+    def connect_as(self, user: FakeUser) -> None:
+        """Answer later requests as Salesforce would answer ``user``."""
+        with self._connect() as connection:
+            connection.execute("DELETE FROM _user")
+            connection.execute("INSERT INTO _user VALUES (?)", (user.value,))
+
+    def user(self) -> FakeUser:
+        """Who requests come from: an administrator, unless :meth:`connect_as` said otherwise."""
+        with self._connect() as connection:
+            found = connection.execute("SELECT user FROM _user").fetchone()
+        return FakeUser.ADMIN if found is None else FakeUser(str(found[0]))
 
     def objects(self) -> list[_Object]:
         """Every object, with its fields."""
@@ -439,6 +473,12 @@ class FakeTransport(httpx.BaseTransport):
             return httpx.Response(
                 200, json=self._page(version, str(uuid.uuid4()), self._defined(soql), 0)
             )
+        if _ENTITY_DEFINITIONS.match(soql):
+            entities: list[dict[str, JsonValue]] = [
+                {"QualifiedApiName": o.name, "IsEverCreatable": o.createable}
+                for o in self._named(soql)
+            ]
+            return httpx.Response(200, json=self._page(version, str(uuid.uuid4()), entities, 0))
         if "installedsubscriberpackage" not in soql.lower():
             return _failure(400, "INVALID_TYPE")
         return httpx.Response(200, json=self._packages())
@@ -454,14 +494,15 @@ class FakeTransport(httpx.BaseTransport):
         return found
 
     def _summaries(self) -> list[JsonValue]:
+        admin = self.org.user() is FakeUser.ADMIN
         return [
             {
                 "name": o.name,
                 "custom": o.custom,
                 "queryable": o.queryable,
                 "retrieveable": o.queryable,
-                "createable": o.createable,
-                "replicateable": o.createable,
+                "createable": o.createable and admin,
+                "replicateable": True,
                 "keyPrefix": o.prefix,
             }
             for o in self.org.objects()
@@ -469,6 +510,7 @@ class FakeTransport(httpx.BaseTransport):
 
     def _describe(self, name: str) -> JsonValue:
         found = self.org.object(name)
+        admin = self.org.user() is FakeUser.ADMIN
         return {
             "name": found.name,
             "fields": [
@@ -485,7 +527,7 @@ class FakeTransport(httpx.BaseTransport):
                     "picklistValues": [{"value": v, "active": True} for v in f.picklist],
                     "restrictedPicklist": f.restricted and f.type in {"picklist", "multipicklist"},
                     "filterable": f.type != "textarea",
-                    "createable": f.createable,
+                    "createable": f.createable and admin,
                 }
                 for f in found.fields
                 if _described(f)
@@ -607,7 +649,8 @@ def sample_org(path: Path) -> FakeOrg:
             FakeField("CreatedDate", "datetime", nillable=False),
         ),
     )
-    # Configuration, not records: queryable, but not created through the data APIs.
+    # Configuration, not records: queryable and replicated, but never created
+    # through the data APIs, so the catalog leaves it out.
     org.add_object(
         "RecordType",
         (FakeField("SobjectType", nillable=False), FakeField("DeveloperName", nillable=False)),
