@@ -1126,13 +1126,15 @@ def test_the_extract(tmp_path: Path, org: RestOrg, monkeypatch: pytest.MonkeyPat
     assert result.server_version == "62.0"
     # Record types are named, for a loader to map: the extracted objects' only.
     extracted = Objects.model_validate_json((tmp_path / "extract" / "objects.json").read_bytes())
-    assert [(r.object, r.developer_name) for r in extracted.record_types] == [
-        ("Account", "Customer"),
-        ("Account", "Partner"),
+    # A managed package's record type is told apart from the org's of the same name.
+    assert [(r.object, r.namespace, r.developer_name) for r in extracted.record_types] == [
+        ("Account", None, "Customer"),
+        ("Account", None, "Partner"),
+        ("Account", "dd_ratings", "Partner"),
     ]
     named = {r.id for r in extracted.record_types}
     accounts = (tmp_path / "extract" / "records" / "Account.jsonl").read_text().splitlines()
-    assert {json.loads(line)["RecordTypeId"] for line in accounts} == named
+    assert {json.loads(line)["RecordTypeId"] for line in accounts} < named
     FakeOrg(tmp_path / "org.sqlite").add_field("Contact", FakeField("Nickname"))
     with (
         source.snapshot(AS_OF) as snapshot,

@@ -44,6 +44,12 @@ entry here says how to move to it.
 
 ### Added
 
+- **Salesforce images name the namespace of each record type**
+  ([#368](https://github.com/datadouble/datadouble/issues/368), decision 348).
+  `objects.json`'s `record_types` carry `namespace`, the managed package's
+  prefix or null, since a package's record type and the org's own can share a
+  developer name.
+
 - **Surveys profile Salesforce sources**
   ([#352](https://github.com/datadouble/datadouble/issues/352), decision 343).
   A survey reads record counts, samples each object's newest records and
