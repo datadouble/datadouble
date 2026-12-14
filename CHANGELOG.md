@@ -23,24 +23,22 @@ entry here says how to move to it.
   rule on one of them must drop the rule. Build a new image from a Salesforce
   source to replace any image built before this release.
 
-- **BREAKING: Salesforce copies leave out a case's contact details**
+- **Salesforce copies leave out a case's contact details**
   ([#358](https://github.com/datadouble/datadouble/issues/358), decision 338).
   A case's `ContactEmail`, `ContactPhone`, `ContactMobile` and `ContactFax`
   show its contact's values, so they kept the real ones after the contact was
   anonymized. The describe doesn't flag them, so the adapter names them and
   leaves them out. A spec with a rule on one of them must drop the rule.
 
-- **BREAKING: Salesforce plans require a rule on `Account.Name` when person
-  accounts' name fields are anonymized**
+- **Salesforce plans require a rule on `Account.Name` when person accounts'
+  name fields are anonymized**
   ([#355](https://github.com/datadouble/datadouble/issues/355), decision 338).
   With Person Accounts on, a person account's `Name` is built from `FirstName`
   and `LastName`, so it kept the real name whatever rules they had. The
   catalog now records which fields an `Account.Name` is built from, and a plan
   that anonymizes any of them fails until `Account.Name` has a rule too.
   Business accounts keep their `Name`: a compound field that can be set is
-  stored, not derived. A spec for an org with Person Accounts that anonymizes
-  their names must add a rule on `Account.Name`. The rule applies to every
-  account, so business accounts get fake names too.
+  stored, not derived.
 
 ### Added
 
@@ -54,7 +52,9 @@ entry here says how to move to it.
   refine session's inquiries aren't supported for Salesforce yet. An object
   with more fields than fit in one query is sampled in parts, and the later
   parts read the first part's records by `Id`
-  ([#360](https://github.com/datadouble/datadouble/issues/360)).
+  ([#360](https://github.com/datadouble/datadouble/issues/360)). `--timeout`
+  limits each whole query, with all its pages, and a query that runs past it
+  is skipped ([#361](https://github.com/datadouble/datadouble/issues/361)).
 
 - **Salesforce images name their record types**
   ([#356](https://github.com/datadouble/datadouble/issues/356), decision 341).
@@ -326,7 +326,6 @@ rest together in a refine session's web view before pulling the specs.
   ([#288](https://github.com/datadouble/datadouble/issues/288)). A
   document that escaped characters outside ASCII came back with them raw,
   which a latin1 or utf8mb3 column could reject. It now stays escaped.
-
 ## [0.1.4] - 2026-12-09
 
 ### Fixed

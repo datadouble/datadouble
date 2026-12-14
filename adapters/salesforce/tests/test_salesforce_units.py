@@ -1121,6 +1121,55 @@ def test_a_wide_sample_reads_the_same_records_in_every_part(
     assert len(sample.rows) == 9
 
 
+class _Trickle(httpx.SyncByteStream):
+    """An answer sent a few bytes at a time, each read well within any read timeout."""
+
+    def __init__(self, body: bytes) -> None:
+        self.body = body
+
+    def __iter__(self) -> Iterator[bytes]:
+        for start in range(0, len(self.body), 4):
+            yield self.body[start : start + 4]
+
+
+def test_a_limited_query_has_one_deadline_for_all_its_reads_and_pages() -> None:
+    clock = [0.0]
+
+    def ticking() -> float:
+        """Each look at the clock finds a second gone."""
+        clock[0] += 1
+        return clock[0]
+
+    def page(request: httpx.Request) -> httpx.Response:
+        last = "page=2" in str(request.url)
+        body = json.dumps(
+            {
+                "totalSize": 2,
+                "done": last,
+                "nextRecordsUrl": None if last else "/services/data/v62.0/query/next?page=2",
+                "records": [{"attributes": {}, "Id": "001A"}],
+            }
+        ).encode()
+        return httpx.Response(200, stream=_Trickle(body), headers={"Content-Type": "text/json"})
+
+    with _org(Path("unused"), httpx.MockTransport(page)) as slow:
+        client = RestOrg(slow.client, poll_seconds=0.0, clock=ticking)
+        # Unlimited, it reads both pages.
+        assert len(list(client.query("SELECT Id FROM Account"))) == 2
+        # Each of the body's reads is quick, but together they take too long.
+        with pytest.raises(ProfileTimeoutError, match="querying ran past the time limit"):
+            list(client.limited(10).query("SELECT Id FROM Account"))
+        # Time for the first page, not for both: the query's pages share its deadline.
+        clock[0] = 0.0
+        assert next(client.limited(10_000).query("SELECT Id FROM Account")) == {"Id": "001A"}
+        one_page = int(clock[0])
+        clock[0] = 0.0
+        first = client.limited(one_page + 2).query("SELECT Id FROM Account")
+        assert next(first) == {"Id": "001A"}
+        with pytest.raises(ProfileTimeoutError):
+            list(first)
+
+
 def test_profiling_is_time_limited() -> None:
     def slow(request: httpx.Request) -> httpx.Response:
         message = "slow"
@@ -1247,6 +1296,25 @@ def test_a_wide_sample_reads_by_id_only_the_records_it_chose(
         chosen = SalesforceProfile(client, catalog).sample(CONTACT, everything, 5, None)
         answering = SalesforceProfile(_Answering(client, {"Id": "003000000000999AAA"}), catalog)
         assert answering.sample(CONTACT, everything, 5, None) == chosen
+
+
+def test_a_request_past_its_deadline_is_not_sent() -> None:
+    times = iter((0.0, 100.0))
+    sent: list[httpx.Request] = []
+
+    def jumping() -> float:
+        """The deadline is set at 0; by the time the request would be sent it is 100."""
+        return next(times)
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, json={"totalSize": 0, "done": True, "records": []})
+
+    with _org(Path("unused"), httpx.MockTransport(answer)) as plain:
+        client = RestOrg(plain.client, poll_seconds=0.0, clock=jumping)
+        with pytest.raises(ProfileTimeoutError, match="querying ran past the time limit"):
+            list(client.limited(5).query("SELECT Id FROM Account"))
+    assert sent == []
 
 
 # The seed data for a development org
