@@ -3078,6 +3078,8 @@ A compound field that can be set stays, with its parts recorded in the catalog (
 
 Amends [decision 111](#decision-111).
 
+*Amended by [decision 347](#decision-347).*
+
 ### 339. `fetch` takes the format an engine makes when the spec names none {#decision-339}
 
 **Decided:** `fetch.format` has no fixed default. When the spec leaves it out, `fetch` takes `physical` if the engine makes physical images (`Capabilities.formats`), and `logical` otherwise. A format the spec names must be in the image, as before, or `fetch` fails. Signature, hash and channel handling are the same for both formats.
@@ -3137,6 +3139,14 @@ Each pattern in the connection's `objects` must keep at least one object. A patt
 A `Requirement` has an optional `version_from`, for when the source won't say the version: `spec` when the spec gave it, `unknown` when nothing did. The lock records it. A requirement without it is written and hashed as before, so existing locks stay valid. Strict mode compares versions as before, and lock changes say where a version came from.
 
 **Why:** A read-only user can't see `InstalledSubscriberPackage`, so `lock` and `survey` stopped. The two permissions that show it each pull in dozens of others (Download AppExchange Packages depends on Customize Application, Manage Users and more), which a read-only user for a copying tool shouldn't hold. Modify Metadata doesn't help. Namespaces are what the catalog's tables and columns actually depend on, and a read-only user can see them. Packages without a namespace don't show this way; their objects and fields are ordinary custom ones in the catalog. Copies don't need packages (decision 111), so a lock that records them without versions still notices one appearing or going. Saying the version is unknown, rather than leaving it empty, keeps a reader of the lock from taking an empty version as the source's answer. `package_versions` lets a team that knows the versions keep strict mode's check on upgrades. The lock therefore depends on who connects: an admin's lists packages a read-only user can't see, so the README tells teams to lock with the user that runs the builds.
+
+### 347. A Salesforce compound field that names itself is stored, whoever asks {#decision-347}
+
+**Decided:** A compound field, one that other fields of its object name as their `compoundFieldName`, is derived and left out of the catalog unless it names itself as its own `compoundFieldName`. The describe's `createable` no longer takes part. With Person Accounts on, `Account.Name` names itself, so it stays, with its parts recorded and the rule check of [decision 338](#decision-338) on it. A contact's or lead's `Name` names nothing and is left out.
+
+**Why:** Decision 338 kept a compound field when the describe called it `createable`. That flag answers for the connecting user, and a read-only user gets false for every field, so `Account.Name` was dropped from every account again, business accounts included. On a scratch org with Person Accounts on, the describe gave `compoundFieldName: "Name"` for `Account.Name` and none for `Contact.Name`, for an administrator and for a read-only user alike. The Tooling API's `FieldDefinition.IsCompound`, which a read-only user can read, can't tell them apart: it is true for both. The object's `nameField` can't either, since both are their objects' name fields.
+
+Amends [decision 338](#decision-338).
 
 ## Open
 
