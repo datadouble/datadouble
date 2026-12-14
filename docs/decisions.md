@@ -3106,7 +3106,7 @@ Amends [decision 111](#decision-111).
 
 **Decided:** The Salesforce adapter implements the survey's profiling over the REST API.
 
-- Each request is limited to the survey's per-query time, and one that runs past it is skipped.
+- Each request is limited to the survey's per-query time, and one that runs past it is skipped. The limit covers the whole request, and a query with all its pages, not each read from the network: httpx's timeout limits only each read, so an answer that kept sending could run far past it. The adapter reads the answer in chunks and checks the time between them.
 - Record counts come from `/limits/recordCount`. Samples are the newest records by `CreatedDate`, or the first by `Id`, since Salesforce has no random sampling. A sample with more fields than fit in one query is read in parts: the first part's order and limit choose the records, and the others read those records by `Id` (`WHERE Id IN (...)`), so every part reads the same ones. A record deleted between parts is dropped. Each part repeating the order and limit, as the first version did, could read different records if any were added or deleted in between, joining values that belonged to no record.
 - `CreatedDate` and `SystemModstamp` are the indexed time fields, counted with `COUNT()` queries. The parents each window references are counted with `COUNT_DISTINCT()`, one query per window.
 - Seeds and `when` clauses take `:as_of - N days`, which the adapter replaces with a datetime literal, since SOQL has no date arithmetic. The survey's proposed sizes use it.

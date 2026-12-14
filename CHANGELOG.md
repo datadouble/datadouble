@@ -54,7 +54,9 @@ entry here says how to move to it.
   refine session's inquiries aren't supported for Salesforce yet. An object
   with more fields than fit in one query is sampled in parts, and the later
   parts read the first part's records by `Id`
-  ([#360](https://github.com/datadouble/datadouble/issues/360)).
+  ([#360](https://github.com/datadouble/datadouble/issues/360)). `--timeout`
+  limits each whole query, with all its pages, and a query that runs past it
+  is skipped ([#361](https://github.com/datadouble/datadouble/issues/361)).
 
 - **Salesforce images name their record types**
   ([#356](https://github.com/datadouble/datadouble/issues/356), decision 341).
