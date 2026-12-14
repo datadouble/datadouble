@@ -1314,6 +1314,62 @@ def test_profiling_is_time_limited() -> None:
         assert not isinstance(failure.value, ProfileTimeoutError)
 
 
+def test_a_get_that_times_out_is_sent_again() -> None:
+    sent: list[str] = []
+    stalls = [2]
+
+    def stalling(request: httpx.Request) -> httpx.Response:
+        sent.append(request.method)
+        if stalls[0] > 0:
+            stalls[0] -= 1
+            message = "stalled"
+            raise httpx.ReadTimeout(message, request=request)
+        return httpx.Response(200, json={"totalSize": 0, "done": True, "records": []})
+
+    with _org(Path("unused"), httpx.MockTransport(stalling)) as client:
+        # Twice more, unlimited or within the deadline.
+        assert list(client.query("SELECT Id FROM Account")) == []
+        assert sent == ["GET"] * 3
+        stalls[0], sent[:] = 2, []
+        assert list(client.limited(60).query("SELECT Id FROM Account")) == []
+        assert sent == ["GET"] * 3
+        # Not a third time.
+        stalls[0], sent[:] = 3, []
+        with pytest.raises(EngineError, match="querying failed: ReadTimeout"):
+            list(client.query("SELECT Id FROM Account"))
+        assert sent == ["GET"] * 3
+
+    times = [0.0, 1.0]
+
+    def jumping() -> float:
+        """The deadline is set at 0, the request sent at 1, and its timeout seen at 100."""
+        return times.pop(0) if times else 100.0
+
+    with _org(Path("unused"), httpx.MockTransport(stalling)) as plain:
+        # Nor once the deadline has passed.
+        client = RestOrg(plain.client, poll_seconds=0.0, clock=jumping)
+        stalls[0], sent[:] = 3, []
+        with pytest.raises(ProfileTimeoutError, match="querying ran past the time limit"):
+            list(client.limited(5).query("SELECT Id FROM Account"))
+        assert sent == ["GET"]
+
+
+def test_a_post_that_times_out_is_not_sent_again() -> None:
+    sent: list[str] = []
+
+    def stalling(request: httpx.Request) -> httpx.Response:
+        sent.append(request.method)
+        message = "stalled"
+        raise httpx.ReadTimeout(message, request=request)
+
+    with (
+        _org(Path("unused"), httpx.MockTransport(stalling)) as client,
+        pytest.raises(EngineError, match="failed: ReadTimeout"),
+    ):
+        list(client.export("SELECT Id FROM Account"))
+    assert sent == ["POST"]
+
+
 def test_a_survey_profiles_an_org(tmp_path: Path) -> None:
     sample_org(tmp_path / "org.sqlite")
     spec = parse_spec(
@@ -1430,12 +1486,12 @@ def test_a_wide_sample_reads_by_id_only_the_records_it_chose(
 
 
 def test_a_request_past_its_deadline_is_not_sent() -> None:
-    times = iter((0.0, 100.0))
+    times = [0.0]
     sent: list[httpx.Request] = []
 
     def jumping() -> float:
         """The deadline is set at 0; by the time the request would be sent it is 100."""
-        return next(times)
+        return times.pop(0) if times else 100.0
 
     def answer(request: httpx.Request) -> httpx.Response:
         sent.append(request)
