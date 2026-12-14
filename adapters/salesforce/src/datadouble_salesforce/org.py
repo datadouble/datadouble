@@ -65,6 +65,9 @@ class FieldDescription(_Model):
     label: str | None = None
     inline_help_text: str | None = Field(default=None, alias="inlineHelpText")
     picklist_values: tuple[PicklistValue, ...] = Field(default=(), alias="picklistValues")
+    restricted_picklist: bool = Field(default=False, alias="restrictedPicklist")
+    """Whether a picklist takes only its values; an unrestricted one takes any text through the
+    API, so it can hold free text such as people's names."""
     filterable: bool = True
     """Whether a query's ``WHERE`` can name the field; long text fields can't be."""
     nillable: bool = True

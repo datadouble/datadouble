@@ -543,7 +543,8 @@ class ColumnNotes(_Model):
     """What an engine records about a column for the people who use it, besides its name and type.
 
     A survey gives them to the model that judges the column, and takes
-    name hints from the label when the name itself suggests nothing.
+    name hints from the label when the name itself suggests nothing. A
+    ``listed`` column takes no name hints.
     """
 
     label: str | None = None
@@ -552,6 +553,10 @@ class ColumnNotes(_Model):
     """Help text or a comment, describing what the column holds."""
     values: tuple[str, ...] = ()
     """The values the column allows, such as a picklist's."""
+    listed: bool = False
+    """Whether the column holds only values chosen from a list the engine keeps, as
+    a picklist does. Its name then says nothing of what it holds: a stage's
+    ``StageName`` holds no person's name."""
 
 
 @runtime_checkable

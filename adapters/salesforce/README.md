@@ -149,7 +149,9 @@ limited to `--timeout` seconds:
 - Each field's label, help text and active picklist values go to the model
   that judges the object. A field whose API name suggests nothing takes the
   name hints of its label, so `Partner__c` labelled "Spouse Name" is flagged
-  as a name.
+  as a name. A restricted picklist takes no name hints, since it holds only
+  its values. An unrestricted picklist accepts any text through the API, so
+  it keeps them.
 - The parents each window's records reference are counted with
   `COUNT_DISTINCT()`, one query per window.
 - A refine session's inquiries aren't supported for Salesforce yet: they fail

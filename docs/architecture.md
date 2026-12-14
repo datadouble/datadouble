@@ -1314,11 +1314,12 @@ An engine adapter can also let `datadouble survey` profile its sources.
 Its source sessions then have a `profile` method (the `Profiling`
 protocol), which opens bounded, read-only queries for statistics, samples,
 counts and reference checks. A profile can also give each column's label,
-help text and allowed values (the `Described` protocol), for engines that
-record them. The core turns their results into evidence for writing a
-spec. PostgreSQL, MySQL and Salesforce do this; for other engines, a
-survey fails saying it is not supported (see [surveying a pipeline's
-source](using/survey.md) and decisions 163 and 343).
+help text and allowed values, and whether it holds only values from that
+list (the `Described` protocol), for engines that record them. The core
+turns their results into evidence for writing a spec. PostgreSQL, MySQL and
+Salesforce do this; for other engines, a survey fails saying it is not
+supported (see [surveying a pipeline's source](using/survey.md) and
+decisions 163, 343 and 344).
 
 Where a mature tool already exists, an adapter wraps it rather than
 reimplementing it. For most engines that tool is the native dump tool.
