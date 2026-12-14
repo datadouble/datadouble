@@ -12,7 +12,7 @@ license-files = ["LICENSE"]
 authors = [{ name = "Tight Line LLC" }]
 requires-python = ">=3.13"
 dependencies = [
-    "cryptography>=46",
+    "cryptography>=51.0.1",
     "faker>=40.69.0",
     "pyjwt[crypto]>=2.15",
     "pydantic>=2.11",
