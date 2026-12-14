@@ -8,7 +8,9 @@ from the org's stored counts (``/limits/recordCount``), which lag by up to a
 day and give no sizes. Salesforce has no random sampling, so a sample reads
 the newest records by ``CreatedDate``, or the first the org returns for an
 object without it. A sample with more fields than fit in one query's text is
-read in parts, each with ``Id`` and the same order, and joined on ``Id``.
+read in parts: the first part picks the records, and the later parts read
+those records by ``Id``, so a record added or deleted in between can't shift
+them.
 ``CreatedDate`` and ``SystemModstamp``, which Salesforce indexes on every
 object, are the time fields counted.
 
@@ -39,6 +41,8 @@ from datadouble_salesforce.org import FieldDescription, Org
 from datadouble_salesforce.soql import REST_LIMIT, datetime_literal, wheres
 
 ID = ColumnName("Id")
+_IDS = 2_000
+"""Characters of a wide sample's query kept for the ``Id`` list of its later parts."""
 CREATED = ColumnName("CreatedDate")
 _INDEXED = (CREATED, ColumnName("SystemModstamp"))
 """Time fields Salesforce indexes on every object that has them."""
@@ -147,15 +151,43 @@ class SalesforceProfile:
     def _read(
         self, table: TableName, columns: tuple[ColumnName, ...], order: str, limit: int
     ) -> list[SampleRow]:
-        """Up to ``limit`` records' ``columns``, read in parts joined on ``Id``."""
+        """Up to ``limit`` records' ``columns``, in parts if one query can't name them all.
+
+        The first part's order and limit choose the records. The other parts
+        read those records by ``Id``, so every part reads the same ones, and a
+        record a later part doesn't find, deleted in between, is dropped. The
+        parts are separate queries, so a record changed in between can mix
+        values from before and after the change.
+        """
         tail = f" FROM {table.name}{order} LIMIT {limit}"
-        wanted = [c for c in columns if c != ID]
+        wanted = tuple(c for c in columns if c != ID)
+        room = len(f"SELECT {ID}, ") + max(len(tail), len(f" FROM {table.name} WHERE ") + _IDS)
+        first, *rest = self._parts(wanted, room)
         found: dict[str, dict[str, JsonValue]] = {}
-        for part in self._parts(tuple(wanted), len(f"SELECT {ID}, ") + len(tail)):
-            listed = ", ".join([ID, *part])
-            for record in self.org.query(f"SELECT {listed}{tail}"):
-                found.setdefault(str(record.get(ID)), {}).update(record)
+        for record in self.org.query(f"SELECT {', '.join([ID, *first])}{tail}"):
+            found[str(record.get(ID))] = dict(record)
+        for part in rest:
+            found = self._by_id(table, part, found)
         return [tuple(text(record.get(c)) for c in columns) for record in found.values()]
+
+    def _by_id(
+        self, table: TableName, part: list[ColumnName], found: dict[str, dict[str, JsonValue]]
+    ) -> dict[str, dict[str, JsonValue]]:
+        """``found``'s records with ``part`` read too; those no longer there are left out."""
+        if not found:
+            return found
+        select = f"SELECT {', '.join([ID, *part])} FROM {table.name} WHERE "
+        condition = ValuesIn((ID,), frozenset((key,) for key in found))
+        read: set[str] = set()
+        # The anchor time is unused: the condition names no :as_of.
+        anchor = dt.datetime.now(dt.UTC)
+        for clause in wheres(condition, anchor, REST_LIMIT - len(select)):
+            for record in self.org.query(select + (clause or "")):
+                key = str(record.get(ID))
+                if key in found:
+                    found[key].update(record)
+                    read.add(key)
+        return {key: record for key, record in found.items() if key in read}
 
     def present(
         self, table: TableName, column: ColumnName, rows: int, estimate: int | None
