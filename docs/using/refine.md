@@ -1087,6 +1087,16 @@ own, comments included, stays as it was. A spec with no file yet gets a new
 one. Each file is written to a temporary file first and renamed into place,
 so a reader sees either the old file or the new one, never part of one.
 
+A pull never takes out a hand edit the survey hasn't seen. Drift reads the
+spec files only when a session opens, so a rule added by hand after that,
+such as one under `anonymize` for a column the survey has no decision or
+question about, is one no person has decided on. Rendering would drop it,
+and a build would copy the column's real values. So when a spec file holds a
+column's rule, or a table in `exclude` or `structure_only`, that the survey
+has never seen, the pull is refused, names each entry, and writes nothing.
+Propose the same in the session, so the file keeps it while the proposal is
+open, or take it out of the file, and pull again.
+
 A pull never throws away events. If the directory already holds a survey
 log that the session's log doesn't continue, the pull is refused and writes
 nothing. That happens when the session didn't start from the committed

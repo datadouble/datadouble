@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+import yaml
 from pydantic import ValidationError
 from test_survey_profiling import NOW, ProfilingEngine, Script, ago
 from test_survey_profiling import name as crm
@@ -878,10 +879,16 @@ def test_a_survey_from_before_core_tables_loads_and_renders_the_same(tmp_path: P
     with Survey.open(state / EVENTS) as survey:
         rendered = render.render(survey.state)
         assert seeding.as_json(survey.state) == {"ranking": [], "ways": []}
-    assert {render.spec_file(name) for name in rendered} == set(files) - {"crm-qa.yml"}
+    assert {render.spec_file(name) for name in rendered} == set(files)
     for name, spec in rendered.items():
         text = files[render.spec_file(name)]
-        assert spec.text(text) == text
+        if spec.open:
+            # Size qa is still open; its file takes the decisions the survey accepted.
+            assert name == "crm-qa"
+            document = yaml.safe_load(spec.text(text))
+            assert document["anonymize"]["crm.contacts"]["phone"] == {"faker": "phone_number"}
+        else:
+            assert spec.text(text) == text
     # A refine session on it ranks nothing until a survey has ranked.
     started = Refine.start(state, Options(owner="ana@example.com"))
     try:

@@ -1343,6 +1343,7 @@ class Refine:
         return {
             spec_file(name): spec.text(files.get(spec_file(name)))
             for name, spec in rendered.items()
+            if not spec.open or spec_file(name) in files
         }
 
     def pull(self, caller: Caller, *, record: bool = False) -> bytes:

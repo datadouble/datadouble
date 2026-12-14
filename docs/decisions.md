@@ -3168,6 +3168,19 @@ Amends [decision 341](#decision-341).
 
 **Why:** A survey of a Salesforce org lost hand-written `faker` rules on name columns. The `--spec` passed the check for owned settings because it was named like one of the pipeline's files. Drift only asked whether to rename it, profiling took its rules as covered, and rendering wrote size `all` over it without them. Verify's pattern scan doesn't catch names, so a build would have copied real ones. Drift can't tell which size such a file is, so no rendering can merge into it safely. Failing keeps the rule that a hand edit is never undone without a person deciding to, as rendering already does for a subject with [an open proposal](survey-rendering.md#open).
 
+### 372. A size waiting for a decision renders into its file, keeping its own seeds {#decision-372}
+
+**Decided:** A size with an open proposal or question and no accepted decision renders into its existing file. The file keeps its `extends`, seeds and `subset.follow` as written, and takes the accepted dispositions, handling, `allow` entries and references as any size does. [While a decision is open](survey-rendering.md#open) documents it.
+
+- **Only into a file.** Such a size has no seeds of its own to write, so with no file it renders nothing. A survey, a refine session and a pull all skip it.
+- **The file says whether it narrows another.** A file that `extends` another size keeps its own settings, as a narrower size with an open question already does.
+- **An old survey renders more.** A survey whose size drift proposed and nobody accepted now renders the accepted rules into that size's file too. That is the same gap.
+- **A pull refuses to take out what the survey has never seen.** In a file that extends no other size, a column's rule under `anonymize`, or a table in `exclude` or `structure_only`, whose subject has no decision or question in the survey, fails the pull. The error names each entry and nothing is written. Drift proposes every entry of a file it reads, so such an entry is a hand edit made after the session opened. A proposal for it in the session keeps it while the proposal is open. [Drift](survey-rendering.md#drift) and [pulling](using/refine.md#pull) document it.
+
+**Why:** A survey of a Salesforce org accepted rules for name columns, but its own size `all` differed from the seeds in `<pipeline>-all.yml`, so it accepted neither and asked. Rendering ran only on sizes with an accepted decision, so the file came back byte for byte, with no `anonymize` at all, and a build from it would copy real names. Rendering already holds only the open subject and renders accepted decisions around it. The size is the open subject here, not the rules.
+
+Rendering into an open size's file ended a side effect: the file used to come back byte for byte, so a rule added by hand during a session survived a pull. Now it would go, as it already did from a size with an accepted decision, since drift reads the files only when a session opens. Its column has no record in the survey, so nobody decided to drop it, and a build would copy real values. Failing names the entry and leaves the file alone. Keeping the entry silently would be a merge nobody sees, and the survey would never learn of it until a session opened again. A refine session and a survey render only files drift has just read, so only a pull checks.
+
 ## Open
 
 No questions are open at present.
