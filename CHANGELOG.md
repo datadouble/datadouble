@@ -75,6 +75,13 @@ entry here says how to move to it.
   physical images, and `logical` otherwise, with the same signature and hash
   checks.
 
+- **Surveys give no name hints to columns chosen from a list**
+  ([#359](https://github.com/datadouble/datadouble/issues/359), decision 344).
+  Salesforce picklists such as `Opportunity.StageName` were suggested a fake
+  name because their API names end in `Name`. A column whose engine says it
+  holds only values from a list, as a picklist does, now takes no hints from
+  its name or label.
+
 ### Changed
 
 - **A Salesforce spec needs no `runtime`**

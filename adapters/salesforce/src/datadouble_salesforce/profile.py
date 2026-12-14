@@ -63,12 +63,19 @@ def text(value: JsonValue) -> str | None:
             return json.dumps(value, ensure_ascii=False)
 
 
+_LISTED = frozenset({"picklist", "multipicklist"})
+"""Field types that hold only values from their picklist; a combobox takes free text too."""
+
+
 def notes(field: FieldDescription) -> ColumnNotes | None:
     """A field's label, help text and active picklist values; None if it has none."""
     values = tuple(v.value for v in field.picklist_values if v.active)[:_VALUES]
-    if field.label is None and field.inline_help_text is None and not values:
+    listed = field.type in _LISTED
+    if field.label is None and field.inline_help_text is None and not values and not listed:
         return None
-    return ColumnNotes(label=field.label, description=field.inline_help_text, values=values)
+    return ColumnNotes(
+        label=field.label, description=field.inline_help_text, values=values, listed=listed
+    )
 
 
 class SalesforceProfile:

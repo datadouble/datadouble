@@ -614,6 +614,9 @@ def test_labels_hint_at_what_columns_hold(
     scripted.notes[name("contacts")] = {
         ColumnName("notes"): ColumnNotes(label="Home Phone"),
         ColumnName("email"): ColumnNotes(label="Spouse Name"),
+        # Chosen from a list, as a picklist's values are: neither its name nor its
+        # label says what it holds.
+        ColumnName("first_name"): ColumnNotes(label="Phone", values=("a", "b"), listed=True),
     }
     scripted.notes[name("accounts")] = None
     bundle = run(spec_file, registry).bundle
@@ -621,6 +624,8 @@ def test_labels_hint_at_what_columns_hold(
     # A label speaks only for a column whose name suggests nothing.
     assert columns[ColumnName("notes")].hints == (Hint.PHONE,)
     assert columns[ColumnName("email")].hints == (Hint.EMAIL,)
+    # Its values carry no signal either, so it isn't listed at all.
+    assert ColumnName("first_name") not in columns
     assert "reading the labels of crm.accounts skipped: reading the labels" in "\n".join(
         bundle.skipped
     )

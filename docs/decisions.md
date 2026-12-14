@@ -3116,6 +3116,12 @@ An engine's profile may also give column notes (`Described`): a label, help text
 
 **Why:** Without a survey, a Salesforce spec's rules were written by hand from the field list, and verify's pattern scan finds phones and emails, not names, addresses, birthdates or free text. A field's API name, such as `Partner__c`, often says less than its label, so labels make the name hints and the model's judgement useful on custom fields. This was first written for `discover`, which 0.2.0 replaced with `survey`.
 
+### 344. A column chosen from a list takes no name hints {#decision-344}
+
+**Decided:** Column notes say whether a column holds only values chosen from a list the engine keeps (`ColumnNotes.listed`). A survey gives such a column no name hints, from its name or its label. Its values are still checked by the detectors, and a judging model still sees it. Salesforce sets `listed` for `picklist` and `multipicklist` fields, not for a `combobox`, which takes free text too.
+
+**Why:** Name hints read words such as `name` in a column's name, and Salesforce's standard picklists `Opportunity.StageName` and `ForecastCategoryName` end in `Name`, so a survey would suggest a fake name for each. The values are the org's own stages and categories, not anything about a person. The engine knows which fields are picklists; the core doesn't read engine types, so the engine says so in the notes. Allowed values alone don't say it, since a combobox lists values but accepts others.
+
 ## Open
 
 No questions are open at present.

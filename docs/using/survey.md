@@ -331,7 +331,9 @@ to text and other non-numeric columns. Booleans and numbers take none, so
 `email_verified` is not an email column, and dates and times take only
 birth-date hints. On engines that record a label for each column, such as
 Salesforce, a column whose name suggests nothing takes the hints of its
-label: a field `DOB__c` labelled "Date of Birth" is a birth date.
+label: a field `DOB__c` labelled "Date of Birth" is a birth date. A column
+that holds only values chosen from a list, such as a Salesforce picklist,
+takes no hints: an opportunity's `StageName` holds a stage, not a name.
 
 A finding is `high` when sampled values matched a detector: any card or
 Social Security number, or detector matches of any kind in at least 1% of
