@@ -4,10 +4,11 @@
 """The source side: the org's catalog, key reads and the extract.
 
 Each object is a table in one namespace, its fields the columns and ``Id``
-its key. The catalog lists the objects that can be queried, read, created
-and replicated, leaving out history, feed, share and change-event objects,
-custom metadata types, platform events, and external and big objects; the
-connection's ``objects`` patterns narrow it further. Fields field-level
+its key. The catalog lists the objects that can be queried, read and
+replicated, and that the org lets anyone create, leaving out history, feed,
+share and change-event objects, custom metadata types, platform events, and
+external and big objects; the connection's ``objects`` patterns narrow it
+further, and each must keep an object. Fields field-level
 security hides from the connecting user are missing from an object's
 description, so the catalog finds them and fails unless the connection's
 ``hidden`` setting accepts their absence. Fields the org derives are left
@@ -96,6 +97,8 @@ _TEXT = {
     "combobox",
     "encryptedstring",
 }
+FIELD_CHUNK = 100
+"""The most objects or fields one metadata query names."""
 _PACKAGES = (
     "SELECT SubscriberPackage.NamespacePrefix, SubscriberPackage.Name,"
     " SubscriberPackageVersion.MajorVersion, SubscriberPackageVersion.MinorVersion,"
@@ -110,15 +113,88 @@ def kind(field_type: str) -> ColumnKind:
     return _KINDS.get(field_type, ColumnKind.OTHER)
 
 
-def included(summary: ObjectSummary, patterns: tuple[str, ...]) -> bool:
-    """Whether an object belongs in the catalog."""
-    if not (
-        summary.queryable and summary.retrieveable and summary.createable and summary.replicateable
-    ):
-        return False
+def matches(name: str, patterns: tuple[str, ...]) -> bool:
+    """Whether the connection's ``objects`` patterns choose an object; all, when there are none."""
+    return not patterns or any(fnmatch.fnmatchcase(name, p) for p in patterns)
+
+
+def unfit(summary: ObjectSummary) -> str | None:
+    """Why an object's summary alone keeps it out of the catalog, or None."""
+    if not (summary.queryable and summary.retrieveable and summary.replicateable):
+        return "can't be queried, read and replicated"
     if summary.name.endswith(_SKIPPED_SUFFIXES):
-        return False
-    return not patterns or any(fnmatch.fnmatchcase(summary.name, p) for p in patterns)
+        return (
+            "is a history, feed, share or change-event object, a custom metadata type,"
+            " a platform event, or an external or big object"
+        )
+    return None
+
+
+_NEVER_CREATED = "can never be created, so its records couldn't be loaded into an org"
+_EVER_CREATABLE = (
+    "SELECT QualifiedApiName, IsEverCreatable FROM EntityDefinition WHERE QualifiedApiName IN ({})"
+)
+
+
+class _Creatable(BaseModel):
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    name: str = Field(alias="QualifiedApiName")
+    ever: bool = Field(alias="IsEverCreatable")
+
+
+def ever_creatable(org: Org, names: Iterable[str]) -> frozenset[str]:
+    """Which of the objects called ``names`` the org lets anyone create.
+
+    The global describe's ``createable`` answers for the connecting user, so
+    a read-only user gets false for every object. ``EntityDefinition``
+    answers for the org.
+    """
+    listed = sorted(names)
+    found: set[str] = set()
+    for start in range(0, len(listed), FIELD_CHUNK):
+        chunk = ", ".join(literal(name) for name in listed[start : start + FIELD_CHUNK])
+        for record in org.tooling_query(_EVER_CREATABLE.format(chunk)):
+            entity = _Creatable.model_validate(record)
+            if entity.ever:
+                found.add(entity.name)
+    return frozenset(found)
+
+
+_LISTED = 10
+"""The most left-out objects one problem names."""
+
+
+def chosen(org: Org, patterns: tuple[str, ...]) -> frozenset[str]:
+    """The names of the objects in the catalog.
+
+    An object is in it when it can be queried, read and replicated, isn't of
+    a kind the catalog skips, can be created by someone, and matches the
+    connection's ``objects`` patterns. Fails if a pattern keeps no object.
+    """
+    matched = [s for s in org.objects() if matches(s.name, patterns)]
+    reasons = {s.name: reason for s in matched if (reason := unfit(s)) is not None}
+    # An object the user can create can be created; only the others need asking about.
+    unsure = [s.name for s in matched if s.name not in reasons and not s.createable]
+    creatable = ever_creatable(org, unsure) if unsure else frozenset[str]()
+    reasons.update((name, _NEVER_CREATED) for name in unsure if name not in creatable)
+    kept = frozenset(s.name for s in matched if s.name not in reasons)
+    problems: list[str] = []
+    for pattern in patterns:
+        hits = sorted(s.name for s in matched if fnmatch.fnmatchcase(s.name, pattern))
+        if not hits:
+            problems.append(f"{pattern!r} matches no object the connecting user can see")
+        elif kept.isdisjoint(hits):
+            named = "; ".join(f"{name} {reasons[name]}" for name in hits[:_LISTED])
+            more = f"; and {len(hits) - _LISTED} more" if len(hits) > _LISTED else ""
+            problems.append(f"{pattern!r} keeps no object: {named}{more}")
+    if problems:
+        message = (
+            "each pattern in sources.<name>.connection.objects must keep an object: "
+            + "; ".join(problems)
+        )
+        raise EngineError(message)
+    return kept
 
 
 def compounds(description: ObjectDescription) -> dict[str, tuple[str, ...]]:
@@ -227,8 +303,6 @@ def packages(org: Org) -> tuple[Requirement, ...]:
     return tuple(found)
 
 
-FIELD_CHUNK = 100
-"""The most objects or fields one field-definition or field-permission query names."""
 _DEFINED = (
     "SELECT EntityDefinition.QualifiedApiName, QualifiedApiName FROM FieldDefinition"
     " WHERE EntityDefinition.QualifiedApiName IN ({})"
@@ -283,11 +357,12 @@ def hidden_fields(org: Org, descriptions: tuple[ObjectDescription, ...]) -> froz
 
 
 def introspect(org: Org, patterns: tuple[str, ...], accepted: frozenset[str]) -> Catalog:
-    """The catalog: the included objects, their fields and references, and the packages.
+    """The catalog: the chosen objects, their fields and references, and the packages.
 
-    Fails if field-level security hides fields that ``accepted`` does not list.
+    Fails if an ``objects`` pattern keeps no object, or if field-level security
+    hides fields that ``accepted`` does not list.
     """
-    names = frozenset(s.name for s in org.objects() if included(s, patterns))
+    names = chosen(org, patterns)
     descriptions = tuple(org.describe(name) for name in sorted(names))
     unaccepted = sorted(hidden_fields(org, descriptions) - accepted)
     if unaccepted:

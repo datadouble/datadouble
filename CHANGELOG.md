@@ -59,6 +59,15 @@ entry here says how to move to it.
 
 ### Fixed
 
+- **A read-only Salesforce user gets a catalog with objects in it**
+  ([#365](https://github.com/datadouble/datadouble/issues/365), decision 345).
+  The catalog kept only objects the connecting user could create, so for the
+  read-only user the README asks for it was empty, and `lock` and `survey`
+  carried on without a message. It now keeps objects that anyone can create,
+  asking the Tooling API's `EntityDefinition` about those the user can't. A
+  pattern in the connection's `objects` that keeps no object now fails,
+  saying why each object it matched was left out.
+
 - **A survey's `--timeout` limits each whole Salesforce query**
   ([#361](https://github.com/datadouble/datadouble/issues/361), decision 343).
   The limit was passed to httpx, which applies it to each read from the
