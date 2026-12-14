@@ -107,7 +107,9 @@ beyond the server itself, such as PostgreSQL extensions (see
 [architecture](architecture.md#source-requirements)). The lock records each
 one at the source's version. So an extension upgraded on the source stops
 the build until someone checks that the working image has it and re-locks.
-A newly installed one does too, unless `data` is `off`.
+A newly installed one does too, unless `data` is `off`. When the source
+won't say a requirement's version, the lock records where it came from
+instead, as `version_from`: `spec` or `unknown`.
 
 A PostgreSQL extension can also bring tables into the lock: its
 configuration tables, such as `pg_cron`'s `cron.job`, are cataloged like any

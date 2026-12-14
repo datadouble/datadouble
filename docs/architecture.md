@@ -163,7 +163,9 @@ calls each such add-on a **requirement**, and handles them like this:
 - **The engine adapter lists them.** Introspection reports each one as a
   `Requirement` in the catalog. A requirement has a kind (`extension`,
   `plugin`, `module`, `package` or `option`), a name, and the version the
-  source runs.
+  source runs. When the source won't say the version, `version_from` says
+  where it came from instead: `spec`, when the spec gives it, or `unknown`.
+  A Salesforce user who can't list the installed packages is one such case.
 - **The lock records them.** Strict mode treats a new requirement like a new
   table. It treats a removed requirement, or one at another version, like a
   removed table: the plan fails at every level (see

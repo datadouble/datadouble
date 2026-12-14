@@ -21,6 +21,7 @@ from datadouble.catalog import (
     RequirementKind,
     SourceObject,
     Table,
+    VersionFrom,
     changes,
     definition_fingerprint,
     describe_changes,
@@ -166,6 +167,51 @@ def test_a_lock_without_requirements_is_written_as_before(tmp_path: Path) -> Non
     )
     write_lock(lock, path)
     assert read_lock(path) == lock
+
+
+def test_a_requirement_says_where_its_version_came_from(tmp_path: Path) -> None:
+    unknown = Requirement(
+        kind=RequirementKind.PACKAGE, name="acme", version_from=VersionFrom.UNKNOWN
+    )
+    given = Requirement(
+        kind=RequirementKind.PACKAGE, name="acme", version="1.4.0", version_from=VersionFrom.SPEC
+    )
+    assert str(unknown) == "package acme (version unknown)"
+    assert str(given) == "package acme 1.4.0 (from the spec)"
+    path = tmp_path / "catalog.lock"
+    # A requirement whose version came from the source is written, and hashed, as before.
+    plain = CatalogLock.of(
+        catalog(table("users", ["id"])).model_copy(update={"requirements": (VECTOR,)})
+    )
+    write_lock(plain, path)
+    assert "version_from" not in path.read_text(encoding="utf-8")
+    assert (
+        plain.fingerprint
+        == plain.catalog.model_copy(update={"requirements": (VECTOR,)}).fingerprint()
+    )
+    lock = CatalogLock.of(
+        catalog(table("users", ["id"])).model_copy(update={"requirements": (VECTOR, unknown)})
+    )
+    write_lock(lock, path)
+    written = json.loads(path.read_text(encoding="utf-8"))["catalog"]["requirements"]
+    assert {r["name"]: r.get("version_from") for r in written} == {
+        "acme": "unknown",
+        "vector": None,
+    }
+    assert read_lock(path) == lock
+    assert (
+        lock.fingerprint
+        != CatalogLock.of(
+            lock.catalog.model_copy(update={"requirements": (VECTOR, given)})
+        ).fingerprint
+    )
+    before = lock.catalog
+    after = before.model_copy(update={"requirements": (VECTOR, given)})
+    assert [str(c) for c in changes(before, after)] == [
+        "changed requirement package acme: 1.4.0 from the spec, was version unknown"
+    ]
+    added = changes(catalog(table("users", ["id"])), before)
+    assert "added requirement package acme: version unknown" in [str(c) for c in added]
 
 
 AUDIT = ObjectRef(kind=ObjectKind.FUNCTION, namespace=("public",), name="audit", signature="()")

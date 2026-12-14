@@ -28,7 +28,15 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    ValidationError,
+    model_serializer,
+    model_validator,
+)
 
 from datadouble.names import ColumnName, EngineName, TableName
 
@@ -170,6 +178,15 @@ class RequirementKind(StrEnum):
     OPTION = "option"
 
 
+class VersionFrom(StrEnum):
+    """Where a requirement's version comes from when the source won't say it."""
+
+    UNKNOWN = "unknown"
+    """Nowhere: the source wouldn't say, and the spec doesn't."""
+    SPEC = "spec"
+    """The spec, because the source wouldn't say."""
+
+
 class Requirement(_Model):
     """An add-on the source uses, which the working image must provide.
 
@@ -180,10 +197,36 @@ class Requirement(_Model):
     kind: RequirementKind
     name: str
     version: str | None = None
+    version_from: VersionFrom | None = None
+    """Set when the source wouldn't say the version: whether the spec gave it, or nothing did.
+
+    Left out of the JSON form when unset, so locks, fingerprints and manifests
+    of requirements whose versions came from the source are as they were.
+    """
+
+    @model_serializer(mode="wrap")
+    def _form(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+        form: dict[str, object] = handler(self)
+        if self.version_from is None:
+            form.pop("version_from", None)
+        return form
 
     def __str__(self) -> str:
-        """``extension vector 0.8.2``."""
-        return " ".join(part for part in (self.kind.value, self.name, self.version) if part)
+        """``extension vector 0.8.2``, or ``package acme (version unknown)``."""
+        text = " ".join(part for part in (self.kind.value, self.name, self.version) if part)
+        if self.version_from is VersionFrom.UNKNOWN:
+            return f"{text} (version unknown)"
+        if self.version_from is VersionFrom.SPEC:
+            return f"{text} (from the spec)"
+        return text
+
+    def version_text(self) -> str:
+        """The version, and where it came from when not from the source; empty if neither."""
+        if self.version_from is VersionFrom.UNKNOWN:
+            return "version unknown"
+        if self.version_from is VersionFrom.SPEC:
+            return f"{self.version} from the spec"
+        return self.version or ""
 
 
 class ObjectKind(StrEnum):
@@ -648,16 +691,19 @@ def _requirements(old: Catalog, new: Catalog) -> list[LockChange]:
                     change=Change.ADDED,
                     kind=ChangeKind.REQUIREMENT,
                     object=what,
-                    detail=current.version or "",
+                    detail=current.version_text(),
                 )
             )
-        elif earlier.version != current.version:
+        elif (earlier.version, earlier.version_from) != (current.version, current.version_from):
             found.append(
                 LockChange(
                     change=Change.CHANGED,
                     kind=ChangeKind.REQUIREMENT,
                     object=what,
-                    detail=_was(earlier.version or "no version", current.version or "no version"),
+                    detail=_was(
+                        earlier.version_text() or "no version",
+                        current.version_text() or "no version",
+                    ),
                 )
             )
     return found

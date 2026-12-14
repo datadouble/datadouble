@@ -48,6 +48,7 @@ from datadouble.catalog import (
     Requirement,
     RequirementKind,
     Table,
+    VersionFrom,
 )
 from datadouble.engine import (
     EngineError,
@@ -61,7 +62,7 @@ from datadouble.engine import (
 from datadouble.names import ColumnName, EngineName, TableName
 from datadouble.planner import Plan
 from datadouble.subset import Condition, KeyTuple, NoRows
-from datadouble_salesforce.org import ObjectDescription, ObjectSummary, Org
+from datadouble_salesforce.org import ObjectDescription, ObjectSummary, Org, RefusedError
 from datadouble_salesforce.profile import SalesforceProfile
 from datadouble_salesforce.soql import BULK_LIMIT, REST_LIMIT, literal, wheres
 
@@ -289,8 +290,8 @@ def _version(record: Mapping[str, JsonValue]) -> str:
     )
 
 
-def packages(org: Org) -> tuple[Requirement, ...]:
-    """The org's installed packages, by namespace (or name, for those without one)."""
+def _listed(org: Org) -> tuple[Requirement, ...]:
+    """The installed packages the Tooling API lists, by namespace (or name, without one)."""
     found: list[Requirement] = []
     for record in org.tooling_query(_PACKAGES):
         package = record.get("SubscriberPackage")
@@ -301,6 +302,67 @@ def packages(org: Org) -> tuple[Requirement, ...]:
                 Requirement(kind=RequirementKind.PACKAGE, name=name, version=_version(record))
             )
     return tuple(found)
+
+
+_NAMESPACED = 3
+"""The parts of a namespaced name: the namespace, the name and the suffix."""
+
+
+def namespace(name: str) -> str | None:
+    """The namespace prefix of an object or field name, such as ``acme`` in ``acme__Score__c``."""
+    parts = name.split("__")
+    return parts[0] if len(parts) == _NAMESPACED and all(parts) else None
+
+
+_INVALID_TYPE = "INVALID_TYPE"
+"""Salesforce's answer to a query of an object the user can't see."""
+
+
+def packages(
+    org: Org, descriptions: Iterable[ObjectDescription], versions: Mapping[str, str]
+) -> tuple[Requirement, ...]:
+    """The org's installed packages, by namespace (or name, for those without one).
+
+    A user without View All Data or Download AppExchange Packages can't see
+    the list. Then the packages are the namespaces of the objects and fields in
+    ``descriptions``, at the versions ``versions`` gives, or at unknown ones.
+    When the list can be read, ``versions`` must agree with it.
+    """
+    try:
+        listed = _listed(org)
+    except RefusedError as error:
+        if _INVALID_TYPE not in error.codes:
+            raise
+        found = {
+            prefix
+            for description in descriptions
+            for name in (description.name, *(f.name for f in description.fields))
+            if (prefix := namespace(name)) is not None
+        }
+        return tuple(
+            Requirement(
+                kind=RequirementKind.PACKAGE,
+                name=name,
+                version=versions.get(name),
+                version_from=VersionFrom.SPEC if name in versions else VersionFrom.UNKNOWN,
+            )
+            for name in sorted(found | versions.keys())
+        )
+    installed = {r.name: r.version for r in listed}
+    problems = [
+        f"{name} is not installed"
+        if name not in installed
+        else f"{name} is at version {installed[name]}, not {version}"
+        for name, version in sorted(versions.items())
+        if installed.get(name) != version
+    ]
+    if problems:
+        message = (
+            "sources.<name>.connection.package_versions disagrees with the org's installed"
+            f" packages: {'; '.join(problems)}"
+        )
+        raise EngineError(message)
+    return listed
 
 
 _DEFINED = (
@@ -356,11 +418,17 @@ def hidden_fields(org: Org, descriptions: tuple[ObjectDescription, ...]) -> froz
     return frozenset(granted.intersection(candidates))
 
 
-def introspect(org: Org, patterns: tuple[str, ...], accepted: frozenset[str]) -> Catalog:
+def introspect(
+    org: Org,
+    patterns: tuple[str, ...],
+    accepted: frozenset[str],
+    versions: Mapping[str, str],
+) -> Catalog:
     """The catalog: the chosen objects, their fields and references, and the packages.
 
     Fails if an ``objects`` pattern keeps no object, or if field-level security
-    hides fields that ``accepted`` does not list.
+    hides fields that ``accepted`` does not list. ``versions`` gives packages'
+    versions, by namespace, for a user who can't list them.
     """
     names = chosen(org, patterns)
     descriptions = tuple(org.describe(name) for name in sorted(names))
@@ -373,7 +441,9 @@ def introspect(org: Org, patterns: tuple[str, ...], accepted: frozenset[str]) ->
         )
         raise EngineError(message)
     tables = [_table(description, names) for description in descriptions]
-    return Catalog(engine=ENGINE, tables=tuple(tables), requirements=packages(org))
+    return Catalog(
+        engine=ENGINE, tables=tuple(tables), requirements=packages(org, descriptions, versions)
+    )
 
 
 class StoredColumn(BaseModel):
@@ -576,16 +646,20 @@ class SalesforceSource:
         api_version: str,
         patterns: tuple[str, ...],
         hidden: frozenset[str] = frozenset(),
+        package_versions: Mapping[str, str] | None = None,
     ) -> None:
         """Read ``org`` through API ``api_version``; ``patterns`` choose the objects.
 
         ``hidden`` lists the fields, as ``Object.Field``, that field-level
-        security may hide without failing the catalog.
+        security may hide without failing the catalog. ``package_versions``
+        gives installed packages' versions, by namespace, for a user who can't
+        list them.
         """
         self.org = org
         self.api_version = api_version
         self.patterns = patterns
         self.hidden = hidden
+        self.package_versions: Mapping[str, str] = package_versions or {}
 
     def server_version(self) -> str:
         """The API version the adapter uses, once the org is known to offer it."""
@@ -604,7 +678,7 @@ class SalesforceSource:
 
     def catalog(self) -> Catalog:
         """Introspect the org."""
-        return introspect(self.org, self.patterns, self.hidden)
+        return introspect(self.org, self.patterns, self.hidden, self.package_versions)
 
     @contextmanager
     def profile(self, timeout: int) -> Generator[Profile]:

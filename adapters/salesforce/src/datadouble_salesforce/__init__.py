@@ -13,6 +13,8 @@ Spec settings::
           access_token: {env: SHOP_SF_ACCESS_TOKEN}
           api_version: "62.0"                         # the default
           objects: [Account, Contact, "Acme__*"]      # optional: only these objects
+          package_versions:                           # optional, for a user who can't
+            acme: "1.4.0"                             # list the installed packages
 
 or, for the fake org (:mod:`datadouble_salesforce.fake`)::
 
@@ -52,6 +54,10 @@ _TIMEOUT = httpx.Timeout(120.0, connect=15.0)
 
 type HiddenField = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_]+\.[A-Za-z0-9_]+$")]
 """A field as ``Object.Field``."""
+type Namespace = Annotated[str, StringConstraints(pattern=r"^[A-Za-z][A-Za-z0-9_]*$")]
+"""A package's namespace prefix."""
+type PackageVersion = Annotated[str, StringConstraints(pattern=r"^\d+\.\d+\.\d+$")]
+"""A package version as ``major.minor.patch``, the form the org lists it in."""
 
 
 class OrgConnection(BaseModel):
@@ -66,6 +72,8 @@ class OrgConnection(BaseModel):
     """Patterns (``*``, ``?``, ``[...]``) for the objects to read; all, when empty."""
     hidden: tuple[HiddenField, ...] = ()
     """Fields field-level security may hide from the user, which copies go without."""
+    package_versions: dict[Namespace, PackageVersion] = Field(default_factory=dict)
+    """Installed packages' versions, by namespace, for a user who can't list the packages."""
 
 
 class FakeConnection(BaseModel):
@@ -77,6 +85,7 @@ class FakeConnection(BaseModel):
     api_version: str = Field(default=DEFAULT_API_VERSION, pattern=re.compile(r"^\d+\.\d$"))
     objects: tuple[str, ...] = ()
     hidden: tuple[HiddenField, ...] = ()
+    package_versions: dict[Namespace, PackageVersion] = Field(default_factory=dict)
 
 
 class SalesforceEngine:
@@ -128,7 +137,11 @@ class SalesforceEngine:
         ) as client:
             org = RestOrg(client, settings.api_version, poll_seconds=poll)
             yield SalesforceSource(
-                org, settings.api_version, settings.objects, frozenset(settings.hidden)
+                org,
+                settings.api_version,
+                settings.objects,
+                frozenset(settings.hidden),
+                settings.package_versions,
             )
 
     def working(self, scratch: Path, tooling: Tooling, source_version: str) -> WorkingDatabases:  # noqa: ARG002 - copies are SQLite at every API version
