@@ -506,7 +506,7 @@ small, read-only and limited in time:
 - Every connection is set read-only before the first query.
 - Each query may run `--timeout` seconds (30 by default). PostgreSQL enforces
   it with `statement_timeout`, MySQL with `max_execution_time`, and
-  Salesforce as a time limit on each REST request. A query that
+  Salesforce as a time limit on each REST query, all its pages included. A query that
   runs past it, or fails, for example on a table the account can't read, is
   skipped. The survey lists it among the skipped queries with the reason and
   carries on, and the outcome is `warning`.

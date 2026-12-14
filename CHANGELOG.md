@@ -59,6 +59,13 @@ entry here says how to move to it.
 
 ### Fixed
 
+- **A survey's `--timeout` limits each whole Salesforce query**
+  ([#361](https://github.com/datadouble/datadouble/issues/361), decision 343).
+  The limit was passed to httpx, which applies it to each read from the
+  network, so an org that kept answering slowly could hold a query far longer.
+  A query, with all its pages, now fails once it runs past the limit in all,
+  and is skipped.
+
 - **Surveys read the same Salesforce records in every part of a wide
   sample** ([#360](https://github.com/datadouble/datadouble/issues/360),
   decision 343). An object with more fields than fit in one query is sampled

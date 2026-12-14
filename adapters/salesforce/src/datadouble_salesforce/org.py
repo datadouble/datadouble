@@ -15,7 +15,7 @@ offered yet.
 import csv
 import io
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Protocol
 from urllib.parse import quote
 
@@ -151,7 +151,11 @@ class Org(Protocol):
         ...
 
     def limited(self, seconds: int) -> "Org":
-        """The same org, each request failing with ProfileTimeoutError after ``seconds``."""
+        """The same org, each request or query failing with ProfileTimeoutError after ``seconds``.
+
+        The limit is on the whole request or query, all its pages included, not
+        on each read from the network.
+        """
         ...
 
     def tooling_query(self, soql: str) -> Iterator[Record]:
@@ -184,27 +188,53 @@ class RestOrg:
         api_version: str = DEFAULT_API_VERSION,
         poll_seconds: float = 2.0,
         timeout: int | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """Send requests through ``client``, whose base URL is the org's instance URL.
 
-        With ``timeout``, a request that takes longer raises ProfileTimeoutError.
+        With ``timeout``, a request, or a query with all its pages, that takes
+        longer than ``timeout`` seconds in all raises ProfileTimeoutError,
+        timed by ``clock``.
         """
         self.client = client
         self.api_version = api_version
         self.base = f"/services/data/v{api_version}"
         self.poll_seconds = poll_seconds
         self.timeout = timeout
+        self.clock = clock
 
     def limited(self, seconds: int) -> "RestOrg":
-        """The same org, each request failing with ProfileTimeoutError after ``seconds``."""
-        return RestOrg(self.client, self.api_version, self.poll_seconds, timeout=seconds)
+        """The same org, each request or query failing with ProfileTimeoutError after ``seconds``.
 
-    def _send(self, method: str, url: str, action: str, json: JsonValue = None) -> httpx.Response:
+        The limit is on the whole request or query, all its pages included, not
+        on each read from the network.
+        """
+        return RestOrg(
+            self.client, self.api_version, self.poll_seconds, timeout=seconds, clock=self.clock
+        )
+
+    def _deadline(self) -> float | None:
+        """When a request or query started now must have finished, if time is limited."""
+        return None if self.timeout is None else self.clock() + self.timeout
+
+    def _limited(self, request: httpx.Request, deadline: float | None) -> httpx.Response:
+        """``request``'s response, sent with no limit, or read whole before the deadline."""
+        if deadline is None:
+            deadline = self._deadline()
+        if deadline is None:
+            return self.client.send(request)
+        return self._timed(request, deadline)
+
+    def _send(
+        self,
+        method: str,
+        url: str,
+        action: str,
+        json: JsonValue = None,
+        deadline: float | None = None,
+    ) -> httpx.Response:
         try:
-            if self.timeout is None:
-                response = self.client.request(method, url, json=json)
-            else:
-                response = self.client.request(method, url, json=json, timeout=self.timeout)
+            response = self._limited(self.client.build_request(method, url, json=json), deadline)
         except httpx.TimeoutException as error:
             if self.timeout is not None:
                 message = f"{action} ran past the time limit"
@@ -217,6 +247,37 @@ class RestOrg:
         if not response.is_success:
             raise _failure(response, action)
         return response
+
+    def _timed(self, request: httpx.Request, finish: float) -> httpx.Response:
+        """``request``'s response, read whole before ``finish``, a time on the org's clock.
+
+        httpx limits each read from the network, so a slow answer that keeps
+        sending could outlast any limit; the time is checked between reads.
+        """
+        remaining = finish - self.clock()
+        if remaining <= 0:
+            message = "past the deadline"
+            raise httpx.ReadTimeout(message, request=request)
+        request.extensions["timeout"] = httpx.Timeout(remaining).as_dict()
+        response = self.client.send(request, stream=True)
+        try:
+            read: list[bytes] = []
+            for chunk in response.iter_bytes():
+                if self.clock() > finish:
+                    message = "past the deadline"
+                    raise httpx.ReadTimeout(message, request=request)
+                read.append(chunk)
+        finally:
+            response.close()
+        # The bytes are decoded already, so the headers no longer describe their encoding.
+        headers = {
+            key: value
+            for key, value in response.headers.items()
+            if key.lower() not in {"content-encoding", "content-length"}
+        }
+        return httpx.Response(
+            response.status_code, headers=headers, content=b"".join(read), request=request
+        )
 
     def versions(self) -> tuple[str, ...]:
         """The API versions the org offers."""
@@ -237,8 +298,10 @@ class RestOrg:
 
     def _pages(self, url: str, action: str) -> Iterator[Record]:
         next_url: str | None = url
+        deadline = self._deadline()
         while next_url is not None:
-            page = _Page.model_validate_json(self._send("GET", next_url, action).content)
+            response = self._send("GET", next_url, action, deadline=deadline)
+            page = _Page.model_validate_json(response.content)
             for record in page.records:
                 yield {key: value for key, value in record.items() if key != "attributes"}
             next_url = None if page.done else page.next_records_url
