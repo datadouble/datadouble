@@ -278,6 +278,13 @@ leaves those as written:
 
 An entry the survey renders replaces a written entry of the same name.
 
+Rendering writes only over a file that holds its spec by name. Drift reads a
+spec file only when its `name` is the spec its file name gives, such as
+`name: crm-qa` in `crm-qa.yml`. A file that says another name is one drift
+can't read, so writing over it would lose its settings without anyone
+deciding to. Rendering fails instead and names the file. Rename the file, or
+set its `name`. An empty file has nothing to lose, and renders as usual.
+
 A spec has no quotes for table names: it joins a table's parts with dots and
 matches them from the right, so the MongoDB collection `fs.files` in the
 database `app` is `app.fs.files`. A name with more dots than a table has

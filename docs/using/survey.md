@@ -150,7 +150,7 @@ and `'*': 'TRUE'` as its only seed. The survey accepts each exclusion its
 evidence agrees with, and proposes smaller sizes seeded from the core table
 beside the `all` size.
 
-The survey refuses two kinds of spec that would lose settings:
+The survey refuses three kinds of spec file that would lose settings:
 
 - A `--spec` that `extends` another spec. New specs start from its text, so
   it has to hold its sources itself.
@@ -159,6 +159,13 @@ The survey refuses two kinds of spec that would lose settings:
   `verify.pii_scan.allow`.
   Drift reads only the pipeline's files, so those settings would be lost.
   Rename it to `<pipeline>-<size>.yml` beside the others, or take them out.
+- A `--spec`, or the file `<pipeline>-all.yml`, whose `name` isn't the spec
+  its file name gives, such as `crm-all.yml` with `name: patest`. Drift
+  can't tell which size such a file is, so it reads none of its settings.
+  Profiling would still count the `--spec`'s rules as covered and suggest
+  none of its own for those columns, and rendering would write
+  `crm-all.yml` without them. Rename the file, or set its `name` to the
+  size it holds.
 
 It also refuses a state directory that already holds a survey, even when two
 surveys start at once. A survey that stopped before it finished, for example

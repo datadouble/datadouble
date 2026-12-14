@@ -174,6 +174,7 @@ def survey(path: Path, registry: Registry, options: Options) -> Surveyed:
     )
     ours = path.name in files and path.resolve().parent == options.specs.resolve()
     _check_base(path, loaded, options.pipeline, ours=ours)
+    _check_names(files, options.pipeline, path.name if ours else None)
     spec, text = loaded.spec, path.read_text(encoding="utf-8")
     profiled = profiling.profile(spec, registry, options.profiling)
     started = sessions.Options(
@@ -246,6 +247,28 @@ def _check_base(path: Path, loaded: LoadedSpec, pipeline: str, *, ours: bool) ->
         raise SurveyRunError(message)
 
 
+def _check_names(files: Mapping[str, str], pipeline: str, spec: str | None) -> None:
+    """Refuse the pipeline's files that drift can't read and the survey would lose.
+
+    Those are the ``--spec`` itself, named ``spec`` when it is one of the
+    pipeline's files, whose rules profiling counts as covered, and the file of
+    the size ``all``, which the survey renders.
+    """
+    checked = {render.spec_file(render.spec_name(pipeline, ALL)), *([] if spec is None else [spec])}
+    for file in sorted(checked & files.keys()):
+        try:
+            document = render.read_document(files[file], file)
+        except render.SpecFileError as error:
+            raise SurveyRunError(str(error)) from None
+        unread = render.misnamed(pipeline, file, document)
+        if unread is not None:
+            message = (
+                f"{unread}, nor read the settings the survey owns in it, which it would lose;"
+                " rename the file, or set its name to the size it holds"
+            )
+            raise SurveyRunError(message)
+
+
 def _table_parts(catalog: Catalog) -> int:
     lengths = {len(table.name.parts) for table in catalog.tables}
     if len(lengths) != 1:
@@ -273,8 +296,9 @@ def _render(
     for name, spec in rendered.items():
         existing = files.get(render.spec_file(name))
         if existing is None and spec.extends is None:
-            existing = text
-        outputs.append((name, spec.text(existing)))
+            outputs.append((name, spec.text(text, own=False)))
+        else:
+            outputs.append((name, spec.text(existing)))
     directory.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
     for name, output in outputs:
