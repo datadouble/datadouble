@@ -59,9 +59,6 @@ class FieldDescription(_Model):
 
     name: str
     type: str
-    createable: bool = False
-    """Whether a record's value can be set when it is created; False when absent, so
-    a compound field the describe doesn't say is settable counts as derived."""
     label: str | None = None
     inline_help_text: str | None = Field(default=None, alias="inlineHelpText")
     picklist_values: tuple[PicklistValue, ...] = Field(default=(), alias="picklistValues")

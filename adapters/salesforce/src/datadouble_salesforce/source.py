@@ -227,11 +227,12 @@ def derived(description: ObjectDescription) -> frozenset[str]:
 
     Formula and roll-up summary fields are ``calculated``. A compound field,
     such as a contact's ``Name``, carries no flag of its own: its parts name it
-    as their ``compoundFieldName``, and it can't be set (``createable`` is
-    false). A compound field that can be set is stored: with Person Accounts
-    on, an account's ``Name`` is the compound of ``FirstName`` and
-    ``LastName``, but business accounts set it themselves. Fields that
-    mirror another record's, listed in :data:`MIRRORS`, are derived too.
+    as their ``compoundFieldName``. A compound field that names itself too is
+    stored: with Person Accounts on, an account's ``Name`` is the compound of
+    ``FirstName`` and ``LastName``, but business accounts set it themselves.
+    The describe's ``createable`` would tell them apart only for a user who
+    may create records, so it isn't read. Fields that mirror another
+    record's, listed in :data:`MIRRORS`, are derived too.
     """
     built = compounds(description)
     mirrors = MIRRORS.get(description.name, frozenset())
@@ -240,7 +241,7 @@ def derived(description: ObjectDescription) -> frozenset[str]:
         for field in description.fields
         if field.calculated
         or field.auto_number
-        or (field.name in built and not field.createable)
+        or (field.name in built and field.compound_field_name != field.name)
         or field.name in mirrors
     )
 

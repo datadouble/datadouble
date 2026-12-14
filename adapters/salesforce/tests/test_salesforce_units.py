@@ -606,25 +606,41 @@ def test_derived_fields() -> None:
         )
     )
     assert derived(description) == {"Name", "Score__c", "Number__c"}
-    # A compound field the describe says can be set is stored, as an account's Name
-    # is with Person Accounts on. Without createable, as above, it counts as derived.
-    settable = ObjectDescription.model_validate_json(
-        json.dumps(
-            {
-                "name": "Account",
-                "fields": [
-                    {"name": "FirstName", "type": "string", "compoundFieldName": "Name"},
-                    {"name": "Name", "type": "string", "createable": True},
-                ],
-            }
+    # A compound field that names itself is stored, as an account's Name is with
+    # Person Accounts on, whether or not the user may set it.
+    for createable in (True, False):
+        account = ObjectDescription.model_validate_json(
+            json.dumps(
+                {
+                    "name": "Account",
+                    "fields": [
+                        {
+                            "name": "FirstName",
+                            "type": "string",
+                            "compoundFieldName": "Name",
+                            "createable": createable,
+                        },
+                        {
+                            "name": "Name",
+                            "type": "string",
+                            "compoundFieldName": "Name",
+                            "createable": createable,
+                        },
+                    ],
+                }
+            )
         )
-    )
-    assert derived(settable) == frozenset()
+        assert derived(account) == frozenset()
 
 
-def test_person_accounts_keep_the_account_name_and_need_a_rule_on_it(tmp_path: Path) -> None:
-    sample_org(tmp_path / "org.sqlite")
-    people = add_person_accounts(FakeOrg(tmp_path / "org.sqlite"))
+@pytest.mark.parametrize("user", list(FakeUser))
+def test_person_accounts_keep_the_account_name_and_need_a_rule_on_it(
+    tmp_path: Path, user: FakeUser
+) -> None:
+    fake = sample_org(tmp_path / "org.sqlite")
+    people = add_person_accounts(fake)
+    # A read-only user can't set the name fields, so createable says nothing.
+    fake.connect_as(user)
     with _org(tmp_path / "org.sqlite") as client:
         source = SalesforceSource(client, "62.0", ("Account", "Contact"))
         catalog = source.catalog()

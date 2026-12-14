@@ -106,20 +106,21 @@ computes them again when records are loaded. The catalog leaves out:
 
 - formula and roll-up summary fields, which the describe marks `calculated`;
 - auto-number fields, such as a case's `CaseNumber`;
-- compound fields that can't be set, whose parts are fields too: a contact's
-  or lead's `Name`, built from `FirstName` and `LastName`, and address and
-  location fields. The parts name the compound field as their
-  `compoundFieldName`, and the describe says the field isn't `createable`;
+- compound fields, whose parts are fields too: a contact's or lead's `Name`,
+  built from `FirstName` and `LastName`, and address and location fields.
+  The parts name the compound field as their `compoundFieldName`;
 - fields that show another record's values: a case's `ContactEmail`,
   `ContactPhone`, `ContactMobile` and `ContactFax` hold its contact's. The
   describe doesn't flag them, so the adapter names them.
 
-A compound field that can be set is stored, and stays. An account's `Name`
-names itself. With Person Accounts on, an account's `FirstName` and
-`LastName` name `Name` as their compound, but business accounts still set it.
-On person accounts it holds the person's name, so the catalog records its
-parts, and a plan that anonymizes `FirstName` or `LastName` fails unless
-`Account.Name` has a rule too.
+A compound field that names itself as its own `compoundFieldName` is
+stored, and stays. An account's `Name` is one. With Person Accounts on, an
+account's `FirstName` and `LastName` name `Name` as their compound, but
+business accounts still set it. On person accounts it holds the person's
+name, so the catalog records its parts, and a plan that anonymizes
+`FirstName` or `LastName` fails unless `Account.Name` has a rule too. The
+describe's `createable` can't make this choice: it answers for the
+connecting user, so it is false for every field when the user is read-only.
 
 Base64 fields are left out too, since the Bulk API cannot export them.
 Read-only fields the org sets, such as `CreatedDate`, stay: they aren't built

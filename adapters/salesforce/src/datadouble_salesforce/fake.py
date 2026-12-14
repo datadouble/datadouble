@@ -832,8 +832,8 @@ def add_person_accounts(org: FakeOrg) -> list[str]:
 
     As in an org with Person Accounts on, an account's ``FirstName``,
     ``LastName`` and ``Salutation`` name ``Name`` as their compound field.
-    ``Name`` can still be set, since business accounts set it themselves; a
-    person account's ``Name`` holds the person's name.
+    ``Name`` names itself too, and is stored, since business accounts set it
+    themselves; a person account's ``Name`` holds the person's name.
     """
     for added in (
         FakeField("Salutation", "picklist", compound_field_name="Name"),
