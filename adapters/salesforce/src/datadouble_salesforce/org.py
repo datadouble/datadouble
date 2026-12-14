@@ -29,6 +29,8 @@ _COUNTED = 100
 """Objects one record count request names."""
 _PAGE = 50_000
 """Records per page of a Bulk API export's results."""
+_RETRIES = 2
+"""How many more times a GET that timed out is sent, while its deadline allows."""
 
 
 class _Model(BaseModel):
@@ -243,20 +245,34 @@ class RestOrg:
         json: JsonValue = None,
         deadline: float | None = None,
     ) -> httpx.Response:
-        try:
-            response = self._limited(self.client.build_request(method, url, json=json), deadline)
-        except httpx.TimeoutException as error:
-            if self.timeout is not None:
-                message = f"{action} ran past the time limit"
-                raise ProfileTimeoutError(message) from None
-            message = f"{action} failed: {type(error).__name__}"
-            raise EngineError(message) from None
-        except httpx.HTTPError as error:
-            message = f"{action} failed: {type(error).__name__}"
-            raise EngineError(message) from None
-        if not response.is_success:
-            raise _failure(response, action)
-        return response
+        """The org's successful answer to a request, or an error that says what went wrong.
+
+        A GET changes nothing, so one that times out is sent again, up to
+        ``_RETRIES`` more times, while its deadline, if it has one, is still
+        ahead. An org can stall on one request and answer the next at once.
+        """
+        if deadline is None:
+            deadline = self._deadline()
+        retries = _RETRIES if method == "GET" else 0
+        while True:
+            request = self.client.build_request(method, url, json=json)
+            try:
+                response = self._limited(request, deadline)
+            except httpx.TimeoutException as error:
+                if retries > 0 and (deadline is None or self.clock() < deadline):
+                    retries -= 1
+                    continue
+                if self.timeout is not None:
+                    message = f"{action} ran past the time limit"
+                    raise ProfileTimeoutError(message) from None
+                message = f"{action} failed: {type(error).__name__}"
+                raise EngineError(message) from None
+            except httpx.HTTPError as error:
+                message = f"{action} failed: {type(error).__name__}"
+                raise EngineError(message) from None
+            if not response.is_success:
+                raise _failure(response, action)
+            return response
 
     def _timed(self, request: httpx.Request, finish: float) -> httpx.Response:
         """``request``'s response, read whole before ``finish``, a time on the org's clock.
