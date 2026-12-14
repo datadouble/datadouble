@@ -156,7 +156,7 @@ def test_an_extends_chain_merges_like_hand_written_sizes(survey: Survey, tmp_pat
     )
     for name, spec in render(survey.state).items():
         existing = base if spec.extends is None else None
-        (tmp_path / f"{name}.yml").write_text(spec.text(existing))
+        (tmp_path / f"{name}.yml").write_text(spec.text(existing, own=False))
     micro = read_spec(tmp_path / "crm-micro.yml")
     assert [str(layer.path) for layer in micro.layers] == [
         "crm-qa.yml",
@@ -491,7 +491,7 @@ def test_rendering_is_deterministic(survey: Survey, tmp_path: Path) -> None:
 
 HAND = """\
 # The CRM pipeline's QA size.
-name: crm-old
+name: crm-qa
 sources:
   crm:  # the CRM's MySQL replica
     engine: mysql
@@ -993,6 +993,18 @@ def test_a_narrower_size_keeps_its_own_settings_while_asked(survey: Survey) -> N
     assert document["exclude"] == ["crm.audit_log"]
     assert document["anonymize"] == {"crm.contacts": {"email": {"hash": {}}}}
     assert document["subset"] == {"seeds": {"crm.contacts": "id < 5"}}
+
+
+def test_a_file_that_holds_another_spec_is_not_rendered_over(survey: Survey) -> None:
+    sized(survey)
+    decide(survey, EMAIL, FAKE_EMAIL)
+    written = "name: patest\nanonymize:\n  crm.contacts:\n    notes: {faker: name}\n"
+    with pytest.raises(RenderError, match=r"^crm-qa\.yml holds the spec 'patest', not crm-qa,"):
+        render(survey.state)[CRM_QA].text(written)
+    # Another spec's text to start from is no file of this spec's.
+    started = yaml.safe_load(render(survey.state)[CRM_QA].text("name: crm\n", own=False))
+    assert started["name"] == "crm-qa"
+    assert started["anonymize"] == {"crm.contacts": {"email": {"faker": "email"}}}
 
 
 def test_names_and_entries_the_survey_reads() -> None:
