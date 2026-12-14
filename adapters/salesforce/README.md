@@ -37,9 +37,15 @@ anonymize:
 The spec needs no `runtime`: the adapter starts no containers. Give it one
 only for a model server, such as the one a `scrub` rule starts.
 
-The token is an OAuth access token for a user who can read the objects and
-the Tooling API (the "View Setup and Configuration" permission), which lists
-the installed packages and every field of each object.
+The token is an OAuth access token for a read-only user. Its profile or
+permission sets need:
+
+- API Enabled;
+- View Setup and Configuration, which Salesforce grants only with View
+  Roles and Role Hierarchy. It lets the user query the Tooling API, which
+  says which objects can be created and lists every field of each object;
+- read access, and View All, on the objects to copy, and read access to
+  their fields.
 
 To try the adapter with your own login, log in with the Salesforce CLI and
 read the token and instance URL from it:
@@ -73,10 +79,20 @@ hidden field. Give the user read access to them, or list them in `hidden`
 ## The catalog
 
 Each object is a table, its fields the columns and `Id` the key. The catalog
-lists the objects that can be queried, read, created and replicated. It leaves
-out history, feed, share and change-event objects, custom metadata types,
-platform events, and external and big objects; `objects` narrows it further,
-with `*`, `?` and `[...]` patterns.
+lists the objects that the connecting user can query, read and replicate, and
+that can be created at all, so that a copy's records could be loaded into an
+org. The user needn't be able to create them: the global describe's
+`createable` answers for the user, so for a read-only user it is false
+everywhere. For an object the user can't create, the adapter asks the Tooling
+API's `EntityDefinition`, whose `IsEverCreatable` answers for the org.
+
+The catalog leaves out history, feed, share and change-event objects, custom
+metadata types, platform events, and external and big objects. `objects`
+narrows it further, with `*`, `?` and `[...]` patterns. Each pattern must
+keep at least one object, or the catalog fails, naming what the pattern
+matched and why each object was left out. A pattern that matches nothing the
+user can see fails too: an object the user can't read isn't in the org's
+object list at all.
 
 Fields whose values the org derives are left out of the catalog, and so out of
 copies and images. Their values are computed from production's records, so

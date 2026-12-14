@@ -84,6 +84,7 @@ from datadouble_salesforce.fake import (
     FakeField,
     FakeOrg,
     FakeTransport,
+    FakeUser,
     add_person_accounts,
     sample_org,
 )
@@ -111,9 +112,10 @@ from datadouble_salesforce.source import (
     StoredColumn,
     derived,
     hidden_fields,
-    included,
     kind,
+    matches,
     typed,
+    unfit,
 )
 from datadouble_salesforce.working import SalesforceWorking
 
@@ -526,13 +528,47 @@ def test_catalog_choices() -> None:
     assert kind("reference") is ColumnKind.OTHER
     assert kind("currency") is ColumnKind.DECIMAL
     assert kind("anyType") is ColumnKind.OTHER
-    every = {"queryable": True, "retrieveable": True, "createable": True, "replicateable": True}
-    assert included(ObjectSummary(name="Account", **every), ())
-    assert not included(ObjectSummary(name="Account", **every | {"replicateable": False}), ())
-    assert not included(ObjectSummary(name="AccountFeed", **every), ())
-    assert not included(ObjectSummary(name="Setting__mdt", **every), ())
-    assert included(ObjectSummary(name="Acme__Thing__c", **every), ("Acme__*",))
-    assert not included(ObjectSummary(name="Account", **every), ("Acme__*",))
+    every = {"queryable": True, "retrieveable": True, "replicateable": True}
+    assert unfit(ObjectSummary(name="Account", **every)) is None
+    # Whether the user may create records doesn't matter.
+    assert unfit(ObjectSummary(name="Account", **every | {"createable": False})) is None
+    assert unfit(ObjectSummary(name="Account", **every | {"replicateable": False}))
+    assert unfit(ObjectSummary(name="AccountFeed", **every))
+    assert unfit(ObjectSummary(name="Setting__mdt", **every))
+    assert matches("Account", ())
+    assert matches("Acme__Thing__c", ("Acme__*",))
+    assert not matches("Account", ("Acme__*",))
+
+
+def test_a_read_only_user_gets_the_objects_anyone_can_create(tmp_path: Path) -> None:
+    fake = sample_org(tmp_path / "org.sqlite")
+    with _org(tmp_path / "org.sqlite") as client:
+        as_admin = SalesforceSource(client, "62.0", ()).catalog().names()
+    fake.connect_as(FakeUser.READ_ONLY)
+    with _org(tmp_path / "org.sqlite") as client:
+        assert not any(s.createable for s in client.objects())
+        read_only = SalesforceSource(client, "62.0", ()).catalog().names()
+    assert read_only == as_admin
+    assert {ACCOUNT, CONTACT} <= set(read_only)
+    # Record types can be replicated but never created.
+    assert TableName.of("RecordType") not in read_only
+
+
+def test_each_objects_pattern_must_keep_an_object(tmp_path: Path) -> None:
+    fake = sample_org(tmp_path / "org.sqlite")
+    fake.connect_as(FakeUser.READ_ONLY)
+    with _org(tmp_path / "org.sqlite") as client:
+        patterns = ("Account", "RecordType", "Account*", "AccountHistory", "Nothing__c")
+        with pytest.raises(EngineError) as failure:
+            SalesforceSource(client, "62.0", patterns).catalog()
+    message = str(failure.value)
+    assert message.startswith("each pattern in sources.<name>.connection.objects must keep")
+    assert "'Account' keeps" not in message
+    # A pattern that keeps one object can leave out others.
+    assert "'Account*'" not in message
+    assert "'RecordType' keeps no object: RecordType can never be created" in message
+    assert "'AccountHistory' keeps no object: AccountHistory is a history" in message
+    assert "'Nothing__c' matches no object the connecting user can see" in message
 
 
 def test_derived_fields() -> None:

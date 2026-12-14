@@ -3122,6 +3122,14 @@ An engine's profile may also give column notes (`Described`): a label, help text
 
 **Why:** Name hints read words such as `name` in a column's name, and Salesforce's standard picklists `Opportunity.StageName` and `ForecastCategoryName` end in `Name`, so a survey would suggest a fake name for each. The values are the org's own stages and categories, not anything about a person. The engine knows which fields are picklists; the core doesn't read engine types, so the engine says so in the notes. Allowed values alone don't say it, since a combobox lists values but accepts others. So does an unrestricted picklist, the default for many custom ones: the API and data loads write any text into it, such as a referring doctor's name, so it keeps its hints.
 
+### 345. The Salesforce catalog keeps objects anyone can create, and each `objects` pattern must keep one {#decision-345}
+
+**Decided:** The Salesforce catalog keeps an object that the connecting user can query, read and replicate, that isn't of a kind it skips (history, feed, share and change-event objects, custom metadata types, platform events, external and big objects), and that can be created at all. Whether the connecting user may create its records doesn't matter. An object the user can create can be created, so the adapter asks only about the others, in the Tooling API's `EntityDefinition`: its `IsEverCreatable` answers for the org. An object `EntityDefinition` doesn't list counts as one that can't be created.
+
+Each pattern in the connection's `objects` must keep at least one object. A pattern that keeps none fails the catalog, naming the objects it matched (up to ten) and why each was left out. A pattern that matches no object the user can see fails too. A pattern that keeps one object may leave out others: `Acme__*` also matches `Acme__Thing__History`.
+
+**Why:** The catalog kept an object only when the global describe said it was `createable`. That flag answers for the user who asks. A read-only user, as the adapter's README asks for, got `createable: false` for every object, so the catalog was empty, and `lock` and `survey` carried on without a message. `IsEverCreatable` is the org's answer, and the read-only user can read it with View Setup, which the adapter already needs. On a scratch org it kept 99 objects for a read-only user, against 34 before. Dropping the check altogether would let in objects that can't be loaded into any org, such as `FlowRecord` and `ManagedContent`. Asking only about objects the user can't create keeps an administrator's catalog to the requests it made before. A spec's `objects` names what its author means to copy, so a pattern that keeps nothing is a mistake or a missing permission, and failing says which.
+
 ## Open
 
 No questions are open at present.
