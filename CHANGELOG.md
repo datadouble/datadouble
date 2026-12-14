@@ -66,6 +66,17 @@ entry here says how to move to it.
 
 ### Fixed
 
+- **A Salesforce user who can't list the installed packages can lock and
+  survey** ([#366](https://github.com/datadouble/datadouble/issues/366),
+  decision 346). Listing packages needs View All Data or Download AppExchange
+  Packages, so for a read-only user the catalog stopped with `INVALID_TYPE`.
+  The adapter now takes the packages from the namespaces of the catalog's
+  objects and fields, and the lock says their versions are unknown
+  (`version_from: unknown`). Give the versions in the connection's
+  `package_versions` to have strict mode notice upgrades. Lock with the user
+  that runs the builds: an admin's lock lists packages a read-only user can't
+  see, so strict mode fails when the other user checks it.
+
 - **A read-only Salesforce user gets a catalog with objects in it**
   ([#365](https://github.com/datadouble/datadouble/issues/365), decision 345).
   The catalog kept only objects the connecting user could create, so for the
