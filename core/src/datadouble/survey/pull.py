@@ -381,10 +381,22 @@ def write(
         )
         raise PullError(message)
     texts: dict[Path, str] = {}
+    unread: list[str] = []
     for name, spec in render(state).items():
         path = to / spec_file(name)
         existing = path.read_text(encoding="utf-8") if path.exists() else None
-        texts[path] = spec.text(existing)
+        if existing is not None or not spec.open:
+            texts[path] = spec.text(existing)
+        if existing is not None:
+            unread.extend(f"{path.name}: {entry}" for entry in spec.unread(existing))
+    if unread:
+        message = (
+            f"the survey has no decision about {'; '.join(unread)}, so the pull would take"
+            " it out of the spec without anyone deciding to. A hand edit made since the"
+            " session read the spec files becomes a proposal only when a session opens with"
+            " them: propose the same in the session, or take the entry out, and pull again"
+        )
+        raise PullError(message)
     summary = state_document(state, done.last)
     directory.mkdir(parents=True, exist_ok=True)
     write_atomically(log, data)

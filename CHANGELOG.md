@@ -80,6 +80,20 @@ entry here says how to move to it.
   `<pipeline>-all.yml`, before it profiles. Rendering, in a survey, a refine
   session or a pull, refuses to write over a file that holds another spec's
   name. Rename the file, or set its `name` to the size it holds.
+- **A spec file whose size is waiting for a decision now takes the rules the
+  survey accepted** ([#372](https://github.com/datadouble/datadouble/issues/372)).
+  When a survey's size `all` differed from the seeds in `<pipeline>-all.yml`,
+  the survey accepted neither and left the file unchanged, without the rules
+  it had just accepted. The same happened to any size drift proposed from its
+  file that nobody had accepted, in a survey, a refine session or a pull.
+  Such a file now keeps its own `extends`, seeds and `subset.follow`, and
+  takes the accepted dispositions, rules and references. Pulling an existing
+  survey can add them to files it left alone before. A pull now refuses to
+  take a column's rule, or a table in `exclude` or `structure_only`, out of
+  a spec file when the survey has no decision or question about it, such as
+  a rule added by hand while the session ran, for any size. It names each
+  entry and writes nothing. Propose the entry in the session, or take it out
+  of the file, and pull again.
 - **A Salesforce request that stalls once no longer fails a survey or a
   build** ([#373](https://github.com/datadouble/datadouble/issues/373)).
   A GET that times out, such as an object's describe, is sent again up to

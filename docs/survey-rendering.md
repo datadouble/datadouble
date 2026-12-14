@@ -311,6 +311,19 @@ there is one, renders as usual. A size that extends another keeps its own
 `exclude`, `structure_only`, `anonymize`, `allow` and `virtual_fks` while a question or
 proposal about the size is open.
 
+A size can be open with no accepted decision at all. Drift proposes the
+size a hand-written file holds, and a survey that finds different seeds
+proposes its own beside it and accepts neither. Such a size still renders,
+but only into its file, if it has one. The file keeps its `extends`, its
+seeds and its `subset.follow` as written. Everything else renders as for any
+size: a file that extends nothing takes the accepted dispositions, handling,
+`allow` entries and references, and a file that extends another keeps its
+own settings. So a size waiting for a decision never goes without the rules
+the survey accepted. An open size with no file renders nothing, since there
+is no file to keep its seeds from. Such a file is no longer left byte for
+byte, so a rule written into it by hand after drift read it would go. A pull
+refuses that, as it does for any size (see [Drift](#drift)).
+
 A decision someone makes about a subject after a question about it was
 asked answers that question for rendering, even while the question itself
 stays open.
@@ -391,6 +404,16 @@ A [refine session](using/refine.md#from-specs) runs drift each time it
 opens with the pipeline's spec files. So a hand edit made between sessions
 becomes a proposal at the next open, and rendering keeps the edit while the
 proposal is open. A hand edit is never undone without a person deciding to.
+
+A hand edit made while a session runs reaches drift only at the next open.
+A [pull](using/refine.md#pull) in between would render over it, and an
+entry the survey has no record of goes. So a pull refuses a spec file that
+holds a column's rule under `anonymize`, or a table in `exclude` or
+`structure_only`, that the survey has no decision or question about, in a
+file that extends no other size. It names each entry and writes nothing.
+Every entry of a file drift read has a record, so only an edit made since
+can trip it. A proposal made in the session for the entry lets the pull
+keep it while the proposal is open.
 
 ### Starting from a hand-written spec {#from-a-spec}
 

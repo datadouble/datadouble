@@ -164,7 +164,7 @@ def test_the_survey_opens_and_closes_its_own_session(ran: Run) -> None:
     assert response.outcome is Outcome.WARNING
     assert any(item.startswith("sampling crm.tickets") for item in response.skipped)
     assert response.seq == current.seq == found[-1].seq
-    assert sorted(Path(f).name for f in response.files) == ["crm-all.yml"]
+    assert sorted(Path(f).name for f in response.files) == ["crm-all.yml", "crm-qa.yml"]
     opened = found[0]
     assert isinstance(opened, SessionOpened)
     assert (opened.actor, opened.mode, opened.owner) == (
@@ -176,7 +176,7 @@ def test_the_survey_opens_and_closes_its_own_session(ran: Run) -> None:
     assert found[-1].actor == SURVEY_ACTOR
     assert current.session is None
     rendered = {e.spec for e in found if isinstance(e, SpecRendered)}
-    assert rendered == {SpecName("crm-all")}
+    assert rendered == {SpecName("crm-all"), SpecName("crm-qa")}
     others = {e.actor.kind for e in found if e.actor != SURVEY_ACTOR}
     assert others == {ActorKind.UNKNOWN}
 
@@ -276,7 +276,15 @@ def test_the_survey_renders_the_specs(ran: Run) -> None:
     assert "crm.test_runs" in base["exclude"]
     assert "crm.audit_log" in base["exclude"]
     assert sorted(path.name for path in specs.iterdir()) == ["crm-all.yml", "crm-qa.yml"]
-    assert (specs / "crm-qa.yml").read_text(encoding="utf-8") == QA
+    # Size qa is open, a proposal from its file, so the file keeps its own size and its own
+    # entries, and takes the decisions the survey accepted.
+    qa = yaml.safe_load((specs / "crm-qa.yml").read_text(encoding="utf-8"))
+    assert "subset" not in qa or "seeds" not in qa["subset"]
+    assert qa["exclude"][0] == "crm.audit_log"
+    assert "crm.test_runs" in qa["exclude"]
+    assert qa["structure_only"] == ["crm.sessions"]
+    assert qa["anonymize"]["crm.contacts"]["email"] == {"faker": "email"}
+    assert qa["anonymize"]["crm.contacts"]["phone"] == {"faker": "phone_number"}
 
 
 def test_a_survey_runs_once(specs: Path, engine: ProfilingEngine, tmp_path: Path) -> None:
@@ -334,11 +342,12 @@ def test_a_hand_written_all_size_keeps_the_survey_out_of_sizes(
     (specs / "crm-all.yml").write_text(QA.replace("crm-qa", "crm-all"), encoding="utf-8")
     response = surveyed(specs / "crm-qa.yml", engine, tmp_path / "state", owner="ana@example.com")
     assert isinstance(response, api.SurveyResponse)
-    assert response.files == ()
+    assert sorted(Path(f).name for f in response.files) == ["crm-all.yml", "crm-qa.yml"]
     found, current = events(tmp_path / "state")
     assert current.accepted(Channel.SIZES) == []
     question = next(e for e in found if isinstance(e, QuestionAsked) and e.subject is None)
     assert "already have a size named all" in question.question
+    assert "Until someone decides, crm-all keeps its own seeds" in question.question
     (ours,) = [
         r
         for r in current.proposed()
@@ -1007,3 +1016,37 @@ def test_a_spec_file_drift_cannot_read_is_refused(engine: ProfilingEngine, tmp_p
     assert isinstance(response, api.ErrorResponse)
     assert response.error is api.ErrorCode.SURVEY_FAILED
     assert response.message == "crm-all.yml is not a mapping of spec settings"
+
+
+def test_a_size_still_open_takes_the_rules_the_survey_accepted(
+    engine: ProfilingEngine, tmp_path: Path
+) -> None:
+    specs = tmp_path / "specs"
+    specs.mkdir()
+    spec = specs / "crm-all.yml"
+    seeds = "subset:\n  seeds:\n    crm.contacts: created_at <= :as_of\n"
+    written = BARE.replace("name: crm", "name: crm-all") + seeds
+    spec.write_text(written, encoding="utf-8")
+    response = surveyed(spec, engine, tmp_path / "state", owner="ana@example.com")
+    assert isinstance(response, api.SurveyResponse)
+    assert [Path(f).name for f in response.files] == ["crm-all.yml"]
+    found, current = events(tmp_path / "state")
+    # The survey's own size all differs from the file's, so it accepts neither and asks.
+    assert current.accepted(Channel.SIZES) == []
+    assert owner_questions(found, SizeKey("all"))
+    accepted = {
+        r.subject
+        for r in current.accepted(Channel.HANDLING)
+        if r.decided_by == SURVEY_ACTOR and isinstance(r.choice, HandlingChoice) and r.choice.rule
+    }
+    assert {contacts("first_name"), contacts("email"), key("accounts", "name")} <= accepted
+    text = spec.read_text(encoding="utf-8")
+    # The file's own seeds keep their lines; only the survey's accepted decisions are new.
+    assert text.startswith(BARE.replace("name: crm", "name: crm-all"))
+    assert seeds in text
+    rendered = yaml.safe_load(text)
+    assert rendered["subset"]["seeds"] == {"crm.contacts": "created_at <= :as_of"}
+    assert rendered["anonymize"]["crm.contacts"]["first_name"] == {"faker": "first_name"}
+    assert rendered["anonymize"]["crm.contacts"]["email"] == {"faker": "email"}
+    assert rendered["anonymize"]["crm.accounts"]["name"] == {"faker": "name"}
+    assert "crm.test_runs" in rendered["exclude"]

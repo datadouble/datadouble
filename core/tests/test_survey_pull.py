@@ -15,20 +15,34 @@ from pathlib import Path
 
 import httpx
 import pytest
+import yaml
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse
 from starlette.routing import Route
-from test_survey_render import DEV, QA
+from test_survey_render import ANA as ANA_ACTOR
+from test_survey_render import DEV, FAKE_EMAIL, MAPPER, QA, REFINE
 from test_survey_serve import NULLING, event, get, number, served, write
 
 from datadouble import api, cli
-from datadouble.names import SpecName
+from datadouble.names import ColumnName, SpecName
 from datadouble.outcome import ExitCode
+from datadouble.spec import FakerKind, FakerRule
 from datadouble.survey import serve as serving
 from datadouble.survey.access import AuthError, Grant
+from datadouble.survey.keys import ColumnKey, SizeKey, TableKey
 from datadouble.survey.log import EVENTS, BrokenLogError, Survey, replay, write_atomically
-from datadouble.survey.model import ActorKind, Role
+from datadouble.survey.model import (
+    ActorKind,
+    DecisionAccepted,
+    DecisionProposed,
+    HandlingChoice,
+    Method,
+    Role,
+    SessionMode,
+    SessionOpened,
+    SizesChoice,
+)
 from datadouble.survey.pull import STATE, PullError, Session, parse_fingerprint, pull
 from datadouble.survey.pull import write as write_survey
 from datadouble.survey.serve import AsOwner, Listening, Reach, application, state_document
@@ -231,6 +245,75 @@ def test_a_pull_refuses_a_torn_log(tmp_path: Path, committed: Path) -> None:
     with pytest.raises(PullError, match="ends in an incomplete line; pull again"):
         write_survey(data + b'{"seq"', tmp_path, origin="http://127.0.0.1:8750")
     assert not committed.exists()
+
+
+def test_a_pull_renders_a_size_still_open_only_into_its_file(tmp_path: Path) -> None:
+    log = tmp_path / "log" / EVENTS
+    log.parent.mkdir()
+    email = ColumnKey(TableKey(("crm", "contacts")), ColumnName("email"))
+    with Survey.create(log, SpecName("crm"), 2) as survey:
+        survey.append(SessionOpened(actor=REFINE, mode=SessionMode.REFINE, owner=ANA))
+        for subject, choice in (
+            (email, FAKE_EMAIL),
+            (SizeKey("qa"), SizesChoice(seeds={"*": "TRUE"})),
+            (SizeKey("dev"), SizesChoice(extends="qa", seeds={"crm.contacts": "FALSE"})),
+        ):
+            survey.append(DecisionProposed(actor=MAPPER, subject=subject, choice=choice))
+        survey.append(DecisionAccepted(actor=ANA_ACTOR, subject=email, decision=2))
+    written = "name: crm-qa\nsubset:\n  seeds:\n    crm.contacts: id < 100\n"
+    (tmp_path / "crm-qa.yml").write_text(written, encoding="utf-8")
+    pulled = write_survey(log.read_bytes(), tmp_path, origin="http://127.0.0.1:8750")
+    assert [path.name for path in pulled.specs] == ["crm-qa.yml"]
+    assert not (tmp_path / "crm-dev.yml").exists()
+    assert (tmp_path / "crm-qa.yml").read_text(encoding="utf-8") == written + (
+        "anonymize:\n"
+        "  crm.contacts:\n"
+        "    # no reason given (decision 2)\n"
+        "    email:\n"
+        "      faker: email\n"
+    )
+
+
+@pytest.mark.parametrize("decided", [False, True], ids=["open", "decided"])
+def test_a_pull_refuses_to_take_out_a_rule_written_by_hand_since_the_session_read_its_spec(
+    tmp_path: Path, decided: bool
+) -> None:
+    log = tmp_path / "log" / EVENTS
+    log.parent.mkdir()
+    contacts = TableKey(("crm", "contacts"))
+    email, nickname = (
+        ColumnKey(contacts, ColumnName("email")),
+        ColumnKey(contacts, ColumnName("nickname")),
+    )
+    with Survey.create(log, SpecName("crm"), 2) as survey:
+        survey.append(SessionOpened(actor=REFINE, mode=SessionMode.REFINE, owner=ANA))
+        for subject, choice in (
+            (email, FAKE_EMAIL),
+            (SizeKey("all"), SizesChoice(seeds={"*": "TRUE"})),
+        ):
+            survey.append(DecisionProposed(actor=MAPPER, subject=subject, choice=choice))
+        survey.append(DecisionAccepted(actor=ANA_ACTOR, subject=email, decision=2))
+        if decided:
+            survey.append(DecisionAccepted(actor=ANA_ACTOR, subject=SizeKey("all"), decision=3))
+    spec = tmp_path / "crm-all.yml"
+    spec.write_text("name: crm-all\nsubset:\n  seeds:\n    '*': 'TRUE'\n", encoding="utf-8")
+    origin = "http://127.0.0.1:8750"
+    write_survey(log.read_bytes(), tmp_path, origin=origin)
+    # Someone adds a rule by hand after the session read the spec files, so drift never saw it.
+    edited = spec.read_text(encoding="utf-8") + "    nickname:\n      faker: first_name\n"
+    assert yaml.safe_load(edited)["anonymize"]["crm.contacts"]["nickname"] == {
+        "faker": "first_name"
+    }
+    spec.write_text(edited, encoding="utf-8")
+    with pytest.raises(PullError, match=r"crm-all\.yml: anonymize crm\.contacts\.nickname"):
+        write_survey(log.read_bytes(), tmp_path, origin=origin)
+    assert spec.read_text(encoding="utf-8") == edited
+    # Once the session holds a proposal for it, the rule stays until someone decides.
+    first_name = HandlingChoice(method=Method.FAKE, rule=FakerRule(faker=FakerKind.FIRST_NAME))
+    with Survey.open(log) as survey:
+        survey.append(DecisionProposed(actor=MAPPER, subject=nickname, choice=first_name))
+    write_survey(log.read_bytes(), tmp_path, origin=origin)
+    assert spec.read_text(encoding="utf-8") == edited
 
 
 def test_a_pull_finds_its_session_in_the_environment(
