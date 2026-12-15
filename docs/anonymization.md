@@ -170,12 +170,38 @@ The fake then takes the input's shape, so it fits where the input was:
   becomes something like `(468) 555-0142`, and `2175551234` becomes
   `4685550142`. Any other value, such as a number with a name or note beside
   it, becomes a generated `+1-468-555-0142` whole.
+- A `date_of_birth` fake in a text column keeps the layout of the date it
+  replaces: the order of its parts, the separator and the number of digits. So
+  `25/02/1990` becomes something like `14/09/1957`, and `25021990` becomes
+  `14091957`. See [dates in text columns](#text-dates).
 
 With `unique: true`, two inputs that normalize alike start from the same
 fake. The second one is retried until it gets a fake of its own. That fake
 differs from the one the same input gets in columns without `unique`, so a
 join on that value between the two columns no longer matches. Only values
 that collide this way are affected.
+
+### Dates in text columns {#text-dates}
+
+A text column can hold dates in many layouts. A `date_of_birth` fake follows
+these:
+
+| Layout | Examples |
+|---|---|
+| Year, month, day | `1990-02-25`, `1990/2/25`, `19900225` |
+| Day, month, year | `25.02.1990`, `25/2/90`, `25021990` |
+| Month, day, year | `02/25/1990`, `2-25-90`, `02251990` |
+| Year alone | `1990` |
+
+The separator is `-`, `/`, `.` or a space. A year with four digits is between
+1800 and 2199. A month or day of `00`, which some systems store for an unknown
+one, stays `00`.
+
+`02/03/1990` doesn't say which part is the day. Its fake has a day of 12 or
+less, so it is a date whichever way the application reads it.
+
+A value in no such layout, such as `1 March 1990` or `unknown`, gets an ISO
+date, such as `1957-09-14`. Date and timestamp columns always do.
 
 ### Faker kinds
 
@@ -318,8 +344,8 @@ the real one. When the original value already fills its column, as free text
 at the limit of a MySQL `TEXT` column often does, the longer replacement no
 longer fits, and the engine would refuse the update.
 
-So each SQL adapter tells the transform how much each text column holds,
-measured the way its engine measures it:
+So the SQL adapters and Salesforce's tell the transform how much each text
+column holds, measured the way the engine measures it:
 
 | Engine | Counted in characters | Counted in bytes | Counted in UTF-16 code units | No limit |
 |---|---|---|---|---|
@@ -327,11 +353,12 @@ measured the way its engine measures it:
 | PostgreSQL | `varchar(n)`, `char(n)` | | | `text`, `varchar` |
 | SQL Server | | `varchar(n)`, `char(n)` | `nvarchar(n)`, `nchar(n)` | `(max)`, `text`, `ntext` |
 | Oracle | `VARCHAR2(n CHAR)`, `CHAR(n CHAR)` | `VARCHAR2(n BYTE)`, `CHAR(n BYTE)` | `NVARCHAR2(n)`, `NCHAR(n)` | `CLOB` |
+| Salesforce | | | every text field, such as `string(80)` or `textarea(32000)` | |
 
 Bytes are counted in UTF-8, which is how `utf8mb4` and `AL32UTF8` store text.
 A single-byte character set never takes more, so a value that fits in UTF-8
-fits there too. MongoDB, Redis, Elasticsearch, OpenSearch and Salesforce
-values have no limit here.
+fits there too. MongoDB, Redis, Elasticsearch and OpenSearch values have no
+limit here.
 
 A `faker`, `hash`, `format_preserving` or `scrub` replacement that doesn't
 fit is cut to the longest start of it that does, ending on a whole
@@ -356,6 +383,12 @@ already holds it.
 A `paths` rule can't be cut: a JSON document missing its end is not JSON.
 So a rewritten document that doesn't fit fails the run, naming the column,
 its limit and the document's length. Widen the column, or use `null` on it.
+
+A date can't be cut either: `1957-09-` is no date. A `date_of_birth` fake in
+the layout of the date it replaces is exactly as long, so it fits. One that
+replaces a value [in no layout it can follow](#text-dates) is ten characters
+long. In a shorter column it fails the run, naming the column and its limit.
+Use `null` or `format_preserving` on such a column, or widen it.
 
 The run reports, as a warning, how many replacements it cut in each column,
 so a column too small for its fakes doesn't go unnoticed:

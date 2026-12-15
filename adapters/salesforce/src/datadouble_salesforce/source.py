@@ -64,6 +64,7 @@ from datadouble.planner import Plan
 from datadouble.subset import AllOf, AnyOf, Condition, KeyTuple, NoRows, Predicate
 from datadouble_salesforce.org import (
     ExportError,
+    FieldDescription,
     ObjectDescription,
     ObjectSummary,
     Org,
@@ -126,6 +127,13 @@ def kind(field_type: str) -> ColumnKind:
     if field_type in _TEXT:
         return ColumnKind.TEXT
     return _KINDS.get(field_type, ColumnKind.OTHER)
+
+
+def spelled(field: FieldDescription) -> str:
+    """A field's type as the catalog spells it: with its length, for text, as ``string(80)``."""
+    if kind(field.type) is ColumnKind.TEXT and field.length > 0:
+        return f"{field.type}({field.length})"
+    return field.type
 
 
 def matches(name: str, patterns: tuple[str, ...]) -> bool:
@@ -273,7 +281,7 @@ def _table(description: ObjectDescription, names: frozenset[str]) -> Table:
         columns.append(
             Column(
                 name=ColumnName(field.name),
-                type=field.type,
+                type=spelled(field),
                 kind=kind(field.type),
                 nullable=field.nillable and field.name != ID,
                 derived_from=parts or None,
@@ -493,7 +501,7 @@ def introspect(
 
 
 class StoredColumn(BaseModel):
-    """A column in an extract or image: its name, Salesforce type and kind."""
+    """A column in an extract or image: its name, its type as the catalog spells it, and kind."""
 
     model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
 

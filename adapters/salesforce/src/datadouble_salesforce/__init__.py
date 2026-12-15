@@ -35,9 +35,10 @@ from typing import Annotated
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints
 
+from datadouble.catalog import LimitUnit
 from datadouble.engine import EngineError, ServerPlan, SourceSession, Tooling, WorkingDatabases
 from datadouble.names import EngineName
-from datadouble.planner import Capabilities
+from datadouble.planner import Capabilities, TypeLimit
 from datadouble.runtime import identity
 from datadouble.secrets import resolve_secret
 from datadouble.settings import NoSettings, parse_settings
@@ -49,6 +50,9 @@ from datadouble_salesforce.working import SalesforceWorking
 
 FAKE_URL = "https://fake.example.com"
 """The instance URL requests to the fake org name."""
+LIMITS = (TypeLimit(pattern=r"[a-z]+\((\d+)\)", unit=LimitUnit.UTF16_UNITS),)
+"""Text field limits: each text field's type names its length, which Salesforce
+counts in UTF-16 code units, so an emoji takes two."""
 _TIMEOUT = httpx.Timeout(120.0, connect=15.0)
 
 
@@ -109,6 +113,7 @@ class SalesforceEngine:
             nested=False,
             hooks=False,
             containers=False,
+            limits=LIMITS,
         )
 
     @contextmanager

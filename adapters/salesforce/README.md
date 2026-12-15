@@ -127,6 +127,12 @@ name, so the catalog records its parts, and a plan that anonymizes
 describe's `createable` can't make this choice: it answers for the
 connecting user, so it is false for every field when the user is read-only.
 
+A text field's type carries its length, as `string(80)` or
+`textarea(32000)`. Salesforce counts it in UTF-16 code units, so an emoji
+takes two. A replacement that would be longer than its field is
+[cut to fit, or fails the run](https://github.com/datadouble/datadouble/blob/main/docs/anonymization.md#column-limits),
+since an org refuses a record with a longer text.
+
 Base64 fields are left out too, since the Bulk API cannot export them.
 Read-only fields the org sets, such as `CreatedDate`, stay: they aren't built
 from other fields, and subset seeds use them.
