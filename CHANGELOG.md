@@ -44,6 +44,13 @@ entry here says how to move to it.
 
 ### Added
 
+- **Surveys flag greetings as people's names**
+  ([#379](https://github.com/datadouble/datadouble/issues/379)).
+  A text column called a greeting, such as a household's
+  `Formal_Greeting__c`, or a qualified salutation, such as
+  `mailing_salutation`, now takes the name hint, so a survey proposes a
+  `faker: name` rule for it.
+
 - **Salesforce images name the namespace of each record type**
   ([#368](https://github.com/datadouble/datadouble/issues/368), decision 348).
   `objects.json`'s `record_types` carry `namespace`, the managed package's

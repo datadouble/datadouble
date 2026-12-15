@@ -224,6 +224,9 @@ _HINTS: tuple[tuple[re.Pattern[str], Hint], ...] = tuple(
         (r"(^|_)(last_?name|surname|family_?name|lname)($|_)", Hint.LAST_NAME),
         (r"(^|_)(user_?name|login)($|_)", Hint.USER_NAME),
         (r"(^|_)(full_?name|contact_?name|display_?name|name)$", Hint.NAME),
+        # "Ada and Alan Example". A salutation alone is usually a title, such as "Dr.".
+        (r"(^|_)greetings?($|_)", Hint.NAME),
+        (r"(^|_)(formal|informal|household|joint|letter|mailing)_?salutation($|_)", Hint.NAME),
         (r"e_?mail", Hint.EMAIL),
         (r"(^|_)(phone|mobile|cell|fax|tel)", Hint.PHONE),
         (r"(^|_)(address|street|addr)(_?\d)?($|_)", Hint.ADDRESS),
