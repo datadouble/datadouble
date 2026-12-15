@@ -5,7 +5,8 @@
 
 Seeds, ``when`` clauses and assertions are SOQL; ``:as_of`` in them stands for
 the plan's anchor time, a datetime literal, and ``:as_of - 30 days`` for the
-literal 30 days before it, since SOQL has no date arithmetic. Strategy B's value sets become
+literal 30 days before it, since SOQL has no date arithmetic. One that is just
+``TRUE`` or ``FALSE`` means every record or none (:func:`settled`). Strategy B's value sets become
 ``IN`` lists. Salesforce cannot evaluate another object's selection inside a
 query in general (semi-joins allow one level, without ``OR``), so strategy A is
 not offered.
@@ -38,6 +39,8 @@ from datadouble.subset import (
     Predicate,
     SelectedBy,
     ValuesIn,
+    all_of,
+    any_of,
 )
 
 AS_OF = re.compile(r":as_of\b(?:\s*-\s*(?P<days>\d+)\s+days?\b)?")
@@ -53,6 +56,10 @@ type Value = str | int | float | bool | None
 
 class SoqlError(Exception):
     """A query outside the SOQL this module translates; the message names no values."""
+
+
+class NoFieldError(SoqlError):
+    """A query that names a field its object doesn't have."""
 
 
 def datetime_literal(moment: dt.datetime) -> str:
@@ -79,6 +86,28 @@ def literal(value: Value) -> str:
             assert_never(value)
 
 
+_CONSTANTS: Mapping[str, Condition] = {"TRUE": AllRows(), "FALSE": NoRows()}
+
+
+def settled(condition: Condition) -> Condition:
+    """``condition`` with each seed or ``when`` that is just ``TRUE`` or ``FALSE`` worked out.
+
+    Specs, a survey's among them, write these for every row and no row, but
+    SOQL has no condition that is only a boolean. They are taken out of the
+    conditions they are combined with, so a selection that comes to every
+    record or none is one.
+    """
+    match condition:
+        case Predicate(text):
+            return _CONSTANTS.get(text.strip().upper(), condition)
+        case AnyOf(parts):
+            return any_of(map(settled, parts))
+        case AllOf(parts):
+            return all_of(map(settled, parts))
+        case _:
+            return condition
+
+
 def _values(condition: ValuesIn) -> str:
     if not condition.values:
         return "Id = null"
@@ -100,13 +129,9 @@ def _value(value: object) -> Value:
     raise EngineError(message)
 
 
-def _combined(condition: AnyOf | AllOf, as_of: dt.datetime) -> str | None:
-    rendered = [where(part, as_of) for part in condition.parts]
-    if isinstance(condition, AnyOf) and None in rendered:
-        return None
-    texts = [f"({text})" for text in rendered if text is not None]
-    if not texts:
-        return None if isinstance(condition, AllOf) else "Id = null"
+def _combined(condition: AnyOf | AllOf, as_of: dt.datetime) -> str:
+    # A settled condition combines two parts or more, none of them every row.
+    texts = [f"({where(part, as_of)})" for part in condition.parts]
     return (" OR " if isinstance(condition, AnyOf) else " AND ").join(texts)
 
 
@@ -119,6 +144,7 @@ def anchored(found: re.Match[str], as_of: dt.datetime) -> str:
 def where(condition: Condition, as_of: dt.datetime) -> str | None:
     """The ``WHERE`` clause's text for a condition, or None for every row."""
     text: str | None = None
+    condition = settled(condition)
     match condition:
         case AllRows():
             pass
@@ -166,6 +192,7 @@ def _replace(condition: Condition, old: ValuesIn, new: ValuesIn) -> Condition:
 
 def wheres(condition: Condition, as_of: dt.datetime, limit: int) -> list[str | None]:
     """``WHERE`` texts no longer than ``limit`` that together choose ``condition``'s rows."""
+    condition = settled(condition)
     text = where(condition, as_of)
     if text is None or len(text) <= limit:
         return [text]
@@ -279,7 +306,7 @@ class _Parser:
         found = self.known.get(name.lower())
         if found is None:
             message = f"no field {name} in the queried object"
-            raise SoqlError(message)
+            raise NoFieldError(message)
         return f'"{found}"'
 
     def value(self) -> tuple[Value, bool]:
@@ -308,6 +335,10 @@ class _Parser:
         return "?"
 
     def comparison(self) -> str:
+        if self.peek("TRUE") or self.peek("FALSE"):
+            # Not a field's name: Salesforce refuses to parse it.
+            message = "SOQL the copies cannot run: a boolean is not a condition"
+            raise SoqlError(message)
         column = self.field()
         if self.peek("LIKE"):
             self.position += 1

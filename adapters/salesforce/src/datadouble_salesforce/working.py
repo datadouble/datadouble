@@ -29,8 +29,8 @@ from datadouble.engine import EngineError, RestoredImage, TableCount, Transforma
 from datadouble.names import ColumnRef, TableName
 from datadouble.planner import Fixup, Plan, PlannedGroup, PlannedRule
 from datadouble.spec import ExpressionRule, Hook, ImageFormat, NullRule
-from datadouble.subset import Edge, EdgeMode
-from datadouble_salesforce.soql import SoqlError, translate
+from datadouble.subset import AllRows, Edge, EdgeMode, NoRows, Predicate
+from datadouble_salesforce.soql import SoqlError, settled, translate
 from datadouble_salesforce.source import ID, RECORDS, ObjectRecords, Objects, StoredColumn
 
 LAYOUT = "1.0"
@@ -128,8 +128,11 @@ class SalesforceRestored:
 
         ``alias`` qualifies the ``Id`` column, as ``c.``.
         """
-        if when is None:
+        condition = AllRows() if when is None else settled(Predicate(when))
+        if isinstance(condition, AllRows):
             return "1", ()
+        if isinstance(condition, NoRows):
+            return "0", ()
         try:
             translated = translate(f"SELECT Id FROM {table.name} WHERE {when}", self._fields)
         except SoqlError as error:

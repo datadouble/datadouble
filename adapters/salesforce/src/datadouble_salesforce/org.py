@@ -180,6 +180,10 @@ class RefusedError(EngineError):
         self.codes = codes
 
 
+class ExportError(EngineError):
+    """A Bulk API export job that ended without its records."""
+
+
 def _failure(response: httpx.Response, action: str) -> RefusedError:
     """The error Salesforce's answer gives."""
     try:
@@ -374,7 +378,7 @@ class RestOrg:
             job = _Job.model_validate_json(polled.content)
         if job.state != "JobComplete":
             message = f"the export ended {job.state}"
-            raise EngineError(message)
+            raise ExportError(message)
         locator: str | None = ""
         while locator is not None:
             url = f"{jobs}/{job.id}/results?maxRecords={_PAGE}"

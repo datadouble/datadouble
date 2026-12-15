@@ -77,6 +77,13 @@ entry here says how to move to it.
   decision 376). The catalog asked the Tooling API for the fields of up to
   100 objects at once, and Salesforce refuses an answer of over 2,000 rows
   (`EXCEEDED_ID_LIMIT`). It now asks about fewer objects at a time.
+- **The specs a survey writes for Salesforce can be built**
+  ([#377](https://github.com/datadouble/datadouble/issues/377), decision 377).
+  They seed tables with `TRUE` and `FALSE`, which SOQL doesn't accept as a
+  condition, so a build failed with `MALFORMED_QUERY`. The adapter now reads
+  a seed or `when` that is exactly `TRUE` or `FALSE` as every record or none.
+  When Salesforce refuses another seed or `when`, the error names the object
+  and the setting.
 - **A survey no longer loses the rules of a spec file whose `name` doesn't
   match the file** ([#371](https://github.com/datadouble/datadouble/issues/371)).
   With `crm-all.yml` saying `name: patest`, the survey counted the file's

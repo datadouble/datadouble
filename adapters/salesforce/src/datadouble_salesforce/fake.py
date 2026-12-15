@@ -35,7 +35,14 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 from pydantic import JsonValue
 
-from datadouble_salesforce.soql import SoqlError, Translated, Value, datetime_literal, translate
+from datadouble_salesforce.soql import (
+    NoFieldError,
+    SoqlError,
+    Translated,
+    Value,
+    datetime_literal,
+    translate,
+)
 
 VERSIONS = ("60.0", "61.0", "62.0", "63.0", "64.0")
 _PAGE = 2000
@@ -393,6 +400,7 @@ class _Job:
     rows: list[dict[str, JsonValue]]
     fields: tuple[str, ...]
     polls: int = 0
+    ends: str = "JobComplete"
 
 
 @dataclass
@@ -420,8 +428,9 @@ class FakeTransport(httpx.BaseTransport):
             return _failure(404, "NOT_FOUND")
         try:
             return self._answer(request, matched["version"], matched["rest"])
-        except SoqlError:
-            return _failure(400, "MALFORMED_QUERY")
+        except SoqlError as error:
+            named = isinstance(error, NoFieldError)
+            return _failure(400, "INVALID_FIELD" if named else "MALFORMED_QUERY")
         except KeyError:
             return _failure(404, "NOT_FOUND")
 
@@ -443,20 +452,33 @@ class FakeTransport(httpx.BaseTransport):
             case "GET", ["tooling", "query"]:
                 return self._tooling(query["q"])
             case "POST", ["jobs", "query"]:
-                body = json.loads(request.content)
-                fields, rows = self.org.run(str(body["query"]))
-                job = str(uuid.uuid4())
-                self._jobs[job] = _Job(rows, fields)
-                answer = {"id": job, "state": "UploadComplete"}
+                return self._export(str(json.loads(request.content)["query"]))
             case "GET", ["jobs", "query", job]:
                 found = self._jobs[job]
                 found.polls += 1
-                answer = {"id": job, "state": "InProgress" if found.polls == 1 else "JobComplete"}
+                answer = {"id": job, "state": "InProgress" if found.polls == 1 else found.ends}
             case "GET", ["jobs", "query", job, "results"]:
                 return self._results(self._jobs[job], query)
             case _:
                 raise KeyError(rest)
         return httpx.Response(200, json=answer)
+
+    def _export(self, soql: str) -> httpx.Response:
+        """A new Bulk API query job.
+
+        A query that can't be parsed is refused at once. One that names a
+        field the object doesn't have is accepted, and its job fails.
+        """
+        job = str(uuid.uuid4())
+        try:
+            fields, rows = self.org.run(soql)
+        except NoFieldError:
+            self._jobs[job] = _Job([], (), ends="Failed")
+        except SoqlError:
+            return _failure(400, "INVALIDJOB")
+        else:
+            self._jobs[job] = _Job(rows, fields)
+        return httpx.Response(200, json={"id": job, "state": "UploadComplete"})
 
     def _rest_query(self, version: str, soql: str) -> JsonValue:
         """The first page of a REST query's records, or a ``COUNT()`` query's number."""

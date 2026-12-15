@@ -592,7 +592,9 @@ only strategy B.
 
 - Objects and their lookup and master-detail relationships form a natural
   graph.
-- Filters are SOQL, with `":as_of"` for the plan's anchor time.
+- Filters are SOQL, with `":as_of"` for the plan's anchor time. SOQL has no
+  condition that is only a boolean, so the adapter reads a filter that is
+  exactly `TRUE` as every record, and `FALSE` as none.
 - A semi-join reaches only one level and cannot be combined with `OR`, so
   only strategy B is available. Long value lists are split across queries.
 - Polymorphic references (`WhoId`, `WhatId`) are declared as virtual foreign

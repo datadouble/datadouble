@@ -9,13 +9,15 @@ import json
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 
 import httpx
 import pytest
 
+from datadouble import api
 from datadouble.catalog import (
     Catalog,
+    CatalogLock,
     Column,
     ColumnKind,
     Requirement,
@@ -45,6 +47,7 @@ from datadouble.planner import (
     plan,
 )
 from datadouble.registry import installed
+from datadouble.run import Run, RunOptions, Stage
 from datadouble.settings import SettingsError
 from datadouble.spec import (
     ExpressionRule,
@@ -70,6 +73,7 @@ from datadouble.subset import (
     Predicate,
     SelectedBy,
     ValuesIn,
+    when_of,
 )
 from datadouble.survey.profiling import Hint, profile
 from datadouble.survey.profiling import Options as ProfilingOptions
@@ -204,13 +208,31 @@ def test_conditions_render_as_soql() -> None:
     assert where(AnyNull((ColumnName("A"), ColumnName("B"))), AS_OF) == "A = null OR B = null"
     assert where(AnyOf((Predicate("A = 1"), AllRows())), AS_OF) is None
     assert where(AnyOf((Predicate("A = 1"), Predicate("B = 2"))), AS_OF) == "(A = 1) OR (B = 2)"
-    assert where(AllOf((Predicate("A = 1"), AllRows())), AS_OF) == "(A = 1)"
+    assert where(AllOf((Predicate("A = 1"), AllRows())), AS_OF) == "A = 1"
     assert where(AllOf(()), AS_OF) is None
     assert where(AnyOf(()), AS_OF) == "Id = null"
     with pytest.raises(EngineError, match="nested selections"):
         where(SelectedBy((ColumnName("A"),), ACCOUNT, (ColumnName("Id"),)), AS_OF)
     with pytest.raises(EngineError, match="no SOQL literal"):
         where(ValuesIn((ColumnName("Id"),), frozenset({(b"x",)})), AS_OF)
+
+
+def test_a_bare_boolean_is_every_record_or_none() -> None:
+    ids = ValuesIn((ColumnName("Id"),), frozenset({("a",)}))
+    newer = Predicate("A > 1")
+    for text in ("TRUE", "true", " True\n"):
+        assert where(Predicate(text), AS_OF) is None
+        assert where(AnyOf((Predicate(text), ids)), AS_OF) is None
+        assert where(AllOf((Predicate(text), ids)), AS_OF) == "Id IN ('a')"
+    for text in ("FALSE", "false"):
+        assert where(Predicate(text), AS_OF) == "Id = null"
+        assert where(AnyOf((Predicate(text), ids)), AS_OF) == "Id IN ('a')"
+        assert where(AllOf((Predicate(text), ids)), AS_OF) == "Id = null"
+        both = AllOf((newer, AnyOf((Predicate(text), ids, AnyNull((ColumnName("B"),))))))
+        assert where(both, AS_OF) == "(A > 1) AND ((Id IN ('a')) OR (B = null))"
+    assert wheres(AnyOf((Predicate("TRUE"), ids)), AS_OF, 5) == [None]
+    # Only the whole condition: anything longer is the spec's own SOQL.
+    assert where(Predicate("Flag = TRUE"), AS_OF) == "Flag = TRUE"
 
 
 def test_the_anchor_can_be_moved_back_by_days() -> None:
@@ -276,6 +298,7 @@ def test_soql_translates_to_sqlite() -> None:
         ("SELECT Id FROM Account WHERE Name NOT = 'x'", "NOT must come before"),
         ("SELECT Id FROM Account WHERE Name < null", "null compares only"),
         ("SELECT Id FROM Account LIMIT 5 extra", "unexpected text"),
+        ("SELECT Id FROM Account WHERE (TRUE)", "a boolean is not a condition"),
         ("SELECT Id FROM Account WHERE", "expected name"),
         ("SELECT FROM Account", "expected FROM"),
     ],
@@ -316,6 +339,18 @@ def test_the_fake_fails_as_salesforce_does(tmp_path: Path, org: RestOrg) -> None
         org.describe("Nothing")
     with pytest.raises(EngineError, match="HTTP 400: MALFORMED_QUERY"):
         list(org.query("SELECT Id FROM Account WHERE ~"))
+    chosen = "SELECT Id FROM Account WHERE "
+    for bare in ("TRUE", "(FALSE)", "Name = 'x' OR TRUE"):
+        with pytest.raises(EngineError, match="querying failed with HTTP 400: MALFORMED_QUERY"):
+            list(org.query(chosen + bare))
+        with pytest.raises(
+            EngineError, match="starting an export failed with HTTP 400: INVALIDJOB"
+        ):
+            list(org.export(chosen + bare))
+    with pytest.raises(EngineError, match="HTTP 400: INVALID_FIELD"):
+        list(org.query("SELECT Id FROM Account WHERE Nothing__c = 1"))
+    with pytest.raises(EngineError, match="the export ended Failed"):
+        list(org.export("SELECT Id FROM Account WHERE Nothing__c = 1"))
     with pytest.raises(EngineError, match="HTTP 400: INVALID_TYPE"):
         list(org.tooling_query("SELECT Id FROM ApexClass"))
     with pytest.raises(EngineError, match="HTTP 404: NOT_FOUND"):
@@ -1083,6 +1118,11 @@ def test_fixups(tmp_path: Path) -> None:
     nulled = _group(Fixup(edge=_edge("Kind = 'y'"), mode=EdgeMode.NULL, parent_present=True))
     counts = working.load(planned, nulled, (extract,), tmp_path / "nulled", ())
     assert {c.table.name: c.rows for c in counts} == {"Account": 1, "Contact": 3}
+    # With every parent missing, TRUE stubs each one referred to, and FALSE none.
+    for when, accounts in (("TRUE", 3), ("false", 1)):
+        chosen = _group(Fixup(edge=_edge(when), mode=EdgeMode.STUB, parent_present=False))
+        counts = working.load(planned, chosen, (extract,), tmp_path / when, ())
+        assert {c.table.name: c.rows for c in counts} == {"Account": accounts, "Contact": 3}
     stubbed = _group(Fixup(edge=_edge(), mode=EdgeMode.STUB, parent_present=False))
     counts = working.load(planned, stubbed, (extract,), tmp_path / "stubbed", ())
     assert {c.table.name: c.rows for c in counts} == {"Account": 3, "Contact": 3}
@@ -1207,6 +1247,160 @@ def test_the_extract(tmp_path: Path, org: RestOrg, monkeypatch: pytest.MonkeyPat
 
 
 # Profiling for a survey
+
+
+def _spec(tmp_path: Path, seeds: str = "") -> Path:
+    path = tmp_path / "crm.yml"
+    path.write_text(
+        "name: crm\n"
+        "sources:\n"
+        "  app:\n"
+        "    engine: salesforce\n"
+        "    connection:\n"
+        f"      fake: {tmp_path / 'org.sqlite'}\n"
+        "      objects: [Account, Contact, Opportunity, Task]\n"
+        + (f"subset:\n  seeds:\n{seeds}" if seeds else "")
+        + "store:\n"
+        "  - filesystem:\n"
+        f"      path: {tmp_path / 'store'}\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def _handled(command: str, spec: Path, **fields: object) -> api.Response:
+    request = {"command": command, "spec": str(spec), **fields}
+    return api.handle_json(json.dumps(request), installed())
+
+
+def _built(spec: Path, work: Path) -> dict[str, int]:
+    """Lock and build ``spec``, and count the records in its image, by object."""
+    locked = _handled("lock", spec)
+    assert isinstance(locked, api.LockResponse), locked
+    built = _handled("run", spec, stages=[s.value for s in Stage], work=str(work))
+    assert isinstance(built, api.RunResponse), built
+    assert not built.result.failed()
+    (objects,) = work.glob("*/*/transform/*/db/objects.json")
+    listed = Objects.model_validate_json(objects.read_bytes())
+    return {o.table.name: o.records for o in listed.objects}
+
+
+@pytest.mark.parametrize(
+    ("seeds", "problem"),
+    [
+        (
+            '    Account: "Industry ="\n    "*": "TRUE"\n',
+            r"Account: Salesforce refuses its seed in subset\.seeds \(MALFORMED_QUERY\)",
+        ),
+        (
+            '    Opportunity: "Nothing__c = 1"\n    "*": "TRUE"\n',
+            r"Opportunity: Salesforce refuses its seed in subset\.seeds \(INVALID_FIELD\)",
+        ),
+    ],
+)
+def test_a_malformed_seed_is_named(tmp_path: Path, seeds: str, problem: str) -> None:
+    sample_org(tmp_path / "org.sqlite")
+    spec = parse_spec(_spec(tmp_path, seeds).read_text(encoding="utf-8"))
+    options = RunOptions(stages=tuple(Stage), work=tmp_path / "work")
+    with SalesforceEngine().connect(spec.sources[SourceName("app")].connection) as session:
+        lock = CatalogLock.of(session.catalog())
+    with pytest.raises(EngineError, match=problem) as error:
+        Run(spec, lock, installed(), options).execute()
+    assert "Nothing__c" not in str(error.value)
+
+
+def test_the_settings_a_refused_query_is_about_are_named(org: RestOrg) -> None:
+    columns = (ColumnName("Id"),)
+    edge = Edge(
+        name="virtual: Task.WhoId -> Contact",
+        child=TableName.of("Task"),
+        columns=(ColumnName("WhoId"),),
+        parent=CONTACT,
+        parent_columns=columns,
+        when="WhoId LIKE",
+        virtual=True,
+    )
+    good, bad = Predicate("Subject != null", "its seed"), Predicate("Subject", "its other seed")
+    with SalesforceSource(org, "62.0", ()).snapshot(AS_OF) as snapshot:
+        with pytest.raises(
+            EngineError,
+            match=r"Task: Salesforce refuses the `when` of the reference virtual: Task\.WhoId ->"
+            r" Contact \(MALFORMED_QUERY\); it must be",
+        ):
+            snapshot.project(edge.child, AllOf((good, *when_of(edge))), columns)
+        with pytest.raises(EngineError, match=r"a condition \(M.*\) and its other seed \(M"):
+            snapshot.project(edge.child, AnyOf((Predicate("~"), good, bad)), columns)
+        with pytest.raises(EngineError, match=r"Task: Salesforce refuses its other seed \(M"):
+            snapshot.project(
+                edge.child, AnyOf((bad, ValuesIn(columns, frozenset({("a",)})))), columns
+            )
+        # Nothing the spec says is wrong: the query's own error stands.
+        with pytest.raises(RefusedError, match="querying failed with HTTP 400: INVALID_FIELD"):
+            snapshot.project(edge.child, good, (ColumnName("Missing"),))
+        assert snapshot.project(edge.child, Predicate("FALSE"), columns) == set()
+        assert len(set(snapshot.project(edge.child, Predicate("true"), columns))) == 20
+
+
+@pytest.mark.parametrize(
+    ("status", "code"), [(401, "INVALID_SESSION_ID"), (403, "REQUEST_LIMIT_EXCEEDED")]
+)
+def test_a_refusal_about_the_request_blames_no_setting(
+    org: RestOrg, monkeypatch: pytest.MonkeyPatch, status: int, code: str
+) -> None:
+    def refused(_soql: str) -> NoReturn:
+        action = "querying"
+        raise RefusedError(action, status, (code,))
+
+    monkeypatch.setattr(org, "query", refused)
+    seed = Predicate("Subject", "its seed")
+    with (
+        SalesforceSource(org, "62.0", ()).snapshot(AS_OF) as snapshot,
+        pytest.raises(RefusedError, match=f"querying failed with HTTP {status}: {code}"),
+    ):
+        snapshot.project(TableName.of("Task"), seed, (ColumnName("Id"),))
+
+
+def test_a_surveys_own_spec_builds(tmp_path: Path) -> None:
+    sample_org(tmp_path / "org.sqlite")
+    start = _spec(tmp_path)
+    specs = tmp_path / "specs"
+    state = tmp_path / "state"
+    surveyed = _handled(
+        "survey",
+        start,
+        state=str(state),
+        specs=str(specs),
+        pipeline="crm",
+    )
+    assert isinstance(surveyed, api.SurveyResponse), surveyed
+    rendered = specs / "crm-all.yml"
+    assert "TRUE" in rendered.read_text(encoding="utf-8")
+    assert _built(rendered, tmp_path / "all") == {
+        "Account": 30,
+        "Contact": 60,
+        "Opportunity": 40,
+        "Task": 20,
+    }
+    # A size the survey proposes extends it, and seeds some objects with FALSE.
+    small = specs / "crm-small.yml"
+    small.write_text(
+        "name: crm-small\n"
+        "extends: crm-all.yml\n"
+        "subset:\n"
+        "  seeds:\n"
+        '    Account: "CreatedDate <= 2024-01-03T00:00:00Z"\n'
+        '    Contact: "FALSE"\n'
+        '    Opportunity: "FALSE"\n'
+        '    Task: "FALSE"\n'
+        "  follow:\n"
+        "    down:\n"
+        "      - Account -> Contact\n",
+        encoding="utf-8",
+    )
+    counted = _built(small, tmp_path / "small")
+    assert (counted["Opportunity"], counted["Task"]) == (0, 0)
+    assert counted["Account"] == 3
+    assert 0 < counted["Contact"] < 60
 
 
 def test_the_profile(org: RestOrg, monkeypatch: pytest.MonkeyPatch) -> None:

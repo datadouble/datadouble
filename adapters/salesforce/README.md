@@ -149,7 +149,18 @@ since the plan.
 
 Seeds and `when` clauses are SOQL conditions. `:as_of` in them is the plan's
 anchor time, and `:as_of - 30 days` the time 30 days before it: the adapter
-replaces both with datetime literals, since SOQL has no date arithmetic. Subsets use the keys strategy:
+replaces both with datetime literals, since SOQL has no date arithmetic.
+
+SOQL has no condition that is only a boolean either: Salesforce refuses
+`WHERE TRUE`. A seed or `when` that is exactly `TRUE` or `FALSE`, in any case,
+means every record or none, so a spec can seed `"*": "TRUE"` as on the SQL
+engines, and the specs a survey writes do. When Salesforce refuses a query
+because of a seed or a `when`, the error names the object, the setting and
+Salesforce's error code. It leaves out Salesforce's message, which can quote
+the condition's values. A refusal for any other reason, such as an expired
+session or a spent API allowance, keeps its own error and blames no setting.
+
+Subsets use the keys strategy:
 Salesforce's semi-joins go only one level deep and cannot be combined with
 `OR`, so nested selections are not offered. Long `IN` lists are split across
 queries, and records chosen twice are written once.
