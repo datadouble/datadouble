@@ -100,6 +100,11 @@ _TEXT = {
 }
 FIELD_CHUNK = 100
 """The most objects or fields one metadata query names."""
+BATCH = 2000
+"""The most rows a query of FieldDefinition or EntityDefinition may have: it has no pages."""
+_EXPECTED = BATCH // 2
+"""The most described fields one FieldDefinition query asks about. The rest of the batch is
+room for the fields it defines that the descriptions leave out."""
 _PACKAGES = (
     "SELECT SubscriberPackage.NamespacePrefix, SubscriberPackage.Name,"
     " SubscriberPackageVersion.MajorVersion, SubscriberPackageVersion.MinorVersion,"
@@ -387,6 +392,41 @@ class _Defined(BaseModel):
     name: str = Field(alias="QualifiedApiName")
 
 
+def _field_groups(descriptions: Iterable[ObjectDescription]) -> list[list[str]]:
+    """The objects' names, grouped so that each group's fields should fit in one batch."""
+    groups: list[list[str]] = []
+    size = 0
+    for described in sorted(descriptions, key=lambda d: d.name):
+        count = len(described.fields)
+        if not groups or size + count > _EXPECTED or len(groups[-1]) == FIELD_CHUNK:
+            groups.append([])
+            size = 0
+        groups[-1].append(described.name)
+        size += count
+    return groups
+
+
+_TOO_MANY = "EXCEEDED_ID_LIMIT"
+"""Salesforce's answer to a query whose rows don't fit in the one batch its object allows."""
+
+
+def _defined(org: Org, names: list[str]) -> set[str]:
+    """The fields defined on the objects called ``names``, as ``Object.Field``.
+
+    ``FieldDefinition`` answers in one batch or refuses. How many fields an
+    object defines isn't known before asking, so a refused group is halved.
+    """
+    listed = ", ".join(literal(name) for name in names)
+    try:
+        fields = [_Defined.model_validate(r) for r in org.tooling_query(_DEFINED.format(listed))]
+    except RefusedError as error:
+        if _TOO_MANY not in error.codes or len(names) == 1:
+            raise
+        middle = len(names) // 2
+        return _defined(org, names[:middle]) | _defined(org, names[middle:])
+    return {f"{field.entity.name}.{field.name}" for field in fields}
+
+
 class _Granted(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
 
@@ -402,14 +442,10 @@ def hidden_fields(org: Org, descriptions: tuple[ObjectDescription, ...]) -> froz
     org does not use, and are never described.
     """
     described = {f"{d.name}.{f.name}" for d in descriptions for f in d.fields}
-    names = sorted(d.name for d in descriptions)
     defined: set[str] = set()
     granted: set[str] = set()
-    for start in range(0, len(names), FIELD_CHUNK):
-        listed = ", ".join(literal(name) for name in names[start : start + FIELD_CHUNK])
-        for record in org.tooling_query(_DEFINED.format(listed)):
-            field = _Defined.model_validate(record)
-            defined.add(f"{field.entity.name}.{field.name}")
+    for names in _field_groups(descriptions):
+        defined |= _defined(org, names)
     # Only the fields the descriptions leave out need asking about.
     candidates = sorted(defined - described)
     for start in range(0, len(candidates), FIELD_CHUNK):

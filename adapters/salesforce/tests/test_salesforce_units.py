@@ -900,6 +900,69 @@ def test_hidden_fields_fail_the_catalog(tmp_path: Path, monkeypatch: pytest.Monk
         assert [g["Field"] for g in granted] == ["Account.Total__c"]
 
 
+class _Asked(httpx.BaseTransport):
+    """Passes requests to a fake, keeping the Tooling API queries it was asked."""
+
+    def __init__(self, org: FakeOrg) -> None:
+        self.inner = FakeTransport(org)
+        self.tooling: list[str] = []
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        if "/tooling/query/" in request.url.path:
+            self.tooling.append(request.url.params["q"])
+        return self.inner.handle_request(request)
+
+    def field_queries(self) -> list[str]:
+        """The queries of FieldDefinition, as the objects each names."""
+        return [q.split(" IN ")[1] for q in self.tooling if "FROM FieldDefinition" in q]
+
+
+def _wide(fields: int, *, internal: bool = False) -> tuple[FakeField, ...]:
+    return tuple(FakeField(f"F{n}__c", internal=internal) for n in range(fields))
+
+
+def test_a_catalog_of_over_2000_fields(tmp_path: Path) -> None:
+    org = FakeOrg(tmp_path / "org.sqlite")
+    for name in ("A__c", "B__c", "C__c", "D__c"):
+        org.add_object(name, (*_wide(600), FakeField("Secret__c", hidden=True)), custom=True)
+    org.add_object("E__c", (FakeField("Note__c"),), custom=True)
+    asked = _Asked(org)
+    with _org(tmp_path / "org.sqlite", asked) as client:
+        # Salesforce answers with one batch of definitions, or refuses.
+        with pytest.raises(RefusedError, match="HTTP 400: EXCEEDED_ID_LIMIT"):
+            list(
+                client.tooling_query(
+                    "SELECT EntityDefinition.QualifiedApiName, QualifiedApiName"
+                    " FROM FieldDefinition WHERE EntityDefinition.QualifiedApiName IN"
+                    " ('A__c', 'B__c', 'C__c', 'D__c')"
+                )
+            )
+        asked.tooling.clear()
+        with pytest.raises(EngineError, match=r"hides 4 field\(s\).*: A__c\.Secret__c, B__c"):
+            SalesforceSource(client, "62.0", ()).catalog()
+        assert asked.field_queries() == ["('A__c')", "('B__c')", "('C__c')", "('D__c', 'E__c')"]
+        hidden = frozenset(f"{name}__c.Secret__c" for name in "ABCD")
+        catalog = SalesforceSource(client, "62.0", (), hidden).catalog()
+    assert sum(len(t.columns) for t in catalog.tables) == 4 * 601 + 2
+
+
+def test_a_group_with_more_fields_than_described_is_halved(tmp_path: Path) -> None:
+    org = FakeOrg(tmp_path / "org.sqlite")
+    for name in ("A__c", "B__c", "C__c"):
+        org.add_object(name, _wide(800, internal=True), custom=True)
+    asked = _Asked(org)
+    with _org(tmp_path / "org.sqlite", asked) as client:
+        assert len(SalesforceSource(client, "62.0", ()).catalog().tables) == 3
+        assert asked.field_queries() == ["('A__c', 'B__c', 'C__c')", "('A__c')", "('B__c', 'C__c')"]
+    # One object alone can't be halved.
+    refusal = httpx.Response(400, json=[{"errorCode": "EXCEEDED_ID_LIMIT", "message": ""}])
+    with (
+        _org(tmp_path / "org.sqlite", _canned(refusal)) as client,
+        pytest.raises(RefusedError, match="EXCEEDED_ID_LIMIT"),
+    ):
+        hidden_fields(client, (ObjectDescription(name="D__c", fields=()),))
+
+
 def test_connections(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     engine = SalesforceEngine()
     assert engine.owner

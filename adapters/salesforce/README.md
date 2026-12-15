@@ -77,6 +77,11 @@ are internal, or belong to features the org does not use, and are never
 described anywhere, so they do not count. A field a managed package
 maintains, such as a rollup's result, is often hidden this way.
 
+`FieldDefinition` answers with at most 2,000 fields and can't be paged, so the
+adapter asks about a few objects at a time, as many as their descriptions
+suggest will fit. If Salesforce still refuses a group of objects, the adapter
+halves it and asks again.
+
 The catalog, and so the plan, fails before anything is extracted, naming each
 hidden field. Give the user read access to them, or list them in `hidden`
 (as `Object.Field`) to accept that copies go without them.

@@ -380,6 +380,14 @@ def _failure(status: int, code: str) -> httpx.Response:
     return httpx.Response(status, json=[{"errorCode": code, "message": code}])
 
 
+def _batch(rows: list[dict[str, JsonValue]]) -> httpx.Response:
+    """Definitions, which Salesforce gives in one batch or refuses: they have no pages."""
+    if len(rows) > _PAGE:
+        return _failure(400, "EXCEEDED_ID_LIMIT")
+    records: list[JsonValue] = [{"attributes": {"type": "record"}, **row} for row in rows]
+    return httpx.Response(200, json={"totalSize": len(rows), "done": True, "records": records})
+
+
 @dataclass
 class _Job:
     rows: list[dict[str, JsonValue]]
@@ -433,7 +441,7 @@ class FakeTransport(httpx.BaseTransport):
                 key, offset = cursor.rsplit("-", 1)
                 answer = self._page(version, key, self._cursors[key], int(offset))
             case "GET", ["tooling", "query"]:
-                return self._tooling(version, query["q"])
+                return self._tooling(query["q"])
             case "POST", ["jobs", "query"]:
                 body = json.loads(request.content)
                 fields, rows = self.org.run(str(body["query"]))
@@ -468,17 +476,15 @@ class FakeTransport(httpx.BaseTransport):
         _, rows = self.org.run(soql)
         return rows
 
-    def _tooling(self, version: str, soql: str) -> httpx.Response:
+    def _tooling(self, soql: str) -> httpx.Response:
         if _FIELD_DEFINITIONS.match(soql):
-            return httpx.Response(
-                200, json=self._page(version, str(uuid.uuid4()), self._defined(soql), 0)
-            )
+            return _batch(self._defined(soql))
         if _ENTITY_DEFINITIONS.match(soql):
             entities: list[dict[str, JsonValue]] = [
                 {"QualifiedApiName": o.name, "IsEverCreatable": o.createable}
                 for o in self._named(soql)
             ]
-            return httpx.Response(200, json=self._page(version, str(uuid.uuid4()), entities, 0))
+            return _batch(entities)
         # Only View All Data or Download AppExchange Packages shows the installed packages.
         if (
             "installedsubscriberpackage" not in soql.lower()
