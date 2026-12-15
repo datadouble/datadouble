@@ -99,6 +99,8 @@ class Predicate:
     """A native predicate from the spec; ``:as_of`` is bound by the adapter."""
 
     text: str
+    setting: str | None = field(default=None, compare=False)
+    """The setting it comes from, in words, for an adapter's error to name."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -219,9 +221,16 @@ class Graph:
         return True
 
 
+def when_of(edge: Edge) -> tuple[Predicate, ...]:
+    """The predicate of a conditional reference; none for any other."""
+    if not edge.when:
+        return ()
+    return (Predicate(edge.when, f"the `when` of the reference {edge.name}"),)
+
+
 def _when(edge: Edge, condition: Condition) -> Condition:
     """Restrict a child-side condition to the rows a conditional reference applies to."""
-    return all_of([Predicate(edge.when), condition]) if edge.when else condition
+    return all_of([*when_of(edge), condition])
 
 
 # Strategy A
@@ -235,9 +244,12 @@ def _when(edge: Edge, condition: Condition) -> Condition:
 # foreign keys and virtual references to a primary key do.
 
 
+_SEED = "its seed in subset.seeds"
+
+
 def _own_sources(rule: TableRule) -> list[Condition]:
     """The rows a table's own rule chooses: its seed, or every row."""
-    sources: list[Condition] = [Predicate(rule.seed)] if rule.seed else []
+    sources: list[Condition] = [Predicate(rule.seed, _SEED)] if rule.seed else []
     if rule.every_row:
         sources.append(AllRows())
     return sources
@@ -353,16 +365,18 @@ class _KeyState:
             ]
         )
 
-    def outgoing(self, table: TableName) -> list[tuple[Edge, tuple[ColumnName, ...], str | None]]:
+    def outgoing(
+        self, table: TableName
+    ) -> list[tuple[Edge, tuple[ColumnName, ...], tuple[Predicate, ...]]]:
         """Edges whose values come from ``table``'s chosen rows."""
         graph = self.graph
-        found: list[tuple[Edge, tuple[ColumnName, ...], str | None]] = [
-            (edge, edge.parent_columns, None)
+        found: list[tuple[Edge, tuple[ColumnName, ...], tuple[Predicate, ...]]] = [
+            (edge, edge.parent_columns, ())
             for edge in graph.by_parent.get(table, ())
             if edge.down or edge.mode is EdgeMode.DROP
         ]
         found.extend(
-            (edge, edge.columns, edge.when)
+            (edge, edge.columns, when_of(edge))
             for edge in graph.by_child.get(table, ())
             if edge.mode is EdgeMode.FOLLOW
         )
@@ -378,7 +392,7 @@ class _KeyState:
         if isinstance(condition, NoRows):
             return grown
         for edge, columns, when in self.outgoing(table):
-            narrowed = all_of([condition, Predicate(when)]) if when else condition
+            narrowed = all_of([condition, *when])
             fresh = _non_null(self.reader.project(table, narrowed, columns))
             known = self.values.setdefault(edge, set())
             if not fresh <= known:

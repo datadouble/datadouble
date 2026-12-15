@@ -33,7 +33,7 @@ import datetime as dt
 import fnmatch
 import json
 import time
-from collections.abc import Generator, Iterable, Mapping
+from collections.abc import Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -61,10 +61,16 @@ from datadouble.engine import (
 )
 from datadouble.names import ColumnName, EngineName, TableName
 from datadouble.planner import Plan
-from datadouble.subset import Condition, KeyTuple, NoRows
-from datadouble_salesforce.org import ObjectDescription, ObjectSummary, Org, RefusedError
+from datadouble.subset import AllOf, AnyOf, Condition, KeyTuple, NoRows, Predicate
+from datadouble_salesforce.org import (
+    ExportError,
+    ObjectDescription,
+    ObjectSummary,
+    Org,
+    RefusedError,
+)
 from datadouble_salesforce.profile import SalesforceProfile
-from datadouble_salesforce.soql import BULK_LIMIT, REST_LIMIT, literal, wheres
+from datadouble_salesforce.soql import BULK_LIMIT, REST_LIMIT, literal, settled, where, wheres
 
 ENGINE = EngineName("salesforce")
 ID = ColumnName("Id")
@@ -105,6 +111,9 @@ BATCH = 2000
 _EXPECTED = BATCH // 2
 """The most described fields one FieldDefinition query asks about. The rest of the batch is
 room for the fields it defines that the descriptions leave out."""
+_SHAPE_CODES = frozenset({"MALFORMED_QUERY", "INVALID_FIELD", "INVALID_QUERY_FILTER_OPERATOR"})
+"""The codes with which Salesforce refuses a query for what it says. Others, such as an
+expired session or a spent API allowance, are about the request, so no seed is to blame."""
 _PACKAGES = (
     "SELECT SubscriberPackage.NamespacePrefix, SubscriberPackage.Name,"
     " SubscriberPackageVersion.MajorVersion, SubscriberPackageVersion.MinorVersion,"
@@ -595,6 +604,15 @@ def _key(value: JsonValue) -> KeyTuple:
     return (value if isinstance(value, str | int | float | bool) else None,)
 
 
+def _predicates(condition: Condition) -> Iterator[Predicate]:
+    """The seeds and ``when`` clauses in a condition."""
+    if isinstance(condition, Predicate):
+        yield condition
+    elif isinstance(condition, AnyOf | AllOf):
+        for part in condition.parts:
+            yield from _predicates(part)
+
+
 class SalesforceSnapshot:
     """Reads of the org; without snapshots, each sees the records as they are then."""
 
@@ -608,8 +626,15 @@ class SalesforceSnapshot:
         self, table: TableName, condition: Condition, columns: tuple[ColumnName, ...]
     ) -> Iterable[KeyTuple]:
         """Distinct values of ``columns`` for the chosen records."""
+        condition = settled(condition)
         if isinstance(condition, NoRows):
             return set()
+        with self._blaming(table, condition):
+            return self._projected(table, condition, columns)
+
+    def _projected(
+        self, table: TableName, condition: Condition, columns: tuple[ColumnName, ...]
+    ) -> set[KeyTuple]:
         found: set[KeyTuple] = set()
         listed = ", ".join(columns)
         for clause in wheres(condition, self.as_of, REST_LIMIT):
@@ -620,6 +645,44 @@ class SalesforceSnapshot:
                     tuple(part for column in columns for part in _key(values.get(column.lower())))
                 )
         return found
+
+    @contextmanager
+    def _blaming(self, table: TableName, condition: Condition) -> Generator[None]:
+        """Say which of the spec's settings a refused query of ``table`` is about, if one is.
+
+        Salesforce says only that the whole query is wrong, and its message
+        can quote values. So each seed and ``when`` in ``condition`` is tried
+        alone, and the error names the settings of those it refuses. The Bulk
+        API accepts some queries and then fails the job, without a code.
+        """
+        try:
+            yield
+        except (RefusedError, ExportError):
+            refused = [
+                f"{predicate.setting or 'a condition'} ({', '.join(codes)})"
+                for predicate in dict.fromkeys(_predicates(condition))
+                if (codes := self._refusal(table, predicate))
+            ]
+            if not refused:
+                raise
+            message = (
+                f"{table.name}: Salesforce refuses {' and '.join(refused)};"
+                " it must be a SOQL condition on the object's fields"
+            )
+            raise EngineError(message) from None
+
+    def _refusal(self, table: TableName, predicate: Predicate) -> tuple[str, ...]:
+        """The codes Salesforce refuses ``predicate`` alone with for what it says.
+
+        None when it accepts it, or refuses it for another reason, such as an expired session.
+        """
+        soql = f"SELECT Id FROM {table.name} WHERE {where(predicate, self.as_of)} LIMIT 1"
+        try:
+            for _ in self.source.org.query(soql):
+                pass
+        except RefusedError as error:
+            return tuple(code for code in error.codes if code in _SHAPE_CODES)
+        return ()
 
     def extract(
         self,
@@ -667,11 +730,13 @@ class SalesforceSnapshot:
         directory: Path,
     ) -> int:
         listed = ", ".join(c.name for c in columns)
+        condition = settled(condition)
         clauses = [] if isinstance(condition, NoRows) else wheres(condition, self.as_of, BULK_LIMIT)
         # Split conditions can choose a record more than once.
         seen: set[str] = set()
         count = 0
-        with (directory / RECORDS / f"{table.name}.jsonl").open("w", encoding="utf-8") as out:
+        path = directory / RECORDS / f"{table.name}.jsonl"
+        with path.open("w", encoding="utf-8") as out, self._blaming(table, condition):
             for clause in clauses:
                 soql = f"SELECT {listed} FROM {table.name}" + (f" WHERE {clause}" if clause else "")
                 for row in self.source.org.export(soql):

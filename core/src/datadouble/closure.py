@@ -54,10 +54,10 @@ from datadouble.subset import (
     KeyReader,
     KeyTuple,
     NoRows,
-    Predicate,
     ValuesIn,
     all_of,
     any_of,
+    when_of,
 )
 
 type Node = TableName | ObjectRef
@@ -646,16 +646,14 @@ class _Rows:
         full = self.condition(table)
         extra = self.gains(table) if table in self.own else full
         grown: set[TableName] = set()
-        outgoing = [(e, False, e.columns, e.when, e.parent) for e in self.up if e.child == table]
-        outgoing += [
-            (e, True, e.parent_columns, None, e.child) for e in self.down if e.parent == table
-        ]
-        for edge, downward, columns, when, target in outgoing:
+        outgoing = [(e, False, e.columns, e.parent) for e in self.up if e.child == table]
+        outgoing += [(e, True, e.parent_columns, e.child) for e in self.down if e.parent == table]
+        for edge, downward, columns, target in outgoing:
             # Between own tables, the shared rows' references are already in place.
             condition = extra if target in self.own else full
             if isinstance(condition, NoRows):
                 continue
-            narrowed = all_of([condition, Predicate(when)]) if when else condition
+            narrowed = condition if downward else _when(edge, condition)
             fresh = {
                 row
                 for row in reader.project(table, narrowed, columns)
@@ -669,7 +667,7 @@ class _Rows:
 
 
 def _when(edge: Edge, condition: Condition) -> Condition:
-    return all_of([condition, Predicate(edge.when)]) if edge.when else condition
+    return all_of([condition, *when_of(edge)])
 
 
 def pulled_rows(

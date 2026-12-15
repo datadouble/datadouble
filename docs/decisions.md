@@ -3189,6 +3189,14 @@ Rendering into an open size's file ended a side effect: the file used to come ba
 
 **Why:** Groups of 100 objects, whatever their width, made `lock` and `survey` fail once the chosen objects had over 2,000 fields. One object per query is simpler, but the catalog of a whole org would then need a hundred or more extra requests each time it is read. The descriptions leave out hidden and internal fields, so a group can define more fields than its descriptions say. Half the batch is kept for those, and halving covers an org where that isn't enough.
 
+### 377. The Salesforce adapter reads `TRUE` and `FALSE` as every record and none {#decision-377}
+
+**Decided:** A seed or `when` that is exactly `TRUE` or `FALSE`, in any case and ignoring the space around it, means every record or no record to the Salesforce adapter. The adapter works these out before it writes a query, also where they are combined with value sets and other conditions. An object that comes to no records is never queried. Anything longer, such as `TRUE AND Name != null`, goes to Salesforce as the spec wrote it.
+
+When Salesforce refuses a query, the adapter asks for each seed and `when` in it alone, and the error names the object, the setting and the error code of each one refused. Only the codes that say a query is malformed (`MALFORMED_QUERY`, `INVALID_FIELD`, `INVALID_QUERY_FILTER_OPERATOR`) blame a setting. Any other code, such as an expired session or a spent API allowance, is about the request, so the original error stands. The core gives each predicate its setting's name (`Predicate.setting`), so any adapter can do this.
+
+**Why:** The survey seeds every size with `TRUE` and `FALSE`, which SOQL refuses as a condition, so no spec it wrote for Salesforce could be built. Having the core write another seed per engine would make the survey, the refine session and hand-written specs each need to know the engine. These two words already mean every row and no row wherever the documentation shows them. Salesforce's refusal doesn't say which setting is wrong, and its message quotes the query around the error, which can hold real values. The Bulk API accepts a query with an unknown field and then fails the job without a code, so asking through the REST API also gives that failure a reason.
+
 ## Open
 
 No questions are open at present.
