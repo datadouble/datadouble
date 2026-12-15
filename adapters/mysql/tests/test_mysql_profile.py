@@ -184,6 +184,11 @@ SAMPLING = [
 ]
 
 
+def _apart(*_: object) -> list[int]:
+    """Eight runs from points across the spread table's key, none overlapping the others."""
+    return [1, 250, 500, 750, 1000, 1250, 1500, 1750]
+
+
 def _at_the_end(*_: object) -> list[int]:
     """Eight runs that all start at the spread table's last key."""
     return [2000] * 8
@@ -201,13 +206,15 @@ def test_samples_spread_across_the_key_and_sparse_columns_are_topped_up(
     with MysqlEngine().connect(source.connection) as session:
         assert isinstance(session, Profiling)
         with session.profile(10) as profile:
-            sampled = profile.sample(spread, (key, note), 90, 2000)
+            # Random runs make the sample random, so the points are fixed here: eight runs
+            # that don't overlap, and the newest run, fill the sample with no topping up.
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setattr(MysqlProfile, "_starts", _apart)
+                sampled = profile.sample(spread, (key, note), 90, 2000)
             assert sampled.method is SampleMethod.SPREAD
             ids = sorted(int(str(row[0])) for row in sampled.rows)
-            assert len(ids) == 90
-            assert ids[-1] == 2000
-            # Eight runs from random points: some row comes from the older half.
-            assert ids[0] <= 1000
+            runs = [range(start, start + 10) for start in (*_apart(), 1991)]
+            assert ids == [i for run in runs for i in run]
             # Runs that all start at the key's end find one row; the newest fill the rest.
             with pytest.MonkeyPatch.context() as patch:
                 patch.setattr(MysqlProfile, "_starts", _at_the_end)
