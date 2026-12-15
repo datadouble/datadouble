@@ -49,6 +49,18 @@ _PAGE = 2000
 _BOOLEAN = {"boolean"}
 _INTEGER = {"int", "long"}
 _NUMBER = {"double", "currency", "percent"}
+_LENGTHS = {
+    "string": 255,
+    "textarea": 32_000,
+    "email": 80,
+    "phone": 40,
+    "url": 255,
+    "picklist": 255,
+    "multipicklist": 4099,
+    "combobox": 255,
+    "encryptedstring": 175,
+}
+"""What a text field holds unless its field says otherwise, in UTF-16 code units."""
 _PREFIXES = {
     "Account": "001",
     "Contact": "003",
@@ -107,6 +119,12 @@ class FakeField:
     """Whether a picklist takes only its values; an unrestricted one takes any text."""
     createable: bool = True
     """Whether a record's value can be set when it is created, by a user who may set it."""
+    length: int | None = None
+    """The most a text field holds, in UTF-16 code units; its type's usual length when None."""
+
+    def holds(self) -> int:
+        """The length its describe gives: 0 for a field that isn't text."""
+        return _LENGTHS.get(self.type, 0) if self.length is None else self.length
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,7 +160,8 @@ class FakeOrg:
                     object TEXT COLLATE NOCASE, name TEXT, type TEXT, nillable INTEGER,
                     reference_to TEXT, position INTEGER, hidden INTEGER, internal INTEGER,
                     calculated INTEGER, auto_number INTEGER, compound_field_name TEXT,
-                    label TEXT, help TEXT, picklist TEXT, createable INTEGER, restricted INTEGER);
+                    label TEXT, help TEXT, picklist TEXT, createable INTEGER, restricted INTEGER,
+                    length INTEGER);
                 CREATE TABLE IF NOT EXISTS _packages (namespace TEXT, name TEXT, version TEXT);
                 CREATE TABLE IF NOT EXISTS _user (user TEXT);
                 """
@@ -185,7 +204,7 @@ class FakeOrg:
                 "SELECT COUNT(*) FROM _fields WHERE object = ?", (object_name,)
             ).fetchone()[0]
             connection.execute(
-                "INSERT INTO _fields VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO _fields VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     object_name,
                     added.name,
@@ -203,6 +222,7 @@ class FakeOrg:
                     json.dumps(added.picklist),
                     added.createable,
                     added.restricted,
+                    added.length,
                 ),
             )
             if added.name != "Id":
@@ -210,9 +230,18 @@ class FakeOrg:
                 connection.execute(f'ALTER TABLE "{object_name}" ADD "{added.name}" {affinity}')
 
     def insert(self, object_name: str, record: Mapping[str, Value | dt.datetime]) -> str:
-        """Insert a record, and return its Id, which is made up unless ``record`` has one."""
+        """Insert a record, and return its Id, which is made up unless ``record`` has one.
+
+        ValueError if a text value is longer than its field, as Salesforce
+        refuses such a record.
+        """
         found = self.object(object_name)
         values = {key: _stored(value) for key, value in record.items()}
+        for described in found.fields:
+            value = values.get(described.name)
+            if isinstance(value, str) and 0 < described.holds() < _units(value):
+                message = f"STRING_TOO_LONG: {found.name}.{described.name}"
+                raise ValueError(message)
         with self._connect() as connection:
             if "Id" not in values:
                 number = connection.execute(f'SELECT COUNT(*) FROM "{found.name}"').fetchone()[0]
@@ -248,7 +277,7 @@ class FakeOrg:
             fields = connection.execute(
                 "SELECT object, name, type, nillable, reference_to, hidden, internal,"
                 " calculated, auto_number, compound_field_name, label, help, picklist, createable,"
-                " restricted"
+                " restricted, length"
                 " FROM _fields ORDER BY position"
             ).fetchall()
         by_object: dict[str, list[FakeField]] = {}
@@ -268,6 +297,7 @@ class FakeOrg:
             picklist,
             createable,
             restricted,
+            length,
         ) in fields:
             by_object.setdefault(str(object_name).lower(), []).append(
                 FakeField(
@@ -285,6 +315,7 @@ class FakeOrg:
                     picklist=tuple(json.loads(str(picklist))),
                     createable=bool(createable),
                     restricted=bool(restricted),
+                    length=length,
                 )
             )
         return [
@@ -357,6 +388,11 @@ class FakeOrg:
 def _described(found: FakeField) -> bool:
     """Whether a field is in its object's description and can be queried."""
     return not (found.hidden or found.internal)
+
+
+def _units(text: str) -> int:
+    """How long Salesforce counts ``text``: its UTF-16 code units."""
+    return len(text.encode("utf-16-le")) // 2
 
 
 def _stored(value: Value | dt.datetime) -> Value:
@@ -549,6 +585,7 @@ class FakeTransport(httpx.BaseTransport):
                 {
                     "name": f.name,
                     "type": f.type,
+                    "length": f.holds(),
                     "nillable": f.nillable,
                     "referenceTo": list(f.reference_to),
                     "calculated": f.calculated,

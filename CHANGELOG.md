@@ -84,6 +84,25 @@ entry here says how to move to it.
   a seed or `when` that is exactly `TRUE` or `FALSE` as every record or none.
   When Salesforce refuses another seed or `when`, the error names the object
   and the setting.
+- **BREAKING: fakes fit the Salesforce fields they go in, and Salesforce locks
+  must be written again**
+  ([#378](https://github.com/datadouble/datadouble/issues/378), decision 378).
+  The catalog recorded a text field as plain `string`, so a fake could be
+  longer than its field and an org refused the record. It now records the
+  length, as `string(80)`, and replacements are cut to fit or fail the run, as
+  on the SQL engines. Every text field now differs from an existing lock, so a
+  build with the default `strict` fails with `column-changed` until you run
+  `datadouble lock` again. The catalog's fingerprint changes too. Nothing in
+  the spec has to change. Images built before still read; in new ones, the
+  column types in `objects.json` also carry the length.
+- **A `date_of_birth` fake in a text column takes the layout of the date it
+  replaces, and is never cut**
+  ([#378](https://github.com/datadouble/datadouble/issues/378), decision 378).
+  On every engine, a text column of dates such as `25021990` or `25/02/1990`
+  got `1957-09-14`, or `1957-09-` where that didn't fit. It now gets
+  `14091957` or `14/09/1957`. A value in no layout the fake can follow still
+  gets an ISO date, and the run fails, naming the column, if that doesn't fit.
+  Columns that hold ISO dates get the same fakes as before.
 - **A survey no longer loses the rules of a spec file whose `name` doesn't
   match the file** ([#371](https://github.com/datadouble/datadouble/issues/371)).
   With `crm-all.yml` saying `name: patest`, the survey counted the file's

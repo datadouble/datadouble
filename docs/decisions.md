@@ -3197,6 +3197,23 @@ When Salesforce refuses a query, the adapter asks for each seed and `when` in it
 
 **Why:** The survey seeds every size with `TRUE` and `FALSE`, which SOQL refuses as a condition, so no spec it wrote for Salesforce could be built. Having the core write another seed per engine would make the survey, the refine session and hand-written specs each need to know the engine. These two words already mean every row and no row wherever the documentation shows them. Salesforce's refusal doesn't say which setting is wrong, and its message quotes the query around the error, which can hold real values. The Bulk API accepts a query with an unknown field and then fails the job without a code, so asking through the REST API also gives that failure a reason.
 
+### 378. Salesforce text fields have their length as a limit, and a fake date is never cut {#decision-378}
+
+**Decided:** The Salesforce catalog spells a text field's type with the length its description gives, such as `string(8)` or `textarea(32000)`. The adapter's capabilities list that pattern as a limit in UTF-16 code units, so [decision 179](#decision-179) applies to Salesforce as to the SQL engines. Other types, references and Ids among them, keep their plain names. Columns in an image's `objects.json` carry the type as the catalog spells it.
+
+A `date_of_birth` fake, on every engine, takes the layout of the date it replaces when that date is in a text column:
+
+- It keeps the order of year, month and day, the separator and each part's number of digits, so it is as long as the original. Eight digits without separators count, and so does a year alone.
+- When day and month could be either way round, the fake's day is at most 12, so it is a date both ways.
+- A month or day of `00` stays `00`.
+- A value in no such layout gets an ISO date. One that doesn't fit its column fails the run, naming the column and its limit.
+
+**Why:** A target org refuses a record whose text is longer than its field (`STRING_TOO_LONG`), and verify passed such images, since the catalog knew no lengths. A scratch org counts an emoji as two, so four of them fill a field of eight, and five are refused: UTF-16 code units. Putting the length in the type uses the mechanism the SQL adapters have, and shows it in the lock, where a field that gets shorter is a difference worth seeing. It costs one re-lock, since every text field's type differs from a lock written before.
+
+Cutting a date to fit leaves `1957-08-`, which is neither a date nor personal data, so applications fail on it and nothing reports it. Failing the plan for every `date_of_birth` rule on a short column would refuse columns that hold `ddmmyyyy`, where a fake fits well. Following the layout is what fakes do for phone and card numbers already ([decision 150](#decision-150)), and it keeps the column readable by code that expects its layout. Whether the values have a layout depends on the data, so a value without one fails in the transform, as an uncuttable `paths` document does.
+
+Amends [decisions 150](#decision-150) and [179](#decision-179).
+
 ## Open
 
 No questions are open at present.

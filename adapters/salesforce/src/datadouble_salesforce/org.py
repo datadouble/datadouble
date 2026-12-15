@@ -67,6 +67,8 @@ class FieldDescription(_Model):
     restricted_picklist: bool = Field(default=False, alias="restrictedPicklist")
     """Whether a picklist takes only its values; an unrestricted one takes any text through the
     API, so it can hold free text such as people's names."""
+    length: int = 0
+    """The most a text field holds, in UTF-16 code units; 0 for a field without a length."""
     filterable: bool = True
     """Whether a query's ``WHERE`` can name the field; long text fields can't be."""
     nillable: bool = True

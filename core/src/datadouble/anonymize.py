@@ -14,7 +14,7 @@ A faker value is seeded from the input after normalizing it for its kind, so
 ``Alice@Example.com`` and ``alice@example.com`` get the same fake email, and
 ``(217) 555-1234`` and ``2175551234`` the same fake phone number. The fake is
 then shaped like the input: upper case for upper case, lower case for lower
-case, and a ten-digit phone number keeps its layout.
+case, and a ten-digit phone number or a date keeps its layout.
 
 Generated emails, URLs, phone numbers, national identifiers and IP
 addresses use reserved example domains, fictional ranges and documentation
@@ -38,6 +38,7 @@ longest start that fits, never part of a fake, and counts the values it cut. A `
 cut short would not be JSON, so one that does not fit fails instead.
 """
 
+import datetime as dt
 import hashlib
 import hmac
 import json
@@ -54,6 +55,7 @@ from faker import Faker
 from datadouble import progress
 from datadouble.catalog import ColumnKind, Limit
 from datadouble.classify import Classifier, ClassifyError, Kind
+from datadouble.dates import laid_out
 from datadouble.fixed import FixedValueError, stored
 from datadouble.jsonpath import (
     DuplicateMemberError,
@@ -564,9 +566,9 @@ class Anonymizer:
 
         A replacement longer than ``limit`` is cut to its longest start that
         fits, so the cut keeps only replaced text, never any of the original.
-        A ``paths`` rule's document cannot be cut and still be JSON, so one
-        that does not fit fails. A value its rule leaves as it was fits
-        already, since the column holds it.
+        A ``paths`` rule's document cannot be cut and still be JSON, nor a
+        date and still be a date, so one that does not fit fails. A value its
+        rule leaves as it was fits already, since the column holds it.
         """
         result: dict[str, str] = {}
         taken: set[str] = set()
@@ -614,10 +616,19 @@ class Anonymizer:
         would split. A fake email keeps its reserved domain and loses the end
         of its name. Another whole fake is cut, and if the PII scan would
         flag what is left, the run fails. A ``paths`` document cut short would
-        not be JSON, so one that does not fit fails too.
+        not be JSON, nor a date cut short a date, so those that do not fit
+        fail too.
         """
         if limit is None or replacement == value or limit.fits(replacement):
             return replacement
+        if isinstance(rule, FakerRule) and rule.faker is FakerKind.DATE_OF_BIRTH:
+            message = (
+                f"a fake date is {limit.length(replacement)} {limit.unit} long, more than the"
+                f" {limit} the column holds, and a date cut short is not a date; the value it"
+                " replaces isn't a date whose layout it could take, so use null or"
+                " format_preserving on the column, or widen it"
+            )
+            raise AnonymizeError(message)
         if isinstance(rule, PathsRule):
             message = (
                 f"a rewritten JSON document is {limit.length(replacement)} {limit.unit} long,"
@@ -707,11 +718,13 @@ def normalized(kind: FakerKind, value: str, pack: Pack) -> str:
 
 
 def shaped(kind: FakerKind, value: str, fake: str, pack: Pack) -> str:
-    """``fake`` in the shape of ``value``: its case, a phone number's layout, a code's spacing."""
+    """``fake`` in the shape of ``value``: its case, its layout or its spacing."""
     if kind is FakerKind.PHONE_NUMBER:
         return _phone_layout(value, fake, pack.phones)
     if kind is FakerKind.CREDIT_CARD:
         return _card_layout(value, fake)
+    if kind is FakerKind.DATE_OF_BIRTH:
+        return laid_out(value, dt.date.fromisoformat(fake))
     if kind in _CODES and not _CODE_SEPARATORS.search(value.strip()):
         fake = _CODE_SEPARATORS.sub("", fake)
     if kind in _CASED:

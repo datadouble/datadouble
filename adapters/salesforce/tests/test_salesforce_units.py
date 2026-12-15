@@ -6,6 +6,7 @@
 import datetime as dt
 import io
 import json
+import tarfile
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -20,6 +21,8 @@ from datadouble.catalog import (
     CatalogLock,
     Column,
     ColumnKind,
+    Limit,
+    LimitUnit,
     Requirement,
     RequirementKind,
     Table,
@@ -1249,7 +1252,13 @@ def test_the_extract(tmp_path: Path, org: RestOrg, monkeypatch: pytest.MonkeyPat
 # Profiling for a survey
 
 
-def _spec(tmp_path: Path, seeds: str = "") -> Path:
+def _spec(
+    tmp_path: Path,
+    seeds: str = "",
+    *,
+    objects: str = "Account, Contact, Opportunity, Task",
+    rest: str = "",
+) -> Path:
     path = tmp_path / "crm.yml"
     path.write_text(
         "name: crm\n"
@@ -1258,8 +1267,9 @@ def _spec(tmp_path: Path, seeds: str = "") -> Path:
         "    engine: salesforce\n"
         "    connection:\n"
         f"      fake: {tmp_path / 'org.sqlite'}\n"
-        "      objects: [Account, Contact, Opportunity, Task]\n"
+        f"      objects: [{objects}]\n"
         + (f"subset:\n  seeds:\n{seeds}" if seeds else "")
+        + rest
         + "store:\n"
         "  - filesystem:\n"
         f"      path: {tmp_path / 'store'}\n",
@@ -1401,6 +1411,88 @@ def test_a_surveys_own_spec_builds(tmp_path: Path) -> None:
     assert (counted["Opportunity"], counted["Task"]) == (0, 0)
     assert counted["Account"] == 3
     assert 0 < counted["Contact"] < 60
+
+
+def test_the_catalog_spells_text_fields_with_their_length(tmp_path: Path) -> None:
+    org = FakeOrg(tmp_path / "org.sqlite")
+    fields = (
+        FakeField("Code__c", length=8),
+        FakeField("Phone", "phone"),
+        FakeField("Born", "date"),
+        FakeField("AccountId", "reference", reference_to=("Account",)),
+    )
+    org.add_object("Contact", fields)
+    with _org(tmp_path / "org.sqlite") as client:
+        (table,) = SalesforceSource(client, "62.0", ()).catalog().tables
+    columns = {str(c.name): c for c in table.columns}
+    assert {name: c.type for name, c in columns.items()} == {
+        "Id": "id",
+        "Code__c": "string(8)",
+        "Phone": "phone(40)",
+        "Born": "date",
+        "AccountId": "reference",
+    }
+    limit = SalesforceEngine().capabilities().limit
+    assert limit(columns["Code__c"]) == Limit(size=8, unit=LimitUnit.UTF16_UNITS)
+    assert limit(columns["Phone"]) == Limit(size=40, unit=LimitUnit.UTF16_UNITS)
+    assert limit(columns["Born"]) is None
+    assert limit(columns["AccountId"]) is None
+    # As in an org, an emoji takes two of a field's units.
+    org.insert("Contact", {"Code__c": "\U0001f600" * 4})
+    with pytest.raises(ValueError, match=r"STRING_TOO_LONG: Contact\.Code__c"):
+        org.insert("Contact", {"Code__c": "\U0001f600" * 4 + "a"})
+
+
+_SHORT = (
+    FakeField("Born_Text__c", length=8),
+    FakeField("Nickname__c", length=5),
+    FakeField("Email__c", "email", length=20),
+)
+
+
+def test_fakes_fit_the_fields_they_go_in(tmp_path: Path) -> None:
+    org = FakeOrg(tmp_path / "org.sqlite")
+    org.add_object("Contact", _SHORT)
+    kinds = ("SobjectType", "NamespacePrefix", "DeveloperName")
+    org.add_object("RecordType", map(FakeField, kinds), createable=False)
+    for n in range(20):
+        record = {
+            "Born_Text__c": f"{n + 1:02d}08{1950 + n}",
+            "Nickname__c": f"Ada{n}",
+            "Email__c": f"a{n}@example.com",
+        }
+        org.insert("Contact", record)
+    rules = (
+        "anonymize:\n"
+        "  Contact:\n"
+        "    Born_Text__c:\n"
+        "      faker: date_of_birth\n"
+        "    Nickname__c:\n"
+        "      faker: first_name\n"
+        "    Email__c:\n"
+        "      faker: email\n"
+    )
+    spec = _spec(tmp_path, '    Contact: "TRUE"\n', objects="Contact", rest=rules)
+    _built(spec, tmp_path / "work")
+    (path,) = (tmp_path / "work").glob("*/*/package/*/logical.tar.gz")
+    with tarfile.open(path) as archive:
+        (name,) = (n for n in archive.getnames() if n.endswith("Contact.jsonl"))
+        opened = archive.extractfile(name)
+        assert opened is not None
+        records = [json.loads(line) for line in opened.read().splitlines()]
+    assert len(records) == 20
+    # Another org takes every record.
+    target = FakeOrg(tmp_path / "target.sqlite")
+    target.add_object("Contact", _SHORT)
+    for record in records:
+        target.insert("Contact", record)
+        assert dt.datetime.strptime(record["Born_Text__c"], "%d%m%Y").replace(tzinfo=dt.UTC)
+        assert record["Email__c"].partition("@")[2].startswith("example.")
+    # A value that isn't a date gives its fake no layout, and the run says where.
+    org.insert("Contact", {"Born_Text__c": "unknown"})
+    failed = _handled("run", spec, stages=[s.value for s in Stage], work=str(tmp_path / "failed"))
+    assert isinstance(failed, api.ErrorResponse)
+    assert "Contact.Born_Text__c: a fake date is 10 UTF-16 code units long" in failed.message
 
 
 def test_the_profile(org: RestOrg, monkeypatch: pytest.MonkeyPatch) -> None:
