@@ -3181,6 +3181,14 @@ Amends [decision 341](#decision-341).
 
 Rendering into an open size's file ended a side effect: the file used to come back byte for byte, so a rule added by hand during a session survived a pull. Now it would go, as it already did from a size with an accepted decision, since drift reads the files only when a session opens. Its column has no record in the survey, so nobody decided to drop it, and a build would copy real values. Failing names the entry and leaves the file alone. Keeping the entry silently would be a merge nobody sees, and the survey would never learn of it until a session opened again. A refine session and a survey render only files drift has just read, so only a pull checks.
 
+### 376. A Salesforce catalog groups its field queries by the fields described {#decision-376}
+
+**Decided:** To find the fields field-level security hides, the Salesforce catalog asks `FieldDefinition` about groups of objects. A group holds at most 100 objects and at most 1,000 described fields, or a single wider object. Salesforce answers in one batch of 2,000 rows or refuses with `EXCEEDED_ID_LIMIT`. When it refuses a group, the adapter halves the group and asks again. When it refuses a single object, the catalog fails.
+
+`EntityDefinition` has the same limit. A query of it names at most 100 objects and gets one row for each, so it always fits. `FieldPermissions` is queried through the REST API, which pages.
+
+**Why:** Groups of 100 objects, whatever their width, made `lock` and `survey` fail once the chosen objects had over 2,000 fields. One object per query is simpler, but the catalog of a whole org would then need a hundred or more extra requests each time it is read. The descriptions leave out hidden and internal fields, so a group can define more fields than its descriptions say. Half the batch is kept for those, and halving covers an org where that isn't enough.
+
 ## Open
 
 No questions are open at present.

@@ -72,6 +72,11 @@ entry here says how to move to it.
 
 ### Fixed
 
+- **`lock` and `survey` work on Salesforce objects with over 2,000 fields in
+  total** ([#376](https://github.com/datadouble/datadouble/issues/376),
+  decision 376). The catalog asked the Tooling API for the fields of up to
+  100 objects at once, and Salesforce refuses an answer of over 2,000 rows
+  (`EXCEEDED_ID_LIMIT`). It now asks about fewer objects at a time.
 - **A survey no longer loses the rules of a spec file whose `name` doesn't
   match the file** ([#371](https://github.com/datadouble/datadouble/issues/371)).
   With `crm-all.yml` saying `name: patest`, the survey counted the file's
