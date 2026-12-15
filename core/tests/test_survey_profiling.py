@@ -963,6 +963,11 @@ def test_hints_depend_on_the_kind() -> None:
     assert profiling.hints("email_verified", ColumnKind.BOOLEAN) == ()
     assert profiling.hints("token_expires_at", STAMP) == ()
     assert profiling.hints("date_of_birth", ColumnKind.DATE) == (Hint.BIRTH_DATE,)
+    # A greeting names people; a salutation alone is a title.
+    for column in ("Formal_Greeting__c", "greeting", "informalSalutation", "mailing_salutation"):
+        assert profiling.hints(column) == (Hint.NAME,)
+    for column in ("salutation", "Salutation__c", "greeted_at"):
+        assert profiling.hints(column) == ()
 
 
 def test_times() -> None:

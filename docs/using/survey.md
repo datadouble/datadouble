@@ -347,7 +347,8 @@ plus IPv4 addresses outside the documentation ranges. Column names are
 checked for hints, such as `first_name`, `dob` or `password`. Hints apply
 to text and other non-numeric columns. Booleans and numbers take none, so
 `email_verified` is not an email column, and dates and times take only
-birth-date hints. On engines that record a label for each column, such as
+birth-date hints. A `greeting` or a `formal_salutation` is taken for people's
+names, but a plain `salutation` isn't, since it usually holds a title. On engines that record a label for each column, such as
 Salesforce, a column whose name suggests nothing takes the hints of its
 label: a field `DOB__c` labelled "Date of Birth" is a birth date. A column
 that holds only values chosen from a list, such as a restricted Salesforce
