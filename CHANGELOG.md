@@ -10,6 +10,8 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-16
+
 ### Fixed
 
 - **A judged JSON path or column gets the faker its name names**
