@@ -86,6 +86,27 @@ The catalog, and so the plan, fails before anything is extracted, naming each
 hidden field. Give the user read access to them, or list them in `hidden`
 (as `Object.Field`) to accept that copies go without them.
 
+### Hide a field or clear it
+
+A field whose values must not reach a copy can stay hidden, or it can be
+readable and cleared by a `null` rule. They differ in whether Datadouble ever
+reads the real values:
+
+| | Hidden from the user, and listed in `hidden` | Readable, with a `null` rule |
+|---|---|---|
+| Real values | Never read from the org | Read by `extract`, then cleared by `transform` |
+| In the copy | The field is missing | The field is there, and empty |
+
+Keep a field hidden when nobody needs it in the copy. This suits secrets, such
+as stored passwords, best: the extract never holds them. Make the field
+readable when the copy must have it, then give it a rule: `null` to empty it,
+or another rule, such as `faker`, to replace its values.
+
+The `hidden` setting hides nothing itself. It only accepts that a field is
+missing. A field listed there that the user can read is still copied, with its
+real values unless it has a rule. To keep it out, take away the user's read
+access to it in Salesforce.
+
 ## The catalog
 
 Each object is a table, its fields the columns and `Id` the key. The catalog
