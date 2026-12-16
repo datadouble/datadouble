@@ -1487,7 +1487,7 @@ class Refine:
         A person who accepts a proposal for a subject that already has a
         decision on its channel means to replace that decision: the session
         changes the subject to the proposal's choice, as a change does, with
-        the proposal's grounds, and that closes the proposal.
+        the proposal's reasoning and grounds, and that closes the proposal.
         """
         with self._mutex:
             record = self._decision(decision)
@@ -1499,7 +1499,12 @@ class Refine:
                 if current is not None and caller.actor.kind is ActorKind.HUMAN:
                     self._writable()
                     self._check_version(record.subject, request.if_version)
-                    reasoning = request.reasoning or f"accepted {record.proposed_by.id}'s proposal"
+                    # The proposal's reasoning stays the decision's, as an acceptance keeps it.
+                    reasoning = (
+                        record.reasoning
+                        or request.reasoning
+                        or f"accepted {record.proposed_by.id}'s proposal"
+                    )
                     replacing = Decide(reasoning=reasoning, if_version=request.if_version)
                     grounds = (record.rests_on, record.evidence)
                     return self._choose(
@@ -1755,6 +1760,8 @@ class Refine:
             )
             if current is not None:
                 self._flag(current.id)
+            if proposed.seq in self._policies:
+                self._enact(proposed.seq)
         return Written(proposed, tuple(self.survey.events[before + 1 :]))
 
     def add_size(self, caller: Caller, request: AddSize) -> Written:

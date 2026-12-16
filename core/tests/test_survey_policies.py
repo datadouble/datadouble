@@ -483,3 +483,18 @@ def test_a_policys_decisions_render_with_a_comment_naming_it(refine: Refine) -> 
 
 def test_a_subject_without_history_has_no_verdict(refine: Refine) -> None:
     assert verdict(refine.state, ColumnKey(CONTACTS, ColumnName("nowhere"))) is None
+
+
+def test_accepting_a_policy_in_place_of_the_current_one_enacts_it(refine: Refine) -> None:
+    for key in (FIRST, STAFF_NAME):
+        column(refine, key)
+    adopt(refine, NAMES, keep_staff_names())
+    every = PolicyChoice(
+        statement="Every name is faked.", selector=Selector(columns=("*_name",)), decides=FAKE_NAME
+    )
+    accept(refine, propose(refine, NAMES, every))
+    policy = current(refine, NAMES, Channel.POLICY)
+    staff = refine.state.decision(STAFF_NAME, Channel.HANDLING)
+    assert staff is not None
+    assert (staff.choice, staff.rests_on[:1]) == (FAKE_NAME, (policy,))
+    assert refine.state.decisions[policy or 0].reasoning == "one rule for all of them"

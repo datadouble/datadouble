@@ -1061,7 +1061,7 @@ def test_accepting_a_proposal_over_the_current_decision_replaces_it(
         HandlingChoice.model_validate_json(json.dumps(FAKE)),
         (first,),
     )
-    assert now.reasoning == f"accepted {MAPPER.actor.id}'s proposal"
+    assert now.reasoning == "the code mails it"
     assert refine.state.decisions[nulled.id].status is DecisionStatus.SUPERSEDED
     # Accepting it decided the channel, so the proposal is closed.
     assert refine.state.decisions[proposal].status is DecisionStatus.REJECTED

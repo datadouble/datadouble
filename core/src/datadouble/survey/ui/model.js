@@ -2208,9 +2208,12 @@ function inBatch(event) {
  * if any, to show on request.
  */
 export function plainError(what, message, key = null, noun = "subject") {
-  const here = (text) => (key ? text.split(key).join(`this ${noun}`) : text);
+  // Only the key itself: not a longer key it starts, such as a column of the open table.
+  const escaped = key ? key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : "";
+  const exact = key ? new RegExp(escaped + String.raw`(?![\w:$\[\]]|\.[\w$*\[])`, "g") : null;
+  const here = (text) => (exact ? text.replace(exact, `this ${noun}`) : text);
   const said = here(message).trim();
-  const cut = said.search(/[.;:] /);
+  const cut = said.search(/[.;] /);
   const lead = cut < 0 ? said : said.slice(0, cut);
   const more = cut < 0 ? "" : said.slice(cut + 2).trim();
   const sentence = (text) => {

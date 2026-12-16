@@ -1066,12 +1066,14 @@ async function decide(decision, action, key, reason) {
     const change = state.changes.find((each) => each.can_undo && each.events.includes(answer.event.seq));
     toast(`${verb} ${words} on ${key}`, change?.id ?? null);
     render();
+    return true;
   } catch (error) {
     if (error instanceof ApiError && error.code === "stale_version") {
       await refreshSubjects([key]);
       render();
     }
     failed(error, `Couldn't ${action} ${words} on ${key}`);
+    return false;
   }
 }
 
@@ -1461,7 +1463,9 @@ function handlingForm(node, detail, live, proposal) {
         return;
       }
       const reason = why || (kept.action === "reject" ? `Kept ${model.describeChoice(live.choice)}` : "");
-      await decide(kept.decision, kept.action, key, reason);
+      if (!(await decide(kept.decision, kept.action, key, reason))) {
+        return;
+      }
       state.editing.delete(key);
       state.forms.delete(key);
       state.drafts.delete(draftKey);

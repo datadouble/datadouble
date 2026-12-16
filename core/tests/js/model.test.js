@@ -1721,9 +1721,16 @@ test("a refusal is put plainly, with the open subject named as this one", () => 
   const key = "shop.orders.meta:$.a.last_name";
   const message = `${key} already has a handling: the handling decision on ${key} from the starting spec. A person replaces it by accepting or making a change`;
   assert.deepEqual(model.plainError(`Couldn't accept fake: name on ${key}`, message, key, "path"), {
-    lead: "Couldn't accept fake: name on this path. This path already has a handling.",
-    more: "The handling decision on this path from the starting spec. A person replaces it by accepting or making a change.",
+    lead: "Couldn't accept fake: name on this path. This path already has a handling: the handling decision on this path from the starting spec.",
+    more: "A person replaces it by accepting or making a change.",
   });
+  // A longer key that starts with the open one stays as it is.
+  assert.equal(
+    model.plainError("Couldn't save", "crm.contacts.email is locked; ask its locker", "crm.contacts", "table").lead,
+    "Couldn't save. Crm.contacts.email is locked.",
+  );
+  assert.equal(model.plainError("Couldn't save", "nothing waits on crm.contacts.", "crm.contacts", "table").lead, "Couldn't save. Nothing waits on this table.");
+  assert.equal(model.plainError("Couldn't save", "fake: name is not allowed here").lead, "Couldn't save. Fake: name is not allowed here.");
   assert.deepEqual(model.plainError("Couldn't save", "the session is closed."), {
     lead: "Couldn't save. The session is closed.",
     more: "",
