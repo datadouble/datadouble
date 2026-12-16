@@ -12,6 +12,10 @@ entry here says how to move to it.
 
 ## [0.3.1] - 2026-12-16
 
+The refine view keeps excluded tables out of the way, shows a question the
+same way at every level, and treats a person's decision as the answer to the
+survey's question about it. A survey checks its owner before it starts work.
+
 ### Fixed
 
 - **An excluded table reads as Excluded in the refine view, whatever waits
