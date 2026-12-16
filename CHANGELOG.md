@@ -12,6 +12,12 @@ entry here says how to move to it.
 
 ## [0.3.3] - 2026-12-16
 
+The survey now picks the faker a column's name or a JSON path's key names
+when the model judges it personal, so a `last_name` path gets
+`last_name`, and each path's reason is its own. In the refine view,
+accepting a proposal replaces the current decision, saving the rule a
+subject already has settles its proposals, and refusals read in one line.
+
 ### Fixed
 
 - **A judged JSON path or column gets the faker its name names**
