@@ -611,7 +611,7 @@ function renderTabs() {
           onkeydown: (event) => tabKeys(event, tabs, tab),
         },
         tab.label,
-        el("span", { class: `n${n === 0 ? " zero" : ""}`, title: model.TAB_COUNT_HELP[tab.id] ?? "", "aria-label": `${n} waiting for a person` }, String(n)),
+        n === 0 ? null : el("span", { class: "n", title: model.TAB_COUNT_HELP[tab.id] ?? "", "aria-label": `${n} waiting for a person` }, String(n)),
       );
     }),
   );

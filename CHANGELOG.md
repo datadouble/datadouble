@@ -35,6 +35,10 @@ entry here says how to move to it.
   JSON paths had a question showed `? 1`, and its own Questions card said
   none were open. It now shows `? 1 in paths`, as a table shows
   `? 1 in columns`.
+- **A tab where nothing waits shows no count.** Each tab counts what waits
+  for a person, so a Sizes tab with two settled sizes showed `0`, which
+  read as no sizes at all. A tab now shows its count only when something
+  waits.
 
 ## [0.3.1] - 2026-12-16
 

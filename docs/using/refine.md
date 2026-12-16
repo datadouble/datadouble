@@ -1241,7 +1241,7 @@ opens the claims, budgets, grants and locks.
 Below it are the tabs: **Schema**, **Sources**, **Sizes**, **Table
 patterns**, and, when the session has them, **Code** and **Hooks**. Each
 tab's count is how many of its items wait for a person, and its tooltip
-says what that means there. On Schema it is the tables, columns and paths
+says what that means there. A tab where nothing waits shows no count. On Schema it is the tables, columns and paths
 whose status is Question, Stale, Proposed, Unresolved or Unreviewed: the
 five toggles on by default, added up. On Sources it is the sources with a
 connection variable that isn't set; on Sizes and Table patterns, those with
