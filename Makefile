@@ -1,7 +1,7 @@
 # Copyright (c) 2026- Tight Line LLC
 # SPDX-License-Identifier: MIT
 
-.PHONY: check lint lint-workflows typecheck test test-js test-integration test-group integration clean-work test-k8s test-btrfs test-ci validate-plugin test-skills seed-salesforce record-salesforce record-salesforce-hidden docs docs-serve screenshots clean
+.PHONY: check lint lint-workflows typecheck test test-js test-js-coverage test-integration test-group integration clean-work test-k8s test-btrfs test-ci validate-plugin test-skills seed-salesforce record-salesforce record-salesforce-hidden docs docs-serve screenshots clean
 
 # Everything that must pass before a pull request: lint, types, unit tests.
 check: lint lint-workflows typecheck test test-js
@@ -37,6 +37,11 @@ test:
 # packages; Node 20.19 or later reads the modules without a package.json.
 test-js:
 	node --test core/tests/js/*.test.js
+
+# The same tests, writing their coverage as lcov.info for SonarQube Cloud.
+test-js-coverage:
+	node --test --experimental-test-coverage --test-reporter=lcov \
+		--test-reporter-destination=lcov.info core/tests/js/*.test.js
 
 # The integration suite, in groups (tests/integration-groups.txt), each run as
 # the user its engine's copies are served as, with only the Compose services
