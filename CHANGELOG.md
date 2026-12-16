@@ -10,6 +10,29 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+### Fixed
+
+- **An excluded table reads as Excluded in the refine view, whatever waits
+  in it** ([#370](https://github.com/datadouble/datadouble/issues/370)). A
+  table excluded by its own disposition or a table pattern still showed
+  under Question, Proposed or Unreviewed while anything in it waited, so
+  unchecking Excluded left most excluded tables in the tree. Such a table,
+  and everything in it, is now Excluded: it hides with the toggle, its
+  counts move to Excluded, and a batch over a view without Excluded leaves
+  it out. Its questions stay open, and its rows still show them.
+
+- **A question looks the same at every level of the refine tree**
+  ([#370](https://github.com/datadouble/datadouble/issues/370)). Every row
+  with an open question shows a `?` pill, and its answer button reads
+  **? Answer** instead of `↳`. A closed table's count says its questions
+  are on its columns, as `? 1 in columns`.
+
+- **A person's decision answers the survey's question about it**
+  ([#370](https://github.com/datadouble/datadouble/issues/370)). When a
+  person accepts or confirms a table's disposition or a column's handling,
+  the session answers the survey's open questions on that subject, naming
+  the decision. Questions people and agents asked stay open.
+
 ## [0.3.0] - 2026-12-16
 
 Salesforce sources can now be surveyed, and the adapter works for the

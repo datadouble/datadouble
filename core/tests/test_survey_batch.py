@@ -678,6 +678,27 @@ def test_a_table_left_out_needs_no_handling_for_its_columns(
     assert plan["skipped"].value == []
 
 
+def test_what_waits_in_an_excluded_table_counts_as_excluded(
+    client: httpx.Client, refine: Refine
+) -> None:
+    seed(refine)
+    session_accepts(refine, SOURCE, KEEP_REAL)
+    call(
+        client,
+        "/changes",
+        "crm.contacts",
+        subject="crm.contacts",
+        choice={"channel": "disposition", "disposition": "exclude"},
+    )
+    refine.add_pattern(ANA, AddPattern(glob="lead*", disposition=Disposition.EXCLUDE, if_version=0))
+    waiting: list[JsonValue] = ["question", "stale", "proposed", "unresolved", "unreviewed"]
+    hidden = accept(client, scope="crm", show=waiting, dry_run=True)["plan"]
+    assert v(hidden["proposals"]["count"], hidden["unreviewed"]["count"]) == (0, 0)
+    shown = accept(client, scope="crm", show=[*waiting, "excluded"], dry_run=True)["plan"]
+    assert subjects(shown["proposals"]) == [(str(NAME), "accept")]
+    assert (str(SOURCE), "confirm") in subjects(shown["unreviewed"])
+
+
 def test_a_rewritten_column_and_an_unjudged_one(
     client: httpx.Client, refine: Refine, monkeypatch: pytest.MonkeyPatch
 ) -> None:

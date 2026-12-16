@@ -19,7 +19,7 @@ from test_survey_adopt import CUSTOMERS, FIXTURES, NAMES, options
 from test_survey_inquiries import Source
 from test_survey_mcp import Tool, drive, listed_at, tool_object
 from test_survey_serve import served
-from test_survey_session import ANA, BEN, MAPPER, NEW, Rows
+from test_survey_session import ANA, BEN, MAPPER, NEW, NULLED, Rows
 
 from datadouble.classify import Judged
 from datadouble.names import ColumnName
@@ -35,18 +35,22 @@ from datadouble.survey.model import (
     CodeAdded,
     DecisionAccepted,
     DecisionConfirmed,
+    DecisionProposed,
     DecisionRejected,
     DecisionReopened,
     DecisionStatus,
     DecisionSuperseded,
     DecisionSupported,
     DecisionUnconfirmed,
+    Disposition,
+    DispositionChoice,
     EventEvidence,
     FactContradicted,
     FactObserved,
     HandlingChoice,
     KeyContext,
     Method,
+    QuestionAsked,
     Role,
     ShapeFact,
     VerdictFact,
@@ -54,7 +58,7 @@ from datadouble.survey.model import (
 )
 from datadouble.survey.pull import Session
 from datadouble.survey.serve import AsOwner, application, state_document
-from datadouble.survey.session import ACTOR, Caller, Choose, Propose, Refine
+from datadouble.survey.session import ACTOR, Ask, Caller, Choose, Propose, Refine
 from datadouble.survey.source import connection_variables
 from datadouble.survey.state import DecisionRecord, RefusedError, Review
 
@@ -897,3 +901,48 @@ def test_a_kept_table_and_a_pattern_that_takes_it_out_cant_both_stand(
     # A pattern's change to keep, or a table's to exclude, is never refused.
     choose(client, "crm.tmp_old", EXCLUDE)
     same_on_replay(refine)
+
+
+def test_a_person_s_decision_answers_the_survey_s_question_about_it(
+    client: httpx.Client, refine: Refine
+) -> None:
+    column = ColumnKey(TableKey(("crm", "contacts")), ColumnName("slogan"))
+    table = TableKey(("crm", "old"))
+    asked = {
+        key: refine.record(
+            QuestionAsked(actor=sessions.SURVEY_ACTOR, subject=key, question="what is it?")
+        ).seq
+        for key in (column, table)
+    }
+    request = Ask(subject=column, question="why?", reasoning="r", if_version=refine.version(column))
+    ana = refine.ask(ANA, request).event.seq
+    judged = refine.record(DecisionProposed(actor=ACTOR, subject=column, choice=NULLED)).seq
+    refine.record(DecisionAccepted(actor=ACTOR, subject=column, decision=judged))
+    assert refine.state.questions[asked[column]].answer is None
+    choose(client, str(column), {"channel": "handling", "method": "keep_real"})
+    answer = refine.state.questions[asked[column]].answer
+    assert answer is not None
+    assert answer.startswith("ana@example.com decided its handling: keep real (the handling")
+    # A question a person asked stays open.
+    assert refine.state.questions[ana].answer is None
+    # A session's decision answers nothing; a person's confirmation of it does.
+    proposed = refine.record(
+        DecisionProposed(
+            actor=ACTOR, subject=table, choice=DispositionChoice(disposition=Disposition.EXCLUDE)
+        )
+    ).seq
+    refine.record(DecisionAccepted(actor=ACTOR, subject=table, decision=proposed))
+    assert refine.state.questions[asked[table]].answer is None
+    call(client, f"/decisions/{proposed}/confirm", str(table))
+    assert "decided its disposition: exclude" in str(refine.state.questions[asked[table]].answer)
+    # Undoing the decision leaves the answer, and a later undo answers nothing.
+    again = refine.record(
+        QuestionAsked(actor=sessions.SURVEY_ACTOR, subject=column, question="and now?")
+    ).seq
+    made = next(each for each in changes(client) if each["subject"].value == str(column))
+    undo(client, made["id"].n, str(column))
+    reinstated = refine.state.decision(column, Channel.HANDLING)
+    assert reinstated is not None
+    assert reinstated.id == judged
+    assert refine.state.questions[asked[column]].answer is not None
+    assert refine.state.questions[again].answer is None

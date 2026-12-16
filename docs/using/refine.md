@@ -775,6 +775,17 @@ pattern's, the session answers the question itself, saying which decision
 settled it. Undoing the removal puts the pattern back, which covers the
 table again and so answers the question too.
 
+The survey asks a question when it can't settle a table's disposition or a
+column's handling on its own, such as a column the judge read as personal
+but couldn't decide, or a table nothing has written to for a year. When a
+person accepts or confirms a decision on that subject's disposition or
+handling, by a change, an accepted proposal or a confirmation, that
+decision is the answer: the session answers the survey's open questions on
+the subject, naming the decision. Questions people and agents asked stay
+open, since only their asker knows what would settle them. An undo answers
+nothing, and undoing the decision leaves the answer in the log, where the
+history shows the decision it names was later undone.
+
 Confirming says an accepted decision a person didn't accept looks right:
 one adopted from the starting spec, or one the session or an agent
 accepted. It writes a `decision.confirmed` event and changes nothing in the
@@ -1219,8 +1230,14 @@ the session, and it never holds a token.
 ### Statuses {#web-unresolved}
 
 Every table and column has exactly one status, shown as a colored stripe,
-an icon and a word, so color is never the only sign of it. When more than
-one applies, the first in this list wins:
+an icon and a word, so color is never the only sign of it. A table that is
+excluded, by its own disposition or a table pattern, is **Excluded**, and
+so is everything in it, whatever waits there: no build copies it, so
+unchecking Excluded hides it, and its open questions, proposals and
+unreviewed decisions count under Excluded. Its rows and details still show
+them, and they stay open, so undoing the exclusion brings them back into
+view. Otherwise, when more than one status applies, the first in this list
+wins:
 
 - **Question** (?): an open question.
 - **Stale** (⟳): an accepted decision rests on something that has changed.
@@ -1233,7 +1250,7 @@ one applies, the first in this list wins:
 - **Accepted** (✓): a person decided it.
 - **From spec** (≡): the decision was adopted from a starting spec and
   nobody has confirmed it yet.
-- **Excluded** (⊘): the column's table is excluded.
+- **Excluded** (⊘): the table, or the column's table, is excluded.
 
 Each status toggle counts the rows with that status that the name filter
 and **Changed since** let through, so the counts describe what the tree
@@ -1265,7 +1282,9 @@ copied without rows need no handling. A JSON column whose paths are in the
 tree is answered through its paths, and a path with no handling of its own
 by its column's. A column a hook rewrites is handled by the hook. A
 database or schema has no status of its own: a closed one shows how many of
-each status are below it.
+each status are below it. A closed table shows the same for its columns
+and paths, and its question count says where the questions are, as
+`? 1 in columns`, since the table's own Questions card may have none.
 
 ### The Schema tab {#web-tree}
 
@@ -1285,8 +1304,8 @@ decision from the starting spec, `exclude · pattern tmp_*`, or `keep real ·
 survey` for what the survey proposed. An arrow appears only when an open
 proposal would change that, as in `keep → exclude`. Its buttons do the
 common things without opening it: ✓ confirms what the row says or accepts
-the proposal the arrow shows, ✕ rejects the newest proposal, ↳ answers a
-question, ✦ asks the judge to propose a handling for a column with none,
+the proposal the arrow shows, ✕ rejects the newest proposal, **? Answer**
+answers a question, ✦ asks the judge to propose a handling for a column with none,
 and ✎ changes it. A database, schema or table row with proposals or
 unreviewed decisions inside it also has ✓…, **Accept…**, which previews a
 [batch](#batch) over it, narrowed by the name filter; a table's details

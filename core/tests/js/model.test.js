@@ -343,22 +343,51 @@ test("a question outranks stale, then a proposal, then unresolved, unreviewed an
   assert.equal(status({ decided: { handling: HUMAN } }), "accepted");
 });
 
-test("an excluded table's columns read as excluded unless something waits for a person", () => {
+test("an excluded table, and everything in it, reads as excluded whatever waits there", () => {
   const exclude = { disposition: { channel: "disposition", disposition: "exclude" } };
   const tree = model.buildTree(
     [
-      summary("crm.old", "table", null, { decided: { disposition: HUMAN }, choices: exclude }),
+      summary("crm.old", "table", null, { decided: { disposition: HUMAN }, choices: exclude, questions: [7] }),
       summary("crm.old.a", "column", "crm.old", { decided: { handling: HUMAN } }),
       summary("crm.old.b", "column", "crm.old", { decided: { handling: SESSION } }),
       summary("crm.old.c", "column", "crm.old", { proposals: [FAKE_NAME] }),
-      summary("crm.old.d", "column", "crm.old"),
+      summary("crm.old.d", "column", "crm.old", { questions: [8] }),
+      summary("crm.tmp_1", "table", null),
+      summary("crm.tmp_1.e", "column", "crm.tmp_1", { decided: { handling: SESSION } }),
+      summary("crm.live", "table", null, { decided: { disposition: HUMAN } }),
+      summary("crm.live.f", "column", "crm.live", { questions: [9] }),
     ],
     2,
+    { "crm.tmp_1": { glob: "tmp_*", disposition: "exclude" } },
   );
   assert.deepEqual(
-    ["crm.old", "crm.old.a", "crm.old.b", "crm.old.c", "crm.old.d"].map((key) => tree.nodes.get(key).status),
-    ["excluded", "excluded", "unreviewed", "proposed", "excluded"],
+    ["crm.old", "crm.old.a", "crm.old.b", "crm.old.c", "crm.old.d", "crm.tmp_1", "crm.tmp_1.e", "crm.live.f"].map((key) => tree.nodes.get(key).status),
+    ["excluded", "excluded", "excluded", "excluded", "excluded", "excluded", "excluded", "question"],
   );
+  const counts = model.statusCounts(tree);
+  assert.equal(counts.excluded, 7);
+  assert.equal(counts.question, 1);
+  assert.equal(counts.unreviewed, 0);
+  assert.equal(counts.proposed, 0);
+  // With Excluded off, nothing of the excluded tables shows.
+  const rows = model.visibleRows(tree, { ...model.DEFAULT_VIEW }, { session: 0, pulled: 0 }, new Set(["database:crm", "crm.live"]), new Map());
+  assert.deepEqual(
+    rows.map((row) => row.node.id),
+    ["database:crm", "crm.live", "crm.live.f"],
+  );
+  // Their questions stay open: the row still offers the answer.
+  assert.ok(model.rowActions(tree.nodes.get("crm.old.d"), "owner").some((action) => action.action === "answer"));
+});
+
+test("a closed table's question pill says its questions are on its columns", () => {
+  const tree = model.buildTree(
+    [summary("crm.t", "table", null, { decided: { disposition: HUMAN } }), summary("crm.t.a", "column", "crm.t", { questions: [3] })],
+    2,
+  );
+  assert.equal(model.tallyWords(tree.nodes.get("crm.t"), "question"), "? 1 in columns");
+  assert.equal(model.tallyWords(tree.nodes.get("database:crm"), "question"), "? 1");
+  const answer = model.rowActions(tree.nodes.get("crm.t.a"), "owner").find((action) => action.action === "answer");
+  assert.equal(answer.icon, "? Answer");
 });
 
 test("a structure-only table's columns need no handling", () => {

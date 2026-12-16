@@ -136,6 +136,9 @@ a self-signed certificate, the fingerprint.
    When a person removes a table pattern, the session asks them about each
    table it left with no disposition; propose one for such a table, with
    evidence, and the session answers its question once a person accepts it.
+   Likewise, a person's decision on a subject's disposition or handling
+   answers the survey's (`session/survey`) open questions on it; your own
+   questions stay open until you answer or withdraw them.
    Don't propose an `exclude` or `structure_only` pattern over a table a
    person kept with rows, or a keep for a table such a pattern covers: the
    session refuses to accept either, naming the other (decision 261).
@@ -331,7 +334,9 @@ writing anything: `proposals` and `unreviewed` each count their decisions by
 kind and say how many keep real values (`keeps_real`), and `skipped` names
 what the batch leaves alone and why, such as an open question, a stale
 decision, competing proposals, or a column that needs a handling chosen.
-Only a person accepts a batch. Tell the person what the preview holds,
+A batch from the web view takes only what the tree shows: subjects in an
+excluded table count as excluded, whatever waits there, so a view without
+Excluded leaves them out. Only a person accepts a batch. Tell the person what the preview holds,
 especially the real values it keeps and what it skips, and settle the
 skipped subjects one by one. A whole database also needs its name typed.
 Events a batch wrote carry a `batch` field with its scope: a person

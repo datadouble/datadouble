@@ -185,6 +185,7 @@ from datadouble.survey.render import render, spec_file
 from datadouble.survey.state import (
     DecisionRecord,
     FactRecord,
+    QuestionStatus,
     RefusedError,
     State,
     SurveyError,
@@ -205,6 +206,13 @@ SURVEY_ACTOR = Actor(id="session/survey", kind=ActorKind.SESSION)
 """Who a survey session writes as: its facts, decisions and questions, and its close."""
 
 _ACTORS = {SessionMode.REFINE: ACTOR, SessionMode.SURVEY: SURVEY_ACTOR}
+
+
+def _in_words(choice: DispositionChoice | HandlingChoice) -> str:
+    """A disposition or handling choice in a word or two, such as ``keep real``."""
+    word = choice.disposition if isinstance(choice, DispositionChoice) else choice.method
+    return str(word).replace("_", " ")
+
 
 _LIVE = frozenset({DecisionStatus.PROPOSED, DecisionStatus.ACCEPTED})
 
@@ -2512,6 +2520,8 @@ class Refine:
             self._police(written.subject)
         if isinstance(written, DecisionAccepted) and self._disposing.open:
             self._disposed()
+        if isinstance(written, DecisionAccepted | DecisionConfirmed):
+            self._settled(written)
         if self.mode is not SessionMode.SURVEY and self._ranks(written):
             self._rank(written)
         return written
@@ -2760,6 +2770,43 @@ class Refine:
                     question=question,
                     answer=answer,
                     reasoning="the table has a disposition now",
+                )
+            )
+
+    def _settled(self, event: DecisionAccepted | DecisionConfirmed) -> None:
+        """Answer the survey's open questions on a subject a person just decided.
+
+        The survey asks about a table's disposition, or a column's or JSON
+        path's handling, when it can't settle it. A person who accepts or
+        confirms a decision on that channel has answered it, so the session
+        answers those questions for them, naming the decision. An undo is not
+        an answer, and questions people or agents asked stay open.
+        """
+        if event.actor.kind is not ActorKind.HUMAN or getattr(event, "undoes", None) is not None:
+            return
+        record = self.state.decisions[event.decision]
+        subject = self.state.resolve(record.subject)
+        channel = Channel.DISPOSITION if isinstance(subject, TableKey) else Channel.HANDLING
+        choice = record.choice
+        if (
+            record.channel is not channel
+            or not isinstance(subject, TableKey | ColumnKey | PathKey)
+            or not isinstance(choice, DispositionChoice | HandlingChoice)
+        ):
+            return
+        found = self.state.subject(subject)
+        for seq in () if found is None else sorted(found.questions):
+            question = self.state.questions[seq]
+            if question.status is not QuestionStatus.OPEN or question.asked_by != SURVEY_ACTOR:
+                continue
+            self._append(
+                QuestionAnswered(
+                    actor=self.actor,
+                    subject=subject,
+                    question=seq,
+                    answer=f"{event.actor.id} decided its {channel}: {_in_words(choice)}"
+                    f" ({record.named})",
+                    reasoning="a person decided what the question asked",
                 )
             )
 

@@ -355,13 +355,15 @@ def _plan_subject(
         if decision.review is Review.UNREVIEWED and decision.channel not in proposed
     ]
     kept = _kept(state, asked, key, paths, proposed)
-    status = _status(
+    waits = _status(
         question=question,
         stale=stale,
         proposed=bool(proposed),
         unreviewed=bool(unreviewed) or kept is not None,
     )
-    if status is None or (asked.show is not None and status not in asked.show):
+    # What waits inside an excluded table reads as excluded, as the Schema tree shows it.
+    status = "excluded" if _excluded(state, asked, _table_of(key)) else waits
+    if waits is None or (asked.show is not None and status not in asked.show):
         return
     skip = _skip(state, asked, key, question=question, stale=stale)
     if skip is not None:
@@ -493,6 +495,19 @@ def _needs_handling(
     if isinstance(key, PathKey):
         return state.decision(column, Channel.HANDLING) is None
     return column not in paths
+
+
+def _excluded(state: State, asked: Asked, table: TableKey) -> bool:
+    """Whether a build leaves the table out: its own decision or a table pattern excludes it.
+
+    The Schema tree shows such a table, and everything in it, as excluded,
+    whatever waits there, so a view that hides excluded tables leaves them
+    out of its batch too.
+    """
+    record = state.decision(table, Channel.DISPOSITION)
+    own = record is not None and record.choice == DispositionChoice(disposition=Disposition.EXCLUDE)
+    covered = state.covering(table, case_sensitive=asked.case_sensitive)
+    return own or (covered is not None and covered.disposition is Disposition.EXCLUDE)
 
 
 def _disposition(state: State, asked: Asked, table: TableKey) -> Disposition | None:
