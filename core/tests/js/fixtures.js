@@ -72,6 +72,7 @@ export function summary(key, kind, parent, options = {}) {
     unreviewed,
     adopted,
     questions: options.questions ?? [],
+    choosing: options.choosing ?? 0,
     inquiries: [],
     unresolved: options.unresolved ?? Boolean(proposed.length || options.stale?.length || options.questions?.length),
     judged: options.judged ?? null,

@@ -786,8 +786,19 @@ but couldn't decide, or a table nothing has written to for a year. When a
 person accepts or confirms a decision on that subject's disposition or
 handling, by a change, an accepted proposal or a confirmation, that
 decision is the answer: the session answers the survey's open questions on
-the subject, naming the decision. Questions people and agents asked stay
-open, since only their asker knows what would settle them. An undo answers
+the subject, naming the decision. A spec can also leave a question, when it
+gives one subject two rules, such as a JSON path written once as `$.a.*.b`
+and once as `$.a[*].b`, or two sizes that handle a column differently. That
+question offers each rule as a button: someone who decides there picks one,
+which sets it and answers the question, and anyone else proposes it. Until
+then the row reads `undecided · 2 rules in the spec`, since a build uses the
+spec as written. A person's decision on the subject answers such a question
+too, whichever rule they choose. A rule for all of a column, such as a
+fixed value or a fake, replaces the rules of the JSON paths inside it, so
+it also answers the survey's and the spec's questions on those paths.
+Keeping the column's real values leaves its paths' rules, and their
+questions, as they were. Questions people and agents asked stay open,
+since only their asker knows what would settle them. An undo answers
 nothing, and undoing the decision leaves the answer in the log, where the
 history shows the decision it names was later undone.
 
@@ -1300,7 +1311,8 @@ by its column's. A column a hook rewrites is handled by the hook. A
 database or schema has no status of its own: a closed one shows how many of
 each status are below it. A closed table shows the same for its columns
 and paths, and its question count says where the questions are, as
-`? 1 in columns`, since the table's own Questions card may have none.
+`? 1 in columns`, since the table's own Questions card may have none. A
+closed column does the same for its JSON paths, as `? 1 in paths`.
 
 ### The Schema tab {#web-tree}
 

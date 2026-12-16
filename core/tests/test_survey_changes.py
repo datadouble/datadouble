@@ -28,9 +28,10 @@ from datadouble.survey import session as sessions
 from datadouble.survey.access import Grant
 from datadouble.survey.assistant import Assist, brief
 from datadouble.survey.changes import changes as listed_changes
-from datadouble.survey.keys import CodeKey, ColumnKey, TableKey
+from datadouble.survey.keys import CodeKey, ColumnKey, PathKey, TableKey
 from datadouble.survey.log import replay
 from datadouble.survey.model import (
+    Actor,
     Channel,
     CodeAdded,
     DecisionAccepted,
@@ -947,6 +948,53 @@ def test_a_person_s_decision_answers_the_survey_s_question_about_it(
     assert reinstated.id == judged
     assert refine.state.questions[asked[column]].answer is not None
     assert refine.state.questions[again].answer is None
+
+
+def test_a_person_s_pick_answers_a_question_that_offers_choices(
+    client: httpx.Client, refine: Refine
+) -> None:
+    column = ColumnKey(TableKey(("crm", "contacts")), ColumnName("payload"))
+    doubled, judged, other = (PathKey(column, path) for path in ("$.a[*].b", "$.note", "$.c[*].d"))
+
+    def asked(key: PathKey | ColumnKey, actor: Actor, choices: tuple[HandlingChoice, ...]) -> int:
+        question = QuestionAsked(actor=actor, subject=key, question="which?", choices=choices)
+        return refine.record(question).seq
+
+    offered = (NULLED, FAKE_EMAIL)
+    picked = asked(doubled, ACTOR, offered)
+    plain = asked(column, ACTOR, ())
+    survey = asked(judged, sessions.SURVEY_ACTOR, ())
+    spec = asked(other, ACTOR, offered)
+    person = refine.ask(
+        ANA, Ask(subject=other, question="why?", reasoning="r", if_version=refine.version(other))
+    ).event.seq
+    detail = R(client.get(f"/subjects/{doubled}").json())
+    assert detail["questions"][0]["choices"] == [
+        json.loads(choice.model_dump_json(exclude_none=True)) for choice in offered
+    ]
+    listed = R(client.get(f"/subjects?under={column}").json())
+    choosing = {str(each["key"].value): each["choosing"] for each in listed["subjects"]}
+    assert choosing[str(doubled)] == 2
+    assert choosing[str(column)] == 0
+    # Picking one of the offered choices answers the question about that path.
+    choose(client, str(doubled), NULLED.model_dump(mode="json"))
+    answer = str(refine.state.questions[picked].answer)
+    assert answer.startswith("ana@example.com decided its handling: null (the handling")
+    # Keeping the column's real values leaves its paths' rules, and their questions, alone.
+    choose(client, str(column), {"channel": "handling", "method": "keep_real"})
+    assert refine.state.questions[survey].answer is None
+    assert refine.state.questions[spec].answer is None
+    # A question that offers no choice stays open.
+    assert refine.state.questions[plain].answer is None
+    # A rule for all of the column replaces its paths' rules, so it answers their questions.
+    choose(client, str(column), FAKE_EMAIL.model_dump(mode="json"))
+    for seq in (survey, spec):
+        answer = str(refine.state.questions[seq].answer)
+        assert answer.startswith(f"ana@example.com decided all of {column}: fake")
+    # Questions people asked stay open.
+    assert refine.state.questions[person].answer is None
+    assert refine.state.questions[plain].answer is None
+    same_on_replay(refine)
 
 
 def test_a_person_s_decision_closes_the_other_proposals_on_its_channel(

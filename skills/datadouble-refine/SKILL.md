@@ -137,8 +137,11 @@ a self-signed certificate, the fingerprint.
    table it left with no disposition; propose one for such a table, with
    evidence, and the session answers its question once a person accepts it.
    Likewise, a person's decision on a subject's disposition or handling
-   answers the survey's (`session/survey`) open questions on it; your own
-   questions stay open until you answer or withdraw them.
+   answers the survey's (`session/survey`) open questions on it, and any
+   question with `choices`, which a spec leaves when it gives a subject two
+   rules. A person's rule for all of a column answers those questions on the
+   JSON paths inside it too. Your own questions stay open until you answer
+   or withdraw them.
    Don't propose an `exclude` or `structure_only` pattern over a table a
    person kept with rows, or a keep for a table such a pattern covers: the
    session refuses to accept either, naming the other (decision 261).

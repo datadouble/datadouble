@@ -142,7 +142,8 @@ narrow the list:
 Each summary has the subject's `key`, its `kind` (`table`, `column`, `path`,
 `size`, `code`, `pattern` or `policy`), its `parent`, `version` and `aliases`, its `fact_count`,
 its `current` decision on each channel, the ids of its `proposed`, `stale`,
-`unreviewed` and `adopted` decisions, its open `questions`, its running `inquiries`,
+`unreviewed` and `adopted` decisions, its open `questions`, as `choosing`
+the most choices any of them offers (0 when none offers any), its running `inquiries`,
 whether it is `unresolved`, the kind the newest verdict that still holds
 gives it as `judged` (such as `email`, or `none` when the judge found
 nothing personal; `null` before any verdict), the hooks that rewrite it as `rewritten_by`,
@@ -184,7 +185,10 @@ when, which is what the [web view](refine.md#web-view) shows.
 One subject's summary, as above, with everything about it in full: its
 `events`, as they are in the log, oldest first, which make its audit trail,
 and its `facts`, `decisions`, `questions` and `inquiries`. Here `questions`
-and `inquiries` list every one, open or not. An old key finds the subject
+and `inquiries` list every one, open or not. A question's `choices` lists
+the decisions it offers to pick from, as a decision's `choice` is written,
+or is empty. A spec that gives a subject two rules leaves such a question,
+and a person's decision on that channel answers it. An old key finds the subject
 under its new name. A table's `covered` is the table pattern it takes its
 disposition from, as in `GET /subjects`, or null. Its `claim` is the live
 [work claim](#claims) on the subject or on one that holds it, or null.
