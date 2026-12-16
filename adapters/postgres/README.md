@@ -158,7 +158,7 @@ requirement at the version the source runs (`pg_extension.extversion`).
   one is missing. The official image has everything in contrib (`hstore`,
   `pg_trgm`, `citext`, `pgcrypto`, `uuid-ossp`, `postgres_fdw` and the rest).
   Other extensions need an image that adds them, such as
-  `pgvector/pgvector:0.8.7-pg18-trixie` for `vector`,
+  `pgvector/pgvector:1.0.0-pg18-trixie` for `vector`,
   `postgis/postgis:18-3.6` for PostGIS or `timescale/timescaledb:latest-pg18`
   (pin a release) for TimescaleDB. Pick one built on the source's PostgreSQL
   release.
