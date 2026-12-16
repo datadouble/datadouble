@@ -210,7 +210,9 @@ means the whole survey). With such a grant, `accept_decision` accepts a
 proposed decision of one of those kinds inside those subjects. Use it only
 for what the grant names, and only when the facts settle it: your
 acceptance is marked as yours and stays unreviewed by a human until a
-person accepts it again, so say in the reasoning what you checked.
+person accepts it again, so say in the reasoning what you checked. You
+can't accept a proposal for a subject that already has a decision on its
+channel: only a person replaces a decision, and their acceptance does.
 
 A **lock** holds a decision, or a subject and everything inside it, as it
 is (`get_access` lists them; a subject's summary lists the locks that hold

@@ -146,10 +146,11 @@ function shown(what) {
   return (error) => failed(error, what);
 }
 
-function notify(text, tone = "info") {
+function notify(text, tone = "info", more = "") {
   const notice = $("notice");
   notice.className = `notice ${tone}`;
-  fill(notice, el("span", {}, text), el("button", { type: "button", class: "ghost dismiss", onclick: () => (notice.hidden = true) }, "Dismiss"));
+  const said = more ? el("div", {}, el("span", {}, text), el("details", {}, el("summary", {}, "Details"), el("p", {}, more))) : el("span", {}, text);
+  fill(notice, said, el("button", { type: "button", class: "ghost dismiss", onclick: () => (notice.hidden = true) }, "Dismiss"));
   notice.hidden = false;
 }
 
@@ -172,7 +173,9 @@ function failed(error, what) {
   } else if (error instanceof ApiError && error.code === "locked") {
     notify(`${what}: ${error.message} Propose the change instead, and the locker gets it as a question.`, "warn");
   } else {
-    notify(`${what}: ${error.message}`, "error");
+    const key = state.view.subject ?? null;
+    const plain = model.plainError(what, error.message, key, state.summaries.get(key)?.kind ?? "subject");
+    notify(plain.lead, "error", plain.more);
   }
 }
 
@@ -1063,12 +1066,14 @@ async function decide(decision, action, key, reason) {
     const change = state.changes.find((each) => each.can_undo && each.events.includes(answer.event.seq));
     toast(`${verb} ${words} on ${key}`, change?.id ?? null);
     render();
+    return true;
   } catch (error) {
     if (error instanceof ApiError && error.code === "stale_version") {
       await refreshSubjects([key]);
       render();
     }
     failed(error, `Couldn't ${action} ${words} on ${key}`);
+    return false;
   }
 }
 
@@ -1450,7 +1455,21 @@ function handlingForm(node, detail, live, proposal) {
     }
     // Public data changes with its reasoning alone, which the session compares.
     if (live !== null && form.method !== "public_data" && model.sameChoice(made.choice, live.choice)) {
-      notify("That is what the column already has.", "info");
+      // Saving what it has reviews it, or turns down the proposal beside it.
+      const full = state.details.get(key)?.decisions.find((decision) => decision.id === live.id) ?? live;
+      const kept = decidesHere ? model.keeping(full, proposal) : null;
+      if (kept === null) {
+        notify("That is what the column already has.", "info");
+        return;
+      }
+      const reason = why || (kept.action === "reject" ? `Kept ${model.describeChoice(live.choice)}` : "");
+      if (!(await decide(kept.decision, kept.action, key, reason))) {
+        return;
+      }
+      state.editing.delete(key);
+      state.forms.delete(key);
+      state.drafts.delete(draftKey);
+      renderMain();
       return;
     }
     const body = { subject: key, choice: made.choice, ...(why === "" ? {} : { reasoning: why }) };

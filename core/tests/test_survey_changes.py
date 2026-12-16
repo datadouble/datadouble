@@ -517,7 +517,7 @@ def test_the_rules_for_undo_events(refine: Refine) -> None:
         append(DecisionAccepted(actor=actor, subject=email, decision=decision))
     other = proposed(email)
     append(DecisionAccepted(actor=actor, subject=email, decision=other))
-    with pytest.raises(RefusedError, match="supersede it first"):
+    with pytest.raises(RefusedError, match="anyone else supersedes it first"):
         append(DecisionAccepted(actor=actor, subject=email, decision=decision, undoes=other))
     rejected = proposed(column(NAME))
     append(DecisionRejected(actor=actor, subject=column(NAME), decision=rejected, reasoning="r"))
@@ -1035,4 +1035,41 @@ def test_a_person_s_decision_closes_the_other_proposals_on_its_channel(
     )
     choose(client, str(column), {"channel": "handling", "method": "keep_real"})
     assert refine.state.decisions[late.seq].status is DecisionStatus.REJECTED
+    same_on_replay(refine)
+
+
+def test_accepting_a_proposal_over_the_current_decision_replaces_it(
+    client: httpx.Client, refine: Refine
+) -> None:
+    choose(client, EMAIL, NULL)
+    nulled = refine.state.decision(column(EMAIL), Channel.HANDLING)
+    assert nulled is not None
+    first = propose(client, EMAIL, NULL)
+    request = Propose(
+        subject=column(EMAIL),
+        choice=HandlingChoice.model_validate_json(json.dumps(FAKE)),
+        reasoning="the code mails it",
+        rests_on=(first,),
+        if_version=refine.version(column(EMAIL)),
+    )
+    proposal = refine.propose(MAPPER, request).event.seq
+    accepted = call(client, f"/decisions/{proposal}/accept", EMAIL)
+    assert types(accepted)[:3] == ["decision.proposed", "decision.superseded", "decision.accepted"]
+    now = refine.state.decision(column(EMAIL), Channel.HANDLING)
+    assert now is not None
+    assert (now.choice, now.rests_on) == (
+        HandlingChoice.model_validate_json(json.dumps(FAKE)),
+        (first,),
+    )
+    assert now.reasoning == "the code mails it"
+    assert refine.state.decisions[nulled.id].status is DecisionStatus.SUPERSEDED
+    # Accepting it decided the channel, so the proposal is closed.
+    assert refine.state.decisions[proposal].status is DecisionStatus.REJECTED
+    # It is one change, and undoing it puts the old decision back.
+    (made,) = [c for c in changes(client) if c["decision"].value == now.id]
+    assert made["replaced"]["decision"].value == nulled.id
+    undo(client, made["id"].n, EMAIL)
+    back = refine.state.decision(column(EMAIL), Channel.HANDLING)
+    assert back is not None
+    assert back.id == nulled.id
     same_on_replay(refine)

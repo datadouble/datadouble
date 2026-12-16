@@ -959,6 +959,15 @@ test("a decision's actions depend on its status and review", () => {
   assert.deepEqual(model.actionsFor({ status: "rejected", stale: [], review: null }, true), []);
 });
 
+test("saving the rule a subject has reviews it, or turns down the proposal beside it", () => {
+  const adopted = { id: 1, status: "accepted", stale: [], review: "adopted" };
+  const reviewed = { id: 2, status: "accepted", stale: [], review: "reviewed" };
+  const proposal = { id: 3, status: "proposed", stale: [], review: null };
+  assert.deepEqual(model.keeping(adopted, proposal), { decision: adopted, action: "confirm" });
+  assert.deepEqual(model.keeping(reviewed, proposal), { decision: proposal, action: "reject" });
+  assert.equal(model.keeping(reviewed, null), null);
+});
+
 test("a change in the drawer says what it did, what it replaced and what undo does", () => {
   const fake = { channel: "handling", method: "fake", rule: { faker: "email" } };
   const keep = { channel: "handling", method: "keep_real" };
@@ -1706,4 +1715,24 @@ test("Changes shows a batch as one entry, and a batch in a subject's history", (
   assert.equal(model.describeEvent({ type: "decision.accepted", actor: who, decision: 4, batch: { ...scope, filter: "ord*" } }).text, "ana accepted a decision in a batch over crm.public (filter ord*)");
   assert.equal(model.describeEvent({ type: "decision.proposed", actor: who, choice: { channel: "disposition", disposition: "keep" }, batch: scope }).text, "ana chose keep in a batch over crm.public");
   assert.equal(model.describeEvent({ type: "decision.accepted", actor: who, decision: 4 }).text, "ana accepted a decision");
+});
+
+test("a refusal is put plainly, with the open subject named as this one", () => {
+  const key = "shop.orders.meta:$.a.last_name";
+  const message = `${key} already has a handling: the handling decision on ${key} from the starting spec. A person replaces it by accepting or making a change`;
+  assert.deepEqual(model.plainError(`Couldn't accept fake: name on ${key}`, message, key, "path"), {
+    lead: "Couldn't accept fake: name on this path. This path already has a handling: the handling decision on this path from the starting spec.",
+    more: "A person replaces it by accepting or making a change.",
+  });
+  // A longer key that starts with the open one stays as it is.
+  assert.equal(
+    model.plainError("Couldn't save", "crm.contacts.email is locked; ask its locker", "crm.contacts", "table").lead,
+    "Couldn't save. Crm.contacts.email is locked.",
+  );
+  assert.equal(model.plainError("Couldn't save", "nothing waits on crm.contacts.", "crm.contacts", "table").lead, "Couldn't save. Nothing waits on this table.");
+  assert.equal(model.plainError("Couldn't save", "fake: name is not allowed here").lead, "Couldn't save. Fake: name is not allowed here.");
+  assert.deepEqual(model.plainError("Couldn't save", "the session is closed."), {
+    lead: "Couldn't save. The session is closed.",
+    more: "",
+  });
 });

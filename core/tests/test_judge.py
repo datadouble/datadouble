@@ -27,6 +27,7 @@ from datadouble.classify import (
     Judge,
     Judged,
     Judgement,
+    Kind,
     ModelEntry,
     Row,
     Verdict,
@@ -34,19 +35,21 @@ from datadouble.classify import (
     unquoted,
 )
 from datadouble.engine import ColumnNotes, SampleMethod
-from datadouble.names import ColumnName, TableName
+from datadouble.names import ColumnName, SourceName, TableName
 from datadouble.planner import Capabilities
 from datadouble.registry import Registry
 from datadouble.runtime import ContainerRuntime
-from datadouble.spec import ImageFormat, load_spec
+from datadouble.spec import FakerKind, FakerRule, HashOptions, HashRule, ImageFormat, load_spec
 from datadouble.survey import profiling
 from datadouble.survey.profiling import (
     ColumnProfile,
     ColumnVerdict,
+    Hint,
     Options,
     Severity,
     advise,
     findings,
+    judged_path_rule,
     merged,
     slices,
 )
@@ -452,6 +455,97 @@ def test_judged_json_paths_get_a_paths_rule(
         verdicts=verdicts,
     )
     assert advise(table, column, json_text=True).recommendation.startswith(advice)
+
+
+@pytest.mark.parametrize(
+    ("kind", "path", "faker"),
+    [
+        (Judged.PERSON, "$.contact.last_name", FakerKind.LAST_NAME),
+        (Judged.PERSON, "$.firstName", FakerKind.FIRST_NAME),
+        (Judged.PERSON, "$.partner", FakerKind.NAME),
+        (Judged.PERSON, "$.contact.email", FakerKind.NAME),
+        (Judged.PERSON, "$.who[*]", FakerKind.NAME),
+        (Judged.ADDRESS, "$.contact.zip", FakerKind.POSTCODE),
+        (Judged.ADDRESS, "$.home.city", FakerKind.CITY),
+        (Judged.IP_ADDRESS, "$.client_ip_address", FakerKind.IPV4),
+        (Judged.EMAIL, "$.mail", FakerKind.EMAIL),
+    ],
+)
+def test_a_judged_path_takes_the_faker_its_key_names(
+    kind: Judged, path: str, faker: FakerKind
+) -> None:
+    assert judged_path_rule(kind, path) == FakerRule(faker=faker)
+
+
+def test_a_judged_path_that_doesn_t_parse_keeps_its_kind_s_rule() -> None:
+    assert judged_path_rule(Judged.PERSON, "$.a[") == FakerRule(faker=FakerKind.NAME)
+    assert judged_path_rule(Judged.IP_ADDRESS, "$.origin") == HashRule(hash=HashOptions())
+
+
+def test_a_judged_column_takes_the_faker_its_name_names() -> None:
+    table = next(t for t in crm().tables if str(t.name) == "crm.contacts")
+    column = ColumnProfile(
+        column=ColumnName("first_name"),
+        kind=table.columns[2].kind,
+        sampled=4,
+        covered=False,
+        hints=(Hint.FIRST_NAME,),
+        verdicts=(_verdict(Judged.PERSON, 0.9),),
+    )
+    assert advise(table, column, json_text=True).rule == FakerRule(faker=FakerKind.FIRST_NAME)
+
+
+def test_each_path_of_a_gap_says_only_what_was_found_there() -> None:
+    contacts = next(t for t in crm().tables if str(t.name) == "crm.contacts")
+    column = ColumnProfile(
+        column=ColumnName("profile"),
+        kind=contacts.columns[5].kind,
+        sampled=4,
+        covered=False,
+        json_paths=(
+            profiling.JsonPath(path="$.mail", seen=4, classes={profiling.ValueClass.EMAIL: 3}),
+            profiling.JsonPath(path="$.last_name", seen=4, classes={}),
+        ),
+        labels=(
+            profiling.ModelLabel(
+                path="$.last_name",
+                kind=Kind.PERSON,
+                checked=4,
+                hits=4,
+                max_score=0.9,
+                mean_score=0.9,
+            ),
+        ),
+        verdicts=(
+            ColumnVerdict(
+                path="$.last_name",
+                kind=Judged.PERSON,
+                confidence=1.0,
+                agreed=3,
+                calls=3,
+                reason="Last names",
+            ),
+        ),
+    )
+    profiled = profiling.TableProfile(
+        table="crm.contacts",
+        source=SourceName("app"),
+        treatment=profiling.Treatment.COPIED,
+        rows=None,
+        bytes=None,
+        written=None,
+        sampled=4,
+        time=None,
+        columns=(column,),
+        clutter=False,
+        stale=False,
+    )
+    (gap,) = profiling.gaps([profiled], crm(), json_text=True)
+    assert gap.paths == {
+        "$.mail": "email in 3 of 4 sampled values",
+        "$.last_name": "the model found person in 4 of 4 values (best score 0.90);"
+        " the model judged it person (confidence 1.00, 3 of 3 calls): Last names",
+    }
 
 
 def _verdict(kind: Judged, confidence: float, agreed: int = 1, calls: int = 1) -> ColumnVerdict:

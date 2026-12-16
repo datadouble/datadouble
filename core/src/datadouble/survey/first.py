@@ -776,7 +776,7 @@ class Recorder:
                 )
             else:
                 grounds = (*self._grounds(subject), *generated)
-                self._decide(subject, handling_of(inner), reasoning, grounds)
+                self._decide(subject, handling_of(inner), _at(path, gaps) or reasoning, grounds)
 
     def _grounds(self, subject: SubjectKey) -> tuple[int, ...]:
         return tuple(self.grounds.get(subject, ()))
@@ -950,6 +950,13 @@ class Recorder:
                 return None
         self.decisions += 1
         return self._propose(subject, choice, reasoning, rests_on)
+
+
+def _at(path: str, gaps: Sequence[profiling.Gap]) -> str:
+    """What ``gaps`` found at one JSON path, with severity; empty if they name nothing there."""
+    return "; ".join(
+        f"{gap.paths[path]} ({gap.severity} finding)" for gap in gaps if gap.paths.get(path)
+    )
 
 
 def _volume(profiled: profiling.TableProfile) -> VolumeFact:
