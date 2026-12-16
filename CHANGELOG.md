@@ -10,6 +10,8 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-16
+
 Salesforce sources can now be surveyed, and the adapter works for the
 read-only user its README asks for, on orgs with thousands of fields. Copies
 of Salesforce sources no longer keep real values in fields the org builds
