@@ -595,6 +595,36 @@ def test_the_operator_without_a_user_name(monkeypatch: pytest.MonkeyPatch) -> No
     assert sessions.operator() == f"uid {os.getuid()}"
 
 
+def test_an_owner_that_can_t_own_a_session_fails_before_any_work(
+    engine: ProfilingEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def nobody() -> str:
+        message = "uid"
+        raise KeyError(message)
+
+    def no_work(*_args: object, **_kwargs: object) -> object:
+        message = "the survey started work for an owner that can't own its session"
+        raise AssertionError(message)
+
+    monkeypatch.setattr(getpass, "getuser", nobody)
+    monkeypatch.setattr(first, "survey", no_work)
+    monkeypatch.setattr(api, "_catalog_of", no_work)
+    spec = tmp_path / "crm.yml"
+    spec.write_text(BARE, encoding="utf-8")
+    hint = re.compile(r"can't own a session: .*; pass --owner to name one$")
+    serve = api.RefineServeRequest.model_validate(
+        {"command": "refine.serve", "state": tmp_path / "state", "spec": spec, "pipeline": "crm"}
+    )
+    for response in (
+        surveyed(spec, engine, tmp_path / "state"),
+        surveyed(spec, engine, tmp_path / "state", owner="Ana Smith"),
+        api.handle(serve, registry_for(engine)),
+    ):
+        assert isinstance(response, api.ErrorResponse)
+        assert hint.search(response.message), response.message
+    assert not (tmp_path / "state").exists()
+
+
 def test_a_window_that_cuts_only_clutter_is_no_size(tmp_path: Path) -> None:
     clutter = catalog(
         table("test_runs", ["id", "created_at"], kinds={"created_at": STAMP}, namespace="crm"),

@@ -127,7 +127,7 @@ from datadouble.survey.assistant import Planner
 from datadouble.survey.first import SurveyRunError
 from datadouble.survey.profiling import DEFAULT_WINDOWS, ProfilingError
 from datadouble.survey.serve import DEFAULT_LISTEN, Listening, Reach, parse_listen, serve
-from datadouble.survey.session import operator
+from datadouble.survey.session import operator, owner_id
 from datadouble.survey.state import SurveyError
 from datadouble.survey.tls import TlsOptions
 
@@ -1090,7 +1090,7 @@ def _survey(request: SurveyRequest, registry: Registry) -> SurveyResponse:
         state=request.state,
         pipeline=SpecName(request.pipeline),
         specs=request.specs if request.specs is not None else request.spec.parent,
-        owner=request.owner or operator(),
+        owner=owner_id(request.owner or operator()),
         profiling=profiling.Options(
             work=request.state,
             sample_rows=request.sample_rows,
@@ -1440,6 +1440,7 @@ def _refine_serve(
         sys.stderr.flush()
 
     parse_listen(request.listen)
+    owner = owner_id(request.owner or operator())
     restart_help = _restart_help(request.restart_help)
     sign_in = None if request.oidc is None else signing_in.load(request.oidc, os.environ)
     spec = None
@@ -1450,7 +1451,7 @@ def _refine_serve(
     if specs is None and request.spec is not None:
         specs = request.spec.parent
     options = refining.Options(
-        owner=request.owner or operator(),
+        owner=owner,
         pipeline=None if request.pipeline is None else SpecName(request.pipeline),
         table_parts=request.table_parts,
         specs=specs,

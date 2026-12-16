@@ -88,7 +88,10 @@ The options are:
   URL, and `--allow-host NAME`, another name clients reach the session by
   ([tokens](#tokens)).
 - `--owner`, the person starting the session. It defaults to the
-  operating-system user.
+  operating-system user. An owner is a login or address in lowercase
+  letters, digits and `. _ @ + -`, checked before the session reads a
+  catalog or starts a model, so a container running as a bare uid needs
+  `--owner`.
 - `--allow-real-preview`, to let the owner see a table's real rows in the
   web view's [row preview](#web-preview). Without it, a preview shows only
   made-up values.

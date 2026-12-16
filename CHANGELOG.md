@@ -33,6 +33,14 @@ entry here says how to move to it.
   the session answers the survey's open questions on that subject, naming
   the decision. Questions people and agents asked stay open.
 
+- **A survey checks its owner before it profiles anything**
+  ([#339](https://github.com/datadouble/datadouble/issues/339)). With no
+  `--owner`, in a container running as a user with no login name, a survey
+  profiled and judged every table, then failed when it opened its session
+  because `uid 999` can't own one, and wrote nothing. `survey` and
+  `refine serve` now check the owner first, and the error says to pass
+  `--owner`.
+
 ## [0.3.0] - 2026-12-16
 
 Salesforce sources can now be surveyed, and the adapter works for the
