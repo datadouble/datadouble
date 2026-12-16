@@ -107,7 +107,7 @@ The options are:
 | `--state` | required | The new survey's state directory, which must hold no survey yet |
 | `--pipeline` | required | The pipeline's name. Its specs are named `<pipeline>-<size>.yml` |
 | `--specs` | the spec's directory | Where the pipeline's spec files are, and where the rendered specs go |
-| `--owner` | the operating-system user | The person running the survey |
+| `--owner` | the operating-system user | The person running the survey: a login or address in lowercase letters, digits and `. _ @ + -`. The survey checks it before it profiles anything, so a container running as a user with no login name, such as a bare uid, fails at once and needs `--owner` |
 | `--sample-rows` | 1000 | Rows sampled per table, and values checked per inferred reference |
 | `--timeout` | 30 | Seconds each query may run |
 | `--windows` | `7,30,90,365` | Time windows, in days. Profiling counts each time column's rows over each window, and estimates each proposed size at each window |

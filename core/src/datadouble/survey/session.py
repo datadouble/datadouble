@@ -895,6 +895,23 @@ def operator() -> str:
         return f"uid {os.getuid()}"
 
 
+def owner_id(name: str) -> str:
+    """``name`` as a session's owner, or a SessionError that says what an owner is.
+
+    Commands that open a session check their owner with this before any
+    slow work, so a survey with an owner that can't own a session fails
+    before it profiles a table, not hours later when it opens the session.
+    """
+    try:
+        return Actor(id=name, kind=ActorKind.HUMAN).id
+    except ValidationError:
+        message = (
+            f"{name!r} can't own a session: an owner is a person's login or address,"
+            " in lowercase letters, digits and . _ @ + -; pass --owner to name one"
+        )
+        raise SessionError(message) from None
+
+
 def pipeline_files(directory: Path, pipeline: str) -> dict[str, str]:
     """The texts of a pipeline's spec files in ``directory``, by name: ``<pipeline>-*``."""
     return {
@@ -1059,14 +1076,7 @@ class Refine:
         started the survey, the error says to delete the directory and run
         again.
         """
-        try:
-            owner = Actor(id=options.owner, kind=ActorKind.HUMAN).id
-        except ValidationError:
-            message = (
-                f"{options.owner!r} can't own a session: an owner is a person's login or address,"
-                " in lowercase letters, digits and . _ @ + -"
-            )
-            raise SessionError(message) from None
+        owner = owner_id(options.owner)
         directory.mkdir(parents=True, exist_ok=True)
         started = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
         holder = Holder(owner=owner, started=started, pid=os.getpid(), listen=options.listen)
