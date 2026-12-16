@@ -10,6 +10,8 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-16
+
 ### Fixed
 
 - **An excluded table reads as Excluded in the refine view, whatever waits
