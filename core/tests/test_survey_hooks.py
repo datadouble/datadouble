@@ -264,7 +264,7 @@ def test_a_session_proposes_each_constant_update_as_a_rule_once(
     assert found[1].evidence == (
         HookEvidence(hook="UPDATE customers SET role = 'member' WHERE role = 'admin'"),
     )
-    assert "hook 2 (tidy) of shop-qa.yml sets role to one value" in str(found[1].reasoning)
+    assert "hook 2 (tidy) of shop-qa.yml only sets role to one value" in str(found[1].reasoning)
     refine.reject(OWNER, found[1].seq, Note(reasoning="keep it a hook", if_version=found[1].seq))
     refine.stop()
     again = Refine.start(tmp_path / "state", options(specs), None)

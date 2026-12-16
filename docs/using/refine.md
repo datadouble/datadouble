@@ -536,8 +536,10 @@ never a fact, and a restarted session asks again.
 
 Some hook statements are rules in disguise: an `UPDATE` of one column of one
 table to one constant, such as `UPDATE crm.contacts SET status = 'active'
-WHERE status = 'admin'`. The session proposes each one as the rule that does
-the same in the open, citing the statement as evidence. `NULL` for every row
+WHERE status = 'admin'`. The session proposes a rule that does the same for
+each one, citing the statement as evidence. A rule shows with the spec's
+other rules, where people and the PII scan can see it, and SQL in a hook
+doesn't. `NULL` for every row
 becomes the `null` rule, any other value for every row the
 [`fixed`](../anonymization.md#fixed) rule, and a value for some rows an
 `expression` with the statement's condition as its `where`. When a person accepts the

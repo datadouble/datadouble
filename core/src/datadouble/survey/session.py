@@ -1211,9 +1211,10 @@ class Refine:
                         choice=proposal.choice,
                         evidence=(HookEvidence(hook=proposal.statement),),
                         reasoning=(
-                            f"{what} of {entry.file} sets {proposal.column.column} to one value"
-                            " and does nothing else, which a rule does in the open; accepting"
-                            " this takes the statement out of the hook"
+                            f"{what} of {entry.file} only sets {proposal.column.column} to one"
+                            " value. A rule does the same, and a rule shows with the spec's"
+                            " other rules, where people and the PII scan can see it. Accepting"
+                            " this replaces the hook's statement with the rule"
                         ),
                     )
                 )
