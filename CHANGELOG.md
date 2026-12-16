@@ -12,6 +12,12 @@ entry here says how to move to it.
 
 ## [0.3.2] - 2026-12-16
 
+A person's decision in the refine view now settles what it decides: it
+closes the other proposals on its channel and answers the questions about
+it, including those on the JSON paths inside a column it gives a rule. A
+spec that gives a path two rules offers them as buttons. Tabs show a count
+only when something waits.
+
 ### Fixed
 
 - **A person's decision closes the other proposals on its channel**
