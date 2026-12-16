@@ -9,7 +9,7 @@
 # the official PostgreSQL image with the extension added, so the source is
 # exactly the server the conformance spec's working image runs; installing the
 # extension from apt would upgrade PostgreSQL past it.
-FROM pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa
+FROM pgvector/pgvector:1.0.0-pg18-trixie@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d
 
 COPY --chmod=0644 roles.sql /docker-entrypoint-initdb.d/05-roles.sql
 ADD --chmod=0644 \

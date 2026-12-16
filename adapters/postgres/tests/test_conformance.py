@@ -54,8 +54,8 @@ if DSN_VARIABLE in os.environ:
 
 # Pagila's film_embedding table needs pgvector, which the plain image lacks.
 PGVECTOR = (
-    "pgvector/pgvector:0.8.7-pg18-trixie"
-    "@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa"
+    "pgvector/pgvector:1.0.0-pg18-trixie"
+    "@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d"
 )
 
 # Customers 1-40 with their rentals, those rentals' payments, referrals and
@@ -258,7 +258,7 @@ def test_the_image_lists_every_extension_version(tmp_path: Path) -> None:
     _, tools = _tooling(tmp_path)
     tooling = Tooling(runtime=tools.runtime, image=PGVECTOR)
     available = PostgresEngine().working(tmp_path / "scratch", tooling, "18.7").available() or ()
-    assert {("hstore", "1.4"), ("hstore", "1.8"), ("vector", "0.8.7")} <= {
+    assert {("hstore", "1.4"), ("hstore", "1.8"), ("vector", "1.0.0")} <= {
         (r.name, r.version) for r in available
     }
     assert {r.kind for r in available} == {RequirementKind.EXTENSION}
