@@ -800,7 +800,7 @@ function tallyPills(node, open) {
   if (open) {
     return [];
   }
-  return model.ATTENTION.filter((id) => (node.tally[id] ?? 0) > 0).map((id) => pill(id, `${model.statusInfo(id).icon} ${node.tally[id]}`));
+  return model.ATTENTION.filter((id) => (node.tally[id] ?? 0) > 0).map((id) => pill(id, model.tallyWords(node, id)));
 }
 
 function nodeRow(row) {
@@ -830,7 +830,7 @@ function nodeRow(row) {
     ...tallyPills(node, row.open),
     claim ? el("span", { class: "pill ai", title: `${model.describeActor(claim.actor)} is working on it${claim.note ? `: ${claim.note}` : ""}` }, "⚑ claimed") : null,
     locked ? el("span", { class: "pill", title: "A lock holds a decision here" }, "🔒 locked") : null,
-    status !== "question" && (node.summary?.questions ?? []).length > 0 ? pill("question", `? ${node.summary.questions.length}`) : null,
+    (node.summary?.questions ?? []).length > 0 ? pill("question", `? ${node.summary.questions.length}`) : null,
     summary.proposed ? [summary.text ? `${summary.text} → ` : "→ ", el("b", {}, summary.proposed)] : [summary.text, summary.by ? el("span", { class: summary.warn ? "by warn" : "by" }, ` · ${summary.by}`) : null],
   ];
   const actions = node.key === null ? [] : model.rowActions(node, model.roleAt(state.me, node.key));

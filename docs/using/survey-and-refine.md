@@ -254,7 +254,11 @@ When more than one applies, the first in this list wins:
 | Unreviewed | ◇ | Only the survey, the session or an agent accepted its decision, or nobody decided and the row says what a build does instead. |
 | Accepted | ✓ | A person decided it, or a policy a person accepted did. |
 | From spec | ≡ | Its decision came from a hand-written spec, and nobody has confirmed it yet. |
-| Excluded | ⊘ | Its table is excluded, so it needs nothing. |
+| Excluded | ⊘ | It, or its table, is excluded, so no build copies it. Whatever waits there counts here. |
+
+An excluded table, and everything in it, is Excluded whatever else is
+open there, so unchecking Excluded hides it. Its questions and proposals
+stay open, and its rows and details still show them.
 
 The first five wait for a person, and their toggles are on by default.
 The toolbar has a toggle per status.
@@ -289,7 +293,9 @@ table a pattern excludes, and `keep real · default` a column nobody
 decided, whose real values a build copies. An arrow appears only when an
 open proposal would change what happens, as in `keep → exclude`. A closed
 table shows how many rows of each waiting status are below it, such as
-`◇ 4`.
+`◇ 4`; its question count says the questions are on its columns, as
+`? 1 in columns`. A row with an open question shows a `?` pill of its own,
+open or closed.
 
 A subject nobody decided blocks nothing, since a build already keeps a
 table with no disposition and copies a column with no handling as it is.
@@ -304,7 +310,7 @@ Each row's buttons do the common things without opening it:
 
 - ✓ confirms what the row says, or accepts the proposal its arrow shows;
 - ✕ rejects the newest proposal;
-- ↳ answers a question;
+- **? Answer** answers a question, and carries the same `?` as the row's pill;
 - ✦ asks the judge to propose a handling, on a column with none;
 - ✎ changes it.
 

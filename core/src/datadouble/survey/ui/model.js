@@ -368,7 +368,7 @@ export const STATUSES = [
   { id: "unreviewed", icon: "◇", label: "Unreviewed", help: "Accepted by the session or an agent, or kept because nobody decided, and no person has looked" },
   { id: "accepted", icon: "✓", label: "Accepted", help: "A person accepted it" },
   { id: "adopted", icon: "≡", label: "From spec", help: "Adopted from the spec the survey started from, not yet confirmed" },
-  { id: "excluded", icon: "⊘", label: "Excluded", help: "The table is left out of the copy" },
+  { id: "excluded", icon: "⊘", label: "Excluded", help: "The table is left out of the copy, with whatever waits in it" },
 ];
 
 const ORDER = STATUSES.map((status) => status.id);
@@ -393,11 +393,17 @@ function moreUrgent(a, b) {
 
 /**
  * A subject's status: the most urgent that applies. A table that is left
- * out, and the columns in it, read as excluded unless something about them
- * waits for a person. A database or schema has no status of its own.
+ * out, and everything in it, reads as excluded whatever waits there: no
+ * build copies it, so its questions, proposals and unreviewed decisions
+ * count under Excluded, and hide with it. A database or schema has no
+ * status of its own.
  */
 export function statusOf(node) {
   const summary = node.summary;
+  const table = tableOf(node);
+  if (table !== null && dispositionOf(table) === "exclude") {
+    return "excluded";
+  }
   if (summary !== null) {
     if (summary.questions.length > 0) {
       return "question";
@@ -417,10 +423,6 @@ export function statusOf(node) {
   }
   if (node.kept !== null && node.kept !== undefined) {
     return "unreviewed";
-  }
-  const table = tableOf(node);
-  if (table !== null && dispositionOf(table) === "exclude") {
-    return "excluded";
   }
   if (summary !== null && Object.keys(summary.current).length > 0) {
     return summary.adopted.length > 0 ? "adopted" : "accepted";
@@ -543,6 +545,17 @@ function count(node) {
   node.kept = ["table", "column", "path"].includes(node.level) ? keptOf(node) : null;
   node.status = node.level === "root" || node.level === "database" || node.level === "schema" ? null : statusOf(node);
   node.worst = moreUrgent(node.status, worst);
+}
+
+/**
+ * The words on a closed row's pill for what waits below it, such as `◇ 3`.
+ * A table's questions are on its columns or paths, not the table, whose own
+ * Questions card may say none are open, so its question pill says so:
+ * `? 1 in columns`.
+ */
+export function tallyWords(node, status) {
+  const words = `${statusInfo(status).icon} ${node.tally[status]}`;
+  return node.level === "table" && status === "question" ? `${words} in columns` : words;
 }
 
 // The view, as the URL's hash names it
@@ -882,7 +895,7 @@ export function rowActions(node, role) {
     actions.push({ action: "accept", icon: "✓", label: `${verb} ${what}` }, { action: "reject", icon: "✕", label: `Reject ${what}` });
   }
   if ((summary?.questions ?? []).length > 0) {
-    actions.push({ action: "answer", icon: "↳", label: "Answer the question" });
+    actions.push({ action: "answer", icon: "? Answer", label: "Answer the question" });
   }
   if (confirmable(node) && proposal === null && decides) {
     const what = node.level === "table" ? "keep" : "keep real";
