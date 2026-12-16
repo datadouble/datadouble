@@ -10,6 +10,12 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+Salesforce sources can now be surveyed, and the adapter works for the
+read-only user its README asks for, on orgs with thousands of fields. Copies
+of Salesforce sources no longer keep real values in fields the org builds
+from others. Several entries are breaking for Salesforce specs: write every
+Salesforce lock again, and rebuild any Salesforce image.
+
 ### Security
 
 - **BREAKING: Salesforce copies leave out fields the org derives, which kept
@@ -42,20 +48,33 @@ entry here says how to move to it.
   their names must add a rule on `Account.Name`. The rule applies to every
   account, so business accounts get fake names too.
 
+- **A survey no longer loses the rules of a spec file whose `name` doesn't
+  match the file** ([#371](https://github.com/datadouble/datadouble/issues/371)).
+  With `crm-all.yml` saying `name: patest`, the survey counted the file's
+  rules as covered, proposed none of its own for those columns, and rendered
+  `crm-all.yml` without them, so a build from it copied real values. A survey
+  now refuses such a `--spec`, or such a `<pipeline>-all.yml`, before it
+  profiles. Rendering, in a survey, a refine session or a pull, refuses to
+  write over a file that holds another spec's name. Rename the file, or set
+  its `name` to the size it holds.
+
+- **A spec file whose size is waiting for a decision takes the rules the
+  survey accepted, and a pull never drops a rule nobody decided on**
+  ([#372](https://github.com/datadouble/datadouble/issues/372)).
+  When a survey's size `all` differed from the seeds in `<pipeline>-all.yml`,
+  the survey accepted neither and left the file unchanged, without the rules
+  it had just accepted. The same happened to any size drift proposed from its
+  file that nobody had accepted, in a survey, a refine session or a pull.
+  Such a file now keeps its own `extends`, seeds and `subset.follow`, and
+  takes the accepted dispositions, rules and references, so pulling an
+  existing survey can add them to files it left alone before. A pull also
+  refuses to take a column's rule, or a table in `exclude` or
+  `structure_only`, out of a spec file when the survey has no decision or
+  question about it, such as a rule added by hand while the session ran. It
+  names each entry and writes nothing. Propose the entry in the session, or
+  take it out of the file, and pull again.
+
 ### Added
-
-- **Surveys flag greetings as people's names**
-  ([#379](https://github.com/datadouble/datadouble/issues/379)).
-  A text column called a greeting, such as a household's
-  `Formal_Greeting__c`, or a qualified salutation, such as
-  `mailing_salutation`, now takes the name hint, so a survey proposes a
-  `faker: name` rule for it.
-
-- **Salesforce images name the namespace of each record type**
-  ([#368](https://github.com/datadouble/datadouble/issues/368), decision 348).
-  `objects.json`'s `record_types` carry `namespace`, the managed package's
-  prefix or null, since a package's record type and the org's own can share a
-  developer name.
 
 - **Surveys profile Salesforce sources**
   ([#352](https://github.com/datadouble/datadouble/issues/352), decision 343).
@@ -71,78 +90,41 @@ entry here says how to move to it.
   limits each whole query, with all its pages, and a query that runs past it
   is skipped ([#361](https://github.com/datadouble/datadouble/issues/361)).
 
+- **Surveys give no name hints to columns chosen from a list**
+  ([#359](https://github.com/datadouble/datadouble/issues/359), decision 344).
+  Salesforce picklists such as `Opportunity.StageName` were suggested a fake
+  name because their API names end in `Name`. A column whose engine says it
+  holds only values from a list, as a restricted picklist does, now takes no
+  hints from its name or label. An unrestricted picklist accepts any text, so
+  it keeps them.
+
+- **Surveys flag greetings as people's names**
+  ([#379](https://github.com/datadouble/datadouble/issues/379)).
+  A text column called a greeting, such as a household's
+  `Formal_Greeting__c`, or a qualified salutation, such as
+  `mailing_salutation`, now takes the name hint, so a survey proposes a
+  `faker: name` rule for it.
+
 - **Salesforce images name their record types**
-  ([#356](https://github.com/datadouble/datadouble/issues/356), decision 341).
+  ([#356](https://github.com/datadouble/datadouble/issues/356), decision 341;
+  [#368](https://github.com/datadouble/datadouble/issues/368), decision 348).
   Records keep the source org's `RecordTypeId`, which means nothing in another
   org. `objects.json` now lists each record type of the image's objects by Id,
-  object and developer name, so a loader can map them to the target org's.
+  object, developer name and `namespace`, the managed package's prefix or
+  null, so a loader can map them to the target org's. A package's record type
+  and the org's own can share a developer name, which the namespace tells
+  apart.
 
 ### Fixed
 
-- **`lock` and `survey` work on Salesforce objects with over 2,000 fields in
-  total** ([#376](https://github.com/datadouble/datadouble/issues/376),
-  decision 376). The catalog asked the Tooling API for the fields of up to
-  100 objects at once, and Salesforce refuses an answer of over 2,000 rows
-  (`EXCEEDED_ID_LIMIT`). It now asks about fewer objects at a time.
-- **The specs a survey writes for Salesforce can be built**
-  ([#377](https://github.com/datadouble/datadouble/issues/377), decision 377).
-  They seed tables with `TRUE` and `FALSE`, which SOQL doesn't accept as a
-  condition, so a build failed with `MALFORMED_QUERY`. The adapter now reads
-  a seed or `when` that is exactly `TRUE` or `FALSE` as every record or none.
-  When Salesforce refuses another seed or `when`, the error names the object
-  and the setting.
-- **BREAKING: fakes fit the Salesforce fields they go in, and Salesforce locks
-  must be written again**
-  ([#378](https://github.com/datadouble/datadouble/issues/378), decision 378).
-  The catalog recorded a text field as plain `string`, so a fake could be
-  longer than its field and an org refused the record. It now records the
-  length, as `string(80)`, and replacements are cut to fit or fail the run, as
-  on the SQL engines. Every text field now differs from an existing lock, so a
-  build with the default `strict` fails with `column-changed` until you run
-  `datadouble lock` again. The catalog's fingerprint changes too. Nothing in
-  the spec has to change. Images built before still read; in new ones, the
-  column types in `objects.json` also carry the length.
-- **A `date_of_birth` fake in a text column takes the layout of the date it
-  replaces, and is never cut**
-  ([#378](https://github.com/datadouble/datadouble/issues/378), decision 378).
-  On every engine, a text column of dates such as `25021990` or `25/02/1990`
-  got `1957-09-14`, or `1957-09-` where that didn't fit. It now gets
-  `14091957` or `14/09/1957`. A value in no layout the fake can follow still
-  gets an ISO date, and the run fails, naming the column, if that doesn't fit.
-  Columns that hold ISO dates get the same fakes as before.
-- **A survey no longer loses the rules of a spec file whose `name` doesn't
-  match the file** ([#371](https://github.com/datadouble/datadouble/issues/371)).
-  With `crm-all.yml` saying `name: patest`, the survey counted the file's
-  rules as covered, proposed none of its own for those columns, and rendered
-  `crm-all.yml` without them. A survey now refuses such a `--spec`, or such a
-  `<pipeline>-all.yml`, before it profiles. Rendering, in a survey, a refine
-  session or a pull, refuses to write over a file that holds another spec's
-  name. Rename the file, or set its `name` to the size it holds.
-- **A spec file whose size is waiting for a decision now takes the rules the
-  survey accepted** ([#372](https://github.com/datadouble/datadouble/issues/372)).
-  When a survey's size `all` differed from the seeds in `<pipeline>-all.yml`,
-  the survey accepted neither and left the file unchanged, without the rules
-  it had just accepted. The same happened to any size drift proposed from its
-  file that nobody had accepted, in a survey, a refine session or a pull.
-  Such a file now keeps its own `extends`, seeds and `subset.follow`, and
-  takes the accepted dispositions, rules and references. Pulling an existing
-  survey can add them to files it left alone before. A pull now refuses to
-  take a column's rule, or a table in `exclude` or `structure_only`, out of
-  a spec file when the survey has no decision or question about it, such as
-  a rule added by hand while the session ran, for any size. It names each
-  entry and writes nothing. Propose the entry in the session, or take it out
-  of the file, and pull again.
-- **A Salesforce request that stalls once no longer fails a survey or a
-  build** ([#373](https://github.com/datadouble/datadouble/issues/373)).
-  A GET that times out, such as an object's describe, is sent again up to
-  twice more, while its time limit allows. Requests that change something
-  aren't sent again.
-- **With Person Accounts on, a read-only Salesforce user's copies keep
-  `Account.Name`** ([#367](https://github.com/datadouble/datadouble/issues/367),
-  decision 347). The catalog kept a compound field only when the describe
-  said the connecting user could set it, so for a read-only user it dropped
-  `Account.Name` from every account. It now keeps a compound field that
-  names itself as its compound, as `Account.Name` does for every user.
+- **A read-only Salesforce user gets a catalog with objects in it**
+  ([#365](https://github.com/datadouble/datadouble/issues/365), decision 345).
+  The catalog kept only objects the connecting user could create, so for the
+  read-only user the README asks for, it left out most objects, and `lock`
+  and `survey` carried on without a message. It now keeps objects that anyone
+  can create, asking the Tooling API's `EntityDefinition` about those the
+  user can't. A pattern in the connection's `objects` that keeps no object
+  now fails, saying why each object it matched was left out.
 
 - **A Salesforce user who can't list the installed packages can lock and
   survey** ([#366](https://github.com/datadouble/datadouble/issues/366),
@@ -155,22 +137,45 @@ entry here says how to move to it.
   that runs the builds: an admin's lock lists packages a read-only user can't
   see, so strict mode fails when the other user checks it.
 
-- **A read-only Salesforce user gets a catalog with objects in it**
-  ([#365](https://github.com/datadouble/datadouble/issues/365), decision 345).
-  The catalog kept only objects the connecting user could create, so for the
-  read-only user the README asks for it was empty, and `lock` and `survey`
-  carried on without a message. It now keeps objects that anyone can create,
-  asking the Tooling API's `EntityDefinition` about those the user can't. A
-  pattern in the connection's `objects` that keeps no object now fails,
-  saying why each object it matched was left out.
+- **With Person Accounts on, a read-only Salesforce user's copies keep
+  `Account.Name`** ([#367](https://github.com/datadouble/datadouble/issues/367),
+  decision 347). The catalog kept a compound field only when the describe
+  said the connecting user could set it, so for a read-only user it dropped
+  `Account.Name` from every account. It now keeps a compound field that
+  names itself as its compound, as `Account.Name` does for every user.
 
-- **A survey can start the built-in span model with the Docker runtime**
-  ([#357](https://github.com/datadouble/datadouble/issues/357), decision 342).
-  The runtime failed on any container that named no command, as the span
-  model's doesn't, instead of running the image's entrypoint. The default
-  image, `ghcr.io/datadouble/span-model:latest`, isn't published yet: build it
-  from `images/span-model`, as [choosing
-  models](docs/using/choosing-models.md#default) says.
+- **`lock` and `survey` work on Salesforce objects with over 2,000 fields in
+  total** ([#376](https://github.com/datadouble/datadouble/issues/376),
+  decision 376). The catalog asked the Tooling API for the fields of up to
+  100 objects at once, and Salesforce refuses an answer of over 2,000 rows
+  (`EXCEEDED_ID_LIMIT`). It now asks about fewer objects at a time.
+
+- **The specs a survey writes for Salesforce can be built**
+  ([#377](https://github.com/datadouble/datadouble/issues/377), decision 377).
+  They seed tables with `TRUE` and `FALSE`, which SOQL doesn't accept as a
+  condition, so a build failed with `MALFORMED_QUERY`. The adapter now reads
+  a seed or `when` that is exactly `TRUE` or `FALSE` as every record or none.
+  When Salesforce refuses another seed or `when` as malformed, the error
+  names the object and the setting. Any other refusal, such as an expired
+  session, keeps its own error.
+
+- **BREAKING: fakes fit the Salesforce fields they go in, and Salesforce locks
+  must be written again**
+  ([#378](https://github.com/datadouble/datadouble/issues/378), decision 378).
+  The catalog recorded a text field as plain `string`, so a fake could be
+  longer than its field and an org refused the record. It now records the
+  length, as `string(80)`, and replacements are cut to fit or fail the run, as
+  on the SQL engines. Every text field now differs from an existing lock, so a
+  build with the default `strict` fails with `column-changed` until you run
+  `datadouble lock` again. The catalog's fingerprint changes too. Nothing in
+  the spec has to change. In new images, the column types in `objects.json`
+  also carry the length.
+
+- **A Salesforce request that stalls once no longer fails a survey or a
+  build** ([#373](https://github.com/datadouble/datadouble/issues/373)).
+  A GET that times out, such as an object's describe, is sent again up to
+  twice more, while its time limit allows. Requests that change something
+  aren't sent again.
 
 - **`fetch` stages Salesforce images**
   ([#351](https://github.com/datadouble/datadouble/issues/351), decision 339).
@@ -180,21 +185,35 @@ entry here says how to move to it.
   physical images, and `logical` otherwise, with the same signature and hash
   checks.
 
-- **Surveys give no name hints to columns chosen from a list**
-  ([#359](https://github.com/datadouble/datadouble/issues/359), decision 344).
-  Salesforce picklists such as `Opportunity.StageName` were suggested a fake
-  name because their API names end in `Name`. A column whose engine says it
-  holds only values from a list, as a restricted picklist does, now takes no
-  hints from its name or label. An unrestricted picklist accepts any text, so
-  it keeps them.
+- **A survey can start the built-in span model with the Docker runtime**
+  ([#357](https://github.com/datadouble/datadouble/issues/357), decision 342).
+  The runtime failed on any container that named no command, as the span
+  model's doesn't, instead of running the image's entrypoint. The default
+  image, `ghcr.io/datadouble/span-model:latest`, isn't published yet: build it
+  from `images/span-model`, as [choosing
+  models](docs/using/choosing-models.md#default) says.
 
 ### Changed
 
+- **A `date_of_birth` fake in a text column takes the layout of the date it
+  replaces, and is never cut**
+  ([#378](https://github.com/datadouble/datadouble/issues/378), decision 378).
+  On every engine, a text column of dates such as `25021990` or `25/02/1990`
+  got `1957-09-14`, or `1957-09-` where that didn't fit. It now gets
+  `14091957` or `14/09/1957`. A value in no layout the fake can follow still
+  gets an ISO date, and the run fails, naming the column, if that doesn't fit.
+  Columns that hold ISO dates get the same fakes as before.
+
 - **A Salesforce spec needs no `runtime`**
   ([#353](https://github.com/datadouble/datadouble/issues/353), decision 340).
-  The adapter starts no containers, yet a build needed `runtime: {docker: {}}`
+  The adapter starts no containers, yet a build needed a Docker `runtime`
   and the Docker socket. A spec without `runtime` now builds, and only a step
   that does need a container, such as starting a model server, asks for one.
+
+- **Dependency updates.** cryptography 51.0.1, whose wheels are built with
+  OpenSSL 4.1.1; psycopg 3.3.10; boto3 1.45; elastic-transport 9.6; pyjwt
+  2.15.1 or later; uv 0.13.15 in the image; and newer development tools,
+  GitHub Actions and test images.
 
 ## [0.2.1] - 2026-12-13
 
