@@ -1,0 +1,27 @@
+.github/workflows/ci.yml
+  s_41bda92defa539::t_35d602e3f46796 709-712
+.gitignore
+  s_41bda92defa539::t_6b0c44ad777f6d 11
+Makefile
+  s_41bda92defa539::t_f3550e7d6eb932 4,41-45
+TESTING.md
+  s_41bda92defa539::t_bee44915d03892 25
+sonar-project.properties
+  s_41bda92defa539::t_44be1779627800 12-15
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.3",
+  "base_commit_sha": "c3c2379312a3a3c88384e17c850211123c04ac2c",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
