@@ -398,8 +398,8 @@ optional where the body column says so; everywhere else it is required.
 | --- | --- | --- | --- |
 | `POST /decisions` | `subject`, `choice`, optional `rests_on` and `evidence` | `decision.proposed`, or `decision.supported` when an open proposal on the subject's channel makes the same choice | the subject |
 | `POST /decisions/{id}/amend` | `choice`, optional `rests_on` and `evidence` | `decision.amended` | the decision's subject |
-| `POST /decisions/{id}/accept` | optional `reasoning` | `decision.accepted` | the decision's subject |
-| `POST /decisions/{id}/confirm` | optional `reasoning` | `decision.confirmed` | the decision's subject |
+| `POST /decisions/{id}/accept` | optional `reasoning` | `decision.accepted`, and for a person, `decision.rejected` for each other open proposal on its channel | the decision's subject |
+| `POST /decisions/{id}/confirm` | optional `reasoning` | `decision.confirmed`, and for a person, `decision.rejected` for each other open proposal on its channel | the decision's subject |
 | `POST /decisions/{id}/reject` | | `decision.rejected` | the decision's subject |
 | `POST /decisions/{id}/supersede` | optional `by`, the decision that replaces it | `decision.superseded` | the decision's subject |
 | `POST /questions` | `question`, optional `subject`, `to` and `about` | `question.asked` | the subject, or the survey |
@@ -412,7 +412,7 @@ optional where the body column says so; everywhere else it is required.
 | `POST /code/{name}/remove` | | `code.removed`, then contradictions of every use | the code key |
 | `POST /code/uses` | `subject` (the code key at its current revision), `uses` | a fact for each use | the code key |
 | `POST /close` | | `session.closed` | the survey |
-| `POST /changes` | `subject`, `choice`, optional `reasoning`, `rests_on` and `evidence` | `decision.proposed`, `decision.superseded` if the subject had a decision, `decision.accepted` | the subject |
+| `POST /changes` | `subject`, `choice`, optional `reasoning`, `rests_on` and `evidence` | `decision.proposed`, `decision.superseded` if the subject had a decision, `decision.accepted`, and for a person, `decision.rejected` for each other open proposal on its channel | the subject |
 | `POST /changes/{id}/undo` | optional `reasoning` | the events that put back what change `id` replaced | the change's subject |
 | `POST /sizes` | `name`, optional `extends`, `seeds`, `follow` and `reasoning` | as `POST /changes`, for `size/NAME` | the size |
 | `POST /sizes/remove` | `name`, optional `reasoning` | `decision.superseded` | the size |

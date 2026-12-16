@@ -19,7 +19,7 @@ from test_survey_adopt import CUSTOMERS, FIXTURES, NAMES, options
 from test_survey_inquiries import Source
 from test_survey_mcp import Tool, drive, listed_at, tool_object
 from test_survey_serve import served
-from test_survey_session import ANA, BEN, MAPPER, NEW, NULLED, Rows
+from test_survey_session import ANA, BEN, FAKE_EMAIL, MAPPER, NEW, NULLED, Rows
 
 from datadouble.classify import Judged
 from datadouble.names import ColumnName
@@ -51,6 +51,7 @@ from datadouble.survey.model import (
     KeyContext,
     Method,
     QuestionAsked,
+    RelationsChoice,
     Role,
     ShapeFact,
     VerdictFact,
@@ -946,3 +947,44 @@ def test_a_person_s_decision_answers_the_survey_s_question_about_it(
     assert reinstated.id == judged
     assert refine.state.questions[asked[column]].answer is not None
     assert refine.state.questions[again].answer is None
+
+
+def test_a_person_s_decision_closes_the_other_proposals_on_its_channel(
+    client: httpx.Client, refine: Refine
+) -> None:
+    column = ColumnKey(TableKey(("crm", "contacts")), ColumnName("slogan"))
+    other = refine.record(
+        DecisionProposed(actor=sessions.SURVEY_ACTOR, subject=column, choice=FAKE_EMAIL)
+    )
+    same = refine.record(DecisionProposed(actor=ACTOR, subject=column, choice=NULLED)).seq
+    parent = ColumnKey(TableKey(("crm", "accounts")), ColumnName("id"))
+    linked = refine.record(
+        DecisionProposed(actor=ACTOR, subject=column, choice=RelationsChoice(parent=parent))
+    ).seq
+    # A session's decision closes nothing.
+    held = refine.record(DecisionProposed(actor=ACTOR, subject=column, choice=NULLED)).seq
+    refine.record(DecisionAccepted(actor=ACTOR, subject=column, decision=held))
+    assert refine.state.decisions[other.seq].status is DecisionStatus.PROPOSED
+    assert refine.state.decisions[same].status is DecisionStatus.PROPOSED
+    # A person's confirmation does: each proposal on the handling channel is
+    # rejected, saying whether the person decided the same or otherwise.
+    call(client, f"/decisions/{held}/confirm", str(column))
+    otherwise = refine.state.decisions[other.seq]
+    assert otherwise.status is DecisionStatus.REJECTED
+    assert otherwise.decided_by == ACTOR
+    rejections = {
+        event.decision: event.reasoning
+        for event in refine.survey.events
+        if isinstance(event, DecisionRejected)
+    }
+    assert str(rejections[other.seq]).startswith("ana@example.com decided otherwise (the handling")
+    assert str(rejections[same]).startswith("ana@example.com decided the same (the handling")
+    # A proposal on another channel stays open.
+    assert refine.state.decisions[linked].status is DecisionStatus.PROPOSED
+    # A person's change closes a proposal made after the last decision.
+    late = refine.record(
+        DecisionProposed(actor=sessions.SURVEY_ACTOR, subject=column, choice=FAKE_EMAIL)
+    )
+    choose(client, str(column), {"channel": "handling", "method": "keep_real"})
+    assert refine.state.decisions[late.seq].status is DecisionStatus.REJECTED
+    same_on_replay(refine)

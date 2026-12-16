@@ -2784,18 +2784,21 @@ class Refine:
             )
 
     def _settled(self, event: DecisionAccepted | DecisionConfirmed) -> None:
-        """Answer the survey's open questions on a subject a person just decided.
+        """Settle what a person's decision on a subject's channel leaves open.
 
-        The survey asks about a table's disposition, or a column's or JSON
-        path's handling, when it can't settle it. A person who accepts or
-        confirms a decision on that channel has answered it, so the session
-        answers those questions for them, naming the decision. An undo is not
-        an answer, and questions people or agents asked stay open.
+        A person who accepts or confirms a decision has decided the channel,
+        so every other proposal on it is closed: the session rejects each one,
+        saying whether the person decided the same or otherwise. The survey
+        also asks about a table's disposition, or a column's or JSON path's
+        handling, when it can't settle it; the session answers those
+        questions, naming the decision. An undo settles nothing, and
+        questions people or agents asked stay open.
         """
         if event.actor.kind is not ActorKind.HUMAN or getattr(event, "undoes", None) is not None:
             return
         record = self.state.decisions[event.decision]
         subject = self.state.resolve(record.subject)
+        self._close_proposals(event.actor, record, subject)
         channel = Channel.DISPOSITION if isinstance(subject, TableKey) else Channel.HANDLING
         choice = record.choice
         if (
@@ -2817,6 +2820,27 @@ class Refine:
                     answer=f"{event.actor.id} decided its {channel}: {_in_words(choice)}"
                     f" ({record.named})",
                     reasoning="a person decided what the question asked",
+                )
+            )
+
+    def _close_proposals(self, person: Actor, record: DecisionRecord, subject: SubjectKey) -> None:
+        """Reject the other open proposals on the channel ``person`` decided with ``record``."""
+        found = self.state.subject(subject)
+        for seq in () if found is None else sorted(found.decisions):
+            proposal = self.state.decisions[seq]
+            if (
+                seq == record.id
+                or proposal.status is not DecisionStatus.PROPOSED
+                or proposal.channel is not record.channel
+            ):
+                continue
+            how = "the same" if proposal.choice == record.choice else "otherwise"
+            self._append(
+                DecisionRejected(
+                    actor=self.actor,
+                    subject=subject,
+                    decision=seq,
+                    reasoning=f"{person.id} decided {how} ({record.named})",
                 )
             )
 

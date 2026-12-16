@@ -10,6 +10,17 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A person's decision closes the other proposals on its channel**
+  ([#389](https://github.com/datadouble/datadouble/issues/389)). A proposal
+  stayed open beside a decision a person made instead, so a column the
+  survey proposed to fake and a person set to null read as `null → fake`
+  and still counted as Proposed. When a person accepts or confirms a
+  decision, the session now rejects every other open proposal on that
+  subject's channel, saying whether the person decided the same or
+  otherwise. A session's or an agent's decision closes nothing.
+
 ## [0.3.1] - 2026-12-16
 
 The refine view keeps excluded tables out of the way, shows a question the

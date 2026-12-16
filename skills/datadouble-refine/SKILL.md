@@ -179,8 +179,11 @@ a self-signed certificate, the fingerprint.
    first, and which of those they undid. A person may change a decision
    outright, or take back an acceptance or a rejection: don't propose again
    what a person just changed or undid unless new facts say otherwise, and
-   then say why. Adding and removing a code base are changes too
-   (`add_code`, `remove_code`); when one is undone, the code base's uses
+   then say why. When a person decides a subject's channel, the session
+   rejects every other open proposal on it, yours included, saying whether
+   the person decided the same or otherwise: that rejection is the person's
+   answer, so don't propose the same choice again. Adding and removing a
+   code base are changes too (`add_code`, `remove_code`); when one is undone, the code base's uses
    come or go with it, so read the subjects you cited them on again.
 11. **Repeat** until `list_subjects` is empty or holds only proposals
     waiting for a person. Then tell the person what you proposed and what is

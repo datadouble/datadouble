@@ -789,6 +789,17 @@ open, since only their asker knows what would settle them. An undo answers
 nothing, and undoing the decision leaves the answer in the log, where the
 history shows the decision it names was later undone.
 
+A person's decision also closes the other proposals on its channel. When a
+person accepts or confirms a decision on any channel of a subject, the
+session rejects every other open proposal there, so a proposal nobody acted
+on doesn't stay open beside the decision that replaced it. The rejection
+says whether the person decided the same or otherwise, and names their
+decision. So a column the survey proposed to fake, and that a person set to
+null instead, shows as null with nothing waiting. A session's or an agent's
+decision closes nothing, since no person has seen the proposals it would
+close, and neither does an undo. Proposals on the subject's other channels
+stay open.
+
 Confirming says an accepted decision a person didn't accept looks right:
 one adopted from the starting spec, or one the session or an agent
 accepted. It writes a `decision.confirmed` event and changes nothing in the
