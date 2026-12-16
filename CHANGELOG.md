@@ -10,6 +10,8 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-16
+
 ### Fixed
 
 - **A person's decision closes the other proposals on its channel**
