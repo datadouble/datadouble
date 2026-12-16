@@ -1298,6 +1298,21 @@ export function actionsFor(decision, decides) {
   return decision.review === "adopted" ? ["confirm"] : [];
 }
 
+/**
+ * What saving the rule a subject already has does, for a person who decides
+ * there. If the rule waits for review, saving reviews it, as "Looks right"
+ * does, and that settles the proposals open beside it. If it is reviewed
+ * already, saving rejects the open proposal, keeping the rule. Null when
+ * nothing waits, so saving changes nothing.
+ */
+export function keeping(live, proposal) {
+  const [review] = actionsFor(live, true);
+  if (review !== undefined) {
+    return { decision: live, action: review };
+  }
+  return proposal ? { decision: proposal, action: "reject" } : null;
+}
+
 /** A change in GET /changes, as the Changes drawer says it. */
 export function describeChange(change) {
   const subject = change.subject;
@@ -2184,4 +2199,23 @@ function describeBatchChange(change) {
 /** The words a subject's history adds to an event a batch wrote. */
 function inBatch(event) {
   return event.batch ? ` in a batch over ${event.batch.scope}${event.batch.filter ? ` (filter ${event.batch.filter})` : ""}` : "";
+}
+
+/**
+ * A refusal the session sent, put plainly for the notice: the subject the
+ * person has open called "this column" (or path, or table) rather than
+ * spelled out each time, a lead that says what went wrong, and the rest,
+ * if any, to show on request.
+ */
+export function plainError(what, message, key = null, noun = "subject") {
+  const here = (text) => (key ? text.split(key).join(`this ${noun}`) : text);
+  const said = here(message).trim();
+  const cut = said.search(/[.;:] /);
+  const lead = cut < 0 ? said : said.slice(0, cut);
+  const more = cut < 0 ? "" : said.slice(cut + 2).trim();
+  const sentence = (text) => {
+    const upper = text.charAt(0).toUpperCase() + text.slice(1);
+    return /[.!?]$/.test(upper) ? upper : `${upper}.`;
+  };
+  return { lead: `${here(what)}. ${sentence(lead)}`, more: more ? sentence(more) : "" };
 }

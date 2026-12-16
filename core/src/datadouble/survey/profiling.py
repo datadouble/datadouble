@@ -67,6 +67,7 @@ from datadouble.engine import (
     TableStats,
     utc,
 )
+from datadouble.jsonpath import Member, PathError, parse_path
 from datadouble.locales import Detector, packs
 from datadouble.names import ColumnName, SourceName, TableName
 from datadouble.pii import Detectors
@@ -486,6 +487,9 @@ class Gap(_Model):
     advised: ColumnName | None = None
     """The column the suggested rule goes on: the column itself, or a generated column's
     source. None when no rule fits, so a person has to decide."""
+    paths: dict[str, str] = Field(default_factory=dict)
+    """What was found at each JSON path the suggested paths rule names, in words, so
+    each path's decision gives only its own reasons."""
 
 
 class SizeEstimate(_Model):
@@ -1954,6 +1958,35 @@ _JUDGED_PATH_RULES: Mapping[Judged, PathRule] = {
 }
 
 
+_JUDGED_REFINED: Mapping[Judged, frozenset[Hint]] = {
+    Judged.PERSON: frozenset({Hint.FIRST_NAME, Hint.LAST_NAME, Hint.NAME}),
+    Judged.ADDRESS: frozenset({Hint.ADDRESS, Hint.CITY, Hint.POSTCODE}),
+    Judged.IP_ADDRESS: frozenset({Hint.IP}),
+}
+"""The hints a path's key can add to a judged kind, for a more precise faker."""
+
+
+def judged_path_rule(kind: Judged, path: str) -> PathRule:
+    """The rule for a JSON path judged ``kind``: the faker its key names, if it fits the kind.
+
+    ``$.contact.last_name`` judged a person gets ``last_name``, not ``name``,
+    as a column of that name does. A key that says nothing more keeps the
+    kind's own rule.
+    """
+    try:
+        steps = parse_path(path)
+    except PathError:
+        steps = ()
+    names = [step.name for step in steps if isinstance(step, Member)]
+    refined = _refined(kind, hints(names[-1])) if names else []
+    return FakerRule(faker=FAKERS[refined[0]]) if refined else _JUDGED_PATH_RULES[kind]
+
+
+def _refined(kind: Judged, found: Iterable[Hint]) -> list[Hint]:
+    """The hints a name gives that make a judged kind more precise, such as ``last-name``."""
+    return [hint for hint in found if hint in _JUDGED_REFINED.get(kind, frozenset())]
+
+
 def findings(verdicts: Mapping[tuple[str, str | None], ColumnVerdict], order: Sequence[str]) -> str:
     """What the model found in a table, for its progress line: names, kinds and confidences.
 
@@ -2016,7 +2049,8 @@ def _verdict_advice(found: Column, column: ColumnProfile, *, json_text: bool) ->
                 " addresses, scrub it with person and address, which the span model finds;"
                 " otherwise null it, rewrite it with an expression, or exclude the table",
             )
-        rule = suggest_rule(found, [_JUDGED_HINTS[best.kind]], json_text=json_text)
+        hinted = [*_refined(best.kind, column.hints), _JUDGED_HINTS[best.kind]]
+        rule = suggest_rule(found, hinted, json_text=json_text)
         if rule is None:
             return Advice(
                 column.column, None, "write an expression rule for it, or exclude the table"
@@ -2027,7 +2061,7 @@ def _verdict_advice(found: Column, column: ColumnProfile, *, json_text: bool) ->
     for verdict in _judged(column):
         path = verdict.path or ""
         if path not in rules and verdict.kind in _JUDGED_PATH_RULES and not _HIDDEN.search(path):
-            rules[path] = _JUDGED_PATH_RULES[verdict.kind]
+            rules[path] = judged_path_rule(verdict.kind, path)
     paths = PathsRule(paths=rules) if rules else None
     if paths is not None and misfit(found, paths, json_text=json_text) is None:
         return Advice(column.column, paths, f"add a {describe_rule(paths)} rule")
@@ -2168,13 +2202,7 @@ def _gap(profiled: TableProfile, column: ColumnProfile, advice: Advice) -> Gap:
         + f" (best score {label.max_score:.2f})"
         for label in column.labels
     )
-    parts.extend(
-        f"the model judged it {verdict.kind}"
-        + (f" at {verdict.path}" if verdict.path else "")
-        + f" (confidence {verdict.confidence:.2f}, {verdict.agreed} of {verdict.calls} calls)"
-        + (f": {verdict.reason}" if verdict.reason else "")
-        for verdict in _judged(column)
-    )
+    parts.extend(_judged_words(verdict, at=True) for verdict in _judged(column))
     hits = sum(column.signals.values())
     high = bool(column.signals) and (
         Signal.PAYMENT_CARD in column.signals
@@ -2190,7 +2218,44 @@ def _gap(profiled: TableProfile, column: ColumnProfile, advice: Advice) -> Gap:
         severity=Severity.HIGH if high else Severity.REVIEW,
         recommendation=advice.recommendation,
         advised=None if advice.rule is None else advice.column,
+        paths=_path_findings(column, advice.rule),
     )
+
+
+def _judged_words(verdict: ColumnVerdict, *, at: bool) -> str:
+    """A verdict in words, naming its path when ``at`` and it has one."""
+    return (
+        f"the model judged it {verdict.kind}"
+        + (f" at {verdict.path}" if at and verdict.path else "")
+        + f" (confidence {verdict.confidence:.2f}, {verdict.agreed} of {verdict.calls} calls)"
+        + (f": {verdict.reason}" if verdict.reason else "")
+    )
+
+
+def _path_findings(column: ColumnProfile, rule: Rule | None) -> dict[str, str]:
+    """What was found at each path ``rule`` names, if it is a paths rule: that path's only."""
+    if not isinstance(rule, PathsRule):
+        return {}
+    found: dict[str, str] = {}
+    for path in rule.paths:
+        parts = [
+            f"{kind} in {n} of {each.seen} sampled values"
+            for each in column.json_paths
+            if each.path == path
+            for kind, n in sorted(each.classes.items())
+            if kind in _PERSONAL_CLASSES
+        ]
+        parts.extend(
+            f"the model found {label.kind} in {label.hits} of {label.checked} values"
+            f" (best score {label.max_score:.2f})"
+            for label in column.labels
+            if label.path == path
+        )
+        parts.extend(
+            _judged_words(verdict, at=False) for verdict in _judged(column) if verdict.path == path
+        )
+        found[path] = "; ".join(parts)
+    return found
 
 
 def _suggested(found: Column, column: ColumnProfile, *, json_text: bool) -> Rule | None:

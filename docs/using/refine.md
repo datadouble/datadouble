@@ -1365,7 +1365,9 @@ What the details offer depends on your role at the subject. Someone who
 
 - **Accept** and **Reject** on a proposal, which names its proposer and
   anyone who proposed the same choice since, as its supporters. Rejecting
-  needs a reason, which the proposer reads; accepting doesn't.
+  needs a reason, which the proposer reads; accepting doesn't. Accepting a
+  proposal for a subject that already has a decision replaces that
+  decision, as a change does, and undo puts it back.
 - **Looks right** on a decision adopted from a starting spec, which
   [confirms](#change) it, **Confirm** on one that only an agent or the
   survey accepted, which makes it your decision, and **Accept again** on one
@@ -1375,6 +1377,9 @@ What the details offer depends on your role at the subject. Someone who
   rule's settings for the one picked, and an optional reason, except for
   `public_data`, which needs one: it says why the values are public, and the
   spec keeps it beside the column. Saving changes the subject in one step.
+  Saving the rule the subject already has reviews it, as **Looks right**
+  does, which closes the proposals beside it; if you reviewed it already,
+  saving rejects the open proposal and keeps the rule.
   When the subject has no handling yet and the judge read it as something
   personal or nobody has judged it, the form is open from the start, with
   nothing picked and the method a verdict suggests outlined.

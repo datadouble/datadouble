@@ -1482,13 +1482,29 @@ class Refine:
             return self._write(record.subject, request.if_version, event)
 
     def accept(self, caller: Caller, decision: int, request: Decide | Note) -> Written:
-        """Accept a proposed decision, reaffirm a stale one, or review a session's acceptance."""
+        """Accept a proposed decision, reaffirm a stale one, or review a session's acceptance.
+
+        A person who accepts a proposal for a subject that already has a
+        decision on its channel means to replace that decision: the session
+        changes the subject to the proposal's choice, as a change does, with
+        the proposal's grounds, and that closes the proposal.
+        """
         with self._mutex:
             record = self._decision(decision)
             _check_reason(record.choice, request.reasoning)
             rights.decide(self.state, caller, record, "accept")
             if record.status is DecisionStatus.PROPOSED:
                 self._unlocked(caller, record, "accept a decision")
+                current = self.state.decision(record.subject, record.channel)
+                if current is not None and caller.actor.kind is ActorKind.HUMAN:
+                    self._writable()
+                    self._check_version(record.subject, request.if_version)
+                    reasoning = request.reasoning or f"accepted {record.proposed_by.id}'s proposal"
+                    replacing = Decide(reasoning=reasoning, if_version=request.if_version)
+                    grounds = (record.rests_on, record.evidence)
+                    return self._choose(
+                        caller, record.subject, record.choice, replacing, grounds=grounds
+                    )
             self._check_disposition(record.subject, record.choice)
             event = DecisionAccepted(
                 actor=caller.actor,
@@ -1681,7 +1697,12 @@ class Refine:
             return self._choose(caller, request.subject, request.choice, request)
 
     def _choose(
-        self, caller: Caller, subject: SubjectKey, choice: Choice, request: Decide
+        self,
+        caller: Caller,
+        subject: SubjectKey,
+        choice: Choice,
+        request: Decide,
+        grounds: tuple[tuple[int, ...], tuple[Evidence, ...]] = ((), ()),
     ) -> Written:
         if caller.actor.kind is not ActorKind.HUMAN:
             message = (
@@ -1701,7 +1722,9 @@ class Refine:
                 " accept it again instead if it is stale"
             )
             raise RefusedError(message)
-        given = request if isinstance(request, Choose) else None
+        rests_on, evidence = (
+            (request.rests_on, request.evidence) if isinstance(request, Choose) else grounds
+        )
         reasoning = request.reasoning
         before = len(self.survey.events)
         with self.batched():
@@ -1710,8 +1733,8 @@ class Refine:
                     actor=caller.actor,
                     subject=subject,
                     choice=choice,
-                    rests_on=() if given is None else given.rests_on,
-                    evidence=() if given is None else given.evidence,
+                    rests_on=rests_on,
+                    evidence=evidence,
                     reasoning=reasoning,
                 )
             )

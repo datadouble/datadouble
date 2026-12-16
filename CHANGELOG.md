@@ -10,6 +10,32 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A judged JSON path or column gets the faker its name names**
+  ([#393](https://github.com/datadouble/datadouble/issues/393)). The survey
+  gave every JSON path the model judged a person `faker: name`, so a
+  `last_name` path that a starting spec already faked as `last_name` drew a
+  less precise proposal. A path's last key, or a column's name, now refines
+  the judged kind as a name hint does: `last_name` gets `last_name`, `zip`
+  judged an address gets `postcode`, and an IP address path gets `ipv4`.
+- **Accepting a proposal replaces the current decision.** Accepting a
+  proposal for a subject that already had a decision on its channel was
+  refused with "supersede it first". A person's acceptance now makes the
+  change in one step, and undo puts the old decision back. Refusals in the
+  refine view now say what went wrong in one line, call the open subject
+  "this column" or "this path", and keep the rest under Details. A decision
+  adopted from a starting spec is named that way in messages, not as one
+  that `unknown` proposed.
+- **Each JSON path gives its own reasons.** When the survey split a
+  column's paths rule into a decision per path, every path's reason was the
+  whole column's findings. Each now gives only what was found at it.
+- **Saving the rule a subject already has settles its proposals.** In the
+  refine view, saving the handling a subject already has said only that
+  nothing changed, and left the proposal beside it open. It now reviews the
+  rule, as Looks right does, or, if it is reviewed already, rejects the
+  proposal and keeps the rule.
+
 ## [0.3.2] - 2026-12-16
 
 A person's decision in the refine view now settles what it decides: it

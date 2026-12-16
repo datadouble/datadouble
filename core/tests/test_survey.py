@@ -804,7 +804,7 @@ def test_a_decision_goes_from_proposed_to_accepted_to_superseded(survey: Survey)
     assert state.unresolved().unreviewed == 0
     second = propose(survey, EMAIL, HASHED, rests_on=(first,))
     with pytest.raises(
-        RefusedError, match=r"on crm.contacts.email that .* is accepted .* supersede it first"
+        RefusedError, match=r"crm.contacts.email already has a handling: .* supersedes it first"
     ):
         accept(survey, EMAIL, second)
     survey.append(

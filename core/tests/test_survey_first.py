@@ -584,6 +584,8 @@ def test_a_models_labels_and_verdicts_are_facts(tmp_path: Path) -> None:
     assert decided is not None
     assert isinstance(decided.choice, HandlingChoice)
     assert decided.choice.method is Method.FAKE
+    # Each path's decision gives its own reasons, not the whole column's.
+    assert decided.reasoning == "email in 12 of 12 sampled values (high finding)"
 
 
 def test_the_operator_without_a_user_name(monkeypatch: pytest.MonkeyPatch) -> None:

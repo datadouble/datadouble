@@ -95,7 +95,11 @@ finding.
 
 The survey turns each personal kind into a handling decision, as it does for
 a name hint. `person` suggests `faker: name`, so the same person gets the same
-fake name in every table. `credential` suggests a `hash` rule, and
+fake name in every table, unless the column's name or a JSON path's last key
+says more: `last_name` judged `person` gets `faker: last_name`, `zip` judged
+`address` gets `faker: postcode`, and `client_ip` judged `ip_address` gets
+`faker: ipv4`. When the survey gives a column's JSON paths a rule each, each
+path's decision gives only what was found at that path as its reason. `credential` suggests a `hash` rule, and
 `free_text` suggests `scrub` for the patterns found in it, adding `person`
 and `address` when the span model also labelled names or addresses there.
 When nothing in it has a pattern or a label, the survey asks whether to

@@ -200,7 +200,12 @@ class DecisionRecord:
 
     @property
     def named(self) -> str:
-        """The decision in words, for messages: subject, channel, who proposed it, and when."""
+        """The decision in words, for messages: subject, channel, who proposed it, and when.
+
+        One adopted from a starting spec says so, since nobody proposed it in a session.
+        """
+        if self.adopted:
+            return f"the {self.channel} decision on {self.subject} from the starting spec"
         return (
             f"the {self.channel} decision on {self.subject} that {self.proposed_by.id} proposed"
             f" at {when(self.at)}"
@@ -1081,8 +1086,9 @@ class State:
             holder = self.current.get(slot)
             if holder is not None:
                 message = (
-                    f"{self.decisions[holder].named} is accepted for {record.subject}"
-                    f" {record.channel}; supersede it first"
+                    f"{record.subject} already has a {record.channel}:"
+                    f" {self.decisions[holder].named}. A person replaces it by accepting or"
+                    " making a change; anyone else supersedes it first"
                 )
                 raise RefusedError(message)
         elif record.status is not DecisionStatus.ACCEPTED or not (
