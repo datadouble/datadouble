@@ -909,9 +909,10 @@ A refine session doesn't take the list on trust. It parses each hook's SQL
 and says which hooks write a column they don't declare, and which it can't
 read. It also proposes a column rule for each statement that only sets one
 column to one value, such as `UPDATE orders SET gift_message = NULL` (the
-`null` rule) or `UPDATE customers SET ip = '0.0.0.0'` (a `fixed` rule): a rule
-does the same in the open, and accepting it takes the statement out of the
-hook.
+`null` rule) or `UPDATE customers SET ip = '0.0.0.0'` (a `fixed` rule). The
+rule does the same, and it shows with the spec's other rules, where people
+and the PII scan can see it. Accepting the rule replaces the hook's
+statement with it.
 
 ### Engines that don't run hooks
 

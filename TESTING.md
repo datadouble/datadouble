@@ -22,6 +22,7 @@ How Datadouble is checked, locally and in CI. Every pull request must pass
 | `make typecheck` | `mypy --strict` and `pyright` in strict mode | Host |
 | `make test` | Unit tests, with the 100% branch coverage gate on the core, the CI/CD adapters and scripts | Host |
 | `make test-js` | The refine session's web view: its pure JavaScript modules, with Node's built-in test runner and no packages, including a 5,000-column survey that must build and show fast | Host |
+| `make test-js-coverage` | The same tests, writing their coverage to `lcov.info` for SonarQube Cloud, which leaves out `app.js`, the page wiring with no unit tests | Host, and CI's `sonar` job |
 | `make test-integration` | The whole suite, integration and conformance tests included: every integration group in turn, then their combined coverage with the 100% gate on every package | Containers |
 | `make test-group GROUP=<name>` | One integration group, as its CI job runs it (`DOCKER=host` uses the host's Docker daemon) | Containers |
 | `make test-k8s`, `make test-btrfs` | The Kubernetes and btrfs adapters against k3s and a real btrfs filesystem (privileged) | Containers |

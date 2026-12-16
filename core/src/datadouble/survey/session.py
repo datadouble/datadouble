@@ -1211,9 +1211,10 @@ class Refine:
                         choice=proposal.choice,
                         evidence=(HookEvidence(hook=proposal.statement),),
                         reasoning=(
-                            f"{what} of {entry.file} sets {proposal.column.column} to one value"
-                            " and does nothing else, which a rule does in the open; accepting"
-                            " this takes the statement out of the hook"
+                            f"{what} of {entry.file} only sets {proposal.column.column} to one"
+                            " value. A rule does the same, and a rule shows with the spec's"
+                            " other rules, where people and the PII scan can see it. Accepting"
+                            " this replaces the hook's statement with the rule"
                         ),
                     )
                 )
@@ -2784,18 +2785,23 @@ class Refine:
             )
 
     def _settled(self, event: DecisionAccepted | DecisionConfirmed) -> None:
-        """Answer the survey's open questions on a subject a person just decided.
+        """Settle what a person's decision on a subject's channel leaves open.
 
-        The survey asks about a table's disposition, or a column's or JSON
-        path's handling, when it can't settle it. A person who accepts or
-        confirms a decision on that channel has answered it, so the session
-        answers those questions for them, naming the decision. An undo is not
-        an answer, and questions people or agents asked stay open.
+        A person who accepts or confirms a decision has decided the channel,
+        so every other proposal on it is closed: the session rejects each one,
+        saying whether the person decided the same or otherwise. The survey
+        also asks about a table's disposition, or a column's or JSON path's
+        handling, when it can't settle it, and a spec that gives a subject two
+        rules asks which it should have; the session answers those questions,
+        naming the decision. A rule for all of a column answers them for the
+        JSON paths inside it too, since it replaces their rules. An undo
+        settles nothing, and other questions people or agents asked stay open.
         """
         if event.actor.kind is not ActorKind.HUMAN or getattr(event, "undoes", None) is not None:
             return
         record = self.state.decisions[event.decision]
         subject = self.state.resolve(record.subject)
+        self._close_proposals(event.actor, record, subject)
         channel = Channel.DISPOSITION if isinstance(subject, TableKey) else Channel.HANDLING
         choice = record.choice
         if (
@@ -2804,19 +2810,52 @@ class Refine:
             or not isinstance(choice, DispositionChoice | HandlingChoice)
         ):
             return
+        what = f"{_in_words(choice)} ({record.named})"
+        settles = [(subject, f"{event.actor.id} decided its {channel}: {what}")]
+        if isinstance(subject, ColumnKey) and isinstance(choice, HandlingChoice) and choice.rule:
+            whole = f"{event.actor.id} decided all of {subject}: {what}"
+            settles += [
+                (key, whole)
+                for key in sorted(self.state.subjects, key=str)
+                if isinstance(key, PathKey) and self.state.resolve(key.column) == subject
+            ]
+        for key, answer in settles:
+            found = self.state.subject(key)
+            for seq in () if found is None else sorted(found.questions):
+                question = self.state.questions[seq]
+                if question.status is not QuestionStatus.OPEN or not (
+                    question.asked_by == SURVEY_ACTOR
+                    or any(offered.channel == channel for offered in question.choices)
+                ):
+                    continue
+                self._append(
+                    QuestionAnswered(
+                        actor=self.actor,
+                        subject=key,
+                        question=seq,
+                        answer=answer,
+                        reasoning="a person decided what the question asked",
+                    )
+                )
+
+    def _close_proposals(self, person: Actor, record: DecisionRecord, subject: SubjectKey) -> None:
+        """Reject the other open proposals on the channel ``person`` decided with ``record``."""
         found = self.state.subject(subject)
-        for seq in () if found is None else sorted(found.questions):
-            question = self.state.questions[seq]
-            if question.status is not QuestionStatus.OPEN or question.asked_by != SURVEY_ACTOR:
+        for seq in () if found is None else sorted(found.decisions):
+            proposal = self.state.decisions[seq]
+            if (
+                seq == record.id
+                or proposal.status is not DecisionStatus.PROPOSED
+                or proposal.channel is not record.channel
+            ):
                 continue
+            how = "the same" if proposal.choice == record.choice else "otherwise"
             self._append(
-                QuestionAnswered(
+                DecisionRejected(
                     actor=self.actor,
                     subject=subject,
-                    question=seq,
-                    answer=f"{event.actor.id} decided its {channel}: {_in_words(choice)}"
-                    f" ({record.named})",
-                    reasoning="a person decided what the question asked",
+                    decision=seq,
+                    reasoning=f"{person.id} decided {how} ({record.named})",
                 )
             )
 

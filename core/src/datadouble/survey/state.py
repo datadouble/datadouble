@@ -262,6 +262,7 @@ class QuestionRecord:
     at: dt.datetime
     status: QuestionStatus = QuestionStatus.OPEN
     answer: str | None = None
+    choices: tuple[Choice, ...] = ()
 
     @property
     def named(self) -> str:
@@ -1252,7 +1253,14 @@ class State:
 
             def asked() -> None:
                 self.questions[event.seq] = QuestionRecord(
-                    event.seq, subject, event.question, event.actor, event.to, event.about, event.at
+                    event.seq,
+                    subject,
+                    event.question,
+                    event.actor,
+                    event.to,
+                    event.about,
+                    event.at,
+                    choices=event.choices,
                 )
                 if subject is not None:
                     self._touch(subject, event.seq).questions.append(event.seq)

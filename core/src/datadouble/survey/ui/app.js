@@ -237,7 +237,9 @@ async function reloadDetails() {
 /** Keep a subject read on its own, and the table pattern that covers it, if it is a table. */
 function remember(detail) {
   const { events, facts, decisions, questions, inquiries, ...summary } = detail;
-  summary.questions = questions.filter((question) => question.status === "open").map((question) => question.id);
+  const open = questions.filter((question) => question.status === "open");
+  summary.questions = open.map((question) => question.id);
+  summary.choosing = Math.max(0, ...open.map((question) => (question.choices ?? []).length));
   summary.inquiries = inquiries.filter((inquiry) => inquiry.status === "running").map((inquiry) => inquiry.id);
   state.summaries.set(detail.key, summary);
   if (detail.covered) {
@@ -609,7 +611,7 @@ function renderTabs() {
           onkeydown: (event) => tabKeys(event, tabs, tab),
         },
         tab.label,
-        el("span", { class: `n${n === 0 ? " zero" : ""}`, title: model.TAB_COUNT_HELP[tab.id] ?? "", "aria-label": `${n} waiting for a person` }, String(n)),
+        n === 0 ? null : el("span", { class: "n", title: model.TAB_COUNT_HELP[tab.id] ?? "", "aria-label": `${n} waiting for a person` }, String(n)),
       );
     }),
   );
@@ -1595,6 +1597,32 @@ function timeCard(node, detail) {
 
 // Questions, decisions and history
 
+/**
+ * A button for each decision a question offers. Someone who decides here
+ * makes it, which answers the question; anyone else proposes it.
+ */
+function choicesOf(question, key) {
+  const choices = question.choices ?? [];
+  if (choices.length === 0) {
+    return null;
+  }
+  const decidesHere = decides(key);
+  return el(
+    "div",
+    { class: "actions" },
+    el("span", { class: "hint" }, decidesHere ? "Pick one:" : "Propose one:"),
+    choices.map((choice) => {
+      const words = model.describeChoice(choice);
+      const body = { subject: key, choice, reasoning: `Picked ${words} in answer to the question` };
+      return button(words, () =>
+        decidesHere
+          ? write("changes", body, key, `Set ${key} to ${words}`)
+          : write("decisions", body, key, `Proposed ${words} for ${key}`),
+      );
+    }),
+  );
+}
+
 function questionsCard(node, detail) {
   const key = node.key;
   const open = detail.questions.filter((question) => question.status === "open");
@@ -1612,6 +1640,7 @@ function questionsCard(node, detail) {
         { class: "decision" },
         el("div", {}, el("b", {}, "? "), question.question),
         el("div", { class: "hint" }, `asked by ${model.describeActor(question.asked_by)}${question.to ? `, to ${question.to}` : ""}`),
+        choicesOf(question, key),
         el("textarea", { focus: answerKey, "aria-label": `Answer to question ${question.id}`, value: state.drafts.get(answerKey) ?? "", oninput: (event) => state.drafts.set(answerKey, event.target.value) }),
         el(
           "div",

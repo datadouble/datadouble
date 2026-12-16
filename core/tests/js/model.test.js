@@ -671,6 +671,27 @@ test("a question addressed to deciders or owners needs that role to answer", () 
   assert.equal(model.mayAnswer({ to: null }, null), false);
 });
 
+test("a closed column's question pill says its questions are on its paths", () => {
+  const tree = model.buildTree(
+    [summary("crm.t", "table", null, { decided: { disposition: HUMAN } }), summary("crm.t.a", "column", "crm.t"), summary("crm.t.a:$.b", "path", "crm.t.a", { questions: [3] })],
+    2,
+  );
+  assert.equal(model.tallyWords(tree.nodes.get("crm.t.a"), "question"), "? 1 in paths");
+  assert.equal(model.tallyWords(tree.nodes.get("crm.t"), "question"), "? 1 in columns");
+});
+
+test("a path the spec gives two rules waits undecided, not kept real, until someone picks", () => {
+  const { nodes } = model.buildTree(
+    [summary("crm.t", "table", null, { decided: { disposition: HUMAN } }), summary("crm.t.a", "column", "crm.t"), summary("crm.t.a:$.b[*].c", "path", "crm.t.a", { questions: [3], choosing: 2 })],
+    2,
+  );
+  const path = nodes.get("crm.t.a:$.b[*].c");
+  assert.equal(path.kept, null);
+  assert.deepEqual(model.rowSummary(path), { text: "undecided", by: "2 rules in the spec", warn: true, proposed: null, pattern: null });
+  // Nothing to confirm and nothing to ask the judge: the question offers the rules.
+  assert.deepEqual(model.rowActions(path, "owner").map((action) => action.action), ["answer", "change"]);
+});
+
 test("a table a pattern decides links to the pattern, until it has a disposition of its own", () => {
   const covered = { pattern: "pattern/temp_*", glob: "temp_*", disposition: "exclude", decision: 4 };
   const { nodes } = model.buildTree(

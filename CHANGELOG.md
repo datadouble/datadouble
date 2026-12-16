@@ -10,6 +10,36 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A person's decision closes the other proposals on its channel**
+  ([#389](https://github.com/datadouble/datadouble/issues/389)). A proposal
+  stayed open beside a decision a person made instead, so a column the
+  survey proposed to fake and a person set to null read as `null → fake`
+  and still counted as Proposed. When a person accepts or confirms a
+  decision, the session now rejects every other open proposal on that
+  subject's channel, saying whether the person decided the same or
+  otherwise. A session's or an agent's decision closes nothing.
+- **A spec that gives a path two rules offers them as buttons.** A JSON
+  path written once with `.*` and once with `[*]`, or a column two sizes
+  handle differently, raised a question with only a text box, and its row
+  read `keep real · default` though a build uses the spec as written. The
+  question now lists each rule, as `choices` in the API and as buttons in
+  the web view. The row reads `undecided · 2 rules in the spec`. Picking a
+  rule, or any person's decision there, answers the question.
+- **A rule for a whole column answers the questions on its paths.** A
+  fixed value or a fake on a JSON column replaces its paths' rules, but
+  their questions stayed open. A person's rule for the column now answers
+  the survey's and the spec's questions on the paths inside it.
+- **A closed column says its questions are on its paths.** A column whose
+  JSON paths had a question showed `? 1`, and its own Questions card said
+  none were open. It now shows `? 1 in paths`, as a table shows
+  `? 1 in columns`.
+- **A tab where nothing waits shows no count.** Each tab counts what waits
+  for a person, so a Sizes tab with two settled sizes showed `0`, which
+  read as no sizes at all. A tab now shows its count only when something
+  waits.
+
 ## [0.3.1] - 2026-12-16
 
 The refine view keeps excluded tables out of the way, shows a question the

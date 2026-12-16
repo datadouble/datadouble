@@ -189,11 +189,23 @@ class _Drift:
     def parts(self) -> int:
         return self.state.header.table_parts
 
-    def ask(self, subject: SubjectKey | None, question: str) -> None:
+    def ask(
+        self, subject: SubjectKey | None, question: str, choices: Iterable[Choice] = ()
+    ) -> None:
+        """Ask about ``subject`` once, offering the decisions the files give it, if they differ."""
         for record in self.state.open_questions():
             if record.subject == subject and record.question == question:
                 return
-        self.questions.append(QuestionAsked(actor=UNKNOWN, subject=subject, question=question))
+        given = tuple(choices)
+        offered = [choice for at, choice in enumerate(given) if choice not in given[:at]]
+        self.questions.append(
+            QuestionAsked(
+                actor=UNKNOWN,
+                subject=subject,
+                question=question,
+                choices=tuple(offered) if len(offered) > 1 else (),
+            )
+        )
 
     def propose(
         self,
@@ -295,6 +307,10 @@ class _Drift:
                         f"{earlier[1]} gives {key} {earlier[0]} and {file} gives it"
                         f" {disposition}; a survey keeps one disposition for every size."
                         " Which should it be?",
+                        (
+                            DispositionChoice(disposition=earlier[0]),
+                            DispositionChoice(disposition=disposition),
+                        ),
                     )
         for key, (disposition, file) in sorted(found.items(), key=lambda entry: str(entry[0])):
             current = self.state.decision(key, Channel.DISPOSITION)
@@ -398,6 +414,7 @@ class _Drift:
                 " the same values, since .* and [*] are the same step. A survey holds one"
                 " rule a path, so rendering leaves the column as written. Which rule should"
                 " it have?",
+                (handling_of(rule.paths[spelling]) for spelling in spellings),
             )
         return twice
 
@@ -470,6 +487,7 @@ class _Drift:
                         key,
                         f"{earlier.what}, and {handling.what}; a survey keeps one handling for"
                         " every size. Which should it be?",
+                        (earlier.choice, handling.choice),
                     )
         for key, handling in sorted(found.items(), key=lambda entry: str(entry[0])):
             current = self.state.decision(key, Channel.HANDLING)

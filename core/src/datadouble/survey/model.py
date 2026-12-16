@@ -1193,6 +1193,9 @@ class QuestionAsked(_Free):
     """Who should answer; anyone may."""
     about: tuple[Seq, ...] = ()
     """Facts, decisions and questions the question is about."""
+    choices: tuple[Choice, ...] = ()
+    """The decisions it offers to choose between, if it offers any: a person
+    who decides its subject's channel answers it."""
 
 
 class QuestionAnswered(_Free):

@@ -536,8 +536,10 @@ never a fact, and a restarted session asks again.
 
 Some hook statements are rules in disguise: an `UPDATE` of one column of one
 table to one constant, such as `UPDATE crm.contacts SET status = 'active'
-WHERE status = 'admin'`. The session proposes each one as the rule that does
-the same in the open, citing the statement as evidence. `NULL` for every row
+WHERE status = 'admin'`. The session proposes a rule that does the same for
+each one, citing the statement as evidence. A rule shows with the spec's
+other rules, where people and the PII scan can see it, and SQL in a hook
+doesn't. `NULL` for every row
 becomes the `null` rule, any other value for every row the
 [`fixed`](../anonymization.md#fixed) rule, and a value for some rows an
 `expression` with the statement's condition as its `where`. When a person accepts the
@@ -784,10 +786,32 @@ but couldn't decide, or a table nothing has written to for a year. When a
 person accepts or confirms a decision on that subject's disposition or
 handling, by a change, an accepted proposal or a confirmation, that
 decision is the answer: the session answers the survey's open questions on
-the subject, naming the decision. Questions people and agents asked stay
-open, since only their asker knows what would settle them. An undo answers
+the subject, naming the decision. A spec can also leave a question, when it
+gives one subject two rules, such as a JSON path written once as `$.a.*.b`
+and once as `$.a[*].b`, or two sizes that handle a column differently. That
+question offers each rule as a button: someone who decides there picks one,
+which sets it and answers the question, and anyone else proposes it. Until
+then the row reads `undecided · 2 rules in the spec`, since a build uses the
+spec as written. A person's decision on the subject answers such a question
+too, whichever rule they choose. A rule for all of a column, such as a
+fixed value or a fake, replaces the rules of the JSON paths inside it, so
+it also answers the survey's and the spec's questions on those paths.
+Keeping the column's real values leaves its paths' rules, and their
+questions, as they were. Questions people and agents asked stay open,
+since only their asker knows what would settle them. An undo answers
 nothing, and undoing the decision leaves the answer in the log, where the
 history shows the decision it names was later undone.
+
+A person's decision also closes the other proposals on its channel. When a
+person accepts or confirms a decision on any channel of a subject, the
+session rejects every other open proposal there, so a proposal nobody acted
+on doesn't stay open beside the decision that replaced it. The rejection
+says whether the person decided the same or otherwise, and names their
+decision. So a column the survey proposed to fake, and that a person set to
+null instead, shows as null with nothing waiting. A session's or an agent's
+decision closes nothing, since no person has seen the proposals it would
+close, and neither does an undo. Proposals on the subject's other channels
+stay open.
 
 Confirming says an accepted decision a person didn't accept looks right:
 one adopted from the starting spec, or one the session or an agent
@@ -1217,7 +1241,7 @@ opens the claims, budgets, grants and locks.
 Below it are the tabs: **Schema**, **Sources**, **Sizes**, **Table
 patterns**, and, when the session has them, **Code** and **Hooks**. Each
 tab's count is how many of its items wait for a person, and its tooltip
-says what that means there. On Schema it is the tables, columns and paths
+says what that means there. A tab where nothing waits shows no count. On Schema it is the tables, columns and paths
 whose status is Question, Stale, Proposed, Unresolved or Unreviewed: the
 five toggles on by default, added up. On Sources it is the sources with a
 connection variable that isn't set; on Sizes and Table patterns, those with
@@ -1287,7 +1311,8 @@ by its column's. A column a hook rewrites is handled by the hook. A
 database or schema has no status of its own: a closed one shows how many of
 each status are below it. A closed table shows the same for its columns
 and paths, and its question count says where the questions are, as
-`? 1 in columns`, since the table's own Questions card may have none.
+`? 1 in columns`, since the table's own Questions card may have none. A
+closed column does the same for its JSON paths, as `? 1 in paths`.
 
 ### The Schema tab {#web-tree}
 

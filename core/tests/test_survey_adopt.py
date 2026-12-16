@@ -156,6 +156,11 @@ def test_a_new_survey_renders_its_specs_back_byte_for_byte(started: Refine) -> N
     questions = [question.subject for question in state.open_questions()]
     # The other is about a virtual reference a survey can't hold, which stays as written.
     assert questions == [PathKey(PAYLOAD, "$.answers[*].text"), None]
+    # The path's question offers each of its rules to pick from.
+    doubled, virtual = state.open_questions()
+    methods = [choice.method for choice in doubled.choices if isinstance(choice, HandlingChoice)]
+    assert methods == [Method.NULL, Method.SCRUB]
+    assert virtual.choices == ()
 
 
 def test_the_spec_files_are_recorded_and_cited(started: Refine) -> None:

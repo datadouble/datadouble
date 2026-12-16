@@ -323,12 +323,17 @@ export function reasonsOf(node) {
 
 /**
  * What a build does with a node nobody has decided, in words, or null when a
- * decision, a table pattern or a hook covers it. A build keeps a table with
+ * decision, a table pattern or a hook covers it, or when a question asks
+ * which of the spec's rules it should have: a build uses the spec as written
+ * until someone picks. A build keeps a table with
  * no disposition, and copies the real values of a column or JSON path of a
  * kept table with no handling. Such a node waits for a person to look, as an
  * unreviewed decision does, but blocks nothing.
  */
 export function keptOf(node) {
+  if ((node.summary?.choosing ?? 0) > 0) {
+    return null;
+  }
   if (node.level === "table") {
     return !hasCurrent(node.summary, "disposition") && node.covered === null ? "Kept: no disposition yet" : null;
   }
@@ -549,13 +554,14 @@ function count(node) {
 
 /**
  * The words on a closed row's pill for what waits below it, such as `◇ 3`.
- * A table's questions are on its columns or paths, not the table, whose own
- * Questions card may say none are open, so its question pill says so:
- * `? 1 in columns`.
+ * A table's questions are on its columns or paths, and a column's on its
+ * JSON paths, not on the row itself, whose own Questions card may say none
+ * are open, so its question pill says where: `? 1 in columns`, `? 1 in paths`.
  */
 export function tallyWords(node, status) {
   const words = `${statusInfo(status).icon} ${node.tally[status]}`;
-  return node.level === "table" && status === "question" ? `${words} in columns` : words;
+  const where = { table: "columns", column: "paths" }[node.level];
+  return where !== undefined && status === "question" ? `${words} in ${where}` : words;
 }
 
 // The view, as the URL's hash names it
@@ -851,6 +857,10 @@ export function rowSummary(node) {
     pattern = node.covered.glob;
   } else if (node.level !== "table" && hook !== undefined) {
     text = hook.label;
+  } else if ((node.summary?.choosing ?? 0) > 0) {
+    text = "undecided";
+    by = `${node.summary.choosing} rules in the spec`;
+    warn = true;
   } else if (node.kept) {
     text = node.level === "table" ? "keep" : "keep real";
     const judged = node.summary?.judged ?? null;

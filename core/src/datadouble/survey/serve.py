@@ -325,6 +325,7 @@ def _question(record: QuestionRecord) -> JsonValue:
         "asked_by": _dump(record.asked_by),
         "to": record.to,
         "about": list(record.about),
+        "choices": [_dump(choice) for choice in record.choices],
         "status": str(record.status),
         "answer": record.answer,
     }
@@ -540,6 +541,14 @@ def _summary(
         "questions": [
             seq for seq in record.questions if state.questions[seq].status is QuestionStatus.OPEN
         ],
+        "choosing": max(
+            (
+                len(state.questions[seq].choices)
+                for seq in record.questions
+                if state.questions[seq].status is QuestionStatus.OPEN
+            ),
+            default=0,
+        ),
         "inquiries": [seq for seq in record.inquiries if state.inquiries[seq].outcome is None],
         "unresolved": _unresolved(state, record),
         "judged": _judged(state, record),
@@ -600,6 +609,7 @@ def _unrecorded(key: SubjectKey, rewritten: _Rewritten) -> JsonValue:
         "unreviewed": [],
         "adopted": [],
         "questions": [],
+        "choosing": 0,
         "inquiries": [],
         "unresolved": False,
         "judged": None,

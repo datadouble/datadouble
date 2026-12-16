@@ -142,7 +142,8 @@ narrow the list:
 Each summary has the subject's `key`, its `kind` (`table`, `column`, `path`,
 `size`, `code`, `pattern` or `policy`), its `parent`, `version` and `aliases`, its `fact_count`,
 its `current` decision on each channel, the ids of its `proposed`, `stale`,
-`unreviewed` and `adopted` decisions, its open `questions`, its running `inquiries`,
+`unreviewed` and `adopted` decisions, its open `questions`, as `choosing`
+the most choices any of them offers (0 when none offers any), its running `inquiries`,
 whether it is `unresolved`, the kind the newest verdict that still holds
 gives it as `judged` (such as `email`, or `none` when the judge found
 nothing personal; `null` before any verdict), the hooks that rewrite it as `rewritten_by`,
@@ -184,7 +185,10 @@ when, which is what the [web view](refine.md#web-view) shows.
 One subject's summary, as above, with everything about it in full: its
 `events`, as they are in the log, oldest first, which make its audit trail,
 and its `facts`, `decisions`, `questions` and `inquiries`. Here `questions`
-and `inquiries` list every one, open or not. An old key finds the subject
+and `inquiries` list every one, open or not. A question's `choices` lists
+the decisions it offers to pick from, as a decision's `choice` is written,
+or is empty. A spec that gives a subject two rules leaves such a question,
+and a person's decision on that channel answers it. An old key finds the subject
 under its new name. A table's `covered` is the table pattern it takes its
 disposition from, as in `GET /subjects`, or null. Its `claim` is the live
 [work claim](#claims) on the subject or on one that holds it, or null.
@@ -398,8 +402,8 @@ optional where the body column says so; everywhere else it is required.
 | --- | --- | --- | --- |
 | `POST /decisions` | `subject`, `choice`, optional `rests_on` and `evidence` | `decision.proposed`, or `decision.supported` when an open proposal on the subject's channel makes the same choice | the subject |
 | `POST /decisions/{id}/amend` | `choice`, optional `rests_on` and `evidence` | `decision.amended` | the decision's subject |
-| `POST /decisions/{id}/accept` | optional `reasoning` | `decision.accepted` | the decision's subject |
-| `POST /decisions/{id}/confirm` | optional `reasoning` | `decision.confirmed` | the decision's subject |
+| `POST /decisions/{id}/accept` | optional `reasoning` | `decision.accepted`, and for a person, `decision.rejected` for each other open proposal on its channel | the decision's subject |
+| `POST /decisions/{id}/confirm` | optional `reasoning` | `decision.confirmed`, and for a person, `decision.rejected` for each other open proposal on its channel | the decision's subject |
 | `POST /decisions/{id}/reject` | | `decision.rejected` | the decision's subject |
 | `POST /decisions/{id}/supersede` | optional `by`, the decision that replaces it | `decision.superseded` | the decision's subject |
 | `POST /questions` | `question`, optional `subject`, `to` and `about` | `question.asked` | the subject, or the survey |
@@ -412,7 +416,7 @@ optional where the body column says so; everywhere else it is required.
 | `POST /code/{name}/remove` | | `code.removed`, then contradictions of every use | the code key |
 | `POST /code/uses` | `subject` (the code key at its current revision), `uses` | a fact for each use | the code key |
 | `POST /close` | | `session.closed` | the survey |
-| `POST /changes` | `subject`, `choice`, optional `reasoning`, `rests_on` and `evidence` | `decision.proposed`, `decision.superseded` if the subject had a decision, `decision.accepted` | the subject |
+| `POST /changes` | `subject`, `choice`, optional `reasoning`, `rests_on` and `evidence` | `decision.proposed`, `decision.superseded` if the subject had a decision, `decision.accepted`, and for a person, `decision.rejected` for each other open proposal on its channel | the subject |
 | `POST /changes/{id}/undo` | optional `reasoning` | the events that put back what change `id` replaced | the change's subject |
 | `POST /sizes` | `name`, optional `extends`, `seeds`, `follow` and `reasoning` | as `POST /changes`, for `size/NAME` | the size |
 | `POST /sizes/remove` | `name`, optional `reasoning` | `decision.superseded` | the size |

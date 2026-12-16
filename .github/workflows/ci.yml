@@ -706,6 +706,10 @@ jobs:
           sed -E "s#<source>([^/<][^<]*)</source>#<source>${GITHUB_WORKSPACE}/\1</source>#" \
             .reports/coverage.xml > coverage.xml
 
+      # The web view's pure modules, with the runner image's own Node: no npm.
+      - name: JavaScript coverage
+        run: make test-js-coverage
+
       - name: SonarQube Cloud scan
         if: ${{ env.SONAR_TOKEN != '' }}
         uses: sonarsource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
