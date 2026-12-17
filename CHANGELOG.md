@@ -10,6 +10,8 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-17
+
 ### Fixed
 
 - **A JSON column gets rules for its paths, never one for all of it.** When
