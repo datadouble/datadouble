@@ -519,7 +519,13 @@ test("each tab counts what waits for a person there", () => {
   };
   const extra = {
     code: { coverage: { excluded_used: ["crm.old", "crm.older"] } },
-    hooks: [{ check: "writes_undeclared" }, { check: "ok", proposals: [1] }, { check: "ok", proposals: [] }, { check: "ok" }],
+    hooks: [
+      { check: "writes_undeclared" },
+      { check: "ok", proposals: [{ state: "open" }] },
+      { check: "ok", proposals: [{ state: "replaced" }, { state: "kept" }] },
+      { check: "ok", proposals: [] },
+      { check: "ok" },
+    ],
   };
   assert.deepEqual(model.tabCounts(tree, survey, extra), { schema: 7, sources: 1, sizes: 1, patterns: 1, code: 3, hooks: 2 });
   assert.deepEqual(model.tabCounts(model.buildTree([], 2), null), { schema: 0, sources: 0, sizes: 0, patterns: 0, code: 0, hooks: 0 });
@@ -913,6 +919,7 @@ test("evidence, actors and times read as words", () => {
   assert.equal(model.describeEvidence({ code: "code/web@abc", path: "a.rb" }).text, "code/web@abc a.rb");
   assert.equal(model.describeEvidence({ scan: "email", found: 3 }).text, "scan email, 3 found");
   assert.equal(model.describeEvidence({ scan: "email" }).text, "scan email");
+  assert.equal(model.describeEvidence({ hook: "UPDATE t SET a = 1" }).text, "the hook statement UPDATE t SET a = 1");
   assert.equal(model.plainFact({ fact: "shape", sampled: 240, nulls: 60 }), "profile: 240 sampled, 60 null");
   assert.equal(model.plainFact({ fact: "verdict", kind: "none", confidence: 0.9 }), "judge read it as nothing personal, 0.9");
   assert.equal(model.describeActor(HUMAN), "ana@example.com");
@@ -966,6 +973,18 @@ test("saving the rule a subject has reviews it, or turns down the proposal besid
   assert.deepEqual(model.keeping(adopted, proposal), { decision: adopted, action: "confirm" });
   assert.deepEqual(model.keeping(reviewed, proposal), { decision: proposal, action: "reject" });
   assert.equal(model.keeping(reviewed, null), null);
+  // A proposal of the same rule in place of a hook statement is accepted, so the rule replaces it.
+  const choice = { channel: "handling", method: "fixed", rule: { fixed: "0.0.0.0" } };
+  const hooked = { ...proposal, choice, evidence: [{ hook: "UPDATE t SET ip = '0.0.0.0'" }] };
+  assert.deepEqual(model.keeping({ ...reviewed, choice }, hooked), { decision: hooked, action: "accept" });
+  assert.deepEqual(model.keeping({ ...reviewed, choice: { channel: "handling", method: "keep_real" } }, hooked), { decision: hooked, action: "reject" });
+  assert.deepEqual(model.keeping({ ...reviewed, choice }, { ...proposal, choice }), { decision: { ...proposal, choice }, action: "reject" });
+});
+
+test("a hook statement proposed as a rule says what became of it", () => {
+  assert.equal(model.hookProposalState("open").label, "✦ could be a rule");
+  assert.equal(model.hookProposalState("replaced").label, "✓ replaced by a rule");
+  assert.equal(model.hookProposalState("kept").label, "kept in the hook");
 });
 
 test("a change in the drawer says what it did, what it replaced and what undo does", () => {

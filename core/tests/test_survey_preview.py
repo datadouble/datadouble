@@ -38,6 +38,7 @@ from datadouble.survey import preview as previewing
 from datadouble.survey.access import Grant
 from datadouble.survey.keys import ColumnKey, PathKey, PatternKey, TableKey
 from datadouble.survey.model import (
+    DecisionAccepted,
     Disposition,
     DispositionChoice,
     HandlingChoice,
@@ -257,7 +258,9 @@ def test_a_pattern_gives_a_table_its_disposition(refine: Refine, client: httpx.C
 def test_a_column_rule_wins_over_rules_on_its_paths(refine: Refine, client: httpx.Client) -> None:
     phones = PathKey(col("profile"), "$.contact.phones[*]")
     accept(refine, propose(refine, phones, handling(Method.NULL, {"null": {}})))
-    accept(refine, propose(refine, col("profile"), handling(Method.NULL, {"null": {}})))
+    # A person can't decide both now; a log from before the session refused it holds both.
+    whole = propose(refine, col("profile"), handling(Method.NULL, {"null": {}}))
+    refine.record(DecisionAccepted(actor=refine.actor, subject=col("profile"), decision=whole))
     body = preview(client)
     assert header(body, "profile")["rule"] == "null"
     assert values(body, "profile") == [None] * 5

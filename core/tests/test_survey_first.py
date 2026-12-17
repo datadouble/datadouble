@@ -586,6 +586,12 @@ def test_a_models_labels_and_verdicts_are_facts(tmp_path: Path) -> None:
     assert decided.choice.method is Method.FAKE
     # Each path's decision gives its own reasons, not the whole column's.
     assert decided.reasoning == "email in 12 of 12 sampled values (high finding)"
+    # A rule resting on the judge's verdict on a whole column gives only that verdict.
+    named = current.decision(contacts("first_name"), Channel.HANDLING)
+    assert named is not None
+    assert (named.reasoning or "").startswith(
+        "the judge model called the whole column person (confidence 0.90, 1 of 1 calls)"
+    )
 
 
 def test_the_operator_without_a_user_name(monkeypatch: pytest.MonkeyPatch) -> None:

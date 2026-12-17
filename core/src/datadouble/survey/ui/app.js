@@ -1456,8 +1456,8 @@ function handlingForm(node, detail, live, proposal) {
     // Public data changes with its reasoning alone, which the session compares.
     if (live !== null && form.method !== "public_data" && model.sameChoice(made.choice, live.choice)) {
       // Saving what it has reviews it, or turns down the proposal beside it.
-      const full = state.details.get(key)?.decisions.find((decision) => decision.id === live.id) ?? live;
-      const kept = decidesHere ? model.keeping(full, proposal) : null;
+      const detailed = (brief) => state.details.get(key)?.decisions.find((decision) => decision.id === brief.id) ?? brief;
+      const kept = decidesHere ? model.keeping(detailed(live), proposal && detailed(proposal)) : null;
       if (kept === null) {
         notify("That is what the column already has.", "info");
         return;
@@ -3227,7 +3227,7 @@ function hooksTab() {
         el(
           "div",
           {},
-          el("p", { class: "hint", style: "margin-top:0" }, "Read-only. Hooks are SQL a build runs as written; edit them in the spec. They are listed in the order they run."),
+          el("p", { class: "hint", style: "margin-top:0" }, "Hooks are SQL a build runs as written; edit them in the spec. They are listed in the order they run. A statement that only sets a column to one value can be a rule instead."),
           hooks.length === 0 ? el("p", { class: "hint" }, "The spec has no hooks.") : null,
           [...groups].map(([name, members]) => [
             el("div", { class: "stage" }, name),
@@ -3255,7 +3255,7 @@ function hooksTab() {
                 hook.judge
                   ? el("div", { class: "hint" }, hook.judge.state === "read" ? `The judge model (${hook.judge.model}) suggests it rewrites: ${(hook.judge.columns ?? []).join(", ") || "nothing"}. A suggestion, not a fact.` : `The judge model is ${hook.judge.state === "reading" ? "reading it" : "unable to read it"}.`)
                   : null,
-                (hook.proposals ?? []).map((proposal) => el("div", { class: "reason" }, el("span", { class: "pill ai" }, "✦ could be a rule"), " ", el("code", {}, proposal.statement), " → ", subjectLink(proposal.subject))),
+                (hook.proposals ?? []).map((proposal) => hookProposal(proposal, subjectLink)),
                 lines > 3 ? el("details", {}, el("summary", {}, `SQL (${lines} lines)`), el("pre", {}, hook.sql)) : el("pre", {}, hook.sql),
               );
             }),
@@ -3265,6 +3265,28 @@ function hooksTab() {
       ),
     ),
   ];
+}
+
+/** A hook statement the session proposed as a rule, and what became of the proposal. */
+function hookProposal(proposal, subjectLink) {
+  const said = model.hookProposalState(proposal.state);
+  const replace = async () => {
+    const body = { subject: proposal.subject, choice: proposal.choice, evidence: [{ hook: proposal.statement }], reasoning: "The rule replaces a hook statement that does the same" };
+    if ((await write("changes", body, proposal.subject, `Replaced the hook statement with a rule on ${proposal.subject}`)) !== null) {
+      await loadFeatures();
+      render();
+    }
+  };
+  return el(
+    "div",
+    { class: "reason" },
+    el("span", { class: `pill ${said.pill}`, title: said.title }, said.label),
+    " ",
+    el("code", {}, proposal.statement),
+    " → ",
+    subjectLink(proposal.subject),
+    proposal.state === "kept" && decides(proposal.subject) ? [" ", button("Replace with a rule", replace, { class: "btn small" })] : null,
+  );
 }
 
 function explainHook(hook) {

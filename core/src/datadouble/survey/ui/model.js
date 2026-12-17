@@ -738,7 +738,7 @@ export const TAB_COUNT_HELP = {
   sizes: "Sizes with a proposal, a stale decision, an open question or an acceptance no person has reviewed",
   patterns: "Table patterns with a proposal, a stale decision, an open question or an acceptance no person has reviewed",
   code: "Code bases waiting for a person, and excluded tables that some code uses",
-  hooks: "Hooks that write columns they don't declare, or whose statements could be rules",
+  hooks: "Hooks that write columns they don't declare, or whose statements wait as proposed rules",
 };
 
 /**
@@ -746,14 +746,14 @@ export const TAB_COUNT_HELP = {
  * with a status that waits; sources whose connection variables aren't set;
  * sizes, patterns and code bases with a proposal, a stale decision, an open
  * question or an unreviewed acceptance; hooks that write columns they don't
- * declare, or whose statements the session proposed as rules.
+ * declare, or whose statements wait as proposed rules.
  */
 export function tabCounts(tree, survey, extra = {}) {
   const schema = ATTENTION.reduce((total, id) => total + (tree.root.tally[id] ?? 0), 0);
   const sources = (survey?.sources ?? []).filter((source) => source.variables.some((variable) => !variable.set)).length;
   const others = (kind) => (tree.others[kind] ?? []).filter(waiting).length;
   const coverage = extra.code?.coverage?.excluded_used?.length ?? 0;
-  const hooks = (extra.hooks ?? []).filter((hook) => hook.check === "writes_undeclared" || (hook.proposals ?? []).length > 0).length;
+  const hooks = (extra.hooks ?? []).filter((hook) => hook.check === "writes_undeclared" || (hook.proposals ?? []).some((proposal) => proposal.state === "open")).length;
   return {
     schema,
     sources,
@@ -1260,6 +1260,9 @@ export function describeEvidence(item, context = null) {
   if (item.code !== undefined) {
     return { text: `${item.code} ${item.path}${item.line ? `:${item.line}` : ""}`, title: "" };
   }
+  if (item.hook !== undefined) {
+    return { text: `the hook statement ${item.hook}`, title: "" };
+  }
   return { text: `scan ${item.scan}${item.found === undefined ? "" : `, ${item.found} found`}`, title: "" };
 }
 
@@ -1300,17 +1303,42 @@ export function actionsFor(decision, decides) {
 
 /**
  * What saving the rule a subject already has does, for a person who decides
- * there. If the rule waits for review, saving reviews it, as "Looks right"
- * does, and that settles the proposals open beside it. If it is reviewed
- * already, saving rejects the open proposal, keeping the rule. Null when
- * nothing waits, so saving changes nothing.
+ * there. If the proposal beside it gives the same rule in place of a hook
+ * statement, saving accepts it, so the rule replaces the statement. If the
+ * rule waits for review, saving reviews it, as "Looks right" does, and that
+ * settles the proposals open beside it. If it is reviewed already, saving
+ * rejects the open proposal, keeping the rule. Null when nothing waits, so
+ * saving changes nothing.
  */
 export function keeping(live, proposal) {
+  if (proposal && citesHook(proposal) && sameChoice(proposal.choice, live.choice)) {
+    return { decision: proposal, action: "accept" };
+  }
   const [review] = actionsFor(live, true);
   if (review !== undefined) {
     return { decision: live, action: review };
   }
   return proposal ? { decision: proposal, action: "reject" } : null;
+}
+
+/**
+ * How the Hooks tab shows a statement the session proposed as a rule: open
+ * while the proposal waits on the column, replaced once the column's rule
+ * cites it (writing the specs takes it out of its hook), and kept when the
+ * hook still runs it as written.
+ */
+export function hookProposalState(state) {
+  return (
+    {
+      open: { label: "✦ could be a rule", pill: "ai", title: "Accept the proposal on the column, or save the same rule there, and the rule replaces the statement" },
+      replaced: { label: "✓ replaced by a rule", pill: "accepted", title: "Writing the specs takes the statement out of its hook" },
+    }[state] ?? { label: "kept in the hook", pill: "", title: "The hook runs the statement as written" }
+  );
+}
+
+/** Whether a decision cites a hook statement, which its rule replaces once accepted. */
+export function citesHook(decision) {
+  return (decision.evidence ?? []).some((item) => item.hook !== undefined);
 }
 
 /** A change in GET /changes, as the Changes drawer says it. */

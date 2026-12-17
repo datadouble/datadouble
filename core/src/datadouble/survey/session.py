@@ -630,6 +630,11 @@ def _check_reason(choice: Choice, reasoning: str | None) -> None:
         raise RefusedError(message)
 
 
+def _ruled(record: DecisionRecord) -> bool:
+    """Whether a handling decision renders as a rule, not a note that keeps real values."""
+    return isinstance(record.choice, HandlingChoice) and record.choice.rule is not None
+
+
 def _same_choice(current: DecisionRecord, choice: Choice, reasoning: str | None) -> bool:
     """Whether a change would give a subject what ``current`` already does.
 
@@ -1510,7 +1515,7 @@ class Refine:
                     return self._choose(
                         caller, record.subject, record.choice, replacing, grounds=grounds
                     )
-            self._check_disposition(record.subject, record.choice)
+            self._check_choice(record.subject, record.choice)
             event = DecisionAccepted(
                 actor=caller.actor,
                 subject=record.subject,
@@ -1518,6 +1523,47 @@ class Refine:
                 reasoning=request.reasoning,
             )
             return self._write(record.subject, request.if_version, event)
+
+    def _check_choice(self, subject: SubjectKey, choice: Choice) -> None:
+        """Refuse a choice the spec couldn't render beside the subject's other decisions."""
+        self._check_disposition(subject, choice)
+        self._check_nesting(subject, choice)
+
+    def _check_nesting(self, subject: SubjectKey, choice: Choice) -> None:
+        """Refuse a rule for all of a column beside rules for JSON paths inside it.
+
+        A spec gives a column one rule or rules for its paths, never both, so
+        a person removes one kind before choosing the other. A rule that keeps
+        real values renders as a note, and stands beside either.
+        """
+        if not isinstance(choice, HandlingChoice) or choice.rule is None:
+            return
+        key = self.state.resolve(subject)
+        if isinstance(key, ColumnKey):
+            inside = [
+                record.subject.path
+                for record in self.state.accepted(Channel.HANDLING)
+                if isinstance(record.subject, PathKey)
+                and self.state.resolve(record.subject.column) == key
+                and _ruled(record)
+            ]
+            if inside:
+                others = "" if len(inside) == 1 else f" and {len(inside) - 1} more"
+                message = (
+                    f"{key} can't have a rule for all of it while its JSON paths have rules"
+                    f" ({inside[0]}{others}): set those paths to keep real first, or give the"
+                    " paths rules instead"
+                )
+                raise RefusedError(message)
+        if isinstance(key, PathKey):
+            whole = self.state.decision(key.column, Channel.HANDLING)
+            if whole is not None and _ruled(whole):
+                message = (
+                    f"{key} can't have a rule while {key.column} has one for all of it"
+                    f" ({whole.named}): set the column to keep real first, or change the"
+                    " column's rule instead"
+                )
+                raise RefusedError(message)
 
     def _check_disposition(self, subject: SubjectKey, choice: Choice) -> None:
         """Refuse a disposition that puts a table kept with rows under a pattern that takes it out.
@@ -1581,7 +1627,7 @@ class Refine:
                 reasoning=request.reasoning,
                 case_sensitive=self.case_sensitive,
                 rewritten=frozenset(self.rewritten()),
-                check=self._check_disposition,
+                check=self._check_choice,
                 show=None if request.show is None else frozenset(request.show),
                 since=self._since(request.changed),
             )
@@ -1694,12 +1740,49 @@ class Refine:
         One request writes the proposal, the current decision's supersession
         and the acceptance, so the subject is never without a decision between
         them. Decisions that rest on the one replaced are flagged stale.
+
+        A handling rule that a hook statement's proposal also gives cites the
+        statement, so rendering takes it out of its hook, as accepting the
+        proposal does. Giving a column the rule it has again, citing such a
+        statement, records that the rule replaces it.
         """
         with self._mutex:
             self._writable()
             self._check_version(request.subject, request.if_version)
             self._check_ground(request.rests_on)
+            evidence = self._hooked(request.subject, request.choice, request.evidence)
+            request = request.model_copy(update={"evidence": evidence})
             return self._choose(caller, request.subject, request.choice, request)
+
+    def _hooked(
+        self, subject: SubjectKey, choice: Choice, evidence: tuple[Evidence, ...]
+    ) -> tuple[Evidence, ...]:
+        """``evidence``, with the hook statements open proposals of ``choice`` cite.
+
+        A hook statement the caller cites must be one that sets ``subject`` to
+        what ``choice`` does.
+        """
+        key = self.state.resolve(subject)
+        statements = {
+            proposal.statement
+            for entry in self.hooks
+            for proposal in entry.proposals
+            if self.state.resolve(proposal.column) == key and proposal.choice == choice
+        }
+        for item in evidence:
+            if isinstance(item, HookEvidence) and item.hook not in statements:
+                message = f"no hook statement gives {key} that rule, so the rule can't replace one"
+                raise RefusedError(message)
+        found = self.state.subject(key)
+        opened = [
+            item
+            for seq in (() if found is None else sorted(found.decisions))
+            if (record := self.state.decisions[seq]).status is DecisionStatus.PROPOSED
+            and record.choice == choice
+            for item in record.evidence
+            if isinstance(item, HookEvidence)
+        ]
+        return tuple(dict.fromkeys((*evidence, *opened)))
 
     def _choose(
         self,
@@ -1719,17 +1802,25 @@ class Refine:
         key = self.state.resolve(subject)
         rights.require(self.state, caller, key, Role.DECIDER, "change a decision")
         rights.unlocked(self.state, caller, key, channel, "change a decision")
-        self._check_disposition(key, choice)
+        self._check_choice(key, choice)
         current = self.state.decision(subject, channel)
-        if current is not None and _same_choice(current, choice, request.reasoning):
+        rests_on, evidence = (
+            (request.rests_on, request.evidence) if isinstance(request, Choose) else grounds
+        )
+        # Giving a column its rule again, citing a hook statement, records that it replaces it.
+        replaces = current is not None and any(
+            isinstance(item, HookEvidence) and item not in current.evidence for item in evidence
+        )
+        if (
+            current is not None
+            and not replaces
+            and _same_choice(current, choice, request.reasoning)
+        ):
             message = (
                 f"{current.named} already gives {self.state.resolve(subject)} that {channel};"
                 " accept it again instead if it is stale"
             )
             raise RefusedError(message)
-        rests_on, evidence = (
-            (request.rests_on, request.evidence) if isinstance(request, Choose) else grounds
-        )
         reasoning = request.reasoning
         before = len(self.survey.events)
         with self.batched():

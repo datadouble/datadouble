@@ -986,7 +986,11 @@ def test_a_person_s_pick_answers_a_question_that_offers_choices(
     assert refine.state.questions[spec].answer is None
     # A question that offers no choice stays open.
     assert refine.state.questions[plain].answer is None
-    # A rule for all of the column replaces its paths' rules, so it answers their questions.
+    # A spec can't give the column a rule beside its paths' rules, so the session refuses it.
+    refused = choose(client, str(column), FAKE_EMAIL.model_dump(mode="json"), 422)
+    assert f"while its JSON paths have rules ({doubled.path})" in refused["message"]
+    # Once the paths keep real values, a rule for all of the column answers their questions.
+    choose(client, str(doubled), {"channel": "handling", "method": "keep_real"})
     choose(client, str(column), FAKE_EMAIL.model_dump(mode="json"))
     for seq in (survey, spec):
         answer = str(refine.state.questions[seq].answer)
@@ -995,6 +999,28 @@ def test_a_person_s_pick_answers_a_question_that_offers_choices(
     assert refine.state.questions[person].answer is None
     assert refine.state.questions[plain].answer is None
     same_on_replay(refine)
+
+
+def test_a_column_takes_a_rule_for_all_of_it_or_for_its_paths_never_both(
+    client: httpx.Client, refine: Refine
+) -> None:
+    column = ColumnKey(TableKey(("crm", "contacts")), ColumnName("payload"))
+    first, second = (PathKey(column, path) for path in ("$.a", "$.b"))
+    for path in (first, second):
+        choose(client, str(path), NULLED.model_dump(mode="json"))
+    refused = choose(client, str(column), FAKE_EMAIL.model_dump(mode="json"), 422)
+    assert refused["message"] == (
+        f"{column} can't have a rule for all of it while its JSON paths have rules ($.a and 1"
+        " more): set those paths to keep real first, or give the paths rules instead"
+    )
+    # Accepting someone's proposal is refused the same way.
+    proposed = refine.record(DecisionProposed(actor=ACTOR, subject=column, choice=FAKE_EMAIL)).seq
+    call(client, f"/decisions/{proposed}/accept", str(column), 422)
+    for path in (first, second):
+        choose(client, str(path), {"channel": "handling", "method": "keep_real"})
+    choose(client, str(column), FAKE_EMAIL.model_dump(mode="json"))
+    refused = choose(client, str(first), NULLED.model_dump(mode="json"), 422)
+    assert f"{first} can't have a rule while {column} has one for all of it" in refused["message"]
 
 
 def test_a_person_s_decision_closes_the_other_proposals_on_its_channel(

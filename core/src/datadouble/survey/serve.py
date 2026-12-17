@@ -734,7 +734,9 @@ def _hooks(refine: Refine) -> JsonValue:
                         {
                             "statement": proposal.statement,
                             "subject": str(proposal.column),
+                            "choice": proposal.choice.model_dump(mode="json", exclude_none=True),
                             "decisions": list(cited.get(proposal.statement, [])),
+                            "state": _hook_state(state, proposal.statement, proposal.column),
                         }
                         for proposal in entry.proposals
                     ],
@@ -748,6 +750,26 @@ def _hooks(refine: Refine) -> JsonValue:
                 }
             )
     return {"hooks": hooks}
+
+
+def _hook_state(state: State, statement: str, column: ColumnKey) -> str:
+    """What became of a hook statement the session proposed as a rule.
+
+    ``replaced`` when the column's accepted rule cites it, so rendering takes
+    it out of its hook; ``open`` while a proposal citing it waits; ``kept``
+    otherwise, when the hook runs it as written.
+    """
+    cites = HookEvidence(hook=statement)
+    current = state.decision(column, Channel.HANDLING)
+    if current is not None and cites in current.evidence:
+        return "replaced"
+    found = state.subject(state.resolve(column))
+    waiting = any(
+        state.decisions[seq].status is DecisionStatus.PROPOSED
+        and cites in state.decisions[seq].evidence
+        for seq in (() if found is None else found.decisions)
+    )
+    return "open" if waiting else "kept"
 
 
 def _code_bases(state: State, *, case_sensitive: bool) -> JsonValue:

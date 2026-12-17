@@ -749,8 +749,9 @@ class Recorder:
                 "the survey records no decision it can't give a reason for",
             )
             return
+        # A rule that rests on one verdict gives only that verdict as its reason.
         reasoning = "; ".join(
-            f"{gap.found} ({gap.severity} finding): {gap.recommendation}"
+            f"{gap.basis or gap.found} ({gap.severity} finding): {gap.recommendation}"
             + ("" if gap.column == key.column else f" (found in {gap.column})")
             for gap in gaps
         )

@@ -437,8 +437,9 @@ class Tools:
         columns it declares under rewrites: matches, writes_undeclared (see "undeclared"),
         or unanalyzed, for statements the parser couldn't read (see "unanalyzed"; "judge"
         holds the judge model's reading, a suggestion, not a fact). "proposals" lists the
-        statements that set one column to a constant, and the decisions proposing the rule
-        that would replace each.
+        statements that set one column to a constant, the rule ("choice") that would replace
+        each, the decisions citing it, and its "state": open while a proposal waits,
+        replaced once the column's accepted rule cites it, kept when the hook still runs it.
         """
         return self._call("/hooks")
 
