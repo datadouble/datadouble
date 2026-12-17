@@ -10,6 +10,15 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-17
+
+The survey proposes judge rules for a JSON column's paths only, and only
+from verdicts most of the judge's calls gave, with that verdict as the
+reason. In the refine view, saving the rule a hook statement's proposal
+gives removes the statement from its hook, the Hooks tab shows what became
+of each statement, and the session refuses a column rule beside rules on
+its JSON paths instead of leaving a spec it can't render.
+
 ### Fixed
 
 - **A JSON column gets rules for its paths, never one for all of it.** When
@@ -38,6 +47,10 @@ entry here says how to move to it.
   writing the specs then failed. It now refuses such a decision, saying to
   keep the paths' rules or set them to keep real values first. Undo, batch
   accepts and policies keep to the same rule.
+
+### Security
+
+- **python-multipart 0.0.36.** 0.0.34 has a directory traversal advisory.
 
 ## [0.3.3] - 2026-12-16
 
