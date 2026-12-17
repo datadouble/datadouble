@@ -291,6 +291,21 @@ def test_a_policy_leaves_json_paths_its_rule_cant_decide(refine: Refine) -> None
     assert list(candidates(state, choice)) == [PAYLOAD, PAYLOAD_NAME]
 
 
+def test_a_policy_gives_a_column_or_its_paths_a_rule_never_both(refine: Refine) -> None:
+    column(refine, PAYLOAD)
+    judged(refine, PAYLOAD_NAME, Judged.PERSON)
+    both = PolicyChoice(
+        statement="Payload names are fakes.",
+        selector=Selector(subjects=("crm.contacts.payload*",)),
+        decides=FAKE_NAME,
+    )
+    assert list(candidates(refine.state, both)) == [PAYLOAD, PAYLOAD_NAME]
+    adopt(refine, PolicyKey("payload-names"), both)
+    # The column takes the rule first; its path is left alone, as a spec can't hold both.
+    assert current(refine, PAYLOAD) is not None
+    assert current(refine, PAYLOAD_NAME) is None
+
+
 def test_a_policy_decides_over_what_a_specs_silence_kept(refine: Refine) -> None:
     for key in (FIRST, LAST):
         column(refine, key)

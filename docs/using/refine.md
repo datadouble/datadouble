@@ -557,7 +557,9 @@ turned down or its rule later changed. A kept statement has a **Replace with a
 rule** button for a person who decides on the column: it gives the column
 the statement's rule, citing the statement, even when the column already
 has that rule, as `POST /changes` with the statement as `hook` evidence
-does. The tab's count includes only statements whose proposals wait.
+does. When the column's JSON paths have rules, the button gives way to
+the reason the session would refuse it. The tab's count includes only
+statements whose proposals wait.
 
 Undoing it before the specs are written is superseding the rule: the
 statement comes back. Once a render has written a spec without the
@@ -806,8 +808,11 @@ spec as written. A person's decision on the subject answers such a question
 too, whichever rule they choose. A spec gives a column a rule for all of
 it, such as a fixed value or a fake, or rules for its JSON paths, never
 both, so the session refuses a rule for a column while paths inside it
-have rules, and a rule for a path while its column has one. Set the paths,
-or the column, to keep real values first: those stand beside either. A rule
+have rules, and a rule for a path while its column has one. It refuses an
+undo that would bring such a pair back, a batch skips the second of a pair
+it would accept together, and a policy leaves alone a subject whose column
+or paths already have a rule. Keep the paths' rules, or set the paths or
+the column to keep real values first: those stand beside either. A rule
 for all of a column answers the survey's and the spec's questions on the
 paths inside it.
 Keeping the column's real values leaves its paths' rules, and their

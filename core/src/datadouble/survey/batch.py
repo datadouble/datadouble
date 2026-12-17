@@ -413,11 +413,41 @@ def _plan_proposal(
         reason = f"the proposal would replace its accepted {channel} decision; decide it on its own"
         found.skipped.append(Skipped(key, Skip.DECIDED, reason))
         return
-    refused = _refused(state, asked, key, decision.choice)
+    refused = _refused(state, asked, key, decision.choice) or _nested(found, key, decision.choice)
     if refused is not None:
         found.skipped.append(refused)
         return
     found.proposals.append(Item(key, Action.ACCEPT, decision.choice, decision.id))
+
+
+def _ruled(choice: Choice) -> bool:
+    return isinstance(choice, HandlingChoice) and choice.rule is not None
+
+
+def _inside(one: SubjectKey, other: SubjectKey) -> bool:
+    """Whether either key is a JSON path inside the other, a column."""
+    return (isinstance(one, PathKey) and one.column == other) or (
+        isinstance(other, PathKey) and other.column == one
+    )
+
+
+def _nested(found: Plan, key: SubjectKey, choice: Choice) -> Skipped | None:
+    """Why a rule can't join the batch: a rule for its column, or one of its paths, is in it.
+
+    The session checks each item against the decisions already made; this
+    checks it against the batch's own, since a spec gives a column a rule or
+    rules for its paths, never both.
+    """
+    if not _ruled(choice):
+        return None
+    for item in found.proposals:
+        if _ruled(item.choice) and _inside(key, item.subject):
+            reason = (
+                f"the batch also gives {item.subject} a rule, and a column takes a rule for"
+                " all of it or rules for its paths, never both; decide it on its own"
+            )
+            return Skipped(key, Skip.REFUSED, reason)
+    return None
 
 
 def _refused(state: State, asked: Asked, key: SubjectKey, choice: Choice) -> Skipped | None:

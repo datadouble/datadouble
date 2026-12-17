@@ -658,6 +658,22 @@ def test_a_json_path_waits_like_a_column(client: httpx.Client, refine: Refine) -
     assert subjects(plan["unreviewed"]) == [("crm.contacts", "keep")]
 
 
+def test_a_batch_gives_a_column_or_its_paths_a_rule_never_both(
+    client: httpx.Client, refine: Refine
+) -> None:
+    profile = ColumnKey(CONTACTS, ColumnName("profile"))
+    city = PathKey(profile, "$.city")
+    phone = ColumnKey(CONTACTS, ColumnName("phone"))
+    for key in (phone, profile, city):
+        proposes(refine, MAPPER, key, NULLED)
+    plan = accept(client, scope="crm.contacts", dry_run=True)["plan"]
+    assert subjects(plan["proposals"]) == [(str(phone), "accept"), (str(profile), "accept")]
+    reasons = [
+        str(each["reason"].value) for each in plan["skipped"] if each["subject"] == str(city)
+    ]
+    assert reasons[0].startswith(f"the batch also gives {profile} a rule")
+
+
 def test_a_table_left_out_needs_no_handling_for_its_columns(
     client: httpx.Client, refine: Refine
 ) -> None:

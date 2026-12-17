@@ -16,8 +16,8 @@ entry here says how to move to it.
   one of the judge model's calls judged a whole JSON column as a person,
   the survey proposed `faker: name` for the column, which would replace
   every document with a name, even though the model had judged its paths
-  one by one. A column that holds JSON documents now only gets rules for
-  its paths.
+  one by one. A column that holds JSON documents, by its type or in more
+  than half of its sampled values, now only gets rules for its paths.
 - **A rule rests on a verdict most calls gave.** The survey proposed rules
   from a verdict that 1 of 3 judge calls gave. It now needs most of them,
   2 of 3 or the only call. A verdict fewer calls gave still makes a finding
@@ -36,7 +36,8 @@ entry here says how to move to it.
 - **A column can't take a rule beside rules for its JSON paths.** The
   session accepted a rule for all of a column whose paths had rules, and
   writing the specs then failed. It now refuses such a decision, saying to
-  set the paths, or the column, to keep real values first.
+  keep the paths' rules or set them to keep real values first. Undo, batch
+  accepts and policies keep to the same rule.
 
 ## [0.3.3] - 2026-12-16
 

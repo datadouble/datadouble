@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from test_survey_profiling import SPEC, ProfilingEngine, crm, name, script
 
 from datadouble import progress
+from datadouble.catalog import ColumnKind
 from datadouble.classify import (
     REASON_LENGTH,
     Brief,
@@ -543,6 +544,24 @@ def test_a_rule_rests_only_on_a_verdict_most_calls_gave(
     # Fewer calls' verdict still makes the column a gap for a person to look at.
     (gap,) = profiling.gaps([_profiled(column)], crm(), json_text=True)
     assert f"{agreed} of {calls} calls" in gap.found
+
+
+def test_a_text_column_with_a_stray_document_still_takes_a_rule_for_all_of_it() -> None:
+    table = next(t for t in crm().tables if str(t.name) == "crm.contacts")
+    whole = ColumnVerdict(path=None, kind=Judged.PERSON, confidence=0.9, agreed=3, calls=3)
+    stray = (profiling.JsonPath(path="$[*]", seen=1, classes={}),)
+    text = ColumnProfile(
+        column=ColumnName("notes"),
+        kind=ColumnKind.TEXT,
+        sampled=40,
+        covered=False,
+        json_paths=stray,
+        verdicts=(whole,),
+    )
+    assert advise(table, text, json_text=True).rule == FakerRule(faker=FakerKind.NAME)
+    # A JSON column is one of documents however few of its values the sample held.
+    typed = text.model_copy(update={"kind": ColumnKind.JSON})
+    assert advise(table, typed, json_text=True).rule is None
 
 
 def test_a_rule_from_a_whole_column_verdict_gives_that_verdict_as_its_basis() -> None:

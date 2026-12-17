@@ -100,7 +100,9 @@ says more: `last_name` judged `person` gets `faker: last_name`, `zip` judged
 `address` gets `faker: postcode`, and `client_ip` judged `ip_address` gets
 `faker: ipv4`. When the survey gives a column's JSON paths a rule each, each
 path's decision gives only what was found at that path as its reason. A
-column that holds JSON documents only ever gets rules for its paths: a
+column that holds JSON documents, because its type is JSON or because more
+than half of its sampled values are documents, only ever gets rules for its
+paths: a
 verdict on the whole document would replace every document with one fake,
 so the survey leaves it out, and asks a person to name the paths when the
 model judged no path. A rule that rests on a verdict for a whole column

@@ -2024,6 +2024,24 @@ def _judged(column: ColumnProfile) -> tuple[ColumnVerdict, ...]:
     return tuple(v for v in column.verdicts if v.kind in PERSONAL)
 
 
+DOCUMENT_SHARE = 0.5
+"""The share of a column's sampled values that must be JSON documents, in a column whose
+type isn't JSON, for the survey to treat it as a column of documents."""
+
+
+def _holds_documents(column: ColumnProfile) -> bool:
+    """Whether a column holds JSON documents: its type is JSON, or most sampled values are.
+
+    A path's ``seen`` counts the documents that hold it, so the most-seen path's count
+    is how many sampled values were documents, at least. A text column with a stray
+    ``["x"]`` among its names isn't one.
+    """
+    if column.kind is ColumnKind.JSON:
+        return True
+    documents = max((path.seen for path in column.json_paths), default=0)
+    return documents > DOCUMENT_SHARE * column.sampled
+
+
 VERDICT_MAJORITY = 0.5
 """The share of a table's judge calls that must give a verdict before the survey proposes
 a rule from it. More than half: 2 of 3 calls, or the only call when there is one. A
@@ -2055,11 +2073,12 @@ def _verdict_advice(found: Column, column: ColumnProfile, *, json_text: bool) ->
     """The rule a judged column's kind suggests: for the column, or for its JSON paths.
 
     Only verdicts most calls agree on count (:func:`_agreed`). A column of JSON
-    documents takes rules for its paths, never one for all of it: a verdict on
-    the whole document would replace every document with one fake value.
+    documents (:func:`_holds_documents`) takes rules for its paths, never one for all
+    of it: a verdict on the whole document would replace every document with
+    one fake value.
     """
     whole = [v for v in _agreed(column) if v.path is None]
-    if whole and not column.json_paths:
+    if whole and not _holds_documents(column):
         best = max(whole, key=lambda v: v.confidence)
         if best.kind is Judged.FREE_TEXT:
             if column.signals or _notable(column):

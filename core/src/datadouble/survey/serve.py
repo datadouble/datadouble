@@ -737,6 +737,7 @@ def _hooks(refine: Refine) -> JsonValue:
                             "choice": proposal.choice.model_dump(mode="json", exclude_none=True),
                             "decisions": list(cited.get(proposal.statement, [])),
                             "state": _hook_state(state, proposal.statement, proposal.column),
+                            "refused": refine.nesting(proposal.column, proposal.choice),
                         }
                         for proposal in entry.proposals
                     ],

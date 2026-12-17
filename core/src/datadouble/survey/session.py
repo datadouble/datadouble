@@ -1529,6 +1529,15 @@ class Refine:
         self._check_disposition(subject, choice)
         self._check_nesting(subject, choice)
 
+    def nesting(self, subject: SubjectKey, choice: Choice) -> str | None:
+        """Why the session would refuse ``choice`` beside rules for a column or its paths."""
+        with self._mutex:
+            try:
+                self._check_nesting(subject, choice)
+            except RefusedError as error:
+                return str(error)
+            return None
+
     def _check_nesting(self, subject: SubjectKey, choice: Choice) -> None:
         """Refuse a rule for all of a column beside rules for JSON paths inside it.
 
@@ -1551,8 +1560,8 @@ class Refine:
                 others = "" if len(inside) == 1 else f" and {len(inside) - 1} more"
                 message = (
                     f"{key} can't have a rule for all of it while its JSON paths have rules"
-                    f" ({inside[0]}{others}): set those paths to keep real first, or give the"
-                    " paths rules instead"
+                    f" ({inside[0]}{others}): keep the paths' rules and leave the column as it"
+                    " is, or set those paths to keep real first"
                 )
                 raise RefusedError(message)
         if isinstance(key, PathKey):
@@ -1964,6 +1973,17 @@ class Refine:
             rights.require(self.state, caller, subject, Role.DECIDER, "undo a change")
         rights.unlocked(self.state, caller, subject, channel, "undo a change")
 
+    def _check_undone(self, events: Sequence[Event]) -> None:
+        """Refuse an undo that would accept again a decision the session would refuse now."""
+        for back in events:
+            if isinstance(back, DecisionAccepted):
+                record = self.state.decisions[back.decision]
+                try:
+                    self._check_choice(record.subject, record.choice)
+                except RefusedError as error:
+                    message = f"the change can't be undone: {error}"
+                    raise RefusedError(message) from error
+
     def undo(self, caller: Caller, seq: int, request: Decide) -> Written:
         """Undo change ``seq``: write the events that put back what it replaced.
 
@@ -1996,10 +2016,7 @@ class Refine:
                 raise RefusedError(message)
             if change.code is not None:
                 return self._undo_code(caller, change, change.code, request.reasoning)
-            for back in undoing(self.state, change, caller.actor, request.reasoning):
-                if isinstance(back, DecisionAccepted):
-                    record = self.state.decisions[back.decision]
-                    self._check_disposition(record.subject, record.choice)
+            self._check_undone(undoing(self.state, change, caller.actor, request.reasoning))
             before = len(self.survey.events)
             current = set(self.state.current.values())
             with self.batched():
@@ -3031,6 +3048,11 @@ class Refine:
         rule, choice = policing.rule_of(policy)
         key, channel = found.subject, policing.channel_of(choice)
         if policing.held(self.state, key, channel, rule) is not None:
+            return
+        try:
+            # A spec gives a column a rule or rules for its paths, never both.
+            self._check_nesting(key, choice.decides)
+        except RefusedError:
             return
         actor = policy_actor(rule)
         rests_on = (policy.id, *found.grounds)

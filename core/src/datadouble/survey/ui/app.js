@@ -3285,7 +3285,9 @@ function hookProposal(proposal, subjectLink) {
     el("code", {}, proposal.statement),
     " → ",
     subjectLink(proposal.subject),
-    proposal.state === "kept" && decides(proposal.subject) ? [" ", button("Replace with a rule", replace, { class: "btn small" })] : null,
+    proposal.state === "kept" && decides(proposal.subject)
+      ? [" ", proposal.refused ? el("span", { class: "hint" }, `Can't be replaced yet: ${proposal.refused}.`) : button("Replace with a rule", replace, { class: "btn small" })]
+      : null,
   );
 }
 
