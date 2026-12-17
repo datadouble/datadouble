@@ -1,0 +1,51 @@
+CHANGELOG.md
+  s_41bda92defa539::t_8f0d1d815c9679 13-40
+core/src/datadouble/survey/first.py
+  s_41bda92defa539::t_cafe1b85a63e59 752,754
+core/src/datadouble/survey/mcp_server.py
+  s_41bda92defa539::t_2c9f0a35fc25f7 440-442
+core/src/datadouble/survey/profiling.py
+  s_41bda92defa539::t_116c2ef1377384 493-495,1857-1859,1920,2027-2037,2055-2062,2080-2085,2088-2095,2254
+core/src/datadouble/survey/serve.py
+  s_41bda92defa539::t_8632cd7852e1f1 737,739,755-774
+core/src/datadouble/survey/session.py
+  s_41bda92defa539::t_27499c26e1b2d4 633-637,1518,1527-1567,1630,1743-1747,1753-1754,1757-1786,1805,1807-1818
+core/src/datadouble/survey/ui/app.js
+  s_41bda92defa539::t_46df36b07550a7 1459-1460,3230,3258,3270-3291
+core/src/datadouble/survey/ui/model.js
+  s_41bda92defa539::t_034adb1c73bd88 741,749,756,1263-1265,1306-1311,1314-1316,1324-1343
+core/tests/js/model.test.js
+  s_41bda92defa539::t_aca4eca440d361 522-528,922,976-987
+core/tests/test_judge.py
+  s_41bda92defa539::t_0fbf462da08d55 42-50,506-588
+core/tests/test_survey_changes.py
+  s_41bda92defa539::t_8a18cc7d25c0fc 989-993,1004-1025
+core/tests/test_survey_first.py
+  s_41bda92defa539::t_4c813aeebb39bb 589-594
+core/tests/test_survey_hooks.py
+  s_41bda92defa539::t_7e435cf5e0ee4a 31,33,43,329-385,511-512
+core/tests/test_survey_preview.py
+  s_41bda92defa539::t_0d3af79bfd7340 41,261-263
+docs/using/ai-assisted-survey.md
+  s_41bda92defa539::t_eaddaca8ef0624 102-108,119-124
+docs/using/refine.md
+  s_41bda92defa539::t_c2b01ccf1b2765 546-548,553-561,806-812
+skills/datadouble-refine/SKILL.md
+  s_41bda92defa539::t_6cfec4d2479661 143-146,164-167
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.3",
+  "base_commit_sha": "111eeeab8580fad5614d7ba2ed8c387fe3e0c723",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
