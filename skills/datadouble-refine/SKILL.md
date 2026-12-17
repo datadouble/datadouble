@@ -140,7 +140,10 @@ a self-signed certificate, the fingerprint.
    answers the survey's (`session/survey`) open questions on it, and any
    question with `choices`, which a spec leaves when it gives a subject two
    rules. A person's rule for all of a column answers those questions on the
-   JSON paths inside it too. Your own questions stay open until you answer
+   JSON paths inside it too. A column takes a rule for all of it or rules
+   for its JSON paths, never both: the session refuses a rule for a column
+   while paths inside it have rules, and the other way round, so don't
+   propose one beside the other. Your own questions stay open until you answer
    or withdraw them.
    Don't propose an `exclude` or `structure_only` pattern over a table a
    person kept with rows, or a keep for a table such a pattern covers: the
@@ -158,7 +161,10 @@ a self-signed certificate, the fingerprint.
    (`docs/using/refine.md#hooks`). A hook that `writes_undeclared` or is
    `unanalyzed` is worth a question to a person; the judge model's reading
    under `judge` is a guess, never a fact. The rules the session proposed
-   for constant `UPDATE`s come from `session/refine`, citing the statement.
+   for constant `UPDATE`s come from `session/refine`, citing the statement;
+   each proposal's `state` in `list_hooks` says whether it is `open`,
+   `replaced` (the column's accepted rule cites it, so the written spec
+   drops it) or `kept`. Only a person replaces a kept statement.
    A column whose subject lists a hook under `rewritten_by` is handled by
    that hook, and the judge pass skips it; don't propose a rule for it
    unless you propose taking it out of the hook too, and say so.

@@ -543,11 +543,23 @@ doesn't. `NULL` for every row
 becomes the `null` rule, any other value for every row the
 [`fixed`](../anonymization.md#fixed) rule, and a value for some rows an
 `expression` with the statement's condition as its `where`. When a person accepts the
-proposal (superseding the rule the column had before), rendering takes the
-statement out of its hook, and drops a hook left with no statement. The
+proposal, or saves the same rule on the column by hand, the column's rule
+cites the statement, and rendering takes the statement out of its hook and
+drops a hook left with no statement. The
 other statements of the hook stay, and the hook is written again with its
 script as a literal block (`sql: |`). Until a person accepts, the hook
 renders as written.
+
+The Hooks tab shows what became of each such statement: **could be a
+rule** while its proposal waits on the column, **replaced by a rule** once
+the column's rule cites it, and **kept in the hook** when the proposal was
+turned down or its rule later changed. A kept statement has a **Replace with a
+rule** button for a person who decides on the column: it gives the column
+the statement's rule, citing the statement, even when the column already
+has that rule, as `POST /changes` with the statement as `hook` evidence
+does. When the column's JSON paths have rules, the button gives way to
+the reason the session would refuse it. The tab's count includes only
+statements whose proposals wait.
 
 Undoing it before the specs are written is superseding the rule: the
 statement comes back. Once a render has written a spec without the
@@ -793,9 +805,16 @@ question offers each rule as a button: someone who decides there picks one,
 which sets it and answers the question, and anyone else proposes it. Until
 then the row reads `undecided · 2 rules in the spec`, since a build uses the
 spec as written. A person's decision on the subject answers such a question
-too, whichever rule they choose. A rule for all of a column, such as a
-fixed value or a fake, replaces the rules of the JSON paths inside it, so
-it also answers the survey's and the spec's questions on those paths.
+too, whichever rule they choose. A spec gives a column a rule for all of
+it, such as a fixed value or a fake, or rules for its JSON paths, never
+both, so the session refuses a rule for a column while paths inside it
+have rules, and a rule for a path while its column has one. It refuses an
+undo that would bring such a pair back, a batch skips the second of a pair
+it would accept together, and a policy leaves alone a subject whose column
+or paths already have a rule. Keep the paths' rules, or set the paths or
+the column to keep real values first: those stand beside either. A rule
+for all of a column answers the survey's and the spec's questions on the
+paths inside it.
 Keeping the column's real values leaves its paths' rules, and their
 questions, as they were. Questions people and agents asked stay open,
 since only their asker knows what would settle them. An undo answers

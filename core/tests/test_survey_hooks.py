@@ -28,7 +28,9 @@ from datadouble.survey.hooks import (
 from datadouble.survey.keys import ColumnKey, TableKey
 from datadouble.survey.model import (
     Channel,
+    Choice,
     DecisionProposed,
+    DecisionStatus,
     HandlingChoice,
     HookEvidence,
     Method,
@@ -38,6 +40,7 @@ from datadouble.survey.serve import AsOwner, application
 from datadouble.survey.session import (
     Amend,
     Caller,
+    Choose,
     Note,
     Propose,
     Reading,
@@ -323,6 +326,63 @@ def test_accepting_the_rule_takes_the_statement_out_of_its_hook(refine: Refine) 
     assert "UPDATE customers SET display_name = NULL" in rendered(refine)
 
 
+STATEMENT = "UPDATE customers SET display_name = NULL"
+
+
+def give(refine: Refine, choice: Choice, *evidence: HookEvidence) -> None:
+    """Give display_name ``choice`` as a person's change, citing ``evidence``."""
+    refine.choose(
+        OWNER,
+        Choose(
+            subject=DISPLAY_NAME,
+            choice=choice,
+            evidence=evidence,
+            reasoning="nobody needs it",
+            if_version=refine.version(DISPLAY_NAME),
+        ),
+    )
+
+
+def states(refine: Refine) -> list[object]:
+    with served(application(refine, AsOwner(refine))) as client:
+        hooks = items(get(client, "/hooks")["hooks"])
+        return [proposal["state"] for hook in hooks for proposal in items(hook["proposals"])]
+
+
+def test_saving_the_rule_a_hook_statement_s_proposal_gives_replaces_the_statement(
+    refine: Refine,
+) -> None:
+    display, _ = proposals(refine)
+    assert states(refine) == ["open", "open"]
+    give(refine, display.choice)
+    current = refine.state.decision(DISPLAY_NAME, Channel.HANDLING)
+    assert current is not None
+    assert current.evidence == (HookEvidence(hook=STATEMENT),)
+    assert STATEMENT not in rendered(refine)
+    # The proposal is closed, as the same decision.
+    assert refine.state.decisions[display.seq].status is DecisionStatus.REJECTED
+    assert states(refine) == ["replaced", "open"]
+
+
+def test_a_rule_replaces_a_statement_whose_proposal_was_turned_down(refine: Refine) -> None:
+    display, _ = proposals(refine)
+    refine.reject(
+        OWNER, display.seq, Note(reasoning="later", if_version=refine.version(DISPLAY_NAME))
+    )
+    assert states(refine) == ["kept", "open"]
+    give(refine, display.choice)
+    # Saved without the statement, the rule leaves the hook as it is.
+    assert STATEMENT in rendered(refine)
+    with pytest.raises(RefusedError, match="no hook statement gives"):
+        give(refine, display.choice, HookEvidence(hook="UPDATE customers SET role = 'x'"))
+    # Saving it again, citing the statement, records that the rule replaces it.
+    give(refine, display.choice, HookEvidence(hook=STATEMENT))
+    assert STATEMENT not in rendered(refine)
+    assert states(refine) == ["replaced", "open"]
+    with pytest.raises(RefusedError, match="already gives"):
+        give(refine, display.choice, HookEvidence(hook=STATEMENT))
+
+
 def test_a_value_for_every_row_becomes_a_fixed_rule(tmp_path: Path, specs: Path) -> None:
     qa = specs / "shop-qa.yml"
     qa.write_text(
@@ -448,6 +508,8 @@ def test_hooks_through_the_api(refine: Refine) -> None:
         (proposal,) = items(first["proposals"])
         assert proposal["subject"] == "customers.display_name"
         assert proposal["decisions"] == [proposals(refine)[0].seq]
+        assert proposal["state"] == "open"
+        assert proposal["choice"] == {"channel": "handling", "method": "null", "rule": {"null": {}}}
         assert second["name"] == "tidy"
         assert second["check"] == "unanalyzed"
         assert second["judge"] == {

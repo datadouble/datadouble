@@ -99,7 +99,15 @@ fake name in every table, unless the column's name or a JSON path's last key
 says more: `last_name` judged `person` gets `faker: last_name`, `zip` judged
 `address` gets `faker: postcode`, and `client_ip` judged `ip_address` gets
 `faker: ipv4`. When the survey gives a column's JSON paths a rule each, each
-path's decision gives only what was found at that path as its reason. `credential` suggests a `hash` rule, and
+path's decision gives only what was found at that path as its reason. A
+column that holds JSON documents, because its type is JSON or because more
+than half of its sampled values are documents, only ever gets rules for its
+paths: a
+verdict on the whole document would replace every document with one fake,
+so the survey leaves it out, and asks a person to name the paths when the
+model judged no path. A rule that rests on a verdict for a whole column
+gives that verdict as its reason, such as `the judge model called the whole
+column person (confidence 0.90, 2 of 3 calls)`. `credential` suggests a `hash` rule, and
 `free_text` suggests `scrub` for the patterns found in it, adding `person`
 and `address` when the span model also labelled names or addresses there.
 When nothing in it has a pattern or a label, the survey asks whether to
@@ -109,6 +117,12 @@ Scrubbing names and addresses runs the span model during every build
 generative model judges tables and can't mark where in a value a name sits. `location` and `none` suggest no
 rule: a county or a city on its own rarely identifies anyone, so
 `location` is recorded but never makes a finding on its own.
+
+A wide or long table is judged in several calls, each with different rows,
+and the survey proposes a rule only from a verdict most of those calls
+gave: 2 of 3, or the only call when there is one. A kind fewer calls gave
+still makes the column a finding, so a person looks at it, but the survey
+suggests no rule from it.
 
 The model never decides. The survey's decisions stay unreviewed until a
 person accepts each one in a [refine session](refine.md).

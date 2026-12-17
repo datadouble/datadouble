@@ -490,6 +490,9 @@ class Gap(_Model):
     paths: dict[str, str] = Field(default_factory=dict)
     """What was found at each JSON path the suggested paths rule names, in words, so
     each path's decision gives only its own reasons."""
+    basis: str | None = None
+    """What the suggested rule rests on, in words, when that is less than ``found``: the
+    judge's verdict on the whole column. The rule's decision gives it as its reason."""
 
 
 class SizeEstimate(_Model):
@@ -1851,6 +1854,9 @@ class Advice:
     """The column the rule goes on: the column itself, or a generated column's source."""
     rule: Rule | None
     recommendation: str
+    basis: str | None = None
+    """What the rule rests on, in words, when that is less than everything found: the
+    judge's verdict on the whole column. None when the rule rests on all of it."""
 
 
 _PATH_RULES: Mapping[ValueClass, PathRule] = {
@@ -1911,7 +1917,7 @@ def advise(table: Table, column: ColumnProfile, *, json_text: bool) -> Advice:
             "a key column takes no rule: exclude the table, keep it"
             " structure-only, or rewrite the key in an after_transform hook",
         )
-    if _judged(column):
+    if _agreed(column):
         return _verdict_advice(found, column, json_text=json_text)
     if _personal(column):
         return _json_advice(found, column, json_text=json_text)
@@ -2018,6 +2024,35 @@ def _judged(column: ColumnProfile) -> tuple[ColumnVerdict, ...]:
     return tuple(v for v in column.verdicts if v.kind in PERSONAL)
 
 
+DOCUMENT_SHARE = 0.5
+"""The share of a column's sampled values that must be JSON documents, in a column whose
+type isn't JSON, for the survey to treat it as a column of documents."""
+
+
+def _holds_documents(column: ColumnProfile) -> bool:
+    """Whether a column holds JSON documents: its type is JSON, or most sampled values are.
+
+    A path's ``seen`` counts the documents that hold it, so the most-seen path's count
+    is how many sampled values were documents, at least. A text column with a stray
+    ``["x"]`` among its names isn't one.
+    """
+    if column.kind is ColumnKind.JSON:
+        return True
+    documents = max((path.seen for path in column.json_paths), default=0)
+    return documents > DOCUMENT_SHARE * column.sampled
+
+
+VERDICT_MAJORITY = 0.5
+"""The share of a table's judge calls that must give a verdict before the survey proposes
+a rule from it. More than half: 2 of 3 calls, or the only call when there is one. A
+verdict fewer calls gave still makes the column a gap, so a person looks at it."""
+
+
+def _agreed(column: ColumnProfile) -> tuple[ColumnVerdict, ...]:
+    """Personal verdicts most of the judge's calls gave: the ones a rule may rest on."""
+    return tuple(v for v in _judged(column) if v.agreed > VERDICT_MAJORITY * v.calls)
+
+
 def _cleared(column: ColumnProfile) -> bool:
     """Whether the model is sure a column flagged only by its name holds nothing personal.
 
@@ -2035,9 +2070,15 @@ def _sure(verdict: ColumnVerdict) -> bool:
 
 
 def _verdict_advice(found: Column, column: ColumnProfile, *, json_text: bool) -> Advice:
-    """The rule a judged column's kind suggests: for the column, or for its JSON paths."""
-    whole = [v for v in _judged(column) if v.path is None]
-    if whole:
+    """The rule a judged column's kind suggests: for the column, or for its JSON paths.
+
+    Only verdicts most calls agree on count (:func:`_agreed`). A column of JSON
+    documents (:func:`_holds_documents`) takes rules for its paths, never one for all
+    of it: a verdict on the whole document would replace every document with
+    one fake value.
+    """
+    whole = [v for v in _agreed(column) if v.path is None]
+    if whole and not _holds_documents(column):
         best = max(whole, key=lambda v: v.confidence)
         if best.kind is Judged.FREE_TEXT:
             if column.signals or _notable(column):
@@ -2055,12 +2096,22 @@ def _verdict_advice(found: Column, column: ColumnProfile, *, json_text: bool) ->
             return Advice(
                 column.column, None, "write an expression rule for it, or exclude the table"
             )
-        return Advice(column.column, rule, f"add a {describe_rule(rule)} rule")
+        basis = (
+            f"the judge model called the whole column {best.kind}"
+            f" (confidence {best.confidence:.2f}, {best.agreed} of {best.calls} calls)"
+            + (f": {best.reason}" if best.reason else "")
+        )
+        return Advice(column.column, rule, f"add a {describe_rule(rule)} rule", basis)
     detected = _paths_rule(column)
     rules: dict[str, PathRule] = dict(detected.paths) if detected else {}
-    for verdict in _judged(column):
-        path = verdict.path or ""
-        if path not in rules and verdict.kind in _JUDGED_PATH_RULES and not _HIDDEN.search(path):
+    for verdict in _agreed(column):
+        path = verdict.path
+        if (
+            path is not None
+            and path not in rules
+            and verdict.kind in _JUDGED_PATH_RULES
+            and not _HIDDEN.search(path)
+        ):
             rules[path] = judged_path_rule(verdict.kind, path)
     paths = PathsRule(paths=rules) if rules else None
     if paths is not None and misfit(found, paths, json_text=json_text) is None:
@@ -2219,6 +2270,7 @@ def _gap(profiled: TableProfile, column: ColumnProfile, advice: Advice) -> Gap:
         recommendation=advice.recommendation,
         advised=None if advice.rule is None else advice.column,
         paths=_path_findings(column, advice.rule),
+        basis=advice.basis,
     )
 
 

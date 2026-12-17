@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from test_survey_profiling import SPEC, ProfilingEngine, crm, name, script
 
 from datadouble import progress
+from datadouble.catalog import ColumnKind
 from datadouble.classify import (
     REASON_LENGTH,
     Brief,
@@ -39,7 +40,15 @@ from datadouble.names import ColumnName, SourceName, TableName
 from datadouble.planner import Capabilities
 from datadouble.registry import Registry
 from datadouble.runtime import ContainerRuntime
-from datadouble.spec import FakerKind, FakerRule, HashOptions, HashRule, ImageFormat, load_spec
+from datadouble.spec import (
+    FakerKind,
+    FakerRule,
+    HashOptions,
+    HashRule,
+    ImageFormat,
+    PathsRule,
+    load_spec,
+)
 from datadouble.survey import profiling
 from datadouble.survey.profiling import (
     ColumnProfile,
@@ -493,6 +502,107 @@ def test_a_judged_column_takes_the_faker_its_name_names() -> None:
         verdicts=(_verdict(Judged.PERSON, 0.9),),
     )
     assert advise(table, column, json_text=True).rule == FakerRule(faker=FakerKind.FIRST_NAME)
+
+
+def _profile_column(verdicts: tuple[ColumnVerdict, ...], *, json: bool) -> ColumnProfile:
+    table = next(t for t in crm().tables if str(t.name) == "crm.contacts")
+    return ColumnProfile(
+        column=ColumnName("profile"),
+        kind=table.columns[5].kind,
+        sampled=4,
+        covered=False,
+        json_paths=(profiling.JsonPath(path="$.first_name", seen=4, classes={}),) if json else (),
+        verdicts=verdicts,
+    )
+
+
+def test_a_json_column_takes_path_rules_whatever_the_whole_column_is_judged() -> None:
+    table = next(t for t in crm().tables if str(t.name) == "crm.contacts")
+    whole = ColumnVerdict(path=None, kind=Judged.PERSON, confidence=0.9, agreed=3, calls=3)
+    path = ColumnVerdict(path="$.first_name", kind=Judged.PERSON, confidence=1.0, agreed=3, calls=3)
+    both = advise(table, _profile_column((whole, path), json=True), json_text=True)
+    assert both.rule == PathsRule(paths={"$.first_name": FakerRule(faker=FakerKind.FIRST_NAME)})
+    assert both.basis is None
+    # A verdict on the whole document alone gives no rule: a person names the paths.
+    alone = advise(table, _profile_column((whole,), json=True), json_text=True)
+    assert alone.rule is None
+    assert alone.recommendation.startswith("give the JSON paths")
+
+
+@pytest.mark.parametrize(
+    ("agreed", "calls", "ruled"), [(1, 3, False), (2, 3, True), (1, 1, True), (1, 2, False)]
+)
+def test_a_rule_rests_only_on_a_verdict_most_calls_gave(
+    agreed: int, calls: int, ruled: bool
+) -> None:
+    table = next(t for t in crm().tables if str(t.name) == "crm.contacts")
+    verdict = ColumnVerdict(
+        path="$.first_name", kind=Judged.PERSON, confidence=0.9, agreed=agreed, calls=calls
+    )
+    column = _profile_column((verdict,), json=True)
+    assert (advise(table, column, json_text=True).rule is not None) is ruled
+    # Fewer calls' verdict still makes the column a gap for a person to look at.
+    (gap,) = profiling.gaps([_profiled(column)], crm(), json_text=True)
+    assert f"{agreed} of {calls} calls" in gap.found
+
+
+def test_a_text_column_with_a_stray_document_still_takes_a_rule_for_all_of_it() -> None:
+    table = next(t for t in crm().tables if str(t.name) == "crm.contacts")
+    whole = ColumnVerdict(path=None, kind=Judged.PERSON, confidence=0.9, agreed=3, calls=3)
+    stray = (profiling.JsonPath(path="$[*]", seen=1, classes={}),)
+    text = ColumnProfile(
+        column=ColumnName("notes"),
+        kind=ColumnKind.TEXT,
+        sampled=40,
+        covered=False,
+        json_paths=stray,
+        verdicts=(whole,),
+    )
+    assert advise(table, text, json_text=True).rule == FakerRule(faker=FakerKind.NAME)
+    # A JSON column is one of documents however few of its values the sample held.
+    typed = text.model_copy(update={"kind": ColumnKind.JSON})
+    assert advise(table, typed, json_text=True).rule is None
+
+
+def test_a_rule_from_a_whole_column_verdict_gives_that_verdict_as_its_basis() -> None:
+    table = next(t for t in crm().tables if str(t.name) == "crm.contacts")
+    column = ColumnProfile(
+        column=ColumnName("first_name"),
+        kind=table.columns[2].kind,
+        sampled=4,
+        covered=False,
+        verdicts=(
+            ColumnVerdict(
+                path=None, kind=Judged.PERSON, confidence=0.9, agreed=2, calls=3, reason="Names"
+            ),
+        ),
+    )
+    advice = advise(table, column, json_text=True)
+    assert advice.basis == (
+        "the judge model called the whole column person (confidence 0.90, 2 of 3 calls): Names"
+    )
+    (gap,) = profiling.gaps([_profiled(column)], crm(), json_text=True)
+    assert gap.basis == advice.basis
+    bare = column.model_copy(update={"verdicts": (_verdict(Judged.PERSON, 0.8),)})
+    assert advise(table, bare, json_text=True).basis == (
+        "the judge model called the whole column person (confidence 0.80, 1 of 1 calls)"
+    )
+
+
+def _profiled(column: ColumnProfile) -> profiling.TableProfile:
+    return profiling.TableProfile(
+        table="crm.contacts",
+        source=SourceName("app"),
+        treatment=profiling.Treatment.COPIED,
+        rows=None,
+        bytes=None,
+        written=None,
+        sampled=4,
+        time=None,
+        columns=(column,),
+        clutter=False,
+        stale=False,
+    )
 
 
 def test_each_path_of_a_gap_says_only_what_was_found_there() -> None:
