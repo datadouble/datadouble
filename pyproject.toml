@@ -93,17 +93,17 @@ dev = [
     "datadouble-jenkins",
     "datadouble-argocd",
     "boto3-stubs[s3]>=1.44.23",
-    "mypy>=1.18",
+    "mypy>=2.5.0",
     "pyright[nodejs]>=1.1.414",
     "pytest>=8.4",
     "pytest-cov>=7.0",
     "pytest-timeout>=2.4",
-    "ruff>=0.17.7",
+    "ruff>=0.17.8",
     "types-pymysql>=1.2.4.20261204",
     "types-pyyaml>=6.0.12",
-    "pytest-xdist>=3.8",
+    "pytest-xdist>=3.9.0",
 ]
-docs = ["zensical>=0.1.6"]
+docs = ["zensical>=0.1.7"]
 screenshots = ["pillow>=11.3", "playwright>=1.56"]
 
 [tool.ruff]
