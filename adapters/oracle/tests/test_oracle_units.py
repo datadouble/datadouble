@@ -502,3 +502,51 @@ def limit_of(column_type: str) -> str | None:
 )
 def test_text_columns_have_the_engines_limits(column_type: str, expected: str | None) -> None:
     assert limit_of(column_type) == expected
+
+
+def test_excluded_objects_statements_are_left_out() -> None:
+    def statement(phase: Phase, name: str, requires: str | None = None) -> Statement:
+        return Statement(phase=phase, owner="SHOP", name=name, sql=name, requires=requires)
+
+    schema = Schema(
+        schemas=("SHOP",),
+        statements=(
+            statement(Phase.SCHEMA, "SHOP.KIND"),
+            statement(Phase.SCHEMA, "SHOP.SEQ"),
+            statement(Phase.TABLE, "SHOP.AUDIT"),
+            statement(Phase.INDEX, "SHOP.NOTES_TEXT", "CTXSYS.CONTEXT"),
+            statement(Phase.MODULE, "SHOP.KIND"),
+            statement(Phase.MODULE, "SHOP.BILLING"),
+            statement(Phase.MODULE, "SHOP.BILLING"),
+            statement(Phase.MODULE, "SHOP.AUDIT_ROWS"),
+            statement(Phase.TRIGGER, "SHOP.AUDIT"),
+            statement(Phase.TRIGGER, "SHOP.AUDIT disabled"),
+            statement(Phase.TRIGGER, "SHOP.STAMP"),
+        ),
+        identities=(),
+    )
+
+    def ref(kind: ObjectKind, name: str) -> ObjectRef:
+        return ObjectRef(kind=kind, namespace=("SHOP",), name=name)
+
+    def kept(*excluded: ObjectRef, omitted: str = "") -> list[tuple[Phase, str]]:
+        left = schema.without(frozenset({omitted}), frozenset(excluded))
+        return [(s.phase, s.name) for s in left.statements]
+
+    everything = [(s.phase, s.name) for s in schema.statements]
+    assert kept() == everything
+    assert kept(omitted="CTXSYS.CONTEXT") == [e for e in everything if e[0] is not Phase.INDEX]
+    # A package's and a type's body go with it.
+    assert kept(ref(ObjectKind.PACKAGE, "BILLING"), ref(ObjectKind.TYPE, "KIND")) == [
+        e for e in everything if e[1] not in {"SHOP.BILLING", "SHOP.KIND"}
+    ]
+    # A trigger is not the table of its name, and what disables it goes with it.
+    assert kept(ref(ObjectKind.TRIGGER, "AUDIT")) == [
+        e for e in everything if e[0] is not Phase.TRIGGER or e[1] == "SHOP.STAMP"
+    ]
+    # Nor is a function a trigger, or a table, of its name.
+    assert kept(ref(ObjectKind.FUNCTION, "AUDIT")) == everything
+    assert kept(ref(ObjectKind.SEQUENCE, "SEQ"))[:2] == [
+        (Phase.SCHEMA, "SHOP.KIND"),
+        (Phase.TABLE, "SHOP.AUDIT"),
+    ]

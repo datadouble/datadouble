@@ -497,3 +497,21 @@ def test_a_spec_naming_a_column_the_catalog_lacks_names_nothing(tmp_path: Path) 
         city = survey.state.decision(ColumnKey(WAREHOUSES, ColumnName("city")), Channel.HANDLING)
         assert city is not None
         assert city.choice == HandlingChoice(method=Method.KEEP_REAL)
+
+
+def test_a_table_in_an_excluded_namespace_takes_no_disposition(tmp_path: Path) -> None:
+    files = {"shop-qa.yml": "name: shop-qa\nexclude:\n  namespaces:\n    - audit\n"}
+    catalog = Catalog(
+        engine=SHOP.engine, tables=(*SHOP.tables, table("trail", ("id",), namespace="audit"))
+    )
+    with Survey.create(tmp_path / EVENTS, SpecName("shop"), 1) as survey:
+        survey.append(SessionOpened(actor=REFINE, mode=SessionMode.REFINE, owner="ana"))
+        drifted = [survey.append(event) for event in drift(survey.state, files)]
+        keys, _ = adopting.table_keys(catalog, 1)
+        start = adopting.Start(catalog, keys, files, "ana", case_sensitive=False)
+        adopting.adopt(survey.state, survey.append, start, drifted)
+        # No spec lists the table, and a build leaves it out, so nothing says to keep it.
+        assert survey.state.decision(TableKey(("trail",)), Channel.DISPOSITION) is None
+        kept = survey.state.decision(WAREHOUSES, Channel.DISPOSITION)
+        assert kept is not None
+        assert kept.choice == DispositionChoice(disposition=Disposition.KEEP)

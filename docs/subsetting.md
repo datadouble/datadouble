@@ -278,7 +278,7 @@ Four rules follow from matching from the right:
 - **A table's own name may hold dots,** as MongoDB's `fs.files` does. Such a
   name still matches whole: `fs.files` and `fs.*` both match it.
 - **Excluding every table of a database does not leave it unread.** Suppose
-  `exclude` holds `shop.*.*`. PostgreSQL's database `shop` is still
+  `exclude.tables` holds `shop.*.*`. PostgreSQL's database `shop` is still
   snapshotted, and it is an empty database in the copies, with whatever schema
   objects don't depend on its tables. To leave a database out altogether,
   leave it out of `connection.databases`.

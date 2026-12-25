@@ -39,6 +39,7 @@ new trigger needing what an image cannot have) is for the planner's
 """
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
@@ -56,7 +57,15 @@ from datadouble.catalog import (
 )
 from datadouble.names import TableName
 from datadouble.resolve import Resolver
-from datadouble.spec import ObjectLevel, Strict, StrictKind, StrictLevel
+from datadouble.spec import (
+    Exclude,
+    ObjectLevel,
+    Patterns,
+    SelectorKind,
+    Strict,
+    StrictKind,
+    StrictLevel,
+)
 
 
 class _Model(BaseModel):
@@ -64,33 +73,108 @@ class _Model(BaseModel):
 
 
 class PatternMatch(_Model):
-    """The tables one exclude or structure-only pattern matched."""
+    """The tables one structure-only pattern matched."""
 
     pattern: str
     tables: tuple[TableName, ...]
 
 
+class Match(_Model):
+    """What one ``exclude`` entry matched; nothing, when the source has none of it."""
+
+    kind: SelectorKind
+    pattern: str
+    tables: tuple[TableName, ...] = ()
+    objects: tuple[ObjectRef, ...] = ()
+    requirements: tuple[Requirement, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class LeftOut:
+    """The tables, objects and requirements' names that ``exclude`` leaves out."""
+
+    tables: frozenset[TableName] = frozenset()
+    objects: frozenset[ObjectRef] = frozenset()
+    requirements: frozenset[str] = frozenset()
+
+    def __or__(self, other: "LeftOut") -> "LeftOut":
+        """What either leaves out."""
+        return LeftOut(
+            self.tables | other.tables,
+            self.objects | other.objects,
+            self.requirements | other.requirements,
+        )
+
+
 class Excludes(_Model):
     """Excludes and structure-only patterns, resolved once at plan time."""
 
-    exclude: tuple[PatternMatch, ...]
+    exclude: tuple[Match, ...]
     structure_only: tuple[PatternMatch, ...]
 
     def excluded(self) -> frozenset[TableName]:
         """Every excluded table."""
         return frozenset(name for match in self.exclude for name in match.tables)
 
+    def objects(self) -> frozenset[ObjectRef]:
+        """Every excluded object."""
+        return frozenset(ref for match in self.exclude for ref in match.objects)
+
+    def requirements(self) -> tuple[Requirement, ...]:
+        """Every excluded requirement, in the order the entries matched them."""
+        return tuple(dict.fromkeys(r for match in self.exclude for r in match.requirements))
+
+    def left_out(self) -> LeftOut:
+        """Everything excluded: tables, objects and requirements' names."""
+        return LeftOut(
+            self.excluded(), self.objects(), frozenset(r.name for r in self.requirements())
+        )
+
     def structure_only_tables(self) -> frozenset[TableName]:
         """Every table kept without rows."""
         return frozenset(name for match in self.structure_only for name in match.tables)
 
 
+def select(resolver: Resolver, kind: SelectorKind, pattern: str) -> Match:
+    """What one pattern of ``kind`` matches in the resolver's catalog."""
+    catalog = resolver.catalog
+    match kind:
+        case SelectorKind.NAMESPACES:
+            return Match(
+                kind=kind,
+                pattern=pattern,
+                tables=tuple(
+                    name
+                    for name in catalog.names()
+                    if resolver.in_namespace(pattern, name.namespace)
+                ),
+                objects=tuple(
+                    item.ref
+                    for item in catalog.objects
+                    if resolver.in_namespace(pattern, item.ref.namespace)
+                ),
+            )
+        case SelectorKind.TABLES:
+            return Match(kind=kind, pattern=pattern, tables=resolver.glob(pattern))
+        case SelectorKind.REQUIREMENTS:
+            return Match(kind=kind, pattern=pattern, requirements=resolver.requirements(pattern))
+        case _:
+            return Match(
+                kind=kind, pattern=pattern, objects=resolver.objects(OBJECT_KINDS[kind], pattern)
+            )
+
+
+def resolve_selection(resolver: Resolver, selection: Patterns) -> tuple[Match, ...]:
+    """Match every pattern of a selection against the catalog, kind by kind."""
+    return tuple(select(resolver, kind, pattern) for kind, pattern in selection.entries())
+
+
 def resolve_excludes(
-    resolver: Resolver, exclude: tuple[str, ...], structure_only: tuple[str, ...]
+    resolver: Resolver, exclude: Exclude, structure_only: tuple[str, ...]
 ) -> Excludes:
     """Match exclude and structure-only patterns against the catalog."""
     return Excludes(
-        exclude=tuple(PatternMatch(pattern=p, tables=resolver.glob(p)) for p in exclude),
+        exclude=resolve_selection(resolver, exclude),
         structure_only=tuple(
             PatternMatch(pattern=p, tables=resolver.glob(p)) for p in structure_only
         ),
@@ -138,7 +222,7 @@ COLUMN_RESOLUTIONS = (
 
 REQUIREMENT_RESOLUTIONS = (
     "check that the working image provides it, then re-lock with `datadouble lock`",
-    "leave it out with `sources.<name>.omit`, then re-lock with `datadouble lock`",
+    "leave it out with `exclude.requirements`",
 )
 """The ways to resolve a new requirement."""
 
@@ -170,6 +254,14 @@ SETTINGS: dict[ObjectKind, StrictKind] = {
     ObjectKind.EVENT: StrictKind.EVENTS,
 }
 """The ``strict`` setting each kind of object falls under."""
+
+OBJECT_KINDS: dict[SelectorKind, frozenset[ObjectKind]] = {
+    SelectorKind(setting.value): frozenset(k for k, found in SETTINGS.items() if found is setting)
+    for setting in StrictKind
+    if setting is not StrictKind.DATA
+}
+"""The kinds of object each kind of pattern selects: those under the ``strict`` setting
+of its name."""
 
 
 class Finding(_Model):
@@ -322,13 +414,23 @@ def _names(edge: Dependency, ref: ObjectRef, *, by_name: bool) -> bool:
 class _Objects:
     """The objects of the lock and the live catalog, compared under each kind's level.
 
-    Objects whose exact edges name only excluded tables are left out of copies,
-    so they are ignored, as excluded tables are.
+    Excluded objects are ignored, as excluded tables are. So are objects whose
+    exact edges name only excluded tables, which copies leave out.
     """
 
-    def __init__(self, live: Catalog, lock: Catalog, excluded: frozenset[TableName]) -> None:
-        self.live = {o.ref: o for o in live.objects if not o.needs_only(excluded)}
-        self.locked = {o.ref: o for o in lock.objects if not o.needs_only(excluded)}
+    def __init__(
+        self,
+        live: Catalog,
+        lock: Catalog,
+        left_out: LeftOut,
+    ) -> None:
+        excluded = left_out.tables
+
+        def compared(item: SourceObject) -> bool:
+            return item.ref not in left_out.objects and not item.needs_only(excluded)
+
+        self.live = {o.ref: o for o in live.objects if compared(o)}
+        self.locked = {o.ref: o for o in lock.objects if compared(o)}
         self.excluded = excluded
         self.names = {_same_name(ref) for ref in self.live}
 
@@ -443,15 +545,19 @@ _ALWAYS_FAIL = frozenset(
 def check_strict(
     live: Catalog,
     locked: CatalogLock,
-    excluded: frozenset[TableName],
+    left_out: LeftOut,
     strict: Strict,
     breaks: Breaks = _breaks_nothing,
 ) -> StrictReport:
-    """Compare the live catalog, minus excluded tables, with the lock.
+    """Compare the live catalog, minus what is excluded, with the lock.
 
+    ``left_out`` is what ``exclude`` matches in the live catalog or the lock:
+    something excluded that left the source since the lock is no difference.
     ``breaks`` says what a difference breaks, if anything; one that breaks
     something fails whatever the levels.
     """
+    excluded = left_out.tables
+    requirements = left_out.requirements
     level = strict.data
     lock = locked.catalog
     findings: list[Finding] = []
@@ -482,14 +588,20 @@ def check_strict(
         for table in live.tables
         if table.name not in locked_names and table.name not in excluded
     )
-    findings.extend(_compare_requirements(live.requirements, lock.requirements, level))
+    findings.extend(
+        _compare_requirements(
+            tuple(r for r in live.requirements if r.name not in requirements),
+            tuple(r for r in lock.requirements if r.name not in requirements),
+            level,
+        )
+    )
     judged = [_judged(finding, breaks) for finding in findings]
-    objects = _Objects(live, lock, excluded)
+    compared = _Objects(live, lock, left_out)
 
     def object_breaks(finding: Finding) -> str | None:
-        return objects.breaks(finding) or breaks(finding)
+        return compared.breaks(finding) or breaks(finding)
 
-    for finding, ignored in objects.findings(strict):
+    for finding, ignored in compared.findings(strict):
         result = _judged(finding, object_breaks)
         if not ignored or result.breaks is not None:
             judged.append(result)

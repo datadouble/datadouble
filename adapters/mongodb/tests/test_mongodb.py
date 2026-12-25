@@ -48,7 +48,8 @@ sources:
   app:
     engine: mongodb
     connection: CONNECTION
-exclude: ["gone"]
+exclude:
+  tables: ["gone"]
 subset:
   unselected: none
   seeds:

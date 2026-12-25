@@ -65,8 +65,9 @@ copies, for every engine a team runs.
 
     ```yaml
     exclude:
-      - "dba_maint_*"
-      - "test_*"
+      tables:
+        - "dba_maint_*"
+        - "test_*"
     ```
 
     See [excludes and strict mode](excludes-and-strict-mode.md).

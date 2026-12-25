@@ -414,7 +414,8 @@ sources:
 
 # Nobody tests against the staff's passwords or pictures.
 exclude:
-  - staff
+  tables:
+    - staff
 
 structure_only:
   - payment

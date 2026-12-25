@@ -85,6 +85,6 @@ RUN elasticsearch-plugin install --batch analysis-icu analysis-kuromoji
 ```
 
 Then name it in `sources.<name>.image`. A plugin the copies can go without, such
-as a repository plugin, can be left out with `sources.<name>.omit`; an index whose
-mapping uses an omitted plugin's analyzer or field type fails to load, so
-exclude it too.
+as a repository plugin, can be left out with `exclude.requirements`; an index whose
+mapping uses an excluded plugin's analyzer or field type fails to load, so
+exclude it too, under `exclude.tables`.

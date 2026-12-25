@@ -76,9 +76,11 @@ spec asks. References the schema doesn't declare can be added as **virtual
 foreign keys**. Datadouble runs the subset at the source, while it reads, so
 it never copies the whole database first.
 
-A spec can also leave tables out. `exclude` drops a table from every image,
-and `structure_only` copies its structure without its rows. Both take
-globs, such as `tmp_*`, called **table patterns**.
+A spec can also leave tables out. `exclude.tables` drops a table from every
+image, and `structure_only` copies its structure without its rows. Both take
+globs, such as `tmp_*`, called **table patterns**. `exclude` lists patterns
+by kind, so it also takes `namespaces`, `functions`, `views` and the other
+object kinds, and `requirements`.
 
 A **size** is one spec of a pipeline, with its own seeds. A spec for a
 smaller size `extends` a larger one, and its seeds replace the larger
@@ -374,7 +376,7 @@ them out of each other's way:
 Builds don't read the survey. They read specs. So a survey's accepted
 decisions become spec files, one per size, by **rendering**. The survey owns
 the settings that describe the source's shape: each size's `extends`,
-`name` and seeds, `exclude` and `structure_only`, `anonymize`,
+`name` and seeds, `exclude.tables` and `structure_only`, `anonymize`,
 `verify.pii_scan.allow` and `subset.virtual_fks`. Everything else, such as
 the sources, the references to follow, hooks and stores, is written by
 hand, and rendering never changes it.

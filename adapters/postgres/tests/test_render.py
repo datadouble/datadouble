@@ -26,7 +26,7 @@ from datadouble_postgres import PostgresEngine
 from datadouble_postgres.errors import redact, tool_error
 from datadouble_postgres.introspect import kind_of
 from datadouble_postgres.render import Renderer, native
-from datadouble_postgres.working import filter_toc, only_toc, placeholder
+from datadouble_postgres.working import filter_toc, only_toc, placeholder, without_entries
 
 AS_OF = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
 USERS = TableName.of("shop", "public", "users")
@@ -217,6 +217,73 @@ def test_schemas_and_extensions_split_out() -> None:
         "3539; 0 0 COMMENT - SCHEMA s postgres",
         "221; 1259 16513 TABLE s t postgres",
     ]
+
+
+VERBOSE = """\
+;
+; Selected TOC Entries:
+;
+6; 2615 16384 SCHEMA - app postgres
+226; 1255 16403 FUNCTION app f(integer, text) postgres
+;\tdepends on: 6
+3455; 0 0 COMMENT app FUNCTION f(a integer, b text) postgres
+;\tdepends on: 226
+225; 1255 16406 FUNCTION app trg() postgres
+;\tdepends on: 6
+220; 1259 16396 TABLE app t postgres
+;\tdepends on: 6
+222; 1259 16412 MATERIALIZED VIEW app mv postgres
+;\tdepends on: 220 6
+219; 1259 16395 SEQUENCE app t_id_seq postgres
+;\tdepends on: 220 6
+3456; 0 0 SEQUENCE OWNED BY app t_id_seq postgres
+;\tdepends on: 219
+221; 1259 16408 VIEW app v postgres
+;\tdepends on: 220 6
+3458; 0 0 ACL app TABLE v postgres
+;\tdepends on: 221
+3297; 1259 16421 INDEX app t_f postgres
+;\tdepends on: 220 226
+3299; 1259 16420 INDEX app mv_i postgres
+;\tdepends on: 222
+3460; 0 0 COMMENT app INDEX mv_i postgres
+;\tdepends on: 3299
+3300; 2620 16407 TRIGGER app t t_stamp postgres
+;\tdepends on: 220 225
+"""
+
+
+def _entries(listing: str) -> list[str]:
+    return [line.split(" ", 3)[3] for line in listing.splitlines() if not line.startswith(";")]
+
+
+def test_excluded_objects_leave_the_listing_with_what_belongs_to_them() -> None:
+    assert without_entries(VERBOSE, frozenset()) == VERBOSE
+    function, view, materialized = (1255, 16403), (1259, 16408), (1259, 16412)
+    kept = without_entries(VERBOSE, frozenset({function, view, materialized}))
+    # The function's comment, the view's privileges, and the materialized view's
+    # index and that index's comment go with them. The index on a kept table
+    # that calls the function stays, and fails the restore.
+    assert _entries(kept) == [
+        "SCHEMA - app postgres",
+        "FUNCTION app trg() postgres",
+        "TABLE app t postgres",
+        "SEQUENCE app t_id_seq postgres",
+        "SEQUENCE OWNED BY app t_id_seq postgres",
+        "INDEX app t_f postgres",
+        "TRIGGER app t t_stamp postgres",
+    ]
+    # A removed entry's dependencies line goes too, and the header stays.
+    assert kept.count("depends on") == 6
+    assert kept.startswith(";\n; Selected TOC Entries:\n;\n6; ")
+    # A trigger has a catalog row of its own: excluding its function does not remove it.
+    assert "TRIGGER app t t_stamp postgres" in _entries(
+        without_entries(VERBOSE, frozenset({(1255, 16406)}))
+    )
+    # A sequence's owner goes with the sequence.
+    sequence = _entries(without_entries(VERBOSE, frozenset({(1259, 16395)})))
+    assert not [entry for entry in sequence if entry.startswith("SEQUENCE")]
+    assert len(sequence) == 12
 
 
 def test_redaction() -> None:

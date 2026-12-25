@@ -113,7 +113,8 @@ sources:
     connection: CONNECTION
     server:
       accept_eula: true
-exclude: ["items"]
+exclude:
+  tables: ["items"]
 subset:
   unselected: none
   seeds:
@@ -300,7 +301,7 @@ def test_unsupported_tables_are_refused(source: MssqlScratch, tmp_path: Path) ->
     source.execute("CREATE CLUSTERED COLUMNSTORE INDEX cs_heaped ON heaped")
     with pytest.raises(EngineError, match=r"dbo\.heaped has a columnstore.*dbo\.odd has column v"):
         build(source, tmp_path, stages=(Stage.PLAN, Stage.EXTRACT))
-    spec = SPEC.replace('exclude: ["items"]', 'exclude: ["items", "odd", "heaped"]')
+    spec = SPEC.replace('tables: ["items"]', 'tables: ["items", "odd", "heaped"]')
     extracted = build(source, tmp_path / "excluded", spec=spec, stages=(Stage.PLAN, Stage.EXTRACT))
     assert not extracted.failed()
 
@@ -370,7 +371,7 @@ def test_schema_changes_after_planning_are_caught(source: MssqlScratch, tmp_path
 
 def test_excluded_parents_are_nulled(source: MssqlScratch, tmp_path: Path) -> None:
     spec = (
-        SPEC.replace('exclude: ["items"]', 'exclude: ["items", "parent"]')
+        SPEC.replace('tables: ["items"]', 'tables: ["items", "parent"]')
         .replace(
             "child.parent_id -> parent:\n      on_missing: stub",
             "child.parent_id -> parent:\n      on_missing: null",

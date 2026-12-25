@@ -68,7 +68,8 @@ sources:
   app:
     engine: elasticsearch
     connection: CONNECTION
-exclude: ["gone"]
+exclude:
+  tables: ["gone"]
 subset:
   unselected: none
   seeds:

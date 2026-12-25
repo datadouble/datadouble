@@ -182,7 +182,8 @@ def test_working_copies(tmp_path: Path) -> None:
     assert working.available() == ()
     planned = plan(
         parse_spec(
-            "name: t\nsources: {files: {engine: files}}\nstrict: {data: off}\nexclude: [tmp]\n"
+            "name: t\nsources: {files: {engine: files}}\nstrict: {data: off}\n"
+            "exclude:\n  tables: [tmp]\n"
             "subset: {seeds: {documents: '-type f', avatars: '-type f'}}"
         ),
         (SourceCatalog(name=FILES_SOURCE, catalog=catalog(root), server_version="1"),),
@@ -247,7 +248,8 @@ def test_extract_copies_the_chosen_files(tmp_path: Path, monkeypatch: pytest.Mon
     root = tree(tmp_path / "source")
     planned = plan(
         parse_spec(
-            "name: t\nsources: {files: {engine: files}}\nstrict: {data: off}\nexclude: [tmp]\n"
+            "name: t\nsources: {files: {engine: files}}\nstrict: {data: off}\n"
+            "exclude:\n  tables: [tmp]\n"
             "subset: {seeds: {documents: \"-name '2*'\", avatars: '-type f'}}"
         ),
         (SourceCatalog(name=FILES_SOURCE, catalog=catalog(root), server_version="1"),),

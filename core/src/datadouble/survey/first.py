@@ -213,8 +213,7 @@ def survey(path: Path, registry: Registry, options: Options) -> Surveyed:
 
 
 _OWNED = (
-    ("exclude",),
-    ("structure_only",),
+    *render.TABLE_LISTS,
     ("anonymize",),
     ("subset", "seeds"),
     ("subset", "virtual_fks"),

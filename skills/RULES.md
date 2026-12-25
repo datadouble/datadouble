@@ -17,7 +17,7 @@ stops and tells the person why.
    Applications), existing specs and existing Datadouble jobs. Ask only for
    what you cannot find.
 4. **Never weaken safety settings.** Do not lower any `strict` level, add
-   excludes, add `sources.<name>.omit` entries, drop verification or
+   `exclude` entries of any kind (`exclude.requirements` too), drop verification or
    anonymization rules, or pass `--strict KIND=LEVEL` to lower a level, to
    make a run pass. Report the failure, what it means,
    and the person's options.
@@ -56,7 +56,7 @@ stops and tells the person why.
     ```
 
    Empty `{}` and `[]`, and short lists of plain values such as
-   `include: [billing.*]`, stay as they are. Keep the person's comments and
+   `tables: [billing.*]`, stay as they are. Keep the person's comments and
    key order when you edit their spec.
 8. **Leave no cruft.** Try a changed spec under a temporary name (a thin
    spec that `extends` the real one with its own `name`), never under the

@@ -74,7 +74,8 @@ sources:
   app:
     engine: fake
 exclude:
-  - crm.audit_log
+  tables:
+    - crm.audit_log
 structure_only:
   - crm.sessions
 anonymize:
@@ -273,15 +274,15 @@ def test_the_survey_renders_the_specs(ran: Run) -> None:
     assert base["anonymize"]["crm.contacts"]["phone"] == {"faker": "phone_number"}
     assert base["anonymize"]["crm.contacts"]["email"] == {"faker": "email"}
     assert "unreviewed" in (specs / "crm-all.yml").read_text(encoding="utf-8")
-    assert "crm.test_runs" in base["exclude"]
-    assert "crm.audit_log" in base["exclude"]
+    assert "crm.test_runs" in base["exclude"]["tables"]
+    assert "crm.audit_log" in base["exclude"]["tables"]
     assert sorted(path.name for path in specs.iterdir()) == ["crm-all.yml", "crm-qa.yml"]
     # Size qa is open, a proposal from its file, so the file keeps its own size and its own
     # entries, and takes the decisions the survey accepted.
     qa = yaml.safe_load((specs / "crm-qa.yml").read_text(encoding="utf-8"))
     assert "subset" not in qa or "seeds" not in qa["subset"]
-    assert qa["exclude"][0] == "crm.audit_log"
-    assert "crm.test_runs" in qa["exclude"]
+    assert qa["exclude"]["tables"][0] == "crm.audit_log"
+    assert "crm.test_runs" in qa["exclude"]["tables"]
     assert qa["structure_only"] == ["crm.sessions"]
     assert qa["anonymize"]["crm.contacts"]["email"] == {"faker": "email"}
     assert qa["anonymize"]["crm.contacts"]["phone"] == {"faker": "phone_number"}
@@ -325,7 +326,9 @@ def test_a_spec_whose_settings_would_be_lost_is_refused(
     response = surveyed(owned, engine, tmp_path / "state")
     assert isinstance(response, api.ErrorResponse)
     assert response.error is api.ErrorCode.SURVEY_FAILED
-    assert "sets exclude, structure_only, anonymize, which the survey owns" in response.message
+    assert (
+        "sets exclude.tables, structure_only, anonymize, which the survey owns" in response.message
+    )
     assert not (tmp_path / "state").exists()
 
     (tmp_path / "base.yml").write_text(BARE, encoding="utf-8")
@@ -660,7 +663,7 @@ def test_hand_written_choices_the_survey_agrees_with_are_accepted(
     base = specs / "crm-all.yml"
     base.write_text(
         BARE.replace("name: crm", "name: crm-all")
-        + "exclude:\n  - crm.test_runs\nsubset:\n  seeds:\n    '*': 'TRUE'\n",
+        + "exclude:\n  tables:\n    - crm.test_runs\nsubset:\n  seeds:\n    '*': 'TRUE'\n",
         encoding="utf-8",
     )
     response = surveyed(base, engine, tmp_path / "state")
@@ -1087,4 +1090,4 @@ def test_a_size_still_open_takes_the_rules_the_survey_accepted(
     assert rendered["anonymize"]["crm.contacts"]["first_name"] == {"faker": "first_name"}
     assert rendered["anonymize"]["crm.contacts"]["email"] == {"faker": "email"}
     assert rendered["anonymize"]["crm.accounts"]["name"] == {"faker": "name"}
-    assert "crm.test_runs" in rendered["exclude"]
+    assert "crm.test_runs" in rendered["exclude"]["tables"]

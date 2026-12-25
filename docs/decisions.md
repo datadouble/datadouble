@@ -109,7 +109,7 @@ converter, which fails on a schema mismatch.
 
 ### 9. Excludes by glob {#decision-9}
 
-*How globs match names is amended by [decision 128](#decision-128).*
+*How globs match names is amended by [decision 128](#decision-128). The shape of `exclude` is amended by [decision 409](#decision-409).*
 
 **Decided:** Objects can be excluded by schema or table glob.
 
@@ -1318,6 +1318,8 @@ Refines the "never by hand" rule of [decision 25](#decision-25).
 
 ### 107. Source add-ons are requirements {#decision-107}
 
+*Amended by [decision 409](#decision-409): `exclude.requirements` takes the place of a source's `omit`.*
+
 **Decided:** A source's add-ons are requirements.
 
 - Each engine adapter reports, in the catalog, the extensions, plugins, modules or packages a source uses, with versions.
@@ -1749,6 +1751,8 @@ Amends [decisions 9](#decision-9) and [79](#decision-79).
 
 ### 129. Several sources in one spec {#decision-129}
 
+*How `exclude` is written is amended by [decision 409](#decision-409).*
+
 **Decided:** A spec lists its sources under `sources`, a map from a name to a source, even with one server.
 
 **What the sources share.**
@@ -1817,6 +1821,8 @@ A changed trigger or function can change what a copy holds. But most object chan
 Amends [decision 10](#decision-10).
 
 ### 131. Package planning and standalone groups {#decision-131}
+
+*How `objects` and `include` are written is amended by [decision 409](#decision-409).*
 
 **Decided:** Package planning runs after the subset plan, once per image group. It works out each group's **closure**: everything the group's image needs.
 
@@ -3213,6 +3219,64 @@ A `date_of_birth` fake, on every engine, takes the layout of the date it replace
 Cutting a date to fit leaves `1957-08-`, which is neither a date nor personal data, so applications fail on it and nothing reports it. Failing the plan for every `date_of_birth` rule on a short column would refuse columns that hold `ddmmyyyy`, where a fake fits well. Following the layout is what fakes do for phone and card numbers already ([decision 150](#decision-150)), and it keeps the column readable by code that expects its layout. Whether the values have a layout depends on the data, so a value without one fails in the transform, as an uncuttable `paths` document does.
 
 Amends [decisions 150](#decision-150) and [179](#decision-179).
+### 409. A spec selects tables, objects, namespaces and requirements one way, by kind {#decision-409}
+
+**Decided:** `exclude`, an image group's `include`, and `objects` are each a mapping from a kind to a list of patterns:
+
+```yaml
+exclude:
+  namespaces: [audit]
+  tables: ["*.dsops_*"]
+  functions: [get_load_average]
+  requirements: [plpython3u]
+```
+
+The kinds are:
+
+| Kind | What a pattern matches |
+|---|---|
+| `namespaces` | Every table and object in a namespace, such as a schema or a database |
+| `tables` | Tables |
+| `functions` | Functions, procedures and Oracle packages |
+| `views` | Views and materialized views |
+| `triggers`, `types`, `sequences`, `events` | Objects of that kind |
+| `requirements` | Requirements, by name |
+
+The object kinds are the ones `strict` has ([decision 130](#decision-130)). `exclude` takes every kind. `include` takes all but `requirements`, and `objects` takes the object kinds. `structure_only` stays a list of table patterns, since only a table has rows.
+
+The rules are the same wherever a pattern appears:
+
+- A pattern is a glob, matched from the right like a table's name ([decision 128](#decision-128)). A routine's pattern may end with its argument types.
+- A `namespaces` pattern matches the namespace's path from the right, so `audit` is the schema `audit` in any database. It never selects a requirement. The namespace itself stays in a PostgreSQL copy, empty.
+- An engine whose tables have no namespaces, such as Redis, Salesforce or a file tree, fails the plan when a spec uses `namespaces`.
+
+**Excluding.** What `exclude` matches is absent from every copy. Strict mode does not compare it, in the source or in the lock.
+
+- A kept table or object that needs an excluded object by an exact edge fails the plan, naming both. An inferred edge warns.
+- A kept table that an excluded requirement makes fails the plan.
+- Nothing is excluded because something else was, with two exceptions the plan lists: a view over an excluded table is left out with it, and so is a foreign key into it.
+- An `exclude` entry that matches nothing is not an error. The plan records what each entry matched.
+- An `objects` entry that matches nothing fails the plan, since the spec says code needs it. An entry may match several objects, and declares each.
+
+`exclude.requirements` takes the place of a source's `omit`. One entry leaves a requirement out of every source that uses it, so sources can't disagree.
+
+**Groups.** A group's `include` places what it matches: `tables` places tables, an object kind places objects, and `namespaces` places both. A spec without `images` has one group whose `include` matches every table and every object.
+
+**Extending.** `exclude`, `include` and `objects` are mappings, so a spec that extends another merges them key by key ([decision 143](#decision-143)). A kind's list replaces the earlier list as a whole, and a kind the later file does not name keeps its list.
+
+**Other inputs.** A Jailer model's `exclude-tables.csv` adds to `exclude.tables`. A spec in an earlier shape fails to load, and the error shows the shape to use.
+
+**How engines leave objects out.** PostgreSQL removes the object's entry from the `pg_restore` listing, with its comment, privileges and a sequence's owner. It finds the entry by OID, which `extract` records. SQL Server and Oracle skip the object's statements. MySQL drops the object after it loads the schema.
+
+**Why:** `exclude` matched only tables, a source's `omit` named requirements, and `objects` named one object per entry as `{kind: name}`. A spec had no way to leave out a function, so a function that needed an excluded extension stopped the build. Three settings with three shapes also had three sets of rules for what a name matches and what happens when it matches nothing.
+
+Leaving a function out because its extension is excluded was considered and rejected. A function missing from a copy is a difference from production that someone should have chosen. So the plan stops and names it, and the spec says so in its own words, usually with one pattern.
+
+An `exclude` entry that matches nothing passes because sources change under a spec. A team that drops its old tables should not break the build of everyone whose spec excluded them. The same reasoning costs one check: a misspelt requirement in `exclude` now passes, and the build then fails on `requirement_unmet`, which names the requirement.
+
+Bare strings and second names for a kind (`schemas` for `namespaces`) were both left out. With one shape and one name, a spec reads the same way everywhere and an error can show the exact entry to add.
+
+Amends [decisions 9](#decision-9), [107](#decision-107), [129](#decision-129) and [131](#decision-131).
 
 ## Open
 

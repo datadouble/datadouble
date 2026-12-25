@@ -101,6 +101,60 @@ and columns but never values. The first lock comes the same way, from the
 - **A new database a glob picks up** shows up as new tables in strict mode,
   handled like any other new table below.
 
+## Selecting by kind
+
+`exclude`, an image group's `include`, and `objects` are written one way: a
+mapping from a kind to a list of patterns. A list in their place fails to
+load, and the error shows the mapping to write.
+
+```yaml
+exclude:
+  namespaces:
+    - audit                # every table and object in the schema
+  tables:
+    - "tmp_*"
+  functions:
+    - get_load_average
+  requirements:
+    - plpython3u
+images:
+  billing:
+    include:
+      namespaces:
+        - billing
+objects:
+  functions:
+    - public.uuid_generate_v4
+```
+
+- **The kinds** are `namespaces`, `tables`, `functions`, `views`,
+  `triggers`, `types`, `sequences` and `events`. `exclude` also takes
+  `requirements`. `objects` takes only the six object kinds. Procedures and
+  Oracle's packages go under `functions`, and materialized views under
+  `views`.
+- **Every kind takes the same patterns,** matched from the right as table
+  names are. Quote a pattern that starts with `*`.
+- **`namespaces` selects the tables and the objects** in a schema or a
+  database. `tables: ["audit.*"]` selects only the schema's tables. A
+  namespace pattern never selects a requirement. An engine without
+  namespaces fails the plan, naming the entry.
+- **A source has no `omit`.** The requirements that the copies leave out go
+  under `exclude.requirements`, at the top of the spec, for every source.
+- **Nothing is excluded because something else was.** A kept table or object
+  that needs an excluded one fails the plan, naming both. The two exceptions are the views
+  over an excluded table and the foreign keys into it: the copies leave
+  them out, and the plan lists them. Adding the entry is the person's
+  decision, as any exclude is.
+- **PostgreSQL identifies a function by its arguments,** names included:
+  `"shout(value text)"` selects one overload, and `shout` selects them all.
+  `datadouble plan` prints what each entry matched.
+- **An `exclude` entry that matches nothing passes,** so a pattern outlives
+  the tables it was written for. An `objects` entry that matches nothing
+  fails the plan. Read the plan's output after adding an entry: a misspelt
+  one changes nothing.
+- **`structure_only` and the `files` section's `exclude`** are lists, of
+  table patterns and of directory names.
+
 ## Sources and several servers
 
 - **Every spec names its sources.** `sources` is a map from a name to a
@@ -114,8 +168,9 @@ and columns but never values. The first lock comes the same way, from the
   must share an engine and a compatibility line (`17` for PostgreSQL,
   `8.4` for MySQL, where 8.0 is another line), give the same `image` and
   `server`, hold no database name in common (empty databases count), and
-  agree on requirements: the same version everywhere, and an `omit` in every
-  source that uses it or in none. The plan fails naming whichever is not so. Each source has its own credentials, as its own
+  agree on requirements: the same version everywhere. An
+  `exclude.requirements` entry leaves a requirement out of every source that
+  uses it. The plan fails naming whichever is not so. Each source has its own credentials, as its own
   secret references.
 - **Such an image is not one point in time.** Each server is read under its
   own snapshot; say so when the person asks about consistency. A virtual
@@ -386,10 +441,11 @@ object's dependencies, across schemas and databases.
   what uses it, such as an aggregate or operator, which the catalog does not
   list. Suggest declaring the function in the group's `objects`.
 - **`objects:`**, at the top of the spec (every group) or in a group,
-  declares what code outside Datadouble expects in the images, by kind and
-  name. A top-level object needs its tables in every group that is not
-  standalone, so put one over a single group's tables in that group:
-  `{function: public.uuid_generate_v4}`, `{view: reporting.daily}`. Ask the
+  declares what code outside Datadouble expects in the images, as a mapping
+  from a kind to name patterns. A top-level object needs its tables in every
+  group that is not standalone, so put one over a single group's tables in
+  that group: `functions: [public.uuid_generate_v4]`,
+  `views: [reporting.daily]`. Ask the
   person what their applications call that the tables do not show; add only
   what they name. A name that does not resolve, or fits several objects,
   fails naming them; add argument types (`"public.total(integer)"`) or
@@ -435,7 +491,7 @@ subset:
 
 - Give it its own `name`; one that matches a parent's fails.
 - Write only what differs. Mappings merge key by key; a list, such as
-  `exclude`, replaces the parent's whole list, so repeat what it keeps. A
+  `exclude.tables`, replaces the parent's whole list, so repeat what it keeps. A
   parent's seed key can be overridden but not removed.
 - Parents are paths relative to the file, inside the spec's directory. A
   symbolic link on the way must be relative and stay inside the directory
@@ -485,11 +541,12 @@ fails with `requirement_unmet` when the working image lacks one.
   server release that has the add-on, such as `postgis/postgis:18-3.6`. Some
   add-ons also need `sources.<name>.server` settings; for PostgreSQL,
   `shared_preload_libraries`.
-- **Leaving one out is the person's decision.** `sources.<name>.omit` drops a
-  requirement from the copies, and anything that uses it must be excluded
-  too. Explain that, and add it only when the person asks (rule 4). Managed
-  services' own extensions, such as `aws_s3` on Amazon RDS, are the usual
-  case.
+- **Leaving one out is the person's decision.** `exclude.requirements` drops
+  a requirement from the copies, and anything that uses it must be excluded
+  too: its tables under `exclude.tables`, and the functions written in its
+  language under `exclude.functions`. Explain that, and add
+  entries only when the person asks (rule 4). Managed services' own
+  extensions, such as `aws_s3` on Amazon RDS, are the usual case.
 - **SQL Server images disappear.** The default image is the source's release
   and cumulative update, such as `2022-CU27-ubuntu-22.04`, and Microsoft
   withdraws old update images from its registry. When pulling it fails with
@@ -503,7 +560,7 @@ fails with `requirement_unmet` when the working image lacks one.
 - **PostgreSQL extensions' configuration tables are ordinary tables.**
   Tables an extension lists in `pg_extension.extconfig`, such as `pg_cron`'s
   `cron.job` or PostGIS's `spatial_ref_sys`, are in the lock, and seeds,
-  `exclude`, `structure_only` and `anonymize` apply to them. Only the rows the
+  `exclude.tables`, `structure_only` and `anonymize` apply to them. Only the rows the
   extension did not insert itself are copied. Point out that
   `cron.job.command` holds SQL that can carry credentials and that its
   `database` and `username` columns name the source's database and roles,
@@ -513,7 +570,7 @@ fails with `requirement_unmet` when the working image lacks one.
   role that is neither superuser nor `BYPASSRLS` only its own jobs, without
   an error. `cron.job_run_details` (run history) is configuration too
   since `pg_cron` 1.3: suggest leaving it to `unselected` or excluding it.
-  If the person omits the extension, its configuration tables must be
+  If the person excludes the extension, its configuration tables must be
   excluded too, or the plan fails naming them. Installing or dropping such
   an extension adds or removes tables in the lock, so strict mode reports
   it, and the person re-locks after reviewing the tables.

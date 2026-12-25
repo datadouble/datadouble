@@ -381,10 +381,15 @@ class Catalog(_Model):
         """Every table name, in catalog order."""
         return tuple(table.name for table in self.tables)
 
-    def without(self, names: frozenset[TableName]) -> "Catalog":
-        """The catalog minus the tables in ``names``."""
+    def without(
+        self, names: frozenset[TableName], objects: frozenset[ObjectRef] = frozenset()
+    ) -> "Catalog":
+        """The catalog minus the tables in ``names`` and the objects in ``objects``."""
         return self.model_copy(
-            update={"tables": tuple(table for table in self.tables if table.name not in names)}
+            update={
+                "tables": tuple(table for table in self.tables if table.name not in names),
+                "objects": tuple(item for item in self.objects if item.ref not in objects),
+            }
         )
 
     def fingerprint(self) -> str:

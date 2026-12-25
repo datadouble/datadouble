@@ -375,7 +375,7 @@ writes no line for either.
 Some things stay for a person to decide. Drift's questions stay questions,
 and nothing is adopted for a subject drift asked about. Rules for a JSON
 column and for a path inside it, and a size that extends one that wasn't
-adopted, stay proposals. A pattern in `exclude` or `structure_only`, such
+adopted, stay proposals. A pattern in `exclude.tables` or `structure_only`, such
 as `"tmp_*"`, is adopted as a decision on the pattern itself
 (`pattern/tmp_*`), not one per table. A table it matches gets no decision
 of its own and is neither kept nor judged: it takes the pattern's
@@ -1149,7 +1149,7 @@ spec files only when a session opens, so a rule added by hand after that,
 such as one under `anonymize` for a column the survey has no decision or
 question about, is one no person has decided on. Rendering would drop it,
 and a build would copy the column's real values. So when a spec file holds a
-column's rule, or a table in `exclude` or `structure_only`, that the survey
+column's rule, or a table in `exclude.tables` or `structure_only`, that the survey
 has never seen, the pull is refused, names each entry, and writes nothing.
 Propose the same in the session, so the file keeps it while the proposal is
 open, or take it out of the file, and pull again.
@@ -1320,7 +1320,7 @@ real: nobody has judged it yet**, or the kind the judge read it as, and offers
 judge found nothing personal in, which records a decider's `keep` or
 `keep_real` as their own decision, and **Change** for the usual choices.
 
-A table that a table pattern's accepted `exclude` or `structure_only`
+A table that a table pattern's accepted `exclude.tables` or `structure_only`
 matches has a disposition through it, and its details name the pattern;
 where its own disposition and a pattern's disagree, the one that copies
 less applies, as in a build. The columns of a table that is excluded or

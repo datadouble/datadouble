@@ -14,7 +14,7 @@ and type:
   one element;
 - a size, ``size/qa``, one of the specs the survey renders;
 - a code base at a revision, ``code/web-app@4f2a1c``;
-- a table pattern, ``pattern/temp_*``, a glob a spec's ``exclude`` or
+- a table pattern, ``pattern/temp_*``, a glob a spec's ``exclude.tables`` or
   ``structure_only`` names, written after the prefix exactly as the spec
   writes it;
 - a policy, ``policy/staff-names``, a rule stated once that decides many

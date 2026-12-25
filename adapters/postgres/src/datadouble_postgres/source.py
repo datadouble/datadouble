@@ -127,6 +127,9 @@ class ExtractedDatabase(BaseModel):
     configuration: tuple[TableName, ...] = ()
     """Extensions' configuration tables, which ``CREATE EXTENSION`` makes: ``load``
     copies rows into them and never drops them."""
+    left_out: tuple[tuple[int, int], ...] = ()
+    """The excluded objects' entries in the archive, each by the OID of its system
+    catalog and its own: ``load`` restores none of them."""
 
 
 class ExtractIndex(BaseModel):
@@ -226,6 +229,13 @@ class PostgresSnapshot:
                     extensions=physical.extensions.get(database, ()),
                     configuration=tuple(
                         sorted(t for t in physical.configuration if database_of(t) == database)
+                    ),
+                    left_out=tuple(
+                        sorted(
+                            physical.rows[ref]
+                            for ref in plan.excludes.objects()
+                            if ref.namespace[0] == database
+                        )
                     ),
                 )
             )

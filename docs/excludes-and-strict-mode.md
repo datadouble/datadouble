@@ -8,7 +8,7 @@ end up in every test copy.
 
 Two controls guard against this, and they run in this order:
 
-1. **Excludes** name tables a run never copies. Datadouble removes them first.
+1. **Excludes** name what a run never copies. Datadouble removes it first.
 2. **Strict mode** then compares what is left against a record of the schema
    the subset model was built for. It warns about, or refuses, anything that
    changed.
@@ -18,36 +18,86 @@ This page uses the online shop from [subsetting](subsetting.md#an-example-databa
 
 ## Excludes
 
-Most production databases hold tables a test copy should never contain:
-maintenance tables, audit logs, scratch tables. The spec lists them under
-`exclude`, as patterns. Tables whose definition the copy needs, but not their
-rows, go under `structure_only` instead:
+Most production databases hold things a test copy should never contain:
+maintenance tables, audit logs, scratch tables, and functions that only the
+database's operators call. The spec lists them under `exclude`, by kind, as
+patterns. Tables whose definition the copy needs, but not their rows, go
+under `structure_only` instead:
 
 ```yaml
 exclude:
-  - "dba_maint_*"        # unqualified: matches in any schema
-  - "test_*"
-  - "audit.*"            # an entire schema
-  - "*.tmp_*"            # schema.table patterns
-  - "archive.*.*"        # an entire PostgreSQL database
-structure_only:          # keep the definition, copy no rows
+  namespaces:
+    - audit                # every table and object in the schema audit
+  tables:
+    - "dba_maint_*"        # unqualified: matches in any schema
+    - "test_*"
+    - "*.tmp_*"            # schema.table patterns
+  functions:
+    - get_load_average     # a monitoring helper no application calls
+  requirements:
+    - plpython3u           # the extension that helper was written in
+structure_only:            # keep the definition, copy no rows
   - "event_log"
 ```
+
+Each key of `exclude` is a kind, and each kind takes a list of patterns:
+
+| Kind | What a pattern matches |
+|---|---|
+| `namespaces` | Every table and object in a namespace, such as a schema or a database |
+| `tables` | Tables |
+| `functions` | Functions and procedures (and Oracle's packages) |
+| `views` | Views and materialized views |
+| `triggers`, `types`, `sequences`, `events` | Objects of that kind |
+| `requirements` | Requirements: the add-ons a source uses, such as PostgreSQL extensions |
+
+The object kinds are the ones [strict mode has levels for](#levels). An image
+group's `include` and the spec's `objects` are written the same way, with the
+kinds that apply to them (see
+[architecture](architecture.md#images-that-work-on-their-own)).
 
 How the patterns work:
 
 - **They are shell-style globs, matched against catalog names from the
   right, part by part.** A pattern may leave out leading parts, and `*` stays
   within one part (see [table names](subsetting.md#table-names)).
+- **A function's pattern may end with its argument types,** as the catalog
+  spells them: `total(integer)`. It then matches only that function.
+- **A `namespaces` pattern is matched against the namespace's path, from the
+  right.** `audit` is the schema `audit` in any database, and `archive.*` is
+  every schema of the PostgreSQL database `archive`. A source whose tables
+  have no namespaces, such as Redis, Salesforce or a file tree, fails the plan
+  when the spec uses `namespaces`. Use `tables` there.
 - **They are case-insensitive by default.** Engines fold identifier case
   differently: PostgreSQL to lower case, Oracle to upper case, SQL Server by
   collation. Set `case_sensitive: true` to match case exactly.
-- **They are resolved once, at plan time.** The plan records exactly which
-  tables each pattern matched.
+- **They are resolved once, at plan time.** The plan records exactly what
+  each pattern matched, and `datadouble plan` prints it.
+- **A pattern that matches nothing is not an error.** Sources change: when a
+  team drops the scratch tables a pattern excluded, the build should go on.
+  The plan shows such a pattern as matching nothing.
 - **They work the same way for other engines:** MongoDB collections,
   Salesforce objects, Redis key patterns.
 - **Jailer adds to them.** When a spec uses a Jailer model, the
-  `exclude-tables.csv` in its data model folder adds to the same list.
+  `exclude-tables.csv` in its data model folder adds to `exclude.tables`.
+
+### What an exclude takes with it
+
+An exclude removes what it names and nothing else, with two exceptions that
+come up in the next section. So when something a copy keeps needs something
+excluded, the plan fails and names both:
+
+- **A kept table or object that needs an excluded object.** A trigger that
+  calls an excluded function is one. Exclude the trigger too, or keep the
+  function. Where Datadouble only inferred the dependency from a routine's
+  body, the plan warns instead (see
+  [exact and inferred edges](#exact-and-inferred-edges)).
+- **A kept table that an excluded requirement makes,** such as `pg_cron`'s
+  `cron.job`. Exclude the table too.
+
+Datadouble doesn't exclude the function on its own when you exclude its
+extension. A function missing from a copy is a difference from production,
+and the spec should say so. One pattern usually covers every such function.
 
 ### Integrity with excludes
 
@@ -67,8 +117,9 @@ copy will have none.
   exist. Remove such entries, and `edges` policies on such references, when
   you exclude a table.
 - **In the restored schema, foreign-key constraints and views that reference
-  excluded tables are left out.** The plan lists each left-out reference
-  under its image group's `omitted_references`.
+  excluded tables are left out.** These are the two exceptions: nobody has to
+  name them. The plan lists each left-out reference under its image group's
+  `omitted_references`, and each left-out view under `left_out_views`.
 
 ## Strict mode
 
@@ -96,7 +147,8 @@ model on every run needs a lock as well: Datadouble checks Jailer's data model f
 the catalog, but strict mode compares only with the lock.
 
 At plan time, Datadouble takes the live catalog, removes the excludes, and
-compares the result against the lock. Without a lock there is nothing to
+compares the result against the lock. It removes them from the lock too, so
+an excluded table that someone has since dropped is no difference. Without a lock there is nothing to
 compare, so the plan fails, unless `data` is `off` and no kind is set to
 `fail`. Then it only warns.
 
@@ -157,7 +209,7 @@ of difference from the lock:
 | Known table or column removed | **Fail** | **Fail** | **Fail** |
 | Known table's primary key or foreign keys changed | **Fail** | **Fail** | **Fail** |
 | Known column's type, kind, nullability or generation changed | Warn | Warn | **Fail** |
-| New table matching an exclude pattern | Ignored | Ignored | Ignored |
+| New table that `exclude` matches | Ignored | Ignored | Ignored |
 | New table, not excluded | Warn, include | **Fail** | **Fail** |
 | New column in a known table | Warn | Warn | **Fail** |
 | Requirement removed, or at another version | **Fail** | **Fail** | **Fail** |
@@ -219,7 +271,9 @@ tables and objects it depends on (see
 - sequences;
 - events.
 
-The lock records them, and each kind has its own level:
+The lock records them, and each kind has its own level. Strict mode compares
+only the objects a copy keeps: one that `exclude` names is skipped, like an
+excluded table.
 
 | Level | New, changed or removed object |
 |---|---|

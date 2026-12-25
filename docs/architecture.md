@@ -189,14 +189,14 @@ calls each such add-on a **requirement**, and handles them like this:
   extension's own `extcondition` so the rows it inserts itself stay out
   (decision 169). `load` copies the rows into the tables `CREATE EXTENSION`
   made. The catalog records the extension that makes each one (a table's
-  `made_by`), so omitting the extension without excluding them fails the
+  `made_by`), so excluding the extension without excluding them fails the
   plan. No other engine has an equivalent.
-- **Leaving one out is explicit.** `sources.<name>.omit` names requirements
-  the copies go without. Anything that uses an omitted requirement must be
-  excluded too, or the build fails. Nothing is dropped silently. Naming a
-  requirement the source does not use fails the plan.
+- **Leaving one out is explicit.** `exclude.requirements` names requirements
+  the copies go without (decision 409). Nothing else is dropped with one. A
+  kept table that the requirement makes fails the plan, until the spec
+  excludes it too. What the plan can't see fails at `load`.
 - **The build record lists them.** Each image's manifest holds the
-  requirements its copies need and the ones it omitted.
+  requirements its copies need and the ones the spec excluded.
 
 Each adapter's README lists what it reports, and the images that provide
 common add-ons.
@@ -217,7 +217,9 @@ objects**:
       PostgreSQL), plus the argument types of a routine that can be
       overloaded;
     - a fingerprint of its definition;
-    - dependency edges to the tables and objects it needs.
+    - dependency edges to the tables and objects it needs;
+    - the requirements it uses, where the adapter reports them (see
+      [source requirements](#source-requirements)).
 
 - **Tables list the objects they need.** These are the sequences and
   functions their column defaults and check constraints use, and their
@@ -262,7 +264,8 @@ sources:
       databases: [warehouse]
 images:
   everything:
-    include: ["*"]
+    include:
+      namespaces: ["*"]
 ```
 
 Putting several servers into one working server follows these rules:
@@ -293,8 +296,8 @@ Putting several servers into one working server follows these rules:
 
     - A requirement that two sources use at different versions fails the
       plan, naming both.
-    - A source may `omit` a requirement only if every source that uses it
-      does.
+    - An `exclude.requirements` entry leaves a requirement out of every
+      source that uses it.
     - Each source's kept requirements are in the plan. A missing one is
       reported against the source that uses it (`sources.<name>.image`).
 
@@ -462,13 +465,22 @@ named image groups, and each group becomes its own image:
 ```yaml
 images:
   all:                                         # a combined image
-    include: ["*"]
+    include:
+      namespaces: ["*"]
   billing:
-    include: ["billing", "billing_audit"]
+    include:
+      tables: ["billing", "billing_audit"]
   content:
-    include: ["cms.*"]
+    include:
+      namespaces: ["cms"]
     requires: [billing]
 ```
+
+A group's `include` is written like the spec's
+[`exclude`](excludes-and-strict-mode.md#excludes): a mapping from a kind to
+patterns. `tables` places tables in the group, an object kind such as
+`functions` or `views` places objects of that kind, and `namespaces` places
+every table and object in a namespace. `include` has no `requirements` kind.
 
 With no `images:` section there is one group containing everything. Several
 groups share the expensive work and keep their images consistent with each
@@ -561,14 +573,19 @@ standalone:
 
 ```yaml
 objects:                         # every image: what applications expect
-  - function: public.uuid_generate_v4
+  functions: [public.uuid_generate_v4]
 images:
   billing:
-    include: ["billing.*"]
+    include:
+      namespaces: ["billing"]
     standalone: true             # pull in what billing needs from elsewhere
     objects:
-      - view: reporting.daily
+      views: [reporting.daily]
 ```
+
+`objects` is a mapping from an object kind to patterns, like `include`. Every
+pattern must match at least one object, since the spec says code needs it. A
+pattern that matches several declares each of them.
 
 #### Standalone groups and the others {#standalone-groups}
 
@@ -583,8 +600,7 @@ Other groups pull nothing in:
 
 - Their references into other groups need `requires:` or a fallback.
 - So do the objects they need that only another group's `include` patterns
-  match. Patterns place objects the same way they place tables, matched from
-  the right.
+  match.
 - Objects that come with a group's own tables, such as a trigger on one, are
   always that group's own, whatever the patterns say. So are the objects the
   group declares.
@@ -612,7 +628,8 @@ of the same kind that disagree about a table fail the plan.
 ```yaml
 images:
   billing:
-    include: ["billing.*"]
+    include:
+      namespaces: ["billing"]
     standalone: true
     rows:
       shop.customers: all                    # every row of the source table

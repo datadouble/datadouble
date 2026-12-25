@@ -36,7 +36,7 @@ and keep sentences and paragraphs short. Readability never costs accuracy.
    mappings like `{path: /srv, local: {node: a}}` (decision 137). This holds
    for YAML files, `yaml` fences in Markdown, YAML in Python strings and any
    YAML code generates. Empty `{}` and `[]`, and short flow sequences of
-   plain scalars such as `include: [billing.*]`, are fine. Run
+   plain scalars such as `tables: [billing.*]`, are fine. Run
    `uv run python scripts/format_yaml.py` to rewrite flow mappings in place;
    `make lint` runs it with `--check`.
 

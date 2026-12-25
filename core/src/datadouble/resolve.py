@@ -12,17 +12,18 @@ MongoDB collection such as ``fs.files``); a dot in a spec name separates parts
 everywhere else. Names are matched case-insensitively unless the spec sets
 ``case_sensitive: true``, because engines fold identifier case differently.
 
-Objects (functions, views and the like) are named the same way, with their
-kind given separately, and a routine may add its argument types as the
-catalog spells them: ``public.total(integer)``.
+Objects (functions, views and the like) are named the same way, as globs
+listed under their kind, and a routine may add its argument types as the
+catalog spells them: ``public.total(integer)``. Namespaces are matched from
+the right too, and requirements by name.
 """
 
 import fnmatch
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Container, Sequence
 from dataclasses import dataclass
 
-from datadouble.catalog import Catalog, Column, ObjectKind, SourceObject, Table
+from datadouble.catalog import Catalog, Column, ObjectKind, ObjectRef, Requirement, Table
 from datadouble.names import ColumnName, ColumnRef, TableName
 
 
@@ -97,6 +98,41 @@ class Resolver:
         """Every table a glob matches, in catalog order."""
         return tuple(name for name in self.catalog.names() if self.matches(pattern, name))
 
+    def in_namespace(self, pattern: str, namespace: Sequence[str]) -> bool:
+        """Whether a glob matches a namespace path, from the right.
+
+        ``audit`` matches the namespace ``audit`` wherever it is, and
+        ``shop.*`` every schema of PostgreSQL's database ``shop``.
+        """
+        return bool(namespace) and ends_with(namespace, pattern.split("."), self._glob_same)
+
+    def objects(self, kinds: Container[ObjectKind], pattern: str) -> tuple[ObjectRef, ...]:
+        """Every object of ``kinds`` a glob matches, in catalog order.
+
+        A pattern may end with a routine's argument types as the catalog
+        spells them, ``public.total(integer)``, which must then match exactly.
+        """
+        name, opened, rest = pattern.strip().partition("(")
+        signature = _SPACE.sub("", self._fold(opened + rest)) if opened else None
+        return tuple(
+            item.ref
+            for item in self.catalog.objects
+            if item.ref.kind in kinds
+            and self.matches_parts(name.strip(), (*item.ref.namespace, item.ref.name))
+            and (
+                signature is None
+                or _SPACE.sub("", self._fold(item.ref.signature or "")) == signature
+            )
+        )
+
+    def requirements(self, pattern: str) -> tuple[Requirement, ...]:
+        """Every requirement whose name a glob matches, in catalog order."""
+        return tuple(
+            found
+            for found in self.catalog.requirements
+            if self._glob_same(pattern.strip(), found.name)
+        )
+
     def _find(self, text: str) -> Table | None:
         pieces = text.split(".")
         found = [
@@ -117,30 +153,6 @@ class Resolver:
             message = f"table {text!r} is not in the catalog"
             raise ResolveError(message)
         return table
-
-    def object(self, kind: ObjectKind, text: str) -> SourceObject:
-        """The object of ``kind`` a spec name refers to, with argument types if given."""
-        name, opened, rest = text.strip().partition("(")
-        signature = _SPACE.sub("", self._fold(opened + rest)) if opened else None
-        pieces = name.strip().split(".")
-        found = [
-            item
-            for item in self.catalog.objects
-            if item.ref.kind is kind
-            and ends_with((*item.ref.namespace, item.ref.name), pieces, self._same)
-            and (
-                signature is None
-                or _SPACE.sub("", self._fold(item.ref.signature or "")) == signature
-            )
-        ]
-        if not found:
-            message = f"{kind} {text.strip()!r} is not in the catalog"
-            raise ResolveError(message)
-        if len(found) > 1:
-            names = ", ".join(str(item.ref) for item in found)
-            message = f"{kind} {text.strip()!r} is ambiguous: it matches {names}; qualify it"
-            raise ResolveError(message)
-        return found[0]
 
     def column_of(self, table: Table, text: str) -> Column:
         """The column of ``table`` a spec name refers to."""

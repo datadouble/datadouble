@@ -420,7 +420,7 @@ def test_import_jailer(spec_file: Path, tmp_path: Path) -> None:
     assert out.splitlines()[0] == f"wrote {output} and {tmp_path / 'shop.lock'}"
     assert "  ignored the layout block, which does not choose rows" in out.splitlines()
     written = yaml.safe_load(output.read_text("utf-8"))
-    assert written["exclude"] == ["public.categories"]
+    assert written["exclude"] == {"tables": ["public.categories"]}
     assert written["subset"]["seeds"]["public.users"].startswith("(id <= 2")
     # Jailer exports nothing from tables it doesn't reach; the import says so.
     assert written["subset"]["unselected"] == "none"

@@ -173,7 +173,9 @@ requirement at the version the source runs (`pg_extension.extversion`).
   load the libraries too.
 - **A managed service's own extensions** (`aws_s3`, `aws_commons`,
   `rds_tools`, `google_ml_integration`, `azure`) are in no public image.
-  Leave them out with `sources.<name>.omit`, and exclude whatever uses them.
+  Leave them out with `exclude.requirements`, and exclude whatever uses them.
+  The plan does not check what uses an excluded extension, so what a spec
+  misses fails at `load`.
 - **Configuration tables are copied.** An extension's configuration tables
   (`pg_extension.extconfig`, such as `pg_cron`'s `cron.job`) are in the
   catalog, so seeds, `exclude`, `structure_only` and `anonymize` rules apply
@@ -181,7 +183,7 @@ requirement at the version the source runs (`pg_extension.extversion`).
   out the rows the extension inserts itself, and loaded into the tables
   `CREATE EXTENSION` made. A sequence in `extconfig` is set past the rows of
   the column whose default uses it. An excluded configuration table keeps
-  only the extension's own rows. When you omit an extension, exclude its
+  only the extension's own rows. When you exclude an extension, exclude its
   configuration tables too, or the plan fails naming them. `cron.job.command` can hold credentials, and its
   `database` and `username` columns name the source's database and roles, so
   anonymize them, and set `active` to false unless copies should run the
@@ -200,7 +202,8 @@ sources:
     image: postgis/postgis:18-3.6          # the source uses PostGIS
     server:
       shared_preload_libraries: [pg_stat_statements]
-    omit: [aws_s3, aws_commons]            # RDS-only; nothing kept uses them
+exclude:
+  requirements: [aws_s3, aws_commons]      # RDS-only; nothing kept uses them
 ```
 
 ## Server settings
@@ -226,6 +229,8 @@ types, and sequences, outside the system schemas and not owned by an
 extension, in every database read. Objects are named like tables,
 `database.schema.object`; a trigger's last part is `table.trigger`
 (`shop.public.users.audit`), since trigger names are only unique per table.
+A routine's argument types are written as PostgreSQL identifies it, argument
+names included: `public.shout(value text)`.
 Each database's objects are read under its own snapshot, and since
 PostgreSQL has nothing that refers across databases, their edges stay within
 it. Dependencies come from `pg_depend`, which is
@@ -244,6 +249,20 @@ inheriting table's parent. A table only a policy reads comes into a
 standalone image without rows unless `rows` asks for some; one copies leave
 out (excluded) only warns, and the policy goes with it. Package planning follows these edges to work out what an
 image needs.
+
+An object that `exclude` names is never restored. `extract` records the
+object's OID, and `load` removes its entry from the `pg_restore` listing,
+along with its comment, a sequence's owner and a materialized view's
+indexes. Anything else that depends on it stays in the listing: the plan has
+checked what the catalog lists, and a dependent the catalog doesn't list,
+such as an aggregate over an excluded function, fails the restore with
+PostgreSQL's error. Excluding a namespace leaves the schema itself in the
+copy, empty.
+
+The catalog also records which extensions each object uses, from
+`pg_depend`: an object uses an extension when it depends on something the
+extension owns, such as its language, a type it names or a function it
+calls. PL/pgSQL is in every image and is not counted.
 
 A standalone group's database holds exactly its closure. The schema is
 restored as for any group, the pulled-in tables are kept with the rows of

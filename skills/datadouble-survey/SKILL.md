@@ -96,7 +96,7 @@ set the mark yourself (rule 5).
 
 It refuses a `--spec` that extends another spec, and a `--spec` that isn't
 one of the pipeline's files (`<pipeline>-<size>.yml` beside the others) but
-sets `exclude`, `structure_only`, `anonymize`, `subset.seeds` or
+sets `exclude.tables`, `structure_only`, `anonymize`, `subset.seeds` or
 `verify.pii_scan.allow`, since those settings would be lost. Tell the person
 which, and the fix the message names.
 
@@ -334,7 +334,7 @@ whose log disagrees with the committed one rather than overwrite either.
 round opens the committed survey.
 
 A survey owns only some of a spec's settings (`docs/survey-rendering.md`):
-`extends`, `name`, `subset.seeds`, `exclude`, `structure_only`, `anonymize`
+`extends`, `name`, `subset.seeds`, `exclude.tables`, `structure_only`, `anonymize`
 and `verify.pii_scan.allow`. The rest, such as `sources`, `hooks` and
 `subset.follow`, stays hand-written, and rendering leaves those lines and
 their comments as they are. A hand edit to an owned setting isn't lost:

@@ -107,6 +107,9 @@ class Packaging:
         default_factory=dict[ObjectRef, tuple[GroupName, ...]]
     )
     """The groups whose ``include`` patterns match each object."""
+    left_out: frozenset[ObjectRef] = frozenset()
+    """The objects ``exclude`` leaves out. No image has them, and planning
+    reports what needs one."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -261,7 +264,7 @@ class _Walk:
             )
 
     def reach(self, node: Node, step: _Step) -> None:
-        if node in self.reached:
+        if node in self.reached or node in self.packaging.left_out:
             return
         self.reached[node] = step
         if isinstance(node, TableName) and node not in self.own:

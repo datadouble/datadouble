@@ -63,6 +63,9 @@ from datadouble.survey.model import (
 from datadouble.survey.profiling import Signal
 from datadouble.survey.render import (
     ALLOWING,
+    EXCLUDE_TABLES,
+    STRUCTURE_ONLY,
+    TABLE_LISTS,
     Known,
     SpecFileError,
     allow_subject,
@@ -75,6 +78,7 @@ from datadouble.survey.render import (
     public_reasons,
     read_document,
     scan_kinds,
+    setting_name,
     settled,
     size_of,
     spelled_twice,
@@ -101,8 +105,7 @@ _METHODS: dict[type, Method] = {
     ExpressionRule: Method.EXPRESSION,
 }
 _OWNED_BY_BASE = (
-    (("exclude",), "exclude"),
-    (("structure_only",), "structure_only"),
+    *((path, setting_name(path)) for path in TABLE_LISTS),
     (("anonymize",), "anonymize"),
     (("verify", "pii_scan", "allow"), "verify.pii_scan.allow"),
     (("subset", "virtual_fks"), "subset.virtual_fks"),
@@ -287,10 +290,10 @@ class _Drift:
         """The dispositions a spec file gives the tables it names in full, and its patterns."""
         given: dict[SubjectKey, Disposition] = {}
         for setting, disposition in (
-            ("structure_only", Disposition.STRUCTURE_ONLY),
-            ("exclude", Disposition.EXCLUDE),
+            (STRUCTURE_ONLY, Disposition.STRUCTURE_ONLY),
+            (EXCLUDE_TABLES, Disposition.EXCLUDE),
         ):
-            for name in strings(document.get(setting)):
+            for name in strings(lookup(document, setting)):
                 key = listed(name, self.parts, self.known)
                 if key is not None:
                     given[self.state.resolve(key)] = disposition

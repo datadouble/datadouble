@@ -31,7 +31,6 @@ from pydantic import (
     model_validator,
 )
 
-from datadouble.catalog import ObjectKind
 from datadouble.jsonpath import parse_path
 from datadouble.names import (
     DEFAULT_GROUP,
@@ -359,10 +358,6 @@ class Source(_Model):
     """Settings for the engine's working servers, such as PostgreSQL's
     ``shared_preload_libraries``. The engine adapter checks them. Every source
     must give the same settings, because one working server holds every source."""
-    omit: tuple[str, ...] = ()
-    """Requirements this source uses that copies leave out, by name.
-    Requirements are extensions, plugins and modules. Anything that uses an
-    omitted requirement must be excluded too, or the build fails."""
 
 
 class Follow(_Model):
@@ -744,21 +739,148 @@ class Hooks(_Model):
     ``verify``, so verification covers what they change."""
 
 
-type ObjectRoot = Annotated[
-    dict[ObjectKind, str],
-    Field(
-        min_length=1,
-        max_length=1,
-        description=(
-            "An object that code outside Datadouble expects in an image, written as its "
-            "kind and its name: `{function: public.uuid_generate_v4}`. Names match from "
-            "the right, like table names. Where routines are overloaded, add the argument "
-            'types as the catalog spells them: `{function: "public.total(integer)"}`. '
-            "A PostgreSQL trigger's name is `table.trigger`, as in "
-            "`{trigger: orders.audit}`."
-        ),
-    ),
-]
+class SelectorKind(StrEnum):
+    """The kinds of thing a spec selects by pattern.
+
+    The kinds of object are the ones ``strict`` has a level for, so
+    ``functions`` covers procedures and packages of routines, and ``views``
+    covers materialized views.
+    """
+
+    NAMESPACES = "namespaces"
+    TABLES = "tables"
+    FUNCTIONS = "functions"
+    VIEWS = "views"
+    TRIGGERS = "triggers"
+    TYPES = "types"
+    SEQUENCES = "sequences"
+    EVENTS = "events"
+    REQUIREMENTS = "requirements"
+
+
+class Patterns(_Model):
+    """Patterns listed under the kinds of thing they select."""
+
+    def by_kind(self) -> dict[SelectorKind, tuple[str, ...]]:
+        """The patterns of each kind this model has a list for."""
+        return {}
+
+    def entries(self) -> tuple[tuple[SelectorKind, str], ...]:
+        """Every pattern with its kind, in the order of the kinds."""
+        lists = self.by_kind()
+        return tuple((kind, pattern) for kind in SelectorKind for pattern in lists.get(kind, ()))
+
+
+class Objects(Patterns):
+    """Objects that code outside Datadouble expects in an image, by kind.
+
+    Each entry is a name or a glob, matched from the right like a table name.
+    Where routines are overloaded, an entry may add the argument types as the
+    catalog spells them: ``public.total(integer)``. A PostgreSQL trigger's name
+    is ``table.trigger``, as in ``orders.audit``. An entry that matches no
+    object fails the plan.
+    """
+
+    functions: tuple[str, ...] = ()
+    """Functions, procedures and packages of routines."""
+    views: tuple[str, ...] = ()
+    """Views and materialized views."""
+    triggers: tuple[str, ...] = ()
+    """Triggers."""
+    types: tuple[str, ...] = ()
+    """User-defined types."""
+    sequences: tuple[str, ...] = ()
+    """Sequences."""
+    events: tuple[str, ...] = ()
+    """Scheduled events."""
+
+    def by_kind(self) -> dict[SelectorKind, tuple[str, ...]]:
+        """The patterns of each kind this model has a list for."""
+        return {
+            SelectorKind.FUNCTIONS: self.functions,
+            SelectorKind.VIEWS: self.views,
+            SelectorKind.TRIGGERS: self.triggers,
+            SelectorKind.TYPES: self.types,
+            SelectorKind.SEQUENCES: self.sequences,
+            SelectorKind.EVENTS: self.events,
+        }
+
+
+class Selection(Patterns):
+    """Tables and objects chosen by pattern, by kind.
+
+    Each kind lists globs matched from the right, part by part. A pattern may
+    leave out leading parts, and ``*`` stays within one part. A routine's
+    pattern may add its argument types as the catalog spells them:
+    ``public.total(integer)``.
+    """
+
+    namespaces: tuple[str, ...] = ()
+    """Namespaces, such as PostgreSQL's schemas or MySQL's databases. Each
+    pattern selects every table and object in a matching namespace: ``audit``
+    is the namespace ``audit`` wherever it is, and ``shop.*`` is every schema
+    of PostgreSQL's database ``shop``. An engine whose tables have no
+    namespaces fails the plan."""
+    tables: tuple[str, ...] = ()
+    """Tables. ``audit.*`` is every table in a namespace ``audit``."""
+    functions: tuple[str, ...] = ()
+    """Functions, procedures and packages of routines."""
+    views: tuple[str, ...] = ()
+    """Views and materialized views."""
+    triggers: tuple[str, ...] = ()
+    """Triggers. A PostgreSQL trigger's name is ``table.trigger``."""
+    types: tuple[str, ...] = ()
+    """User-defined types."""
+    sequences: tuple[str, ...] = ()
+    """Sequences."""
+    events: tuple[str, ...] = ()
+    """Scheduled events."""
+
+    def by_kind(self) -> dict[SelectorKind, tuple[str, ...]]:
+        """The patterns of each kind this model has a list for."""
+        return {
+            SelectorKind.NAMESPACES: self.namespaces,
+            SelectorKind.TABLES: self.tables,
+            SelectorKind.FUNCTIONS: self.functions,
+            SelectorKind.VIEWS: self.views,
+            SelectorKind.TRIGGERS: self.triggers,
+            SelectorKind.TYPES: self.types,
+            SelectorKind.SEQUENCES: self.sequences,
+            SelectorKind.EVENTS: self.events,
+        }
+
+
+class Exclude(Selection):
+    """What copies leave out, by kind.
+
+    Everything an entry matches is absent from every image. A kept table or
+    object that needs something excluded fails the plan, which names both.
+    Views over an excluded table and foreign-key constraints into it are left
+    out with it, and the plan lists them. An entry that matches nothing is
+    not an error.
+    """
+
+    requirements: tuple[str, ...] = ()
+    """Requirements the sources use that copies go without, by name.
+    Requirements are extensions, plugins and modules. Anything that uses an
+    excluded requirement must be excluded too: the plan fails for a table the
+    requirement makes, and the build fails for anything else."""
+
+    def by_kind(self) -> dict[SelectorKind, tuple[str, ...]]:
+        """The patterns of each kind this model has a list for."""
+        return {**super().by_kind(), SelectorKind.REQUIREMENTS: self.requirements}
+
+
+EVERYTHING = Selection(
+    tables=("*",),
+    functions=("*",),
+    views=("*",),
+    triggers=("*",),
+    types=("*",),
+    sequences=("*",),
+    events=("*",),
+)
+"""Every table and object: what the default image group includes."""
 
 
 class PulledRows(StrEnum):
@@ -782,9 +904,9 @@ class ImageGroup(_Model):
     The image holds the tables that the group's ``include`` patterns match.
     """
 
-    include: tuple[str, ...] = Field(min_length=1)
-    """The tables in the image, as globs matched from the right. At least one
-    is needed."""
+    include: Selection
+    """The tables and objects in the image, by kind. At least one pattern is
+    needed."""
     requires: tuple[GroupName, ...] = ()
     """Other groups that this group's references may point into. A reference
     from this group to rows in another group fails the plan unless that group
@@ -796,15 +918,23 @@ class ImageGroup(_Model):
     """Whether the image must work on its own. If true, package planning pulls
     into the image whatever its tables and objects need from outside the
     group."""
-    objects: tuple[ObjectRoot, ...] = ()
-    """Objects that code outside Datadouble expects in this image, such as
-    ``{function: public.uuid_generate_v4}``. They join the image's closure,
-    the set of everything the image must contain."""
+    objects: Objects = Objects()
+    """Objects that code outside Datadouble expects in this image, by kind,
+    such as the function ``public.uuid_generate_v4``. They join the image's
+    closure, the set of everything the image must contain."""
     rows: dict[str, PulledRows] = Field(default_factory=dict[str, PulledRows])
     """Which rows a standalone group pulls in, in place of the default
     ``referenced``. Keys are a table name or glob, or a reference
     ``child.column -> parent``, which wins over a table key. Values are
     ``referenced``, ``all`` or ``none``. Needs ``standalone: true``."""
+
+    @field_validator("include")
+    @classmethod
+    def _some(cls, value: Selection) -> Selection:
+        if not value.entries():
+            message = "`include` needs at least one pattern"
+            raise ValueError(message)
+        return value
 
     @model_validator(mode="after")
     def _alone(self) -> "ImageGroup":
@@ -1544,10 +1674,12 @@ class Spec(_Model):
     source uses the same engine. All sources' databases go into one working
     server, so their names must not collide. Each source is read under its own
     snapshot. Source names follow the same rules as the spec's name."""
-    exclude: tuple[str, ...] = ()
-    """Tables left out of every image, as globs matched from the right. For
-    example, ``audit.*`` is every table in a namespace ``audit``, and
-    ``shop.*.*`` is every table in PostgreSQL's database ``shop``."""
+    exclude: Exclude = Exclude()
+    """What every image leaves out, by kind: ``namespaces``, ``tables``,
+    ``functions``, ``views``, ``triggers``, ``types``, ``sequences``,
+    ``events`` and ``requirements``. For example, ``tables: ["audit.*"]`` is
+    every table in a namespace ``audit``, and ``namespaces: [audit]`` is every
+    table and object in it."""
     structure_only: tuple[str, ...] = ()
     """Tables copied without their rows, as globs matched from the right."""
     case_sensitive: bool = False
@@ -1573,14 +1705,14 @@ class Spec(_Model):
     files: Files | None = None
     """A file tree copied with the rows, as a second source."""
     images: dict[GroupName, ImageGroup] = Field(
-        default_factory=lambda: {DEFAULT_GROUP: ImageGroup(include=("*",))}
+        default_factory=lambda: {DEFAULT_GROUP: ImageGroup(include=EVERYTHING)}
     )
     """The images built from one extract, by group name. Defaults to one
-    group, ``all``, that holds every table. Group names follow the same rules
-    as the spec's name."""
-    objects: tuple[ObjectRoot, ...] = ()
-    """Objects that code outside Datadouble expects in every image, such as
-    ``{view: reporting.daily}``. They join each image's closure."""
+    group, ``all``, that holds every table and object. Group names follow the
+    same rules as the spec's name."""
+    objects: Objects = Objects()
+    """Objects that code outside Datadouble expects in every image, by kind,
+    such as the view ``reporting.daily``. They join each image's closure."""
     package: Package = Package()
     """The image formats to produce, and the database accounts built into physical images."""
     verify: Verify = Verify()
@@ -1691,15 +1823,21 @@ class Spec(_Model):
             sources={
                 FILES_SOURCE: Source(engine=FILES, connection=files.connection, image=files.image)
             },
-            exclude=files.exclude,
+            exclude=Exclude(tables=files.exclude),
             case_sensitive=self.case_sensitive,
             # Every top-level directory must be selected or excluded instead.
             strict=Strict(data=StrictLevel.OFF),
             subset=Subset(as_of=self.subset.as_of, seeds=files.select),
             hooks=Hooks(after_transform=tuple(TransformHook(sql=line) for line in files.cleanup)),
-            # File trees have no objects for a group to declare.
+            # File trees have no objects for a group to declare, and no
+            # namespaces: each top-level directory is a table.
             images={
-                name: group.model_copy(update={"objects": ()})
+                name: group.model_copy(
+                    update={
+                        "objects": Objects(),
+                        "include": Selection(tables=group.include.tables),
+                    }
+                )
                 for name, group in self.images.items()
             },
             # The files engine makes the formats it can; accounts belong to the source's
@@ -1798,7 +1936,54 @@ def _document(text: str, origin: str) -> JsonValue:
         raise SpecError(message) from None
 
 
+def _by_kind(setting: str, example: str) -> str:
+    return (
+        f"`{setting}` is a mapping from a kind to its patterns, such as `{example}`;"
+        " list each pattern under its kind"
+    )
+
+
+def _other_shapes(document: JsonValue) -> tuple[tuple[str, str], ...]:
+    """Settings written as a list where the spec has a mapping by kind, and a source's ``omit``.
+
+    The schema's own message for these only names the type it expected. These
+    say what to write.
+    """
+    if not isinstance(document, dict):
+        return ()
+    found: list[tuple[str, str]] = []
+    if isinstance(document.get("exclude"), list):
+        found.append(("exclude", _by_kind("exclude", "tables: [audit.*]")))
+    if isinstance(document.get("objects"), list):
+        found.append(("objects", _by_kind("objects", "functions: [public.total]")))
+    images = document.get("images")
+    for name, group in images.items() if isinstance(images, dict) else ():
+        if not isinstance(group, dict):
+            continue
+        if isinstance(group.get("include"), list):
+            found.append((f"images.{name}.include", _by_kind("include", "tables: [billing.*]")))
+        if isinstance(group.get("objects"), list):
+            found.append(
+                (f"images.{name}.objects", _by_kind("objects", "functions: [public.total]"))
+            )
+    sources = document.get("sources")
+    omit = (
+        "a source has no `omit`; list the requirements the copies leave out under the spec's"
+        " `exclude.requirements`"
+    )
+    found.extend(
+        (f"sources.{name}.omit", omit)
+        for name, source in (sources.items() if isinstance(sources, dict) else ())
+        if isinstance(source, dict) and "omit" in source
+    )
+    return tuple(found)
+
+
 def _validated(document: JsonValue, origin: str) -> Spec:
+    shapes = _other_shapes(document)
+    if shapes:
+        message = f"{origin} does not match the spec schema: {len(shapes)} problem(s)"
+        raise SpecError(message, shapes)
     try:
         return Spec.model_validate_json(json.dumps(document))
     except ValidationError as error:

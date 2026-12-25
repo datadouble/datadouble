@@ -590,7 +590,7 @@ class RemoveSize(Decide):
 
 
 Glob = Annotated[str, Field(min_length=1, max_length=500)]
-"""A table pattern's glob, as a spec's ``exclude`` or ``structure_only`` writes it."""
+"""A table pattern's glob, as a spec's ``exclude.tables`` or ``structure_only`` writes it."""
 
 
 class AddPattern(Decide):
@@ -1577,7 +1577,7 @@ class Refine:
     def _check_disposition(self, subject: SubjectKey, choice: Choice) -> None:
         """Refuse a disposition that puts a table kept with rows under a pattern that takes it out.
 
-        A build excludes every table an ``exclude`` or ``structure_only``
+        A build excludes every table an ``exclude.tables`` or ``structure_only``
         pattern matches, whatever its own decision says, so a table a person
         decided to keep with rows and such a pattern can't both stand. Either
         way round, the newer one is refused, naming the other.

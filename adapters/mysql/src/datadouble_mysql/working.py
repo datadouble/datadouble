@@ -31,7 +31,14 @@ from pydantic import BaseModel, ConfigDict
 from pymysql.connections import Connection
 
 from datadouble import progress
-from datadouble.catalog import Column, ColumnKind, ObjectKind, Requirement, RequirementKind
+from datadouble.catalog import (
+    Column,
+    ColumnKind,
+    ObjectKind,
+    ObjectRef,
+    Requirement,
+    RequirementKind,
+)
 from datadouble.closure import ordered
 from datadouble.engine import (
     Account,
@@ -214,20 +221,24 @@ _DROPPED = {
 """How to drop each kind of object the catalog lists (``introspect``)."""
 
 
+def _drop_object(connection: Connection, ref: ObjectRef) -> None:
+    _execute(
+        connection,
+        f"dropping {ref}",
+        compose(
+            "DROP {} IF EXISTS {}",
+            _DROPPED[ref.kind],
+            qualified(TableName.of(*ref.namespace, ref.name)),
+        ),
+    )
+
+
 def _drop_outside(connection: Connection, plan: Plan, group: PlannedGroup) -> None:
     """Drop the routines, triggers, events and views the group's closure lacks."""
     wanted = frozenset(group.objects)
     found = [item.ref for item in plan.catalog.objects if item.ref not in wanted]
     for ref in reversed(ordered(found, plan.catalog.objects)):
-        _execute(
-            connection,
-            f"dropping {ref}",
-            compose(
-                "DROP {} IF EXISTS {}",
-                _DROPPED[ref.kind],
-                qualified(TableName.of(*ref.namespace, ref.name)),
-            ),
-        )
+        _drop_object(connection, ref)
 
 
 def _listed(values: tuple[str, ...]) -> str:
@@ -475,8 +486,10 @@ class MysqlWorking:
     ) -> None:
         """Drop the tables the group's image lacks, and what then points nowhere.
 
-        A standalone group's image also loses references into pulled-in
-        tables without rows, and every object its closure lacks.
+        Every image loses the objects ``exclude`` names: MySQL drops one whatever
+        still names it, and the plan has checked that nothing kept does. A
+        standalone group's image also loses references into pulled-in tables
+        without rows, and every object its closure lacks.
         """
         members = frozenset(group.packaged())
         _execute(connection, "preparing to prune", "SET foreign_key_checks = 0")
@@ -488,6 +501,8 @@ class MysqlWorking:
                     compose("DROP TABLE IF EXISTS {}", qualified(table.table)),
                 )
         self._prune(connection, index.databases)
+        for ref in sorted(plan.excludes.objects(), key=str):
+            _drop_object(connection, ref)
         if group.standalone:
             _rowless_references(connection, group)
             _drop_outside(connection, plan, group)

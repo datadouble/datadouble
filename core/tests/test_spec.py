@@ -6,11 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from datadouble.catalog import ObjectKind
 from datadouble.names import GroupName
 from datadouble.spec import (
+    EVERYTHING,
     AccountPrivileges,
     EnvSecret,
+    Exclude,
     ExpressionRule,
     FakerRule,
     FileSecret,
@@ -19,7 +20,11 @@ from datadouble.spec import (
     LayoutVariable,
     NullRule,
     ObjectLevel,
+    Objects,
     OnMissing,
+    Patterns,
+    Selection,
+    SelectorKind,
     SpecError,
     Strict,
     StrictKind,
@@ -38,7 +43,9 @@ def test_minimal_spec_defaults() -> None:
     assert spec.strict.data is StrictLevel.COLUMNS
     assert spec.strict.functions is ObjectLevel.WARN
     assert list(spec.images) == ["all"]
-    assert spec.images[GroupName("all")].include == ("*",)
+    assert spec.images[GroupName("all")].include == EVERYTHING
+    assert spec.exclude == Exclude()
+    assert spec.objects == Objects()
     assert spec.package.formats is None
     assert spec.store == ()
     assert spec.layout.directory == "%{time}-%{version}"
@@ -76,7 +83,11 @@ sources:
     connection:
       dsn:
         env: SHOP_DSN
-exclude: ["dba_maint_*"]
+exclude:
+  namespaces: [audit]
+  tables: ["dba_maint_*"]
+  functions: ["public.get_load_*"]
+  requirements: [plpython3u]
 structure_only: [event_log]
 strict:
   data: tables
@@ -119,9 +130,11 @@ hooks:
       rewrites: [users.name]
 images:
   all:
-    include: ["*"]
+    include:
+      tables: ["*"]
   billing:
-    include: ["billing.*"]
+    include:
+      namespaces: [billing]
     requires: [all]
 package:
   formats: [logical]
@@ -159,6 +172,14 @@ secrets:
     assert spec.package.formats == (ImageFormat.LOGICAL,)
     assert spec.secrets.anonymization_key == FileSecret(file=Path("/run/secrets/key"))
     assert spec.images[GroupName("billing")].requires == ("all",)
+    assert spec.images[GroupName("billing")].include == Selection(namespaces=("billing",))
+    assert spec.exclude == Exclude(
+        namespaces=("audit",),
+        tables=("dba_maint_*",),
+        functions=("public.get_load_*",),
+        requirements=("plpython3u",),
+    )
+    assert spec.exclude.entries()[-1] == (SelectorKind.REQUIREMENTS, "plpython3u")
 
 
 def test_yaml_off_is_the_off_level() -> None:
@@ -199,8 +220,12 @@ def test_json_is_accepted() -> None:
         (MINIMAL + "promote: {to: [{s3: {}}], strict: tables}", "promote.strict", "a mapping"),
         (MINIMAL + "surprise: 1", "surprise", "Extra inputs"),
         (MINIMAL + "images: {}", "images", "at least one image group"),
-        (MINIMAL + "images: {Bad: {include: ['*']}}", "images", "lowercase"),
-        (MINIMAL + "images: {a: {include: ['*'], requires: [b]}}", "images", "not defined"),
+        (MINIMAL + "images: {Bad: {include: {tables: ['*']}}}", "images", "lowercase"),
+        (
+            MINIMAL + "images: {a: {include: {tables: ['*']}, requires: [b]}}",
+            "images",
+            "not defined",
+        ),
         (MINIMAL + "store: [{a: {}, b: {}}]", "store", "one key"),
         (
             MINIMAL + "subset: {edges: {'a -> b': {follow: all, on_missing: drop}}}",
@@ -229,20 +254,49 @@ def test_json_is_accepted() -> None:
         (MINIMAL + "layout: {file: '%{when}-%{file}'}", "layout.file", "unknown variable"),
         (MINIMAL + "layout: {file: 'a b%{file}'}", "layout.file", "outside its variables"),
         (MINIMAL + "layout: {name: x}", "layout.name", "Extra inputs"),
-        (MINIMAL + "objects: [{function: a, view: b}]", "objects.0", "at most 1"),
+        (MINIMAL + "objects: [{function: a}]", "objects", "`functions: [public.total]`"),
+        (MINIMAL + "objects: {tables: [a]}", "objects.tables", "Extra inputs"),
+        (MINIMAL + "exclude: [a]", "exclude", "`tables: [audit.*]`; list each pattern"),
+        (MINIMAL + "exclude: {schemas: [a]}", "exclude.schemas", "Extra inputs"),
+        (MINIMAL + "images: {a: {include: [x]}}", "images.a.include", "`tables: [billing.*]`"),
+        (
+            MINIMAL + "images: {a: [x], b: {include: [y]}}",
+            "images.b.include",
+            "`tables: [billing.*]`",
+        ),
+        (MINIMAL + "images: {a: {include: {}}}", "images.a.include", "at least one pattern"),
+        (
+            MINIMAL + "images: {a: {include: {requirements: [x]}}}",
+            "images.a.include.requirements",
+            "Extra inputs",
+        ),
+        (
+            MINIMAL + "images: {a: {include: {tables: [x]}, objects: [{view: v}]}}",
+            "images.a.objects",
+            "a mapping from a kind to its patterns",
+        ),
+        (
+            "name: shop\nsources: {app: {engine: postgres, omit: [postgis]}}",
+            "sources.app.omit",
+            "under the spec's `exclude.requirements`",
+        ),
         (
             MINIMAL
-            + "images: {a: {include: [x]}, b: {include: [y], standalone: true, requires: [a]}}",
+            + "images: {a: {include: {tables: [x]}},"
+            + " b: {include: {tables: [y]}, standalone: true, requires: [a]}}",
             "images.b",
             "cannot also have `requires`",
         ),
-        (MINIMAL + "images: {a: {include: [x], rows: {y: all}}}", "images.a", "set `standalone"),
         (
-            MINIMAL + "images: {a: {include: [x], standalone: true, rows: {y: some}}}",
+            MINIMAL + "images: {a: {include: {tables: [x]}, rows: {y: all}}}",
+            "images.a",
+            "set `standalone",
+        ),
+        (
+            MINIMAL + "images: {a: {include: {tables: [x]}, standalone: true, rows: {y: some}}}",
             "images.a.rows.y",
             "Input should be",
         ),
-        (MINIMAL + "objects: [{table: a}]", "objects.0.table.[key]", "Input should be"),
         ("name: shop\nsource: {engine: postgres}", "source", "Extra inputs are not permitted"),
         ("name: shop\nsources: {}", "sources", "at least 1"),
         ("name: shop\nsources: {App: {engine: postgres}}", "sources", "lowercase"),
@@ -290,18 +344,27 @@ def test_root_level_problem() -> None:
 def test_standalone_groups_and_declared_objects() -> None:
     spec = parse_spec(
         MINIMAL
-        + "objects: [{function: public.uuid_generate_v4}]\n"
-        + "images: {billing: {include: [billing.*], standalone: true,"
-        + " objects: [{materialized-view: reporting.daily}]}}\n"
+        + "objects: {functions: [public.uuid_generate_v4]}\n"
+        + "images: {billing: {include: {namespaces: [billing], tables: [invoices]},"
+        + " standalone: true, objects: {views: [reporting.daily]}}}\n"
         + "files: {connection: {root: /srv}, select: {'*': 'true'}}\n"
     )
     billing = spec.images[GroupName("billing")]
     assert billing.standalone
-    assert billing.objects == ({ObjectKind.MATERIALIZED_VIEW: "reporting.daily"},)
-    assert spec.objects == ({ObjectKind.FUNCTION: "public.uuid_generate_v4"},)
+    assert billing.objects == Objects(views=("reporting.daily",))
+    assert billing.objects.entries() == ((SelectorKind.VIEWS, "reporting.daily"),)
+    # A model with no lists has no patterns.
+    assert Patterns().entries() == ()
+    assert spec.objects == Objects(functions=("public.uuid_generate_v4",))
+    assert billing.include.entries() == (
+        (SelectorKind.NAMESPACES, "billing"),
+        (SelectorKind.TABLES, "invoices"),
+    )
+    # A file tree has tables only: its build keeps the group's table patterns.
     files = spec.files_spec()
     assert files is not None
-    assert files.images[GroupName("billing")].objects == ()
+    assert files.images[GroupName("billing")].objects == Objects()
+    assert files.images[GroupName("billing")].include == Selection(tables=("invoices",))
     assert files.images[GroupName("billing")].standalone
 
 

@@ -390,8 +390,8 @@ class Tools:
             str,
             Field(
                 min_length=1,
-                description="A table pattern as a spec's exclude or structure_only writes it,"
-                " such as tmp_* or audit.*",
+                description="A table pattern as a spec's exclude.tables or structure_only writes"
+                " it, such as tmp_* or audit.*",
             ),
         ],
     ) -> dict[str, JsonValue]:

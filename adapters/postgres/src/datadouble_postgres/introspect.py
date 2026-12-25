@@ -288,6 +288,7 @@ WHERE d.deptype IN ('n', 'a')
 """
 """Every normal and automatic dependency, a view's rule standing for the view."""
 
+
 _TABLE_DEPENDS = """
 SELECT DISTINCT n.relid, d.refclassid::oid, d.refobjid
 FROM pg_catalog.pg_depend d
@@ -395,6 +396,9 @@ class Physical:
     configuration: dict[TableName, str] = field(default_factory=dict[TableName, str])
     """Extensions' configuration tables, each with its ``extcondition``: a ``WHERE``
     clause that keeps out the rows the extension inserts itself, or empty."""
+    rows: dict[ObjectRef, tuple[int, int]] = field(default_factory=dict[ObjectRef, tuple[int, int]])
+    """Each object's catalog row: the OID of its system catalog, and its own. A
+    ``pg_dump`` archive lists each entry by the same pair."""
 
     def merged(self, other: "Physical") -> "Physical":
         """This and another database's details together."""
@@ -403,6 +407,7 @@ class Physical:
             generated={**self.generated, **other.generated},
             extensions={**self.extensions, **other.extensions},
             configuration={**self.configuration, **other.configuration},
+            rows={**self.rows, **other.rows},
         )
 
 
@@ -489,7 +494,7 @@ def introspect(
             )
             for oid, (name, _) in tables.items()
         ]
-        objects, needs = _objects(
+        objects, needs, rows = _objects(
             cursor, database, {oid: name for oid, (name, _) in tables.items()}, table_list
         )
         table_list = [
@@ -529,6 +534,7 @@ def introspect(
         generated={name: frozenset(cols) for name, cols in generated.items()},
         extensions={database: extensions},
         configuration=configuration,
+        rows=rows,
     )
     return catalog, physical
 
@@ -543,8 +549,10 @@ def _objects(
     database: str,
     tables: dict[int, TableName],
     table_list: list[Table],
-) -> tuple[tuple[SourceObject, ...], defaultdict[TableName, list[Dependency]]]:
-    """The source's objects, with their exact and inferred dependencies, and what tables need."""
+) -> tuple[
+    tuple[SourceObject, ...], defaultdict[TableName, list[Dependency]], dict[ObjectRef, _Key]
+]:
+    """The source's objects with their dependencies, what tables need, and each object's row."""
     found = cursor.execute(_CATALOG_OIDS).fetchone() or (0, 0)
     pg_class, pg_type = int(str(found[0])), int(str(found[1]))
     nodes: dict[_Key, _Node] = {(pg_class, oid): name for oid, name in tables.items()}
@@ -552,6 +560,7 @@ def _objects(
     roots = {int(str(oid)): int(str(root)) for oid, root in cursor.fetchall()}
     nodes |= {(pg_class, oid): tables[root] for oid, root in roots.items() if root in tables}
     definitions: dict[ObjectRef, tuple[str, str, str]] = {}
+    rows: dict[ObjectRef, _Key] = {}
     for query in (_ROUTINES, _RELATIONS, _TRIGGERS, _TYPES):
         cursor.execute(query)
         for catalog, oid, namespace, name, kind, signature, *text in cursor.fetchall():
@@ -561,7 +570,8 @@ def _objects(
                 name=str(name),
                 signature=None if signature is None else str(signature),
             )
-            nodes[(int(str(catalog)), int(str(oid)))] = ref
+            rows[ref] = (int(str(catalog)), int(str(oid)))
+            nodes[rows[ref]] = ref
             definition, body, language = (str(part or "") for part in text)
             definitions[ref] = (definition, body, language)
     _aliases(cursor, nodes, pg_class, pg_type)
@@ -604,7 +614,7 @@ def _objects(
         )
         for ref, (definition, body, language) in definitions.items()
     )
-    return objects, needs
+    return objects, needs, rows
 
 
 def _aliases(

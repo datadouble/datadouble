@@ -54,7 +54,7 @@ class RequirementError(Exception):
         super().__init__(
             f"the working image lacks {len(problems)} requirement(s) of the sources;"
             " name an image that has them in sources.<name>.image, or leave them out with"
-            " sources.<name>.omit"
+            " exclude.requirements"
         )
         self.problems = problems
 

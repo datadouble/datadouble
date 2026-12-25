@@ -420,7 +420,7 @@ optional where the body column says so; everywhere else it is required.
 | `POST /changes/{id}/undo` | optional `reasoning` | the events that put back what change `id` replaced | the change's subject |
 | `POST /sizes` | `name`, optional `extends`, `seeds`, `follow` and `reasoning` | as `POST /changes`, for `size/NAME` | the size |
 | `POST /sizes/remove` | `name`, optional `reasoning` | `decision.superseded` | the size |
-| `POST /patterns` | `glob`, `disposition` (`exclude` or `structure_only`), optional `reasoning` | as `POST /changes`, for `pattern/GLOB` | the pattern |
+| `POST /patterns` | `glob`, `disposition` (`exclude.tables` or `structure_only`), optional `reasoning` | as `POST /changes`, for `pattern/GLOB` | the pattern |
 | `POST /patterns/remove` | `glob`, optional `reasoning` | `decision.superseded`, and a `question.asked` on each table the pattern leaves with no disposition | the pattern |
 
 A contributor may propose, amend, ask, answer, withdraw, inquire, claim and

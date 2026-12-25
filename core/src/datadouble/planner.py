@@ -24,6 +24,7 @@ from datadouble.catalog import (
     CatalogLock,
     Column,
     ColumnKind,
+    Dependency,
     ForeignKey,
     Limit,
     LimitUnit,
@@ -63,7 +64,7 @@ from datadouble.spec import (
     Locale,
     NullOptions,
     NullRule,
-    ObjectRoot,
+    Objects,
     OnMissing,
     PathsFrom,
     PathsRule,
@@ -71,6 +72,8 @@ from datadouble.spec import (
     Rule,
     ScrubKind,
     ScrubRule,
+    Selection,
+    SelectorKind,
     Spec,
     SpecLayer,
     Strategy,
@@ -80,13 +83,16 @@ from datadouble.spec import (
     Unselected,
 )
 from datadouble.strict import (
+    OBJECT_KINDS,
     Difference,
     Excludes,
     Finding,
+    Match,
     PatternMatch,
     StrictReport,
     check_strict,
     resolve_excludes,
+    resolve_selection,
 )
 from datadouble.subset import (
     Edge,
@@ -411,9 +417,12 @@ class Plan(_Model):
     find ``person`` and ``address``; each such rule names its entry."""
     assertions: tuple[Assertion, ...]
     catalog: Catalog
-    """The live catalog minus excluded tables and omitted requirements."""
+    """The live catalog minus excluded tables, objects and requirements."""
     omitted: tuple[Requirement, ...] = ()
-    """The source's requirements that ``sources.<name>.omit`` leaves out."""
+    """The sources' requirements that ``exclude.requirements`` leaves out."""
+    left_out_views: tuple[ObjectRef, ...] = ()
+    """Views no ``exclude`` entry names that copies lack all the same: each reads
+    an excluded table, itself or through another such view."""
     warnings: tuple[str, ...]
     paths_from: PlannedPaths | None = None
     """How the chosen rows name the files to copy too."""
@@ -459,6 +468,17 @@ class Plan(_Model):
                 m.model_copy(update={"tables": tuple(t for t in m.tables if own(t))}) for m in found
             )
 
+        def excluded(found: tuple[Match, ...]) -> tuple[Match, ...]:
+            return tuple(
+                m.model_copy(
+                    update={
+                        "tables": tuple(t for t in m.tables if own(t)),
+                        "objects": tuple(o for o in m.objects if o.namespace[0] in namespaces),
+                    }
+                )
+                for m in found
+            )
+
         return self.model_copy(
             update={
                 "catalog_fingerprint": source.catalog_fingerprint,
@@ -468,7 +488,7 @@ class Plan(_Model):
                 "tables": tuple(rule for rule in self.tables if own(rule.table)),
                 "edges": tuple(e for e in self.edges if own(e.child) and own(e.parent)),
                 "excludes": Excludes(
-                    exclude=matches(self.excludes.exclude),
+                    exclude=excluded(self.excludes.exclude),
                     structure_only=matches(self.excludes.structure_only),
                 ),
                 "between_sources": (),
@@ -521,9 +541,7 @@ class _Planner:
         self.group_roots: dict[GroupName, tuple[ObjectRef, ...]] = {}
         self.closures: dict[GroupName, Closure] = {}
         self.sources: tuple[PlannedSource, ...] = ()
-        self.omits: tuple[Requirement, ...] = ()
-        self.users: dict[str, tuple[SourceName, ...]] = {}
-        """The sources that use each requirement, by its text."""
+        self.excluded_objects: frozenset[ObjectRef] = frozenset()
 
     def attempt[**P, T](
         self, action: Callable[P, T], *args: P.args, **kwargs: P.kwargs
@@ -588,7 +606,7 @@ class _Planner:
         overrides = self.options.strict
         return self.spec.strict if overrides is None else overrides.over(self.spec.strict)
 
-    def strict_report(self, excluded: frozenset[TableName]) -> StrictReport | None:
+    def strict_report(self, excludes: Excludes) -> StrictReport | None:
         strict = self.levels()
         if self.lock is None:
             if strict.data is StrictLevel.OFF and not strict.failing():
@@ -599,10 +617,15 @@ class _Planner:
                     "write one with `datadouble lock`"
                 )
             return None
-        report = check_strict(self.catalog, self.lock, excluded, strict, self.breaks)
-        report = report.model_copy(
-            update={"findings": tuple(self.named(finding) for finding in report.findings)}
+        # What an entry matched in the lock is excluded too: a table that left
+        # the source after the lock was written is no difference.
+        locked = resolve_excludes(
+            Resolver(self.lock.catalog, case_sensitive=self.spec.case_sensitive),
+            self.spec.exclude,
+            (),
         )
+        left_out = excludes.left_out() | locked.left_out()
+        report = check_strict(self.catalog, self.lock, left_out, strict, self.breaks)
         self.warnings.extend(
             f"strict mode: {finding}" for finding in report.findings if finding.severity == "warn"
         )
@@ -642,18 +665,14 @@ class _Planner:
             and any(edge.object == ref and not edge.inferred for edge in table.depends_on)
         ]
         locked = Resolver(lock, case_sensitive=self.spec.case_sensitive)
-        for name, roots in self.declared():
-            for root in roots:
-                kind, text = next(iter(root.items()))
-                try:
-                    declared = locked.object(kind, text)
-                except ResolveError:
-                    continue
-                if declared.ref == ref:
-                    needing.append(f"{_declarer(name)} declares it in objects")
+        needing.extend(
+            f"{_declarer(name)} declares it in objects"
+            for name, roots in self.declared()
+            if any(ref in match.objects for match in resolve_selection(locked, roots))
+        )
         return "; ".join(dict.fromkeys(needing)) or None
 
-    def declared(self) -> list[tuple[GroupName | None, tuple[ObjectRoot, ...]]]:
+    def declared(self) -> list[tuple[GroupName | None, Objects]]:
         """The spec's roots, and each group's."""
         return [
             (None, self.spec.objects),
@@ -661,16 +680,17 @@ class _Planner:
         ]
 
     def roots(self) -> dict[GroupName, tuple[ObjectRef, ...]]:
-        """Each group's roots, the spec's first; a root that does not resolve is a problem."""
+        """Each group's roots, the spec's first; an entry that matches no object is a problem."""
         resolved: dict[GroupName | None, list[ObjectRef]] = {}
         for name, roots in self.declared():
             found: list[ObjectRef] = []
-            for root in roots:
-                kind, text = next(iter(root.items()))
-                try:
-                    found.append(self.resolver.object(kind, text).ref)
-                except ResolveError as error:
-                    self.problems.append(f"{_declarer(name)}: objects: {error}")
+            for match in resolve_selection(self.resolver, roots):
+                if not match.objects:
+                    self.problems.append(
+                        f"{_declarer(name)}: objects: {match.kind}: {match.pattern!r} matches"
+                        " nothing in the catalog"
+                    )
+                found.extend(match.objects)
             resolved[name] = found
         shared = resolved[None]
         return {name: tuple(dict.fromkeys((*shared, *resolved[name]))) for name in self.spec.images}
@@ -690,20 +710,6 @@ class _Planner:
             except ResolveError:
                 continue
         return found
-
-    def named(self, finding: Finding) -> Finding:
-        """A finding whose resolutions name the sources that use its requirement."""
-        users = self.users.get(finding.object)
-        if not users:
-            return finding
-        omits = " or ".join(f"`sources.{name}.omit`" for name in users)
-        return finding.model_copy(
-            update={
-                "resolutions": tuple(
-                    text.replace("`sources.<name>.omit`", omits) for text in finding.resolutions
-                )
-            }
-        )
 
     # References
 
@@ -857,18 +863,22 @@ class _Planner:
 
     # Groups
 
-    def placement(self) -> dict[ObjectRef, tuple[GroupName, ...]]:
-        """The groups whose ``include`` patterns match each object, from the right."""
+    def included(self) -> dict[GroupName, tuple[Match, ...]]:
+        """What each group's ``include`` patterns match."""
+        return {
+            name: resolve_selection(self.resolver, group.include)
+            for name, group in self.spec.images.items()
+        }
+
+    def placement(
+        self, included: dict[GroupName, tuple[Match, ...]]
+    ) -> dict[ObjectRef, tuple[GroupName, ...]]:
+        """The groups whose ``include`` patterns match each object."""
         placed: dict[ObjectRef, tuple[GroupName, ...]] = {}
-        for item in self.catalog.objects:
-            parts = (*item.ref.namespace, item.ref.name)
-            groups = tuple(
-                name
-                for name, group in self.spec.images.items()
-                if any(self.resolver.matches_parts(pattern, parts) for pattern in group.include)
-            )
-            if groups:
-                placed[item.ref] = groups
+        for name, matches in included.items():
+            for ref in dict.fromkeys(ref for match in matches for ref in match.objects):
+                if ref not in self.excluded_objects:
+                    placed[ref] = (*placed.get(ref, ()), name)
         return placed
 
     def rows_rules(self, name: GroupName, edges: list[Edge]) -> tuple[RowsRule, ...]:
@@ -904,16 +914,93 @@ class _Planner:
                     "cannot build standalone images yet"
                 )
 
-    def members(self, kept: tuple[TableName, ...]) -> dict[GroupName, tuple[TableName, ...]]:
+    def members(
+        self, kept: tuple[TableName, ...], included: dict[GroupName, tuple[Match, ...]]
+    ) -> dict[GroupName, tuple[TableName, ...]]:
         """The kept tables each group's patterns include."""
-        return {
-            name: tuple(
-                table
-                for table in kept
-                if any(self.resolver.matches(pattern, table) for pattern in group.include)
+        found: dict[GroupName, tuple[TableName, ...]] = {}
+        for name, matches in included.items():
+            tables = frozenset(table for match in matches for table in match.tables)
+            found[name] = tuple(table for table in kept if table in tables)
+        return found
+
+    def check_namespaces(self) -> None:
+        """Refuse ``namespaces`` patterns when the source's tables have no namespaces."""
+        if not self.catalog.tables or any(t.name.namespace for t in self.catalog.tables):
+            return
+        users: list[tuple[str, Selection]] = [("exclude", self.spec.exclude)]
+        users += [(f"group {name!r}: include", g.include) for name, g in self.spec.images.items()]
+        self.problems.extend(
+            f"{where}: namespaces: a {self.catalog.engine} source's tables have no"
+            " namespaces; select them with `tables`"
+            for where, selection in users
+            if selection.namespaces
+        )
+
+    def check_excluded_objects(self, excluded: frozenset[TableName]) -> None:
+        """Fail what copies keep that needs an excluded object, naming both.
+
+        A kept table or object that needs one by an exact edge is a problem;
+        by an inferred edge, a warning. Objects that need an excluded table
+        are left out of copies, so they need nothing.
+        """
+        gone = self.excluded_objects
+        if not gone:
+            return
+        kept: list[tuple[str, tuple[Dependency, ...]]] = [
+            (f"table {table.name}", table.depends_on)
+            for table in self.catalog.tables
+            if table.name not in excluded
+        ]
+        kept += [
+            (str(item.ref), item.depends_on)
+            for item in self.catalog.objects
+            if item.ref not in gone and not item.needs_table(excluded)
+        ]
+        for holder, edges in kept:
+            for edge in edges:
+                if edge.object not in gone:
+                    continue
+                if edge.inferred:
+                    self.warnings.append(
+                        f"{holder} may need {edge.object} (an inferred dependency), which"
+                        " exclude leaves out"
+                    )
+                else:
+                    self.problems.append(
+                        f"{holder} needs {edge.object}, which exclude leaves out; exclude"
+                        f" {holder} too, or keep {edge.object}"
+                    )
+        for name, roots in self.group_roots.items():
+            self.problems.extend(
+                f"group {name!r}: objects declares {ref}, which exclude leaves out"
+                for ref in roots
+                if ref in gone
             )
-            for name, group in self.spec.images.items()
-        }
+
+    def left_out_views(self, excluded: frozenset[TableName]) -> tuple[ObjectRef, ...]:
+        """The kept views that read an excluded table, itself or through another such view."""
+        views = [
+            item
+            for item in self.catalog.objects
+            if item.ref.kind in OBJECT_KINDS[SelectorKind.VIEWS]
+            and item.ref not in self.excluded_objects
+        ]
+        gone: set[ObjectRef] = set()
+        while True:
+            more = frozenset(
+                view.ref
+                for view in views
+                if view.ref not in gone
+                and any(
+                    edge.table in excluded or edge.object in gone
+                    for edge in view.depends_on
+                    if not edge.inferred
+                )
+            )
+            if not more:
+                return tuple(view.ref for view in views if view.ref in gone)
+            gone |= more
 
     def groups(
         self,
@@ -1345,16 +1432,25 @@ class _Planner:
     def plan(self) -> Plan:
         excludes = resolve_excludes(self.resolver, self.spec.exclude, self.spec.structure_only)
         excluded = excludes.excluded()
+        self.excluded_objects = excludes.objects()
         structure_only = excludes.structure_only_tables()
+        self.check_namespaces()
         kept_tables = [t for t in self.catalog.tables if t.name not in excluded]
         kept = tuple(table.name for table in kept_tables)
         # Package planning comes before strict mode, which asks it what a
         # difference from the lock breaks.
         edges = self.edges(kept_tables)
-        members = self.members(kept)
+        included = self.included()
+        members = self.members(kept, included)
         self.group_roots = self.roots()
+        self.check_excluded_objects(excluded)
         packaging = Packaging(
-            self.catalog, excluded, structure_only, tuple(edges), self.placement()
+            self.catalog,
+            excluded,
+            structure_only,
+            tuple(edges),
+            self.placement(included),
+            self.excluded_objects,
         )
         self.closures = {
             name: close(
@@ -1374,7 +1470,7 @@ class _Planner:
             for name, group in self.spec.images.items()
         }
         self.check_standalone()
-        strict = self.strict_report(excluded)
+        strict = self.strict_report(excludes)
         if strict is not None and strict.failed():
             failures = tuple(f"strict mode: {f}" for f in strict.findings if f.severity == "fail")
             raise PlanError((*self.problems, *failures), strict)
@@ -1421,11 +1517,11 @@ class _Planner:
             self.spec.hooks.before_load or self.spec.hooks.after_transform
         ):
             self.problems.append(f"the {self.catalog.engine} adapter does not run hooks")
-        omitted = self.omits
+        omitted = excludes.requirements()
         names = frozenset(r.name for r in omitted)
         self.problems.extend(
-            f"{table.name} is made by {table.made_by}, which the copies omit, so they have"
-            f" no such table; exclude it too"
+            f"{table.name} is made by {table.made_by}, which exclude leaves out, so copies"
+            f" have no such table; exclude it too"
             for table in self.catalog.tables
             if table.made_by in names and table.name not in excluded
         )
@@ -1455,12 +1551,13 @@ class _Planner:
             locales=self.spec.verify.pii_scan.locales,
             models=tuple(self.models.values()),
             assertions=self.spec.source_verify.assertions,
-            catalog=self.catalog.without(excluded).model_copy(
+            catalog=self.catalog.without(excluded, self.excluded_objects).model_copy(
                 update={
                     "requirements": tuple(r for r in self.catalog.requirements if r not in omitted)
                 }
             ),
             omitted=omitted,
+            left_out_views=self.left_out_views(excluded),
             warnings=tuple(self.warnings),
             paths_from=paths_from,
             seeds=seeds,
@@ -1706,24 +1803,8 @@ def _key(requirement: Requirement) -> tuple[str, str]:
     return (requirement.kind, requirement.name)
 
 
-def _own_omits(spec: Spec, source: SourceCatalog, problems: list[str]) -> list[Requirement]:
-    """The requirements a source's ``omit`` names; a name it does not use is a problem."""
-    found: list[Requirement] = []
-    for name in spec.sources[source.name].omit:
-        requirement = source.catalog.requirement(name)
-        if requirement is None:
-            problems.append(
-                f"sources.{source.name}.omit names {name!r}, which the source does not use"
-            )
-        else:
-            found.append(requirement)
-    return found
-
-
-def _requirement_problems(
-    sources: Sequence[SourceCatalog], omits: Mapping[SourceName, list[Requirement]]
-) -> list[str]:
-    """Requirements the sources disagree on: at different versions, or omitted by only some.
+def _requirement_problems(sources: Sequence[SourceCatalog]) -> list[str]:
+    """Requirements the sources use at different versions.
 
     One working server provides each requirement once, at one version, or not at all.
     """
@@ -1741,29 +1822,20 @@ def _requirement_problems(
                     f" and {other.version} in source {other_source}; one working server"
                     " provides one version, so the sources must agree"
                 )
-        omitting = [s for s, _ in found if any(_key(r) == (kind, name) for r in omits[s])]
-        if omitting:
-            problems.extend(
-                f"source {omitter} omits {kind} {name}, which source {user} uses; one working"
-                " server holds every source, so omit it in every source that uses it, or in none"
-                for omitter in omitting
-                for user, _ in found
-                if user not in omitting
-            )
     return problems
 
 
 def _planned_sources(
     spec: Spec, sources: Sequence[SourceCatalog], capabilities: Capabilities
-) -> tuple[tuple[PlannedSource, ...], tuple[Requirement, ...], list[str]]:
-    """Each source as planned, the requirements the copies leave out, and problems."""
+) -> tuple[tuple[PlannedSource, ...], list[str]]:
+    """Each source as planned, without the requirements the copies leave out, and problems."""
     problems: list[str] = []
     if len(sources) > 1 and not capabilities.several_sources:
         problems.append(
             f"the {sources[0].catalog.engine} adapter reads one source per spec;"
             f" this spec has {len(sources)}"
         )
-        return (), (), problems
+        return (), problems
     problems.extend(collisions(sources))
     lines = {
         source.name: version_line(source.server_version, capabilities.version_line)
@@ -1775,9 +1847,9 @@ def _planned_sources(
             f"the sources run different version lines ({listed}); one working server"
             " cannot hold them all, so every source must share a line"
         )
-    omits = {source.name: _own_omits(spec, source, problems) for source in sources}
-    problems.extend(_requirement_problems(sources, omits))
-    omitted = tuple(dict.fromkeys(r for found in omits.values() for r in found))
+    problems.extend(_requirement_problems(sources))
+    resolver = Resolver(merge(sources), case_sensitive=spec.case_sensitive)
+    omitted = resolve_excludes(resolver, spec.exclude, ()).requirements()
     planned = tuple(
         PlannedSource(
             name=source.name,
@@ -1788,7 +1860,7 @@ def _planned_sources(
         )
         for source in sources
     )
-    return planned, omitted, problems
+    return planned, problems
 
 
 def plan(
@@ -1806,7 +1878,7 @@ def plan(
     rule lists ``person`` or ``address``, the machine's model list is read
     from ``DATADOUBLE_MODELS``.
     """
-    planned_sources, omitted, problems = _planned_sources(spec, sources, capabilities)
+    planned_sources, problems = _planned_sources(spec, sources, capabilities)
     if not planned_sources:
         raise PlanError(tuple(problems))
     catalog = merge(sources)
@@ -1824,17 +1896,12 @@ def plan(
         subset = translated.subset.model_copy(
             update={"as_of": spec.subset.as_of, "strategy": spec.subset.strategy}
         )
-        exclude = tuple(dict.fromkeys((*spec.exclude, *translated.exclude)))
+        tables = tuple(dict.fromkeys((*spec.exclude.tables, *translated.exclude)))
+        exclude = spec.exclude.model_copy(update={"tables": tables})
         spec = spec.model_copy(update={"subset": subset, "exclude": exclude})
         warnings = tuple(f"Jailer subset: {line}" for line in translated.report)
     planner = _Planner(spec, catalog, lock, capabilities, options or PlanOptions())
     planner.sources = planned_sources
-    users: dict[str, list[SourceName]] = {}
-    for source in sources:
-        for requirement in source.catalog.requirements:
-            users.setdefault(str(requirement), []).append(source.name)
-    planner.users = {text: tuple(names) for text, names in users.items()}
-    planner.omits = omitted
     planner.problems.extend(problems)
     planned = planner.plan()
     return planned.model_copy(update={"warnings": (*warnings, *planned.warnings)})

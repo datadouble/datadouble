@@ -32,7 +32,7 @@ Start with the concepts page, then the survey-and-refine walk-through. Agents th
 - [Refine session API](https://datadouble.tightlinesoftware.com/using/refine-api/): every endpoint
 - [Anonymization](https://datadouble.tightlinesoftware.com/anonymization/): every rule method, hooks, and the PII scan
 - [Subsetting](https://datadouble.tightlinesoftware.com/subsetting/): seeds, references and their policies
-- [Excludes and strict mode](https://datadouble.tightlinesoftware.com/excludes-and-strict-mode/): leaving tables out, and the catalog lock
+- [Excludes and strict mode](https://datadouble.tightlinesoftware.com/excludes-and-strict-mode/): leaving tables, objects, namespaces and requirements out by kind, and the catalog lock
 
 ## Optional
 

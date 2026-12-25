@@ -35,7 +35,8 @@ sources:
       dsn:
         env: SHOP_DSN
 exclude:
-  - "tmp_*"
+  tables:
+    - "tmp_*"
 subset:
   seeds:
     customers: "created_at >= :as_of - interval '30 days'"

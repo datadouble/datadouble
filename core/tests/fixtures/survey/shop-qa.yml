@@ -37,19 +37,20 @@ subset:
 
 # Tables no environment needs. The order is the team's, not the alphabet's.
 exclude:
-  - sessions
-  - audit_log          # raw logins
-  - password_resets
-  # Scratch and backup tables, by pattern.
-  - "*_backup"
-  - "tmp_*"
-  - "old_*"
-  - "TABLE *"          # imported by hand, named by the import tool
-  # And a few named ones the patterns miss.
-  - export_queue
-  - carts_archive
-  # A table nobody could explain.
-  - zz_misc
+  tables:
+    - sessions
+    - audit_log          # raw logins
+    - password_resets
+    # Scratch and backup tables, by pattern.
+    - "*_backup"
+    - "tmp_*"
+    - "old_*"
+    - "TABLE *"          # imported by hand, named by the import tool
+    # And a few named ones the patterns miss.
+    - export_queue
+    - carts_archive
+    # A table nobody could explain.
+    - zz_misc
 
 # Tables copied without rows.
 structure_only:

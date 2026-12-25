@@ -155,7 +155,7 @@ The survey refuses three kinds of spec file that would lose settings:
 
 - A `--spec` that `extends` another spec. New specs start from its text, so
   it has to hold its sources itself.
-- A `--spec` outside the pipeline's spec files that sets `exclude`,
+- A `--spec` outside the pipeline's spec files that sets `exclude.tables`,
   `structure_only`, `anonymize`, `subset.seeds`, `subset.virtual_fks` or
   `verify.pii_scan.allow`.
   Drift reads only the pipeline's files, so those settings would be lost.

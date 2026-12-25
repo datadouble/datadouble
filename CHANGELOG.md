@@ -10,6 +10,108 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+A spec now selects tables, objects, namespaces and requirements one way, by
+kind. This changes the spec format: `exclude`, `include` and `objects` are
+mappings, and a source's `omit` is gone. A spec in the earlier shape fails to
+load, and the error shows the shape to use.
+### Changed
+
+- **`exclude`, `include` and `objects` are mappings from a kind to patterns**
+  ([#409](https://github.com/datadouble/datadouble/issues/409), decision 409).
+  The kinds are `namespaces`, `tables`, `functions`, `views`, `triggers`,
+  `types`, `sequences`, `events` and, for `exclude` only, `requirements`. To
+  move a spec:
+
+    - `exclude: ["tmp_*"]` becomes `exclude.tables: ["tmp_*"]`. A pattern for
+      a whole schema, `audit.*`, can stay under `tables`, or become
+      `exclude.namespaces: [audit]` to take the schema's functions and views
+      too.
+    - `sources.<name>.omit: [aws_s3]` becomes `exclude.requirements: [aws_s3]`,
+      at the top of the spec. It applies to every source.
+    - A group's `include: ["billing.*"]` becomes
+      `include.namespaces: [billing]`, which places the schema's tables and
+      objects as before. `include.tables` places only tables.
+    - `objects: [{function: public.uuid}]` becomes
+      `objects.functions: [public.uuid]`.
+
+  The same spec, in the earlier shape and in this one:
+
+    ```yaml
+    # earlier
+    sources:
+      app:
+        omit:
+          - plpython3u
+    exclude:
+      - "tmp_*"
+      - "audit.*"
+    objects:
+      - function: public.uuid_generate_v4
+    images:
+      billing:
+        include:
+          - "billing.*"
+    ```
+
+    ```yaml
+    # now
+    exclude:
+      namespaces:
+        - audit
+      tables:
+        - "tmp_*"
+      requirements:
+        - plpython3u
+    objects:
+      functions:
+        - public.uuid_generate_v4
+    images:
+      billing:
+        include:
+          namespaces:
+            - billing
+    ```
+
+  To check a spec, run `datadouble plan --spec <spec>`. A spec in the earlier
+  shape fails with one line per key to change, such as ``sources.app.omit: a
+  source has no `omit`; list the requirements the copies leave out under the
+  spec's `exclude.requirements` ``. A spec that loads may still fail the
+  plan: a kept table or object that needs an excluded object fails,
+  and the failure names both. PostgreSQL identifies a function by its arguments, names
+  included, so one overload is `"shout(value text)"` and `shout` is every
+  overload. [Excludes and strict
+  mode](https://datadouble.tightlinesoftware.com/excludes-and-strict-mode/#excludes) describes the kinds and
+  the patterns, the [spec reference](https://datadouble.tightlinesoftware.com/using/spec-reference/#exclude)
+  lists the keys, and `datadouble schema` prints the JSON Schema.
+
+  A spec that extends another now merges these key by key: a later file's
+  `exclude.tables` replaces the earlier list and leaves the other kinds as
+  they were. `structure_only` and the `files` section's `exclude` are
+  unchanged. No re-lock is needed.
+
+- **A spec can exclude functions, views, triggers, types, sequences and
+  events, and copies leave them out.** A kept table or object that needs an
+  excluded object fails the plan, naming both. Datadouble excludes nothing
+  because something else was, except the views over an excluded table and the
+  foreign keys into it, as before. `datadouble plan` prints what each entry
+  matched and the views left out.
+
+- **An `exclude` entry that matches nothing is not an error.** An entry in a
+  source's `omit` that named no requirement failed the plan. Entries are now
+  patterns, and a source that dropped what one named still builds. Check the
+  spelling of a requirement: a misspelt entry leaves it in, and the build
+  fails with `requirement_unmet`.
+
+- **Strict mode ignores what `exclude` names in the lock too.** An excluded
+  table that was dropped from the source failed the plan as a removed table
+  until someone re-locked.
+
+- **The survey writes excluded tables under `exclude.tables`.** `datadouble
+  survey` and `refine` render a table's `exclude` decision there, and leave
+  the other kinds under `exclude` as you wrote them. Profiling does not read
+  a table in an excluded namespace. A spec file whose `exclude` is a list is
+  refused, with the shape to use.
+
 ## [0.3.4] - 2026-12-17
 
 The survey proposes judge rules for a JSON column's paths only, and only

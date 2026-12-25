@@ -57,8 +57,9 @@ sources:
       dsn:
         env: SHOP_DSN
 exclude:
-  - audit.*
-  - "*.archived_*"
+  tables:
+    - audit.*
+    - "*.archived_*"
 subset:
   seeds:
     customers: "created_at >= :as_of - interval '30 days'"
@@ -159,7 +160,8 @@ Take `shop.yml` above, and this QA size:
 extends: shop.yml
 name: shop-qa
 exclude:
-  - audit.*
+  tables:
+    - audit.*
 subset:
   seeds:
     orders: "created_at >= :as_of - interval '7 days'"
@@ -167,9 +169,11 @@ subset:
 
 The merged spec has:
 
-- `exclude` with only `audit.*`. A list replaces the earlier list as a whole,
-  so the archived tables that `shop.yml` excluded are now copied. To keep an
-  exclude and add another, repeat both.
+- `exclude.tables` with only `audit.*`. A list replaces the earlier list as
+  a whole, so the archived tables that `shop.yml` excluded are now copied. To
+  keep a pattern and add another, repeat both. `exclude` itself is a mapping,
+  so a kind that `shop-qa.yml` doesn't mention, such as `exclude.functions`,
+  keeps the list `shop.yml` gave it.
 - Two seeds: `customers` from `shop.yml`, and `orders` from `shop-qa.yml`.
   `seeds` is a mapping, so the two files' keys merge. `shop-qa.yml` can't
   drop the `customers` seed, only replace its condition.
@@ -196,7 +200,8 @@ and a file that combines them:
 extends: shop.yml
 name: few
 exclude:
-  - audit.*
+  tables:
+    - audit.*
 subset:
   seeds:
     customers: "id <= 5"
@@ -266,7 +271,7 @@ the `--lock` file's name when `--lock` is given.
 
 A size that changes only seeds gets a lock with the same content as its base
 spec's. Each size still needs its own lock. A size can also change
-`sources`, `exclude` or `structure_only`, and then its lock differs. One rule
+`sources`, `exclude.tables` or `structure_only`, and then its lock differs. One rule
 for every spec is easier to follow than a shared lock that is right for some
 sizes and wrong for others. The cost is that after a schema change, each
 size is re-locked and reviewed, and `ci init` gives each spec its own `lock`
@@ -299,8 +304,9 @@ sources:
       dsn:
         env: SHOP_DSN
 exclude:
-  - audit.*
-  - '*.archived_*'
+  tables:
+    - audit.*
+    - '*.archived_*'
 subset:
   seeds:
     customers: id <= 5
@@ -360,7 +366,8 @@ sources:
       dsn:
         env: SHOP_DSN
 exclude:
-  - audit.*
+  tables:
+    - audit.*
 subset:
   seeds:
     customers: "created_at >= :as_of - interval '30 days'"

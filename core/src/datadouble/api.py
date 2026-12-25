@@ -1058,7 +1058,7 @@ def _import_jailer(request: ImportJailerRequest, registry: Registry) -> ImportJa
         request.model, request.datamodel, catalog, case_sensitive=spec.case_sensitive
     )
     settings = {
-        "exclude": list(translated.exclude),
+        "exclude": {"tables": list(translated.exclude)},
         "subset": translated.subset.model_dump(mode="json", exclude_defaults=True),
     }
     request.output.write_text(yaml.safe_dump(settings, sort_keys=False), "utf-8")

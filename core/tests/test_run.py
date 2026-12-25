@@ -127,7 +127,8 @@ sources:
     image: vendor/fake:1
 runtime:
   fake: {}
-exclude: ["store", "staff", "dba_*", "audit.*", "events", "film_actor"]
+exclude:
+  tables: ["store", "staff", "dba_*", "audit.*", "events", "film_actor"]
 subset:
   seeds:
     users: "id <= 2"
@@ -429,9 +430,11 @@ def test_two_groups_share_a_generation_and_agree(tmp_path: Path, registry: Regis
         + """
 images:
   people:
-    include: ["users"]
+    include:
+      tables: ["users"]
   content:
-    include: ["posts", "comments", "categories", "users"]
+    include:
+      tables: ["posts", "comments", "categories", "users"]
 """
     )
     result = run(tmp_path, registry, spec=spec)
@@ -1036,9 +1039,7 @@ def test_omitted_requirements_are_not_checked(
 ) -> None:
     vector = Requirement(kind=RequirementKind.EXTENSION, name="vector", version="0.8.2")
     engine.catalog = shop().model_copy(update={"requirements": (vector,)})
-    spec = SPEC.replace(
-        "    image: vendor/fake:1\n", "    image: vendor/fake:1\n    omit: [vector]\n"
-    )
+    spec = SPEC.replace("exclude:\n", "exclude:\n  requirements: [vector]\n")
     result = run(tmp_path, registry, spec=spec, lock=engine.catalog)
     assert not result.failed()
     (summary,) = [s for s in result.images if s.identity.group == "all"]
@@ -1216,8 +1217,14 @@ def test_standalone_groups_hold_what_they_pull_in(tmp_path: Path) -> None:
         runtimes={"fake": lambda _settings: FakeRuntime()},
     )
     groups = (
-        "images:\n  people: {include: [users]}\n"
-        "  content: {include: [posts, comments], standalone: true ROWS}\n"
+        "images:\n"
+        "  people:\n"
+        "    include:\n"
+        "      tables: [users]\n"
+        "  content:\n"
+        "    include:\n"
+        "      tables: [posts, comments]\n"
+        "    standalone: trueROWS\n"
     )
 
     def loaded(rows: str, strategy: str) -> dict[str, dict[str, list[int]]]:
@@ -1243,14 +1250,15 @@ def test_standalone_groups_hold_what_they_pull_in(tmp_path: Path) -> None:
             "public.categories": [1, 2],
         }
         # Every source row, without changing what the people group holds.
-        widened = loaded(", rows: {users: all}", strategy)
+        widened = loaded("\n    rows:\n      users: all", strategy)
         assert widened["content"]["public.users"] == [1, 2, 3, 4, 5]
         assert widened["people"] == {"public.users": [1, 2, 4]}
     # Without rows nothing is read again, and references to such a table are left out.
     groups = groups.replace(
-        "people: {include: [users]}", "posts: {include: [posts], standalone: true}"
+        "  people:\n    include:\n      tables: [users]\n",
+        "  posts:\n    include:\n      tables: [posts]\n    standalone: true\n",
     )
-    bare = loaded(", rows: {users: none, categories: none}", "keys")
+    bare = loaded("\n    rows:\n      users: none\n      categories: none", "keys")
     assert bare["content"]["public.users"] == []
     assert bare["posts"]["public.users"] == [1, 2, 4]
 
@@ -1268,7 +1276,8 @@ sources:
       server: wh
 runtime:
   fake: {}
-exclude: ["store", "staff", "dba_*", "audit.*", "events", "film_actor", "comments", "posts"]
+exclude:
+  tables: ["store", "staff", "dba_*", "audit.*", "events", "film_actor", "comments", "posts"]
 subset:
   seeds:
     facts: "id <= 2"
@@ -1392,7 +1401,14 @@ def test_a_standalone_group_pulls_rows_from_another_source(tmp_path: Path) -> No
     )
     merged = Catalog(engine=EngineName("fake"), tables=(*shop().tables, *second.tables))
     groups = (
-        "images:\n  people: {include: [users]}\n  facts: {include: [facts], standalone: true}\n"
+        "images:\n"
+        "  people:\n"
+        "    include:\n"
+        "      tables: [users]\n"
+        "  facts:\n"
+        "    include:\n"
+        "      tables: [facts]\n"
+        "    standalone: true\n"
     )
     spec = TWO_SOURCES.replace("subset:\n  seeds:", "subset:\n  seeds:", 1) + groups
     result = run(tmp_path, registry, spec=spec, lock=merged)
