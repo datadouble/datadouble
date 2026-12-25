@@ -1002,6 +1002,26 @@ class _Planner:
                 return tuple(view.ref for view in views if view.ref in gone)
             gone |= more
 
+    def check_uses(self, excluded: frozenset[TableName], left_out: tuple[Requirement, ...]) -> None:
+        """Fail each kept object that uses an excluded requirement, naming the entry to add.
+
+        A copy lacks the requirement, so the object could not be created in
+        it. Objects that need an excluded table are left out of copies, so
+        they use nothing.
+        """
+        gone = {requirement.name: requirement for requirement in left_out}
+        for item in self.catalog.objects:
+            if item.ref in self.excluded_objects or item.needs_table(excluded):
+                continue
+            kind = next(key for key, kinds in OBJECT_KINDS.items() if item.ref.kind in kinds)
+            self.problems.extend(
+                f"{item.ref} uses {gone[name].kind} {name}, which exclude leaves out, so copies"
+                f" cannot have it; exclude it too, with {Resolver.pattern_of(item.ref)!r} or a"
+                f" pattern that matches it under `exclude.{kind}`"
+                for name in item.uses
+                if name in gone
+            )
+
     def groups(
         self,
         kept: tuple[TableName, ...],
@@ -1444,6 +1464,7 @@ class _Planner:
         members = self.members(kept, included)
         self.group_roots = self.roots()
         self.check_excluded_objects(excluded)
+        self.check_uses(excluded, excludes.requirements())
         packaging = Packaging(
             self.catalog,
             excluded,

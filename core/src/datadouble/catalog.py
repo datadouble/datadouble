@@ -326,6 +326,9 @@ class SourceObject(_Model):
     """A SHA-256 over the definition, as :func:`definition_fingerprint` computes it."""
     depends_on: tuple[Dependency, ...] = ()
     """The tables and objects it needs, such as a trigger's table and function."""
+    uses: tuple[str, ...] = ()
+    """The names of the requirements it cannot exist without, such as the
+    extension that provides a function's language or a type it names."""
 
     def needs_table(self, names: frozenset[TableName]) -> bool:
         """Whether an exact edge says it depends on any of the tables in ``names``."""
@@ -417,7 +420,10 @@ def normalize(catalog: Catalog) -> Catalog:
         requirements=tuple(sorted(catalog.requirements, key=lambda r: (r.kind, r.name))),
         objects=tuple(
             item.model_copy(
-                update={"depends_on": tuple(sorted(set(item.depends_on), key=_edge_key))}
+                update={
+                    "depends_on": tuple(sorted(set(item.depends_on), key=_edge_key)),
+                    "uses": tuple(sorted(set(item.uses))),
+                }
             )
             for item in sorted(catalog.objects, key=lambda item: str(item.ref))
         ),
@@ -438,10 +444,10 @@ def _canonical(catalog: Catalog) -> str:
 
 
 def _empty_needs(catalog: Catalog) -> dict[str, dict[int, set[str]]]:
-    """What to leave out of a dump: tables' empty ``depends_on`` and unset ``made_by``.
+    """What to leave out of a dump: empty ``depends_on`` and ``uses``, and unset ``made_by``.
 
-    Catalogs from before tables listed what they need, or what made them, then hash
-    as they did.
+    Catalogs from before tables listed what they need, or what made them, and
+    from before objects listed the requirements they use, then hash as they did.
     """
     found = {
         index: {"depends_on"} if not table.depends_on else set[str]()
@@ -450,7 +456,11 @@ def _empty_needs(catalog: Catalog) -> dict[str, dict[int, set[str]]]:
     for index, table in enumerate(catalog.tables):
         if table.made_by is None:
             found[index].add("made_by")
-    return {"tables": {index: fields for index, fields in found.items() if fields}}
+    unused = {index: {"uses"} for index, item in enumerate(catalog.objects) if not item.uses}
+    return {
+        "tables": {index: fields for index, fields in found.items() if fields},
+        "objects": unused,
+    }
 
 
 class CatalogLock(_Model):

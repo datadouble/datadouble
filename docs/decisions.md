@@ -1318,7 +1318,7 @@ Refines the "never by hand" rule of [decision 25](#decision-25).
 
 ### 107. Source add-ons are requirements {#decision-107}
 
-*Amended by [decision 409](#decision-409): `exclude.requirements` takes the place of a source's `omit`.*
+*Amended by [decisions 408](#decision-408) and [409](#decision-409): `exclude.requirements` takes the place of a source's `omit`.*
 
 **Decided:** A source's add-ons are requirements.
 
@@ -3219,6 +3219,23 @@ A `date_of_birth` fake, on every engine, takes the layout of the date it replace
 Cutting a date to fit leaves `1957-08-`, which is neither a date nor personal data, so applications fail on it and nothing reports it. Failing the plan for every `date_of_birth` rule on a short column would refuse columns that hold `ddmmyyyy`, where a fake fits well. Following the layout is what fakes do for phone and card numbers already ([decision 150](#decision-150)), and it keeps the column readable by code that expects its layout. Whether the values have a layout depends on the data, so a value without one fails in the transform, as an uncuttable `paths` document does.
 
 Amends [decisions 150](#decision-150) and [179](#decision-179).
+
+### 408. The catalog records the requirements an object uses, and a kept object can't use an excluded one {#decision-408}
+
+**Decided:** A catalog object lists the names of the requirements it cannot exist without (`SourceObject.uses`). The PostgreSQL adapter reads them from `pg_depend`: an object uses an extension when it depends on something the extension owns, such as a function's language, a type it names or a function it calls. The list is part of the catalog's hash only when it is not empty, so a lock written before stays valid.
+
+The plan fails when an object the copies keep uses a requirement that `exclude.requirements` leaves out. The message names the object, the requirement and the `exclude` entry that leaves the object out. An object that needs an excluded table is left out of copies already, so it is not checked.
+
+When `pg_restore` fails, the error gives the archive entry and PostgreSQL's message. The statement `pg_restore` quotes after them is dropped.
+
+Other adapters fill `uses` in when their engine has objects that need an add-on. Until an adapter does, its objects use nothing as far as the plan can tell, and a missing add-on fails at `load`.
+
+**Why:** A source whose only users of PL/Python were monitoring functions could not be copied without it. The plan passed, the build read every table, and `load` failed with three lines from a function's body. The catalog already knew every function, and PostgreSQL already knew which extension each one depends on, so the plan can say so before the snapshot opens. [Decision 409](#decision-409) gives the spec the way to leave such a function out.
+
+A table that uses an excluded extension's type still fails at `load`. A table can't be left out of a copy without excluding it, and the restore error now names it.
+
+Amends [decision 107](#decision-107).
+
 ### 409. A spec selects tables, objects, namespaces and requirements one way, by kind {#decision-409}
 
 **Decided:** `exclude`, an image group's `include`, and `objects` are each a mapping from a kind to a list of patterns:
@@ -3253,7 +3270,7 @@ The rules are the same wherever a pattern appears:
 **Excluding.** What `exclude` matches is absent from every copy. Strict mode does not compare it, in the source or in the lock.
 
 - A kept table or object that needs an excluded object by an exact edge fails the plan, naming both. An inferred edge warns.
-- A kept table that an excluded requirement makes fails the plan.
+- A kept table that an excluded requirement makes fails the plan, and so does a kept object that uses one ([decision 408](#decision-408)).
 - Nothing is excluded because something else was, with two exceptions the plan lists: a view over an excluded table is left out with it, and so is a foreign key into it.
 - An `exclude` entry that matches nothing is not an error. The plan records what each entry matched.
 - An `objects` entry that matches nothing fails the plan, since the spec says code needs it. An entry may match several objects, and declares each.
@@ -3268,7 +3285,7 @@ The rules are the same wherever a pattern appears:
 
 **How engines leave objects out.** PostgreSQL removes the object's entry from the `pg_restore` listing, with its comment, privileges and a sequence's owner. It finds the entry by OID, which `extract` records. SQL Server and Oracle skip the object's statements. MySQL drops the object after it loads the schema.
 
-**Why:** `exclude` matched only tables, a source's `omit` named requirements, and `objects` named one object per entry as `{kind: name}`. A spec had no way to leave out a function, so a function that needed an excluded extension stopped the build. Three settings with three shapes also had three sets of rules for what a name matches and what happens when it matches nothing.
+**Why:** `exclude` matched only tables, a source's `omit` named requirements, and `objects` named one object per entry as `{kind: name}`. A spec had no way to leave out a function, so a function that needed an excluded extension stopped the build ([decision 408](#decision-408)). Three settings with three shapes also had three sets of rules for what a name matches and what happens when it matches nothing.
 
 Leaving a function out because its extension is excluded was considered and rejected. A function missing from a copy is a difference from production that someone should have chosen. So the plan stops and names it, and the spec says so in its own words, usually with one pattern.
 

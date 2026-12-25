@@ -193,8 +193,12 @@ calls each such add-on a **requirement**, and handles them like this:
   plan. No other engine has an equivalent.
 - **Leaving one out is explicit.** `exclude.requirements` names requirements
   the copies go without (decision 409). Nothing else is dropped with one. A
-  kept table that the requirement makes fails the plan, until the spec
-  excludes it too. What the plan can't see fails at `load`.
+  kept table that the requirement makes fails the plan, and so does a kept
+  object that uses it, until the spec excludes them too (decision 408). The
+  catalog records what each object uses (`SourceObject.uses`). The PostgreSQL
+  adapter fills it in from `pg_depend`, so a function written in an excluded
+  extension's language is found at plan time. What the plan can't see fails
+  at `load`.
 - **The build record lists them.** Each image's manifest holds the
   requirements its copies need and the ones the spec excluded.
 

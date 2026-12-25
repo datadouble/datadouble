@@ -385,6 +385,25 @@ def test_redaction() -> None:
     )
     assert "a@b.c" not in str(error)
     assert str(tool_error("initdb", 2, "")) == "initdb exited with status 2: no output"
+    # The statement pg_restore quotes is dropped: the entry and the error are what help.
+    function = tool_error(
+        "pg_restore",
+        1,
+        "pg_restore: while PROCESSING TOC:\n"
+        "pg_restore: from TOC entry 226; 1255 16403 FUNCTION get_load_average() postgres\n"
+        'pg_restore: error: could not execute query: ERROR:  language "plpython3u" does not'
+        " exist\n"
+        "Command was: CREATE FUNCTION public.get_load_average() RETURNS double precision\n"
+        "    LANGUAGE plpython3u\n"
+        "    AS $$\nimport os\nreturn os.getloadavg()[0]\n$$;\n\n\n"
+        "pg_restore: warning: errors ignored on restore: 1\n",
+    )
+    assert str(function) == (
+        "pg_restore exited with status 1: "
+        "pg_restore: from TOC entry 226; 1255 16403 FUNCTION get_load_average() postgres; "
+        'pg_restore: error: could not execute query: ERROR:  language "plpython3u" does not'
+        " exist; pg_restore: warning: errors ignored on restore: 1"
+    )
 
 
 def test_runtime_errors_kept() -> None:
