@@ -1,0 +1,21 @@
+CHANGELOG.md
+  s_e0244d84e5e0d9::t_732d215b536141 129-135
+uv.lock
+  s_e0244d84e5e0d9::t_0a55184d120a1a 2,202,478,2246,2251,2253
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "15e9018e0c8f204c287906431f2c72d77a73009a",
+  "prompts": {},
+  "sessions": {
+    "s_e0244d84e5e0d9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3304f72f-ae26-4d49-90f1-c4bc913e54c0",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
