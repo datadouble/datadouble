@@ -1,0 +1,53 @@
+CHANGELOG.md
+  s_e0244d84e5e0d9::t_d97dc5c3e1e6f5 17-29,92-94
+adapters/postgres/README.md
+  s_e0244d84e5e0d9::t_e970d308990d49 177-179
+adapters/postgres/src/datadouble_postgres/errors.py
+  s_e0244d84e5e0d9::t_d5d7e19e7b70a5 14-15,162-178,189
+adapters/postgres/src/datadouble_postgres/introspect.py
+  s_e0244d84e5e0d9::t_eb3b70ed6e0e1f 291-313,622-627,643
+adapters/postgres/tests/test_postgres.py
+  s_e0244d84e5e0d9::t_03700ea53ace29 1404-1426
+adapters/postgres/tests/test_render.py
+  s_e0244d84e5e0d9::t_1d239122b35e49 388-406
+core/src/datadouble/catalog.py
+  s_e0244d84e5e0d9::t_c4a0cb41e80725 329-331,423-426,447,449-450,459-463
+core/src/datadouble/planner.py
+  s_e0244d84e5e0d9::t_9d6561778808e3 1005-1024,1467
+core/src/datadouble/resolve.py
+  s_e0244d84e5e0d9::t_3e31514adea4d2 128-132
+core/src/datadouble/spec.py
+  s_e0244d84e5e0d9::t_356ec6a14fcf79 867-868
+core/tests/test_catalog.py
+  s_e0244d84e5e0d9::t_3f8952163f481f 553-572
+core/tests/test_closure.py
+  s_e0244d84e5e0d9::t_ac8547d9a721ca 23,872-911
+docs/architecture.md
+  s_e0244d84e5e0d9::t_a1042512ee5eca 196-201
+docs/decisions.md
+  s_e0244d84e5e0d9::t_945075d4237e5e 1321,3222-3238,3273,3288
+docs/excludes-and-strict-mode.md
+  s_e0244d84e5e0d9::t_b9406bd7ecd9ea 95-99
+docs/using/source-requirements.md
+  s_e0244d84e5e0d9::t_d1b4103b708c95 131-152
+docs/using/spec-reference.md
+  s_e0244d84e5e0d9::t_8ae95d4e90cb26 167
+skills/datadouble-spec/SKILL.md
+  s_e0244d84e5e0d9::t_3aa77889c7f0c3 144-146,549-550
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "463698b92a5333ed198fa916aa6113e422c533f8",
+  "prompts": {},
+  "sessions": {
+    "s_e0244d84e5e0d9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3304f72f-ae26-4d49-90f1-c4bc913e54c0",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
