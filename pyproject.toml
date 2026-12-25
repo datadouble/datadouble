@@ -100,7 +100,7 @@ dev = [
     "pytest-timeout>=2.4",
     "ruff>=0.17.8",
     "types-pymysql>=1.2.4.20261216",
-    "types-pyyaml>=6.0.12",
+    "types-pyyaml>=6.0.12.20261217",
     "pytest-xdist>=3.9.0",
 ]
 docs = ["zensical>=0.1.7"]
