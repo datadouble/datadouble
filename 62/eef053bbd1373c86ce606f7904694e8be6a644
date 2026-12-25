@@ -1,0 +1,43 @@
+CHANGELOG.md
+  s_e0244d84e5e0d9::t_42a994437a68f4 129-132
+adapters/elasticsearch/pyproject.toml
+  s_e0244d84e5e0d9::t_f62aebe014bcae 14
+adapters/kubernetes/pyproject.toml
+  s_e0244d84e5e0d9::t_b368817ac16f2f 14
+adapters/mssql/pyproject.toml
+  s_e0244d84e5e0d9::t_9f5694059b34d4 14
+adapters/redis/pyproject.toml
+  s_e0244d84e5e0d9::t_87fdddf5f87e77 14
+adapters/s3/pyproject.toml
+  s_e0244d84e5e0d9::t_a79b54c0aa75e4 14
+ci/github-actions/pyproject.toml
+  s_e0244d84e5e0d9::t_57834a3e57c409 14
+ci/gitlab/pyproject.toml
+  s_e0244d84e5e0d9::t_2bc17dbabc10d6 14
+ci/jenkins/pyproject.toml
+  s_e0244d84e5e0d9::t_2a2f427a021db9 14
+ci/kubernetes/pyproject.toml
+  s_e0244d84e5e0d9::t_596e306b24a192 14
+core/pyproject.toml
+  s_e0244d84e5e0d9::t_80a84ad33fccf7 16
+pyproject.toml
+  s_e0244d84e5e0d9::t_f71feaf36de265 95-96,101-102,104,106
+uv.lock
+  s_e0244d84e5e0d9::t_f0d42b14e40baa 135,142,144,149,155,157,167,174,176,472,494,542,566,580,608,622,650,720,733,813,836,841-843,846,863,870,872,886,891,893,1096,1098-1180,1330,1339-1373,1378,1380,1382,1848-1891,1965,1969,1972,1974,2016-2065,2070,2072,2074,2173-2193,2325,2327,2329,2404,2417,2419-2426,2431,2433,2435
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "62eef053bbd1373c86ce606f7904694e8be6a644",
+  "prompts": {},
+  "sessions": {
+    "s_e0244d84e5e0d9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3304f72f-ae26-4d49-90f1-c4bc913e54c0",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
