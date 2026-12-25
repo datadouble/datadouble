@@ -10,6 +10,8 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-25
+
 A spec now selects tables, objects, namespaces and requirements one way, by
 kind. This changes the spec format: `exclude`, `include` and `objects` are
 mappings, and a source's `omit` is gone. A spec in the earlier shape fails to
@@ -29,7 +31,7 @@ load, and the error shows the shape to use.
 
 ### Changed
 
-- **`exclude`, `include` and `objects` are mappings from a kind to patterns**
+- **BREAKING: `exclude`, `include` and `objects` are mappings from a kind to patterns**
   ([#409](https://github.com/datadouble/datadouble/issues/409), decision 409).
   The kinds are `namespaces`, `tables`, `functions`, `views`, `triggers`,
   `types`, `sequences`, `events` and, for `exclude` only, `requirements`. To
