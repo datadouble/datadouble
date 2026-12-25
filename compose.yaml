@@ -179,7 +179,7 @@ services:
 
   # An S3-compatible object store (SeaweedFS) for the S3 storage adapter.
   s3:
-    image: chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f
+    image: chrislusf/seaweedfs:4.58@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168
     command: ["server", "-s3", "-dir=/data", "-ip.bind=0.0.0.0"]
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8333/ || exit 1"]
@@ -209,7 +209,7 @@ services:
   # OpenBao (API-compatible with HashiCorp Vault) in dev mode, for the vault
   # announce adapter. Dev mode keeps everything in memory, with a fixed token.
   vault:
-    image: openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+    image: openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
     command: ["server", "-dev", "-dev-root-token-id=datadouble-test", "-dev-listen-address=0.0.0.0:8200"]
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8200/v1/sys/health"]
@@ -304,7 +304,7 @@ services:
   # k3s, for the Kubernetes adapters: `make test-k8s`.
   k3s:
     profiles: [k8s]
-    image: rancher/k3s:v1.37.3-k3s1@sha256:80bfd663457d6bab8f12c97a6023bd681ceca2a3e9de8279e995665a33a2b956
+    image: rancher/k3s:v1.37.4-k3s1@sha256:df13d70f3ae9f8b4fc60516ef6c78d6f7da7367e41016611ed9a7f2e9b804f9a
     hostname: k3s
     privileged: true
     # The work volume is shared with the test runner and reaches pods through
