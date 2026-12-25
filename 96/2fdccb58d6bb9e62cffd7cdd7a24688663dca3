@@ -1,0 +1,21 @@
+.claude-plugin/plugin.json
+  s_e0244d84e5e0d9::t_8d13fd37c76c7f 3
+CHANGELOG.md
+  s_e0244d84e5e0d9::t_02ca27258dab0c 13-14,34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "962fdccb58d6bb9e62cffd7cdd7a24688663dca3",
+  "prompts": {},
+  "sessions": {
+    "s_e0244d84e5e0d9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3304f72f-ae26-4d49-90f1-c4bc913e54c0",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
