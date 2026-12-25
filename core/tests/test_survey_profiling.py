@@ -426,7 +426,8 @@ sources:
   app:
     engine: fake
 exclude:
-  - audit_log
+  tables:
+    - audit_log
 structure_only:
   - sessions
 anonymize:
@@ -486,6 +487,17 @@ def test_profile_level_reads_only_copied_tables(spec_file: Path, registry: Regis
     assert tables["sessions"].treatment is Treatment.STRUCTURE_ONLY
     assert tables["audit_log"].sampled == tables["sessions"].sampled == 0
     assert tables["contacts"].sampled == 4
+
+
+def test_tables_in_an_excluded_namespace_are_not_read(tmp_path: Path, registry: Registry) -> None:
+    path = tmp_path / "crm.yml"
+    path.write_text(
+        "name: crm\nsources:\n  app:\n    engine: fake\nexclude:\n  namespaces:\n    - crm\n",
+        encoding="utf-8",
+    )
+    bundle = run(path, registry).bundle
+    assert {t.treatment for t in bundle.tables} == {Treatment.EXCLUDED}
+    assert {t.sampled for t in bundle.tables} == {0}
 
 
 def test_time_windows_from_an_index(spec_file: Path, registry: Registry) -> None:

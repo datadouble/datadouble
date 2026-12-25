@@ -28,7 +28,7 @@ A complete spec, which describes one pipeline.
 | `extends` | string or list of string |  | Other spec files this one builds on, as a path or a list of paths relative to this file. Each must be inside the directory of the spec being run. Their settings merge left to right, then this file's: mappings merge key by key, and any other value, lists included, replaces the one before it. A file that several files extend merges once, before all of them. Only the merged spec is checked, and its `name` must differ from every name the other files give. |
 | `name` (required) | string |  | The spec's name, the first part of every image's identity. It is 1 to 63 lowercase letters, digits, `-` or `_`, starting with a letter or digit. |
 | `sources` (required) | map of [Source](#source) |  | The servers to copy from, by name. At least one is needed, and every source uses the same engine. All sources' databases go into one working server, so their names must not collide. Each source is read under its own snapshot. Source names follow the same rules as the spec's name. |
-| `exclude` | list of string |  | Tables left out of every image, as globs matched from the right. For example, `audit.*` is every table in a namespace `audit`, and `shop.*.*` is every table in PostgreSQL's database `shop`. |
+| `exclude` | [Exclude](#exclude) | see type | What every image leaves out, by kind: `namespaces`, `tables`, `functions`, `views`, `triggers`, `types`, `sequences`, `events` and `requirements`. For example, `tables: ["audit.*"]` is every table in a namespace `audit`, and `namespaces: [audit]` is every table and object in it. |
 | `structure_only` | list of string |  | Tables copied without their rows, as globs matched from the right. |
 | `case_sensitive` | boolean | `false` | Whether table and column names match case-sensitively. |
 | `strict` | [Strict](#strict) | see type | How strict mode treats differences from the catalog lock, as a mapping of levels per kind. `data` takes `off`, `tables` or `columns`. `functions`, `views`, `triggers`, `types`, `sequences` and `events` take `off`, `warn` or `fail`. Kinds left out take their defaults. |
@@ -37,8 +37,8 @@ A complete spec, which describes one pipeline.
 | `transform` | [Transform](#transform) | see type | How `transform` applies the anonymization rules: the rows each statement changes at most, as `chunk_rows`. |
 | `hooks` | [Hooks](#hooks) | see type | Native scripts run before load and after transform. |
 | `files` | [Files](#files) |  | A file tree copied with the rows, as a second source. |
-| `images` | map of [ImageGroup](#imagegroup) |  | The images built from one extract, by group name. Defaults to one group, `all`, that holds every table. Group names follow the same rules as the spec's name. |
-| `objects` | list of [ObjectRoot](#objectroot) |  | Objects that code outside Datadouble expects in every image, such as `{view: reporting.daily}`. They join each image's closure. |
+| `images` | map of [ImageGroup](#imagegroup) |  | The images built from one extract, by group name. Defaults to one group, `all`, that holds every table and object. Group names follow the same rules as the spec's name. |
+| `objects` | [Objects](#objects) | see type | Objects that code outside Datadouble expects in every image, by kind, such as the view `reporting.daily`. They join each image's closure. |
 | `package` | [Package](#package) | see type | The image formats to produce, and the database accounts built into physical images. |
 | `verify` | [Verify](#verify) | see type | Checks every image must pass. Each format of each image must restore, and its row counts and references must match. The PII scan, which runs on the first format that restores, must find nothing it doesn't allow, and every assertion must return no rows. This section sets the PII scan's allowed values and the assertions. Allowed values under `files.` and assertions with `files: true` apply to the spec's `files`, and the rest to its sources. |
 | `survey` | [SurveySettings](#surveysettings) | see type | Which model a survey, and a refine session's inquiries, judge or label values with. |
@@ -147,6 +147,24 @@ A secret read from an environment variable, written `{env: NAME}`.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `env` (required) | string |  | The environment variable that holds the secret. Must not be empty. |
+
+### Exclude
+
+What copies leave out, by kind.
+
+Everything an entry matches is absent from every image. A kept table or object that needs something excluded fails the plan, which names both. Views over an excluded table and foreign-key constraints into it are left out with it, and the plan lists them. An entry that matches nothing is not an error.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `namespaces` | list of string |  | Namespaces, such as PostgreSQL's schemas or MySQL's databases. Each pattern selects every table and object in a matching namespace: `audit` is the namespace `audit` wherever it is, and `shop.*` is every schema of PostgreSQL's database `shop`. An engine whose tables have no namespaces fails the plan. |
+| `tables` | list of string |  | Tables. `audit.*` is every table in a namespace `audit`. |
+| `functions` | list of string |  | Functions, procedures and packages of routines. |
+| `views` | list of string |  | Views and materialized views. |
+| `triggers` | list of string |  | Triggers. A PostgreSQL trigger's name is `table.trigger`. |
+| `types` | list of string |  | User-defined types. |
+| `sequences` | list of string |  | Sequences. |
+| `events` | list of string |  | Scheduled events. |
+| `requirements` | list of string |  | Requirements the sources use that copies go without, by name. Requirements are extensions, plugins and modules. Anything that uses an excluded requirement must be excluded too: the plan fails for a table the requirement makes, and the build fails for anything else. |
 
 ### ExpressionRule
 
@@ -305,10 +323,10 @@ The image holds the tables that the group's `include` patterns match.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `include` (required) | list of string |  | The tables in the image, as globs matched from the right. At least one is needed. |
+| `include` (required) | [Selection](#selection) |  | The tables and objects in the image, by kind. At least one pattern is needed. |
 | `requires` | list of string |  | Other groups that this group's references may point into. A reference from this group to rows in another group fails the plan unless that group is listed here, directly or through a listed group's own `requires`, or the reference has `on_missing: null`. A reference with `on_missing: stub` or `drop` cannot leave its group at all. Each listed group must be a group in `images`. A standalone group cannot have any. |
 | `standalone` | boolean | `false` | Whether the image must work on its own. If true, package planning pulls into the image whatever its tables and objects need from outside the group. |
-| `objects` | list of [ObjectRoot](#objectroot) |  | Objects that code outside Datadouble expects in this image, such as `{function: public.uuid_generate_v4}`. They join the image's closure, the set of everything the image must contain. |
+| `objects` | [Objects](#objects) | see type | Objects that code outside Datadouble expects in this image, by kind, such as the function `public.uuid_generate_v4`. They join the image's closure, the set of everything the image must contain. |
 | `rows` | map of [PulledRows](#pulledrows) |  | Which rows a standalone group pulls in, in place of the default `referenced`. Keys are a table name or glob, or a reference `child.column -> parent`, which wins over a table key. Values are `referenced`, `all` or `none`. Needs `standalone: true`. |
 
 ### JailerSubset
@@ -392,14 +410,6 @@ Set each value to null.
 |---|---|---|---|
 | `null` (required) | [NullOptions](#nulloptions) |  | No options: write `{}`. |
 
-### ObjectKind
-
-The engine-neutral kinds of object besides tables.
-
-A `package` is a package of routines, such as Oracle's: its specification and body together.
-
-One of `function` or `procedure` or `package` or `view` or `materialized-view` or `trigger` or `type` or `sequence` or `event`.
-
 ### ObjectLevel
 
 How strict mode treats one kind of object that differs from the catalog lock.
@@ -410,9 +420,20 @@ How strict mode treats one kind of object that differs from the catalog lock.
 
 One of `off` or `warn` or `fail`.
 
-### ObjectRoot
+### Objects
 
-An object that code outside Datadouble expects in an image, written as its kind and its name: `{function: public.uuid_generate_v4}`. Names match from the right, like table names. Where routines are overloaded, add the argument types as the catalog spells them: `{function: "public.total(integer)"}`. A PostgreSQL trigger's name is `table.trigger`, as in `{trigger: orders.audit}`.
+Objects that code outside Datadouble expects in an image, by kind.
+
+Each entry is a name or a glob, matched from the right like a table name. Where routines are overloaded, an entry may add the argument types as the catalog spells them: `public.total(integer)`. A PostgreSQL trigger's name is `table.trigger`, as in `orders.audit`. An entry that matches no object fails the plan.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `functions` | list of string |  | Functions, procedures and packages of routines. |
+| `views` | list of string |  | Views and materialized views. |
+| `triggers` | list of string |  | Triggers. |
+| `types` | list of string |  | User-defined types. |
+| `sequences` | list of string |  | Sequences. |
+| `events` | list of string |  | Scheduled events. |
 
 ### OnMissing
 
@@ -556,6 +577,23 @@ Secrets the run needs, by reference.
 |---|---|---|---|
 | `anonymization_key` | [SecretRef](#secretref) |  | The key that seeds deterministic anonymization, as a secret reference. Without it, Datadouble generates a random key for each generation. |
 
+### Selection
+
+Tables and objects chosen by pattern, by kind.
+
+Each kind lists globs matched from the right, part by part. A pattern may leave out leading parts, and `*` stays within one part. A routine's pattern may add its argument types as the catalog spells them: `public.total(integer)`.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `namespaces` | list of string |  | Namespaces, such as PostgreSQL's schemas or MySQL's databases. Each pattern selects every table and object in a matching namespace: `audit` is the namespace `audit` wherever it is, and `shop.*` is every schema of PostgreSQL's database `shop`. An engine whose tables have no namespaces fails the plan. |
+| `tables` | list of string |  | Tables. `audit.*` is every table in a namespace `audit`. |
+| `functions` | list of string |  | Functions, procedures and packages of routines. |
+| `views` | list of string |  | Views and materialized views. |
+| `triggers` | list of string |  | Triggers. A PostgreSQL trigger's name is `table.trigger`. |
+| `types` | list of string |  | User-defined types. |
+| `sequences` | list of string |  | Sequences. |
+| `events` | list of string |  | Scheduled events. |
+
 ### Signing
 
 How `store` signs images.
@@ -576,7 +614,6 @@ Datadouble checks the fields below. The engine adapter checks the settings insid
 | `connection` | map of JSON |  | Where the server is and what to read. The engine adapter checks these settings. |
 | `image` | string |  | The vendor image that working databases and engine tools run in. By default, the engine adapter picks the official image for the newest source's version. Either every source gives the same image, or none does. Images are filed under the working server's compatibility line, so an image of a newer line than the source's makes images of that line. |
 | `server` | map of JSON |  | Settings for the engine's working servers, such as PostgreSQL's `shared_preload_libraries`. The engine adapter checks them. Every source must give the same settings, because one working server holds every source. |
-| `omit` | list of string |  | Requirements this source uses that copies leave out, by name. Requirements are extensions, plugins and modules. Anything that uses an omitted requirement must be excluded too, or the build fails. |
 
 ### Strategy
 

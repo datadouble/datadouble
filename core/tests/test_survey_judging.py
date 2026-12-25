@@ -67,7 +67,8 @@ sources:
   app:
     engine: fake
 exclude:
-  - crm.audit_log
+  tables:
+    - crm.audit_log
 structure_only:
   - crm.sessions
 anonymize:

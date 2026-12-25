@@ -79,7 +79,7 @@ names that thing in a form a person can read and type.
 
 A size is one of the specs the survey renders, such as the `qa` size of the
 `crm` pipeline. A code base is a repository whose code uses the source, at
-one revision. A table pattern is a glob a spec's `exclude` or
+one revision. A table pattern is a glob a spec's `exclude.tables` or
 `structure_only` lists, such as `"tmp_*"` or `"TABLE *"`, written after the
 prefix exactly as the spec writes it, spaces and all. It matches tables as a
 build matches them, part by part from the right, and with the spec's

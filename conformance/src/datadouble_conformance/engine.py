@@ -525,7 +525,9 @@ class EngineConformance:
                 options=PlanOptions(strict=StrictOverrides(data=StrictLevel.OFF)),
             )
             assert len(relaxed.warnings) == 2
-            excluded = builds.scratch_spec(source, 'exclude: ["added"]\nstrict: {data: tables}\n')
+            excluded = builds.scratch_spec(
+                source, 'exclude:\n  tables: ["added"]\nstrict:\n  data: tables\n'
+            )
             result = builds.run(excluded, lock, "strict-excluded", stages=(Stage.PLAN,))
             assert [w for w in result.warnings if "new-column" in w]
             assert not [w for w in result.warnings if "new-table" in w]
@@ -817,8 +819,19 @@ class EngineConformance:
         # The small image depends on the big one for its references.
         spec = builds.sample(
             "images:\n"
-            '  everything: {include: ["*"]}\n'
-            f'  one: {{include: ["{table}"], requires: [everything]}}\n'
+            "  everything:\n"
+            "    include:\n"
+            '      tables: ["*"]\n'
+            '      functions: ["*"]\n'
+            '      views: ["*"]\n'
+            '      triggers: ["*"]\n'
+            '      types: ["*"]\n'
+            '      sequences: ["*"]\n'
+            '      events: ["*"]\n'
+            "  one:\n"
+            "    include:\n"
+            f'      tables: ["{table}"]\n'
+            "    requires: [everything]\n"
         )
         result = builds.run(
             spec,

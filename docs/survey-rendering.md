@@ -33,7 +33,7 @@ describe it:
 | `extends`, `name` | the size |
 | `subset.seeds` | the size's seeds |
 | `subset.follow.down` | the size's edges, when its decision has any |
-| `exclude`, `structure_only` | the dispositions of tables and table patterns |
+| `exclude.tables`, `structure_only` | the dispositions of tables and table patterns |
 | `anonymize` | column and JSON path handling |
 | `verify.pii_scan.allow` | false alarms and public data that a PII scan finding backs |
 | `subset.virtual_fks` | the references columns make |
@@ -41,12 +41,15 @@ describe it:
 Everything else is hand-written: `sources`, `subset.follow` of a size whose
 decision has no edges, `subset.edges`, `subset.strategy`, `hooks`, `verify.pii_scan.locales` and `verify.assertions`,
 `store`, `replicate`, `prune` and the rest. Rendering never changes them.
+That includes the other kinds under `exclude`, such as `namespaces`,
+`functions` and `requirements`: the survey decides tables, and renders only
+`exclude.tables`.
 
 A size that only narrows another renders as a spec that
 [extends](using/spec-sizes.md) it, and holds just `extends`, `name` and its
 own seeds. Dispositions and handling are decided once for the whole pipeline,
 so they render into the specs that extend nothing, and the narrower sizes
-inherit them. If a size that extends another has its own `exclude`,
+inherit them. If a size that extends another has its own `exclude.tables`,
 `structure_only`, `anonymize`, `allow` or `virtual_fks`, drift asks about it, and rendering
 takes it out once nobody has a question or proposal about that size open.
 
@@ -72,14 +75,14 @@ and names the sizes.
 
 ### Dispositions {#dispositions}
 
-A table decided `exclude` goes into `exclude`, and one decided
+A table decided `exclude` goes into `exclude.tables`, and one decided
 `structure_only` into `structure_only`, by its full name, such as
 `crm.audit_log`. A table decided `keep` renders nothing, since the spec copies
 a table unless it says otherwise.
 
 A table pattern, such as `"tmp_*"`, is a subject of its own
 ([`pattern/tmp_*`](survey-format.md#keys)), with a disposition like a
-table's. Decided `exclude` or `structure_only`, it renders into that list as
+table's. Decided `exclude.tables` or `structure_only`, it renders into that list as
 the glob itself, so a spec that excludes hundreds of scratch tables by one
 pattern still has one line for them. Decided `keep`, it renders nothing: no
 spec names it any more. Each table the pattern matches takes its disposition
@@ -231,8 +234,8 @@ for byte, and inside them it changes only the entries whose values changed:
   which the new one replaces.
 - An entry the survey no longer renders goes. The comments above it and
   inside it stay, for the entry after it.
-- A new entry goes last in its list or mapping, so `exclude` keeps the order
-  a person gave it.
+- A new entry goes last in its list or mapping, so `exclude.tables` keeps the
+  order a person gave it.
 
 A file with Windows line endings keeps them, and its new lines get them too.
 An owned setting the file lacks goes where a spec usually writes it, such as
@@ -256,7 +259,7 @@ fails and names the file instead of writing it.
 Some entries in the owned settings are things a survey can't hold. Rendering
 leaves those as written:
 
-- short names in `exclude` and `structure_only`, such as `archived_logs`,
+- short names in `exclude.tables` and `structure_only`, such as `archived_logs`,
   since a survey names every table in full, and a pattern no key can hold,
   such as one with a space at either end;
 - a `structure_only` entry for a table the survey excludes, since a table in
@@ -299,7 +302,7 @@ before anyone has decided to. When a subject has a proposal nobody has
 accepted or rejected, or a question nobody has answered, the spec file keeps
 what it says about that subject, and the survey's own entry for it waits:
 
-- a table in `exclude` or `structure_only` stays in the list it is in;
+- a table in `exclude.tables` or `structure_only` stays in the list it is in;
 - a column's rule under `anonymize` stays as written, whole, when the
   column has one open. In a column written as a `paths` rule, only the
   paths with one open stay as written, and the others render;
@@ -308,7 +311,7 @@ what it says about that subject, and the survey's own entry for it waits:
 
 Where the file says nothing about such a subject, the accepted decision, if
 there is one, renders as usual. A size that extends another keeps its own
-`exclude`, `structure_only`, `anonymize`, `allow` and `virtual_fks` while a question or
+`exclude.tables`, `structure_only`, `anonymize`, `allow` and `virtual_fks` while a question or
 proposal about the size is open.
 
 A size can be open with no accepted decision at all. Drift proposes the
@@ -355,7 +358,7 @@ Drift reads each difference this way:
 - A size's `extends` and seeds that differ from its decision propose a new
   sizes decision. So do its `subset.follow.down` edges, when its decision
   has edges.
-- A table or table pattern in `exclude` or `structure_only` proposes that
+- A table or table pattern in `exclude.tables` or `structure_only` proposes that
   disposition. A table or pattern the survey excludes or keeps without rows,
   and no spec lists, proposes `keep`. One in both lists is excluded. So a
   pattern changed from `"temp_*"` to `"tmp_*"` proposes `keep` for the old
@@ -381,7 +384,7 @@ Drift reads each difference this way:
 What a survey can't hold, drift asks about instead, as a question by the
 same actor: a spec file not named `<pipeline>-<size>.yml`, a spec that
 extends a file that isn't another size's, a narrower size with its own
-`exclude` or `anonymize`, two specs that disagree about one table or column,
+`exclude.tables` or `anonymize`, two specs that disagree about one table or column,
 a column with both a rule and an `allow` entry, a JSON path a column's rule
 or `allow` writes twice, spelled two ways, and the `anonymize` tables and
 `virtual_fks` entries that stay as written. Drift proposes no handling for
@@ -408,7 +411,7 @@ proposal is open. A hand edit is never undone without a person deciding to.
 A hand edit made while a session runs reaches drift only at the next open.
 A [pull](using/refine.md#pull) in between would render over it, and an
 entry the survey has no record of goes. So a pull refuses a spec file that
-holds a column's rule under `anonymize`, or a table in `exclude` or
+holds a column's rule under `anonymize`, or a table in `exclude.tables` or
 `structure_only`, that the survey has no decision or question about, in a
 file that extends no other size. It names each entry and writes nothing.
 Every entry of a file drift read has a record, so only an edit made since

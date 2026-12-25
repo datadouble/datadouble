@@ -507,7 +507,7 @@ class OracleWorking:
         extract = one_extract(extracts)
         index = ExtractIndex.model_validate_json((extract / "index.json").read_bytes())
         schema = Schema.model_validate_json((extract / "schema.json").read_bytes())
-        schema = schema.without(frozenset(r.name for r in plan.omitted))
+        schema = schema.without(frozenset(r.name for r in plan.omitted), plan.excludes.objects())
         members = frozenset(group.tables)
         with self._serving(directory, directory, (extract,)) as server:
             version = self._check_version(server, index.server_version)

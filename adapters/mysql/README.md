@@ -207,6 +207,10 @@ and column defaults and generated columns cannot call stored functions. A
 table's triggers depend on it, so package planning brings them, and the
 routines they call, along with the table.
 
+An object that `exclude` names is dropped from every group's database after
+the schema loads. MySQL drops a routine, trigger, event or view whatever
+still names it, and the plan has checked that nothing kept does.
+
 A standalone group's database holds exactly its closure: the pulled-in
 tables with the rows of the group's own extract, and none of the routines,
 triggers, events and views the closure lacks. Foreign keys into a pulled-in

@@ -87,7 +87,8 @@ sources:
   app:
     engine: oracle
     connection: CONNECTION
-exclude: ["items"]
+exclude:
+  tables: ["items"]
 subset:
   unselected: none
   seeds:
@@ -297,14 +298,14 @@ def test_unsupported_tables_are_refused(source: OracleScratch, tmp_path: Path) -
     source.execute("CREATE MATERIALIZED VIEW kept AS SELECT id FROM parent")
     with pytest.raises(EngineError, match=r"KEPT holds a materialized view"):
         build(source, tmp_path / "view", stages=(Stage.PLAN, Stage.EXTRACT))
-    spec = SPEC.replace('exclude: ["items"]', 'exclude: ["items", "kept"]')
+    spec = SPEC.replace('tables: ["items"]', 'tables: ["items", "kept"]')
     extracted = build(source, tmp_path / "excluded", spec=spec, stages=(Stage.PLAN, Stage.EXTRACT))
     assert not extracted.failed()
 
 
 def test_excluded_parents_are_nulled(source: OracleScratch, tmp_path: Path) -> None:
     spec = (
-        SPEC.replace('exclude: ["items"]', 'exclude: ["items", "parent"]')
+        SPEC.replace('tables: ["items"]', 'tables: ["items", "parent"]')
         .replace(
             "child.parent_id -> parent:\n      on_missing: stub",
             "child.parent_id -> parent:\n      on_missing: null",
@@ -456,8 +457,9 @@ sources:
   app:
     engine: oracle
     connection: CONNECTION
-    omit: OMIT
-exclude: ["items", "parent", "child", "files", "child_log"]
+exclude:
+  requirements: OMIT
+  tables: ["items", "parent", "child", "files", "child_log"]
 subset:
   unselected: none
   seeds:

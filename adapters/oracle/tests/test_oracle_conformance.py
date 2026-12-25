@@ -43,7 +43,8 @@ sources:
       url:
         env: DATADOUBLE_TEST_ORACLE_URL
       schemas: [SAKILA]
-exclude: ["dba_*"]
+exclude:
+  tables: ["dba_*"]
 subset:
   unselected: none
   seeds:

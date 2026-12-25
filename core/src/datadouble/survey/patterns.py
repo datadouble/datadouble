@@ -3,7 +3,7 @@
 
 """What a table pattern would match, before anyone decides it.
 
-As a person types a glob for a spec's ``exclude`` or ``structure_only``,
+As a person types a glob for a spec's ``exclude.tables`` or ``structure_only``,
 :func:`preview` says which of the survey's tables it matches, with
 :func:`~datadouble.survey.state.matches`, exactly as a build matches them.
 It also says which of those a spec keeps by name, since a pattern that

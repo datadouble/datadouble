@@ -50,6 +50,10 @@ and check constraints and computed columns use, from the same view, and the
 alias and table types of their columns. Package planning follows these
 edges to work out what an image needs.
 
+An object that `exclude` names is left out of every group's database: its
+statement in the scripted schema is skipped. User-defined types are not
+scripted as objects, so excluding one changes nothing in the copy.
+
 A standalone group's database holds exactly its closure: the scripted
 schema runs as for any group, with the pulled-in tables, the rows of the
 group's own extract, and only the closure's sequences, modules and triggers,

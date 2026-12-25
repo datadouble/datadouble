@@ -59,7 +59,8 @@ sources:
     connection:
       url:
         env: DATADOUBLE_TEST_MYSQL_URL
-exclude: ["dba_*"]
+exclude:
+  tables: ["dba_*"]
 subset:
   unselected: none
   seeds:

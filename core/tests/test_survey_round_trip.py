@@ -145,7 +145,7 @@ def test_a_new_path_goes_last_and_a_dropped_table_keeps_its_comment(survey: Surv
     )
     after = _rendered(survey)["shop-qa.yml"]
     assert _changes(FILES["shop-qa.yml"], after) == [
-        "-  - zz_misc",
+        "-    - zz_misc",
         f"+        # Buyers' names came with the new partner. (decision {seq})",
         "+        $.client.name:",
         "+          faker: name",
@@ -215,8 +215,9 @@ sources:
       url:
         env: SHOP_MYSQL_URL
 exclude:
-  # Logs.
-  - audit_log
+  tables:
+    # Logs.
+    - audit_log
 verify:
   pii_scan:
     allow:

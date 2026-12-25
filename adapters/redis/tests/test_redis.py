@@ -50,7 +50,8 @@ sources:
   app:
     engine: redis
     connection: CONNECTION
-exclude: ["gone:{}"]
+exclude:
+  tables: ["gone:{}"]
 subset:
   unselected: none
   seeds:

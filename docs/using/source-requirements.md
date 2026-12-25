@@ -80,7 +80,7 @@ A failed check looks like this:
 {
   "outcome": "failure",
   "error": "requirement_unmet",
-  "message": "the working image lacks 1 requirement(s) of the sources; name an image that has them in sources.<name>.image, or leave them out with sources.<name>.omit",
+  "message": "the working image lacks 1 requirement(s) of the sources; name an image that has them in sources.<name>.image, or leave them out with exclude.requirements",
   "details": [
     {"location": "sources.app.image", "problem": "extension postgis is not in the working image"}
   ]
@@ -113,20 +113,29 @@ whether the image has the add-on, so these settings don't clear
 
 ### 3. Leave it out, if your copies don't need it
 
-`sources.<name>.omit` names requirements to leave out of the copies. The usual
-case is a managed service's own extensions, such as `aws_s3` on Amazon RDS,
-which mean nothing outside that service.
+`exclude.requirements` names requirements to leave out of the copies. The
+usual case is a managed service's own extensions, such as `aws_s3` on Amazon
+RDS, which mean nothing outside that service. Another is a procedural
+language that only the database's operators use, such as PL/Python for
+monitoring functions.
 
-Two rules apply:
+Three rules apply:
 
 - Datadouble never leaves a requirement out on its own. You have to name it.
-- Anything that uses an omitted requirement must be excluded too. For a
-  column of its type, that means excluding the column's table. Otherwise the
-  build fails.
+  An entry is a pattern, so `aws_*` names both RDS extensions.
+- Anything that uses an excluded requirement must be excluded too. Datadouble
+  doesn't leave it out for you.
+- An entry that matches no requirement is not an error, so check the name. A
+  misspelt entry leaves the requirement in, and the build fails with
+  `requirement_unmet` as before.
+For a column of an excluded extension's type, exclude the column's table
+under `exclude.tables`, and a function written in its language under
+`exclude.functions`. The plan doesn't check this, so what you miss fails at
+`load`.
 
 ### All three together
 
-This source uses an image with PostGIS, preloads `pg_stat_statements`, and
+This spec uses an image with PostGIS, preloads `pg_stat_statements`, and
 leaves out the Amazon RDS extensions:
 
 ```yaml
@@ -139,7 +148,8 @@ sources:
     image: postgis/postgis:18-3.6
     server:
       shared_preload_libraries: [pg_stat_statements]
-    omit: [aws_s3, aws_commons]
+exclude:
+  requirements: [aws_s3, aws_commons]
 ```
 
 After changing any of these, re-lock with `datadouble lock` if the source
@@ -151,11 +161,10 @@ A spec can have several sources, but one working server holds them all. So
 that one server must provide every source's requirements, and the sources
 must agree about them:
 
-- A requirement two sources use must be at the same version in both.
-- One source may leave a requirement out only if every source that uses it
-  leaves it out too.
-
-If the sources disagree, the plan fails and names both sources.
+- A requirement two sources use must be at the same version in both. If the
+  versions differ, the plan fails and names both sources.
+- An `exclude.requirements` entry leaves a requirement out of every source
+  that uses it.
 
 ## Anonymizing columns of an add-on's type
 
@@ -199,10 +208,10 @@ relies on scheduled jobs can have them:
 - **Installing or dropping such an extension changes the catalog.** Its
   configuration tables join the lock or leave it like any other table, so
   strict mode reports them. Re-lock after reviewing them.
-- **Omitting the extension means excluding its tables.** A working database
+- **Excluding the extension means excluding its tables.** A working database
   without the extension has no such tables. So when you list the extension
-  in `sources.<name>.omit`, add its configuration tables to `exclude`, or
-  the plan fails and names them. The catalog records which extension makes
+  in `exclude.requirements`, add its configuration tables to `exclude.tables`,
+  or the plan fails and names them. The catalog records which extension makes
   each one.
 
 The rows can be sensitive. `cron.job.command` holds arbitrary SQL, which can

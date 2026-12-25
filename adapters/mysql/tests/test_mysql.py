@@ -94,7 +94,8 @@ sources:
   app:
     engine: mysql
     connection: CONNECTION
-exclude: ["items"]
+exclude:
+  tables: ["items"]
 subset:
   unselected: none
   seeds:
@@ -341,7 +342,7 @@ def test_schema_changes_after_planning_are_caught(source: MysqlScratch, tmp_path
 
 def test_excluded_parents_are_nulled(source: MysqlScratch, tmp_path: Path) -> None:
     spec = (
-        SPEC.replace('exclude: ["items"]', 'exclude: ["items", "parent"]')
+        SPEC.replace('tables: ["items"]', 'tables: ["items", "parent"]')
         .replace(
             "child.parent_id -> parent:\n      on_missing: stub",
             "child.parent_id -> parent:\n      on_missing: null",
@@ -457,7 +458,8 @@ sources:
   app:
     engine: mysql
     connection: CONNECTION
-exclude: ["items"]
+exclude:
+  tables: ["items"]
 subset:
   unselected: none
   seeds:
@@ -490,10 +492,7 @@ def test_plugins_the_data_needs_are_installed(source: MysqlScratch, tmp_path: Pa
         ) == ("mypluglib.so",)
         # Omitted, the plugin is not installed, and the table using it must go.
         omitted = (
-            PLUGIN_SPEC.replace(
-                "    connection: CONNECTION\n",
-                "    connection: CONNECTION\n    omit: [mypluglib.so]\n",
-            )
+            PLUGIN_SPEC.replace("exclude:\n", "exclude:\n  requirements: [mypluglib.so]\n")
             .replace('["items"]', '["items", "notes"]')
             .replace('notes: "id > 0"', 'files: "id > 0"')
         )
@@ -622,6 +621,9 @@ sources:
       url:
         env: VARIABLE
       databases: ["PREFIX_*"]
+exclude:
+  # A function no application calls, and a pattern that matches nothing.
+  functions: [shout, "gone_*"]
 subset:
   unselected: none
   seeds:
@@ -658,6 +660,8 @@ DATABASES_SCHEMA = [
         CONSTRAINT fk_orders_customer FOREIGN KEY (customer_id) REFERENCES PREFIX_a.customers (id)
     )""",
     "CREATE TABLE PREFIX_b.order_log (order_id INT)",
+    """CREATE FUNCTION PREFIX_a.shout(value VARCHAR(20)) RETURNS VARCHAR(20) DETERMINISTIC
+        RETURN UPPER(value)""",
     """CREATE TRIGGER PREFIX_b.orders_changed AFTER UPDATE ON PREFIX_b.orders FOR EACH ROW
         INSERT INTO PREFIX_b.order_log (order_id) VALUES (NEW.id)""",
     """CREATE TABLE PREFIX_c.notes (
@@ -685,6 +689,8 @@ DATABASES_CHECKS = {
     "SELECT 1 FROM PREFIX_b.order_log": 0,
     "SELECT 1 FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = 'PREFIX_b'": 1,
     "SELECT 1 FROM customers": 2,
+    # The excluded function is in no copy.
+    "SELECT 1 FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA LIKE 'PREFIX%'": 0,
     "SELECT 1 FROM information_schema.TABLES WHERE TABLE_NAME = 'archived'"
     " AND TABLE_SCHEMA = 'PREFIX_a'": 0,
 }
@@ -750,6 +756,7 @@ def test_several_databases_build_as_one(databases: tuple[str, str], tmp_path: Pa
         str(item.ref): {str(edge) for edge in item.depends_on} for item in lock.catalog.objects
     }
     assert edges == {
+        f"function {prefix}_a.shout": set(),
         f"view {prefix}_c.order_emails": {
             f"table {prefix}_b.orders",
             f"table {prefix}_a.customers",
@@ -851,7 +858,7 @@ sources:
         env: VARIABLE
       databases: ["PREFIX_*"]
 objects:
-  - function: PREFIX_a.greet
+  functions: [PREFIX_a.greet]
 subset:
   unselected: none
   seeds:
@@ -860,10 +867,24 @@ subset:
     visits: "true"
 images:
   orders:
-    include: ["PREFIX_b.*"]
+    include:
+      tables: ["PREFIX_b.*"]
+      functions: ["PREFIX_b.*"]
+      views: ["PREFIX_b.*"]
+      triggers: ["PREFIX_b.*"]
+      types: ["PREFIX_b.*"]
+      sequences: ["PREFIX_b.*"]
+      events: ["PREFIX_b.*"]
     standalone: true ROWS
   rest:
-    include: ["PREFIX_a.*", "PREFIX_c.*"]
+    include:
+      tables: ["PREFIX_a.*", "PREFIX_c.*"]
+      functions: ["PREFIX_a.*", "PREFIX_c.*"]
+      views: ["PREFIX_a.*", "PREFIX_c.*"]
+      triggers: ["PREFIX_a.*", "PREFIX_c.*"]
+      types: ["PREFIX_a.*", "PREFIX_c.*"]
+      sequences: ["PREFIX_a.*", "PREFIX_c.*"]
+      events: ["PREFIX_a.*", "PREFIX_c.*"]
 anonymize:
   customers:
     email:

@@ -30,6 +30,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
 
+from datadouble.catalog import ObjectKind, ObjectRef
 from datadouble.names import TableName
 from datadouble_oracle.driver import Connection, Value, read
 from datadouble_oracle.introspect import binds, keys
@@ -90,9 +91,35 @@ class Schema(BaseModel):
         """The statements of one phase, in order."""
         return tuple(s for s in self.statements if s.phase is phase)
 
-    def without(self, omitted: frozenset[str]) -> "Schema":
-        """This schema without the indexes of the ``omitted`` index types."""
-        statements = tuple(s for s in self.statements if s.requires not in omitted)
+    def without(
+        self, omitted: frozenset[str], excluded: frozenset[ObjectRef] = frozenset()
+    ) -> "Schema":
+        """This schema without the ``omitted`` index types' indexes and the ``excluded`` objects.
+
+        A trigger is told from another object of its name by its phase: triggers
+        have a namespace of their own, and every other kind shares one. A
+        package's or type's body goes with it, and so does the statement that
+        disables a trigger.
+        """
+        triggers = frozenset(
+            object_name(ref.namespace[-1], ref.name)
+            for ref in excluded
+            if ref.kind is ObjectKind.TRIGGER
+        )
+        others = frozenset(
+            object_name(ref.namespace[-1], ref.name)
+            for ref in excluded
+            if ref.kind is not ObjectKind.TRIGGER
+        )
+
+        def left_out(statement: Statement) -> bool:
+            if statement.phase is Phase.TRIGGER:
+                return statement.name.removesuffix(" disabled") in triggers
+            return statement.phase in {Phase.SCHEMA, Phase.MODULE} and statement.name in others
+
+        statements = tuple(
+            s for s in self.statements if s.requires not in omitted and not left_out(s)
+        )
         return self.model_copy(update={"statements": statements})
 
 

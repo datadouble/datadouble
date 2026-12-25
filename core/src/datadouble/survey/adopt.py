@@ -54,7 +54,7 @@ from datadouble.survey.model import (
     SpecAdopted,
     StructureFact,
 )
-from datadouble.survey.render import lookup, read_document, strings
+from datadouble.survey.render import TABLE_LISTS, lookup, read_document, strings
 from datadouble.survey.state import State, within
 
 ADOPTED: Final = "in the spec the survey started from"
@@ -141,7 +141,8 @@ class _Named:
     """What the spec files name, matched against the catalog the way a build matches them."""
 
     tables: frozenset[TableName]
-    """Tables an ``exclude`` or ``structure_only`` entry matches, patterns included."""
+    """Tables an ``exclude.tables``, ``exclude.namespaces`` or ``structure_only`` entry
+    matches, patterns included."""
     columns: frozenset[tuple[TableName, str]]
     """Columns an ``anonymize`` or ``allow`` entry names, by their names in the catalog."""
 
@@ -151,9 +152,15 @@ def _named(files: Mapping[str, str], resolver: Resolver) -> _Named:
     columns: set[tuple[TableName, str]] = set()
     for file, text in files.items():
         document = read_document(text, file)
-        for setting in ("exclude", "structure_only"):
-            for name in strings(document.get(setting)):
+        for setting in TABLE_LISTS:
+            for name in strings(lookup(document, setting)):
                 tables.update(resolver.glob(name))
+        for pattern in strings(lookup(document, ("exclude", "namespaces"))):
+            tables.update(
+                name
+                for name in resolver.catalog.names()
+                if resolver.in_namespace(pattern, name.namespace)
+            )
         written = lookup(document, ("anonymize",))
         for name, rules in written.items() if isinstance(written, dict) else ():
             for column in rules if isinstance(rules, dict) else ():

@@ -42,7 +42,8 @@ sources:
       databases: [0, 1]
       patterns: ["session:{{}}"]
     image: {IMAGE}
-exclude: ["maint:run:{{}}"]
+exclude:
+  tables: ["maint:run:{{}}"]
 subset:
   unselected: none
   seeds:

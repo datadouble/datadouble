@@ -111,7 +111,7 @@ Datadouble translates these parts of a Jailer model (decision 81):
 | Child direction (`inverse-<name>` of an `n:1` association), unrestricted | A followed child edge (Jailer follows every association unless restricted) |
 | Restriction `ignore` on a child direction | Not followed |
 | Restriction `ignore` on a parent direction, or an excluded association | `on_missing: null` (Jailer exports the row with the reference dangling; the key sets agree) |
-| `exclude-tables.csv` | Excludes, added to the spec's own |
+| `exclude-tables.csv` | `exclude.tables` entries, added to the spec's own |
 | A table no subject or association reaches | No rows, with a warning, as `subset.unselected: none`; `import-jailer` writes that setting, and a spec cannot set `unselected` beside `subset.jailer` |
 | Data model `table.csv` | Checked against the catalog: a missing table or a primary key that differs fails the plan |
 | Layout, XML mapping, export mode, version and other display settings | Ignored, listed in the report |

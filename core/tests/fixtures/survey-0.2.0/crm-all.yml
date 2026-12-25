@@ -6,13 +6,14 @@ sources:
   app:
     engine: fake
 exclude:
-  - crm.audit_log
-  # its name looks like a backup, copy, test or temporary table, which no copy needs (decision 76, unreviewed)
-  - crm.contacts_backup_20240101
-  # its name looks like a backup, copy, test or temporary table, which no copy needs (decision 80, unreviewed)
-  - crm.orders_20231231
-  # its name looks like a backup, copy, test or temporary table, which no copy needs (decision 84, unreviewed)
-  - crm.test_runs
+  tables:
+    - crm.audit_log
+    # its name looks like a backup, copy, test or temporary table, which no copy needs (decision 76, unreviewed)
+    - crm.contacts_backup_20240101
+    # its name looks like a backup, copy, test or temporary table, which no copy needs (decision 80, unreviewed)
+    - crm.orders_20231231
+    # its name looks like a backup, copy, test or temporary table, which no copy needs (decision 84, unreviewed)
+    - crm.test_runs
 structure_only:
   - crm.sessions
 subset:

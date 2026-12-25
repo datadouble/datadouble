@@ -145,7 +145,7 @@ a self-signed certificate, the fingerprint.
    while paths inside it have rules, and the other way round, so don't
    propose one beside the other. Your own questions stay open until you answer
    or withdraw them.
-   Don't propose an `exclude` or `structure_only` pattern over a table a
+   Don't propose an `exclude.tables` or `structure_only` pattern over a table a
    person kept with rows, or a keep for a table such a pattern covers: the
    session refuses to accept either, naming the other (decision 261).
 8. **Use the code and the hooks.** `list_code_bases` lists the code bases a

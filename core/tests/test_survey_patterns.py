@@ -1,7 +1,7 @@
 # Copyright (c) 2026- Tight Line LLC
 # SPDX-License-Identifier: MIT
 
-"""Table patterns: a glob a spec's exclude or structure_only names, held as a subject."""
+"""Table patterns: a glob a spec's exclude.tables or structure_only names, held as a subject."""
 
 from collections.abc import Iterator
 from pathlib import Path
@@ -119,7 +119,7 @@ def test_a_new_table_a_pattern_matches_is_covered_as_it_appears(survey: Survey) 
 
 
 def files(*exclude: str, structure_only: tuple[str, ...] = ()) -> dict[str, str]:
-    document: dict[str, object] = {"name": "crm-qa", "exclude": list(exclude)}
+    document: dict[str, object] = {"name": "crm-qa", "exclude": {"tables": list(exclude)}}
     if structure_only:
         document["structure_only"] = list(structure_only)
     document["subset"] = {"seeds": SEEDS}
@@ -184,7 +184,7 @@ def test_two_files_that_disagree_about_a_pattern_are_asked_about(survey: Survey)
     sized(survey)
     decide(survey, SizeKey("dev"), SizesChoice(seeds={"crm.contacts": "id < 5"}))
     given = {
-        "crm-qa.yml": yaml.safe_dump({"name": "crm-qa", "exclude": ["temp_*"]}),
+        "crm-qa.yml": yaml.safe_dump({"name": "crm-qa", "exclude": {"tables": ["temp_*"]}}),
         "crm-dev.yml": yaml.safe_dump({"name": "crm-dev", "structure_only": ["temp_*"]}),
     }
     asked = [e for e in drift(survey.state, given) if isinstance(e, QuestionAsked)]
@@ -199,7 +199,7 @@ def test_a_pattern_renders_from_its_decision_and_waits_while_one_is_open(
 ) -> None:
     sized(survey)
     written = (
-        "name: crm-qa\nexclude:\n  - temp_*\n"
+        "name: crm-qa\nexclude:\n  tables:\n    - temp_*\n"
         "subset:\n  # looks right (decision 2)\n  seeds:\n    crm.contacts: id < 100\n"
     )
     # No decision: the survey holds patterns, so an undecided one goes, as a table would.

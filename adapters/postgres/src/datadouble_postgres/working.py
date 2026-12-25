@@ -171,6 +171,55 @@ def filter_toc(
     return "\n".join(kept) + "\n"
 
 
+_ENTRY = re.compile(r"^(\d+); (\d+) (\d+) (.+)$")
+_DEPENDS_ON = ";\tdepends on: "
+
+
+def without_entries(listing: str, left_out: frozenset[tuple[int, int]]) -> str:
+    """Remove the entries of the objects ``left_out`` from a verbose ``pg_restore --list``.
+
+    ``left_out`` names each by the OID of its system catalog and its own, as the
+    listing does. What belongs to a removed entry goes with it: its comment,
+    its privileges, a sequence's owner and value, and a materialized view's
+    indexes. Those are the entries that depend on it and have no catalog row
+    of their own, or index a removed materialized view. Anything else that
+    depends on a removed entry stays, and fails to restore.
+    """
+    if not left_out:
+        return listing
+    lines = listing.splitlines()
+    entries: dict[int, tuple[int, int, str]] = {}
+    needs: dict[int, frozenset[int]] = {}
+    position: dict[int, int] = {}
+    last: int | None = None
+    for number, line in enumerate(lines):
+        match = _ENTRY.match(line)
+        if match is not None:
+            last = int(match.group(1))
+            entries[last] = (int(match.group(2)), int(match.group(3)), match.group(4))
+            position[number] = last
+        elif last is not None and line.startswith(_DEPENDS_ON):
+            needs[last] = frozenset(int(part) for part in line[len(_DEPENDS_ON) :].split())
+            position[number] = last
+    removed = {entry for entry, (catalog, oid, _) in entries.items() if (catalog, oid) in left_out}
+    views = {e for e in removed if entries[e][2].startswith("MATERIALIZED VIEW ")}
+    while True:
+        more = {
+            entry
+            for entry, (catalog, _, text) in entries.items()
+            if entry not in removed
+            and (
+                (catalog == 0 and needs.get(entry, frozenset()) & removed)
+                or (text.startswith("INDEX ") and needs.get(entry, frozenset()) & views)
+            )
+        }
+        if not more:
+            break
+        removed |= more
+    kept = [line for number, line in enumerate(lines) if position.get(number) not in removed]
+    return "\n".join(kept) + "\n"
+
+
 def only_toc(listing: str, description: str) -> tuple[str, frozenset[tuple[str, str, str]]]:
     """The listing reduced to entries of one ``description``, and those entries."""
     entries = [(line, toc_entry(line)) for line in listing.splitlines()]
@@ -575,7 +624,9 @@ class PostgresWorking:
         members = frozenset(group.packaged())
         rowless = group.rowless()
         dump = extract / database.schema_file
-        listing = cluster.execute("pg_restore", ["--list", str(dump)])
+        # A verbose listing says what each entry depends on.
+        listing = cluster.execute("pg_restore", ["--list", "--verbose", str(dump)])
+        listing = without_entries(listing, frozenset(database.left_out))
         views = frozenset(
             (kind, view.namespace[-1], view.name)
             for view in database.omitted_views

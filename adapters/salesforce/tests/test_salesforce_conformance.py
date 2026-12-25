@@ -34,7 +34,8 @@ sources:
     engine: salesforce
     connection:
       fake: ORG
-exclude: [Lead]
+exclude:
+  tables: [Lead]
 subset:
   unselected: none
   seeds:

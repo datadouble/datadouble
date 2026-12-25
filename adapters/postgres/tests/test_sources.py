@@ -81,9 +81,23 @@ anonymize:
       hash: {}
 images:
   everything:
-    include: ["*"]
+    include:
+      tables: ["*"]
+      functions: ["*"]
+      views: ["*"]
+      triggers: ["*"]
+      types: ["*"]
+      sequences: ["*"]
+      events: ["*"]
   warehouse:
-    include: ["PREFIX_warehouse.*.*"]
+    include:
+      tables: ["PREFIX_warehouse.*.*"]
+      functions: ["PREFIX_warehouse.*.*"]
+      views: ["PREFIX_warehouse.*.*"]
+      triggers: ["PREFIX_warehouse.*.*"]
+      types: ["PREFIX_warehouse.*.*"]
+      sequences: ["PREFIX_warehouse.*.*"]
+      events: ["PREFIX_warehouse.*.*"]
 store:
   - filesystem:
       path: STORE

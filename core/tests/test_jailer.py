@@ -196,7 +196,8 @@ def test_planning_a_jailer_subset(tmp_path: Path) -> None:
     jm, datamodel = model_files(tmp_path)
     spec = parse_spec(
         HEADER
-        + f"exclude: [audit_log]\nsubset:\n  jailer: {{model: {jm}, datamodel: {datamodel}}}\n"
+        + "exclude:\n  tables: [audit_log]\n"
+        + f"subset:\n  jailer: {{model: {jm}, datamodel: {datamodel}}}\n"
     )
     capabilities = Capabilities(formats=(ImageFormat.LOGICAL,), expressions=True, nested=True)
     live = shop()

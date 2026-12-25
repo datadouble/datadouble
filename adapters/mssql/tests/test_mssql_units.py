@@ -453,12 +453,22 @@ def test_a_standalone_database_leaves_out_what_its_closure_lacks() -> None:
             Pulled(table=customers, path=("dbo.orders", "dbo.customers"), rows=PulledRows.NONE),
         ),
     )
-    left_out = LeftOut.of(objects, group)
+    left_out = LeftOut.of(objects, group, ())
     # Types are not scripted, so only the procedure is left out.
     assert left_out == LeftOut(
         objects=frozenset({(Phase.MODULE, "sales.lacked")}), rowless=frozenset({"dbo.customers"})
     )
-    assert LeftOut.of(objects, group.model_copy(update={"standalone": False})) == LeftOut()
+    shared = group.model_copy(update={"standalone": False})
+    assert LeftOut.of(objects, shared, ()) == LeftOut()
+    # What `exclude` names is left out of every group's database, standalone or not.
+    excluded = ObjectRef(kind=ObjectKind.FUNCTION, namespace=("sales",), name="gone")
+    assert LeftOut.of(objects, shared, (excluded, kind)) == LeftOut(
+        objects=frozenset({(Phase.MODULE, "sales.gone")})
+    )
+    assert LeftOut.of(objects, group, (excluded,)).objects == {
+        (Phase.MODULE, "sales.lacked"),
+        (Phase.MODULE, "sales.gone"),
+    }
 
     present = {"dbo.orders", "dbo.customers", "dbo.kept"}
     tables = frozenset({orders, customers})

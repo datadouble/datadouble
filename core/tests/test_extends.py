@@ -20,6 +20,7 @@ from datadouble.names import GroupName
 from datadouble.outcome import ExitCode
 from datadouble.spec import (
     EXTENDS,
+    Exclude,
     LoadedSpec,
     SpecError,
     merge_documents,
@@ -37,8 +38,9 @@ sources:
   app:
     engine: postgres
 exclude:
-  - audit.*
-  - logs.*
+  tables:
+    - audit.*
+    - logs.*
 subset:
   seeds:
     customer: id <= 1000
@@ -48,7 +50,8 @@ MICRO = """\
 extends: shop.yml
 name: shop-micro
 exclude:
-  - audit.*
+  tables:
+    - audit.*
 subset:
   seeds:
     customer: id <= 5
@@ -92,7 +95,7 @@ def test_mappings_merge_and_everything_else_replaces(tmp_path: Path) -> None:
     loaded = read_spec(micro)
     assert loaded.spec.name == "shop-micro"
     # A list replaces the parent's whole list, not item by item.
-    assert loaded.spec.exclude == ("audit.*",)
+    assert loaded.spec.exclude == Exclude(tables=("audit.*",))
     # Mappings merge key by key: orders keeps the parent's seed.
     assert loaded.document["subset"] == {"seeds": {"customer": "id <= 5", "orders": "id <= 50"}}
     assert loaded.document["sources"] == {"app": {"engine": "postgres"}}
@@ -114,12 +117,16 @@ def test_merge_documents() -> None:
 def test_parents_merge_left_to_right_then_the_file(tmp_path: Path) -> None:
     write(tmp_path, "shop.yml", BASE)
     write(tmp_path, "small.yml", "subset:\n  seeds:\n    customer: id <= 10\n")
-    write(tmp_path, "eu.yml", "subset:\n  seeds:\n    customer: region = 'eu'\nexclude: []\n")
+    write(
+        tmp_path,
+        "eu.yml",
+        "subset:\n  seeds:\n    customer: region = 'eu'\nexclude:\n  tables: []\n",
+    )
     both = write(tmp_path, "shop-eu.yml", "extends:\n  - shop.yml\n  - small.yml\n  - eu.yml\n"
                  "name: shop-eu\n")  # fmt: skip
     loaded = read_spec(both)
     assert loaded.spec.subset.seeds["customer"] == "region = 'eu'"
-    assert loaded.spec.exclude == ()
+    assert loaded.spec.exclude == Exclude()
     assert paths(loaded) == [
         "shop.yml", "small.yml", "eu.yml", "shop-eu.yml"
     ]  # fmt: skip
@@ -162,7 +169,7 @@ def test_two_sizes_of_one_base_combine(tmp_path: Path) -> None:
     write(tmp_path, "shop.yml", BASE + "store:\n  - filesystem:\n      path: /srv/store\n")
     write(
         tmp_path, "few.yml",
-        "extends: shop.yml\nname: few\nexclude:\n  - audit.*\n"
+        "extends: shop.yml\nname: few\nexclude:\n  tables:\n    - audit.*\n"
         "subset:\n  seeds:\n    customer: id <= 5\n",
     )  # fmt: skip
     write(tmp_path, "nostore.yml", "extends: shop.yml\nname: nostore\nstore: []\n")
@@ -170,7 +177,7 @@ def test_two_sizes_of_one_base_combine(tmp_path: Path) -> None:
     loaded = read_spec(combo)
     # shop.yml doesn't merge again under nostore.yml and undo few.yml.
     assert loaded.spec.subset.seeds == {"customer": "id <= 5", "orders": "id <= 50"}
-    assert loaded.spec.exclude == ("audit.*",)
+    assert loaded.spec.exclude == Exclude(tables=("audit.*",))
     assert loaded.spec.store == ()
     assert paths(loaded) == ["shop.yml", "few.yml", "nostore.yml", "combo.yml"]
 
@@ -437,7 +444,8 @@ def test_the_spec_command(tmp_path: Path) -> None:
         "  app:\n"
         "    engine: postgres\n"
         "exclude:\n"
-        "  - audit.*\n"
+        "  tables:\n"
+        "    - audit.*\n"
         "subset:\n"
         "  seeds:\n"
         "    customer: id <= 5\n"
@@ -476,7 +484,7 @@ def test_the_spec_command_in_json(tmp_path: Path) -> None:
 def test_the_spec_command_keeps_timestamps_and_groups(tmp_path: Path) -> None:
     write(
         tmp_path, "shop.yml",
-        BASE + "images:\n  orders:\n    include:\n      - orders\n",
+        BASE + "images:\n  orders:\n    include:\n      tables:\n        - orders\n",
     )  # fmt: skip
     micro = write(
         tmp_path, "m.yml", "extends: shop.yml\nname: m\nsubset:\n  as_of: 2026-01-02T03:04:05Z\n"
@@ -489,4 +497,4 @@ def test_the_spec_command_keeps_timestamps_and_groups(tmp_path: Path) -> None:
     }
     _, out = cli_run("spec", "--spec", str(micro))
     assert list(read_spec(micro).spec.images) == [GroupName("orders")]
-    assert yaml.safe_load(out)["images"] == {"orders": {"include": ["orders"]}}
+    assert yaml.safe_load(out)["images"] == {"orders": {"include": {"tables": ["orders"]}}}

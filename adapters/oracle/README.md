@@ -30,7 +30,7 @@ from outside the copied schemas, such as Oracle Text's `CTXSYS.CONTEXT` or
 Spatial's `MDSYS.SPATIAL_INDEX_V2`, is an option, listed in the lock as
 `option CTXSYS.CONTEXT`. The working image provides those in
 `DBA_INDEXTYPES`. Oracle Database Free's full image includes Oracle Text; its
-`-lite` image leaves components out. `sources.<name>.omit` names an
+`-lite` image leaves components out. `exclude.requirements` names an
 index type to leave out, and the copies then have no indexes of that type;
 the rows are the same.
 
@@ -67,6 +67,9 @@ exact. Oracle records nothing for a column default that draws from a
 sequence (`DEFAULT orders_seq.NEXTVAL`), so defaults are parsed for the
 objects they name, and those edges are marked inferred. Package planning
 follows these edges to work out what an image needs.
+
+An object that `exclude` names is left out of every copy: its statements are
+taken out of the schema script, a package's or type's body with it.
 
 The Oracle adapter cannot build standalone images yet: a plan with a
 standalone group fails, naming it. Package planning still lists what each

@@ -94,6 +94,7 @@ from datadouble.spec import (
     ScrubRule,
     Spec,
 )
+from datadouble.strict import resolve_excludes
 from datadouble.survey import roots
 from datadouble.survey.keys import SubjectKeyError, normal_path
 
@@ -1088,9 +1089,9 @@ class _Run:
         for pattern in self.spec.structure_only:
             for name in self.resolver.glob(pattern):
                 found[name] = Treatment.STRUCTURE_ONLY
-        for pattern in self.spec.exclude:
-            for name in self.resolver.glob(pattern):
-                found[name] = Treatment.EXCLUDED
+        excludes = resolve_excludes(self.resolver, self.spec.exclude, ())
+        for name in excludes.excluded():
+            found[name] = Treatment.EXCLUDED
         return found
 
     def _covered(self) -> set[tuple[TableName, ColumnName]]:

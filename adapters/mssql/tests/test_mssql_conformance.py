@@ -43,7 +43,8 @@ sources:
         env: DATADOUBLE_TEST_MSSQL_URL
     server:
       accept_eula: true
-exclude: ["dba_*"]
+exclude:
+  tables: ["dba_*"]
 subset:
   unselected: none
   seeds:

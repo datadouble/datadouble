@@ -4,16 +4,21 @@
 import pytest
 from test_planner import CAPABILITIES, CYCLE_FREE, planned
 
+from datadouble import cli
+from datadouble.api import PlanResponse
 from datadouble.catalog import (
     Catalog,
     Dependency,
     ObjectKind,
     ObjectRef,
+    Requirement,
+    RequirementKind,
     SourceObject,
     definition_fingerprint,
 )
 from datadouble.closure import Pulled, ordered, pulled_rows
 from datadouble.names import ColumnName, GroupName, TableName
+from datadouble.outcome import Outcome
 from datadouble.planner import PlanError, PlannedGroup
 from datadouble.spec import PulledRows
 from datadouble.subset import AllRows, Edge, EdgeMode, NoRows, ValuesIn
@@ -29,7 +34,12 @@ POSTS_SEQ = ObjectRef(kind=ObjectKind.SEQUENCE, namespace=("public",), name="pos
 TITLES = ObjectRef(kind=ObjectKind.VIEW, namespace=("public",), name="post_titles")
 DAILY = ObjectRef(kind=ObjectKind.VIEW, namespace=("public",), name="daily")
 UUID = ObjectRef(kind=ObjectKind.FUNCTION, namespace=("public",), name="uuid", signature="()")
-KEEP_AUDIT = 'exclude: ["store", "staff", "dba_*"]\n'
+KEEP_AUDIT = 'exclude: {tables: ["store", "staff", "dba_*"]}\n'
+ALL = (
+    "{tables: ['*'], functions: ['*'], views: ['*'], triggers: ['*'], types: ['*'],"
+    " sequences: ['*'], events: ['*']}"
+)
+"""An ``include`` that holds every table and object, as the default group's does."""
 
 
 def item(ref: ObjectRef, *edges: Dependency) -> SourceObject:
@@ -82,12 +92,14 @@ def pulled(found: PlannedGroup) -> dict[str, Pulled]:
 STANDALONE = """
 images:
   people:
-    include: ["users"]
+    include:
+      tables: ["users"]
   content:
-    include: ["posts", "comments"]
+    include:
+      tables: ["posts", "comments"]
     standalone: true
     objects:
-      - function: uuid
+      functions: [uuid]
 subset:
   edges:
     comments.editor_id -> users:
@@ -145,7 +157,11 @@ def test_other_groups_pull_nothing_in() -> None:
 
 
 def test_objects_another_group_includes_need_requires() -> None:
-    body = KEEP_AUDIT + "images: {main: {include: ['public.*']}, logs: {include: ['audit.*']}}\n"
+    body = (
+        KEEP_AUDIT
+        + "images: {main: {include: {namespaces: [public]}},"
+        + " logs: {include: {namespaces: [audit]}}}\n"
+    )
     with pytest.raises(PlanError) as caught:
         planned(body, live=objects())
     assert caught.value.problems == (
@@ -155,7 +171,7 @@ def test_objects_another_group_includes_need_requires() -> None:
             "trigger public.posts.posts_log -> function audit.write_log"
         ),
     )
-    body = body.replace("['public.*']}", "['public.*'], requires: [logs]}")
+    body = body.replace("[public]}", "[public]}, requires: [logs]")
     main = group("main", body, objects())
     assert WRITE_LOG in main.objects
     assert main.pulled == ()
@@ -163,7 +179,7 @@ def test_objects_another_group_includes_need_requires() -> None:
 
 
 def test_a_standalone_group_holds_the_objects_it_includes() -> None:
-    body = KEEP_AUDIT + "images: {logs: {include: ['audit.*'], standalone: true}}\n"
+    body = KEEP_AUDIT + "images: {logs: {include: {namespaces: [audit]}, standalone: true}}\n"
     logs = group("logs", body, objects())
     assert WRITE_LOG in logs.objects
     assert pulled(logs) == {}
@@ -211,7 +227,8 @@ def test_structure_only_tables_take_no_rows() -> None:
         planned(
             KEEP_AUDIT
             + 'structure_only: ["comments"]\n'
-            + "images: {people: {include: [users], standalone: true, rows: {comments: all}}}\n"
+            + "images: {people: {include: {tables: [users]}, standalone: true,"
+            + " rows: {comments: all}}}\n"
             + "subset: {follow: {down: ['users -> posts', 'posts -> comments']}}\n",
             live=shop(),
         )
@@ -228,7 +245,7 @@ def test_engines_that_cannot_build_standalone_images() -> None:
         "group 'content' is standalone, and the fake adapter cannot build standalone images yet",
     )
     # Nothing to pull in and no objects: a standalone group is an ordinary one.
-    alone = "images: {all: {include: ['*'], standalone: true}}\n"
+    alone = "images: {all: {include: " + ALL + ", standalone: true}}\n"
     assert planned(CYCLE_FREE + alone, capabilities=limited).groups[0].standalone
 
 
@@ -251,7 +268,8 @@ def test_followed_children_and_structure_only_tables() -> None:
         + """
 images:
   people:
-    include: ["users"]
+    include:
+      tables: ["users"]
     standalone: true
 subset:
   follow:
@@ -265,7 +283,10 @@ subset:
 
 
 def test_what_an_image_cannot_have_fails_naming_the_path() -> None:
-    body = CYCLE_FREE + "images: {content: {include: [posts, comments, users, categories]}}\n"
+    body = (
+        CYCLE_FREE
+        + "images: {content: {include: {tables: [posts, comments, users, categories]}}}\n"
+    )
     with pytest.raises(PlanError) as caught:
         planned(body, live=objects())
     assert caught.value.problems == (
@@ -305,7 +326,7 @@ def test_dependencies_outside_the_catalog_fail() -> None:
     haunted = ObjectRef(kind=ObjectKind.TRIGGER, namespace=("public",), name="users.haunted")
     live = objects(extra=(item(haunted, on(USERS), calls(ghost), on(gone)),))
     with pytest.raises(PlanError) as caught:
-        planned(KEEP_AUDIT + "objects: [{trigger: users.haunted}]\n", live=live)
+        planned(KEEP_AUDIT + "objects: {triggers: [users.haunted]}\n", live=live)
     assert set(caught.value.problems) == {
         (
             "group 'all': function other.ghost is not in the catalog; reached by "
@@ -323,29 +344,32 @@ def test_roots_resolve_by_kind_and_name() -> None:
     with pytest.raises(PlanError) as caught:
         planned(
             KEEP_AUDIT
-            + "objects: [{function: nope}]\n"
-            + "images: {all: {include: ['*'], objects: [{view: nope}]}}\n",
+            + "objects: {functions: [nope]}\n"
+            + "images: {all: {include: "
+            + ALL
+            + ", objects: {views: [nope]}}}\n",
             live=objects(),
         )
     reasons = caught.value.problems
     assert reasons == (
-        "the spec: objects: function 'nope' is not in the catalog",
-        "group 'all': objects: view 'nope' is not in the catalog",
+        "the spec: objects: functions: 'nope' matches nothing in the catalog",
+        "group 'all': objects: views: 'nope' matches nothing in the catalog",
     )
     result = planned(
-        KEEP_AUDIT + "objects: [{trigger: users.users_stamp}, {function: 'stamp ( )'}]\n",
+        KEEP_AUDIT + "objects: {triggers: [users.users_stamp], functions: ['stamp ( )']}\n",
         live=objects(),
     )
-    assert result.groups[0].roots == (USERS_STAMP, STAMP)
+    assert result.groups[0].roots == (STAMP, USERS_STAMP)
+    # An entry is a pattern: one that matches two functions declares both.
     twice = ObjectRef(kind=ObjectKind.FUNCTION, namespace=("audit",), name="stamp")
-    with pytest.raises(PlanError) as caught:
-        planned(KEEP_AUDIT + "objects: [{function: stamp}]\n", live=objects(extra=(item(twice),)))
-    assert caught.value.problems == (
-        (
-            "the spec: objects: function 'stamp' is ambiguous: it matches function "
-            "public.stamp(), function audit.stamp; qualify it"
-        ),
+    both = planned(
+        KEEP_AUDIT + "objects: {functions: [stamp]}\n", live=objects(extra=(item(twice),))
     )
+    assert both.groups[0].roots == (STAMP, twice)
+    one = planned(
+        KEEP_AUDIT + "objects: {functions: [public.stamp]}\n", live=objects(extra=(item(twice),))
+    )
+    assert one.groups[0].roots == (STAMP,)
 
 
 def _lock_without(*refs: ObjectRef) -> Catalog:
@@ -368,7 +392,7 @@ def test_removing_what_a_packaged_table_or_root_needs_fails() -> None:
     )
     with pytest.raises(PlanError) as caught:
         planned(
-            KEEP_AUDIT + "images: {web: {include: ['*'], objects: [{function: uuid}]}}\n",
+            KEEP_AUDIT + "images: {web: {include: " + ALL + ", objects: {functions: [uuid]}}}\n",
             live=_lock_without(UUID),
             lock=objects(),
         )
@@ -376,11 +400,13 @@ def test_removing_what_a_packaged_table_or_root_needs_fails() -> None:
     assert caught.value.problems[-1].endswith("group 'web' declares it in objects")
     with pytest.raises(PlanError) as caught:
         planned(
-            KEEP_AUDIT + "objects: [{view: nope}, {function: uuid}]\n",
+            KEEP_AUDIT + "objects: {views: [nope], functions: [uuid]}\n",
             live=_lock_without(POSTS_SEQ),
             lock=objects(),
         )
-    assert caught.value.problems[0] == "the spec: objects: view 'nope' is not in the catalog"
+    assert caught.value.problems[0] == (
+        "the spec: objects: views: 'nope' matches nothing in the catalog"
+    )
     assert caught.value.problems[-1].startswith("strict mode: object-removed sequence")
     # Nothing needs the view: removing it warns.
     result = planned(KEEP_AUDIT, live=_lock_without(TITLES), lock=objects())
@@ -551,7 +577,12 @@ def test_drop_references_keep_their_parents() -> None:
 
 
 def test_objects_that_come_with_own_tables_belong_to_the_group() -> None:
-    body = KEEP_AUDIT + "images: {core: {include: [public.users]}, rest: {include: ['*']}}\n"
+    body = (
+        KEEP_AUDIT
+        + "images: {core: {include: {tables: [public.users]}}, rest: {include: "
+        + ALL
+        + "}}\n"
+    )
     base = objects()
     alone = base.model_copy(
         update={
@@ -576,12 +607,12 @@ def test_objects_that_come_with_own_tables_belong_to_the_group() -> None:
 def test_declared_objects_need_their_tables_in_the_image() -> None:
     body = (
         KEEP_AUDIT
-        + "images:\n  core: {include: [public.users]}\n"
-        + "  rest: {include: [public.posts, public.categories, public.users]}\n"
+        + "images:\n  core: {include: {tables: [public.users]}}\n"
+        + "  rest: {include: {tables: [public.posts, public.categories, public.users]}}\n"
     )
     live = objects(extra=(item(DAILY, on(POSTS)),))
     with pytest.raises(PlanError) as caught:
-        planned(body + "objects: [{view: daily}]\n", live=live)
+        planned(body + "objects: {views: [daily]}\n", live=live)
     assert caught.value.problems == (
         (
             "group 'core': view public.daily needs table public.posts, which group 'core' does "
@@ -591,14 +622,14 @@ def test_declared_objects_need_their_tables_in_the_image() -> None:
     )
     # Through an inferred edge it only warns.
     hinted = objects(extra=(item(DAILY, on(POSTS, inferred=True)),))
-    warned = planned(body + "objects: [{view: daily}]\n", live=hinted)
+    warned = planned(body + "objects: {views: [daily]}\n", live=hinted)
     assert any(
         w.startswith("group 'core': view public.daily needs table public.posts")
         and w.endswith("(an inferred dependency: check it)")
         for w in warned.warnings
     )
-    held = body.replace("[public.users]}", "[public.users], requires: [rest]}", 1)
-    assert DAILY in group("core", held + "objects: [{view: daily}]\n", live).objects
+    held = body.replace("[public.users]}}", "[public.users]}, requires: [rest]}", 1)
+    assert DAILY in group("core", held + "objects: {views: [daily]}\n", live).objects
 
 
 def test_tables_kept_without_rows_never_gain_any() -> None:
@@ -651,9 +682,9 @@ def test_declared_objects_count_however_they_were_reached_first() -> None:
     )
     body = (
         KEEP_AUDIT
-        + "objects: [{view: middle}]\n"
-        + "images:\n  core: {include: [public.users]}\n"
-        + "  rest: {include: [public.posts, public.categories, public.users]}\n"
+        + "objects: {views: [middle]}\n"
+        + "images:\n  core: {include: {tables: [public.users]}}\n"
+        + "  rest: {include: {tables: [public.posts, public.categories, public.users]}}\n"
     )
     with pytest.raises(PlanError) as caught:
         planned(body, live=live)
@@ -664,6 +695,14 @@ def test_declared_objects_count_however_they_were_reached_first() -> None:
             "view public.middle -> function public.reader -> table public.posts"
         ),
     )
+
+
+def test_a_declared_object_may_need_another() -> None:
+    early = ObjectRef(kind=ObjectKind.FUNCTION, namespace=("public",), name="early")
+    live = objects(extra=(item(early, calls(STAMP)),))
+    result = planned(KEEP_AUDIT + "objects:\n  functions: [early, stamp]\n", live=live)
+    (only,) = result.groups
+    assert frozenset((early, STAMP)) <= set(only.roots)
 
 
 def test_tables_reading_other_tables_bring_them() -> None:
@@ -677,11 +716,11 @@ def test_tables_reading_other_tables_bring_them() -> None:
             )
         }
     )
-    body = KEEP_AUDIT + "images: {people: {include: [users], standalone: true}}\n"
+    body = KEEP_AUDIT + "images: {people: {include: {tables: [users]}, standalone: true}}\n"
     result = planned(body, live=reading)
     assert pulled(result.groups[0])["audit.log"].rows is PulledRows.NONE
     # A table copies leave out only warns: the policy may go with it.
-    excluding = CYCLE_FREE + "images: {people: {include: [users], standalone: true}}\n"
+    excluding = CYCLE_FREE + "images: {people: {include: {tables: [users]}, standalone: true}}\n"
     warned = planned(excluding, live=reading)
     assert (
         "group 'people': table public.users has a policy or check that reads table "
@@ -703,14 +742,165 @@ def test_triggers_on_views_come_with_them() -> None:
         }
     )
     own = group(
-        "people", KEEP_AUDIT + "images: {people: {include: [users], standalone: true}}\n", live
+        "people",
+        KEEP_AUDIT + "images: {people: {include: {tables: [users]}, standalone: true}}\n",
+        live,
     )
     assert {str(view), str(instead), str(writer)} <= {str(ref) for ref in own.objects}
     assert set(pulled(own)) == {"function public.write"}
     # When the view is pulled in, so is its trigger.
     other = group(
         "content",
-        KEEP_AUDIT + "images: {content: {include: [posts], standalone: true}}\n",
+        KEEP_AUDIT + "images: {content: {include: {tables: [posts]}, standalone: true}}\n",
         live,
     )
     assert {"view public.recent", "trigger public.recent.write"} <= set(pulled(other))
+
+
+def test_excluded_objects_are_in_no_image() -> None:
+    body = KEEP_AUDIT.replace("]}\n", "], functions: [uuid], triggers: ['users.*']}\n")
+    result = planned(body, live=objects())
+    assert result.excludes.objects() == frozenset((UUID, USERS_STAMP))
+    kept = frozenset(found.ref for found in result.catalog.objects)
+    assert not kept & frozenset((UUID, USERS_STAMP))
+    assert STAMP in kept
+    (everything,) = result.groups
+    # The trigger would have come with its table, and the function with the patterns.
+    assert not set(everything.objects) & frozenset((UUID, USERS_STAMP))
+    # A standalone group's patterns do not place an excluded object either.
+    alone = "images: {all: {include: " + ALL + ", standalone: true}}\n"
+    held = group("all", body + alone, objects())
+    assert STAMP in held.objects
+    assert not set(held.objects) & frozenset((UUID, USERS_STAMP))
+
+
+def test_what_is_kept_cannot_need_an_excluded_object() -> None:
+    def excluding(kinds: str) -> str:
+        return KEEP_AUDIT.replace("]}\n", f"], {kinds}}}\n")
+
+    with pytest.raises(PlanError) as caught:
+        planned(excluding("functions: [stamp], sequences: ['posts_*']"), live=objects())
+    assert set(caught.value.problems) == {
+        (
+            "table public.posts needs sequence public.posts_id_seq, which exclude leaves out;"
+            " exclude table public.posts too, or keep sequence public.posts_id_seq"
+        ),
+        (
+            "trigger public.users.users_stamp needs function public.stamp(), which exclude"
+            " leaves out; exclude trigger public.users.users_stamp too, or keep function"
+            " public.stamp()"
+        ),
+    }
+    # Excluding what needs it settles it.
+    both = planned(excluding("functions: [stamp], triggers: [users.users_stamp]"), live=objects())
+    assert both.excludes.objects() == frozenset((STAMP, USERS_STAMP))
+    # An inferred edge only warns, and the object stays out of the image all the same.
+    guess = objects(extra=(item(DAILY, on(POSTS), calls(UUID, inferred=True)),))
+    warned = planned(excluding("functions: [uuid]") + "objects: {views: [daily]}\n", live=guess)
+    assert (
+        "view public.daily may need function public.uuid() (an inferred dependency), which"
+        " exclude leaves out"
+    ) in warned.warnings
+    assert warned.groups[0].objects.count(DAILY) == 1
+    assert UUID not in warned.groups[0].objects
+    # What needs an excluded table is left out with it, so it needs nothing.
+    gone = objects(extra=(item(DAILY, on(T("public", "staff")), calls(UUID)),))
+    assert planned(excluding("functions: [uuid]"), live=gone).excludes.objects() == frozenset(
+        (UUID,)
+    )
+    # A declared object cannot be excluded as well.
+    with pytest.raises(PlanError) as caught:
+        planned(excluding("functions: [uuid]") + "objects: {functions: [uuid]}\n", live=objects())
+    assert caught.value.problems == (
+        "group 'all': objects declares function public.uuid(), which exclude leaves out",
+    )
+
+
+def test_a_namespace_selects_its_tables_and_objects() -> None:
+    body = KEEP_AUDIT.replace("]}\n", "], namespaces: [audit]}\n")
+    with pytest.raises(PlanError) as caught:
+        planned(body, live=objects())
+    assert caught.value.problems == (
+        (
+            "trigger public.posts.posts_log needs function audit.write_log, which exclude"
+            " leaves out; exclude trigger public.posts.posts_log too, or keep function"
+            " audit.write_log"
+        ),
+    )
+    result = planned(body.replace("]}\n", "], triggers: [posts.posts_log]}\n"), live=objects())
+    (namespace,) = (m for m in result.excludes.exclude if m.pattern == "audit")
+    assert (namespace.tables, namespace.objects) == ((LOG,), (WRITE_LOG,))
+    assert LOG in result.excludes.excluded()
+    # A group takes a namespace the same way.
+    images = "images: {logs: {include: {namespaces: [AUDIT]}, standalone: true}}\n"
+    logs = group("logs", KEEP_AUDIT + images, objects())
+    assert logs.tables == (LOG,)
+    assert WRITE_LOG in logs.objects
+
+
+def test_namespaces_need_an_engine_that_has_them() -> None:
+    flat = Catalog(
+        engine=shop().engine,
+        tables=tuple(
+            t.model_copy(update={"name": TableName.of(t.name.name), "foreign_keys": ()})
+            for t in shop().tables
+            if t.name.namespace == ("public",)
+        ),
+    )
+    body = (
+        "exclude: {namespaces: [audit], tables: [store, staff, 'dba_*']}\n"
+        "images: {a: {include: {namespaces: [public]}}, b: {include: {tables: [users]}}}\n"
+    )
+    with pytest.raises(PlanError) as caught:
+        planned(body, live=flat)
+    assert caught.value.problems[:2] == (
+        (
+            "exclude: namespaces: a fake source's tables have no namespaces; select them with"
+            " `tables`"
+        ),
+        (
+            "group 'a': include: namespaces: a fake source's tables have no namespaces; select"
+            " them with `tables`"
+        ),
+    )
+    # A source without tables has nothing to tell by.
+    empty = Catalog(engine=shop().engine, tables=())
+    assert planned("exclude: {namespaces: [audit]}\n", live=empty).tables == ()
+
+
+def test_the_plan_lists_what_exclude_matched_and_the_views_left_out() -> None:
+    staff = T("public", "staff")
+    rota = ObjectRef(kind=ObjectKind.VIEW, namespace=("public",), name="rota")
+    weekly = ObjectRef(kind=ObjectKind.MATERIALIZED_VIEW, namespace=("public",), name="weekly")
+    guess = ObjectRef(kind=ObjectKind.VIEW, namespace=("public",), name="guess")
+    python = Requirement(kind=RequirementKind.EXTENSION, name="plpython3u", version="1.0")
+    live = objects(
+        extra=(
+            # A view over a view over an excluded table goes with it; one that
+            # only seems to read the table stays, and so does an excluded view.
+            item(weekly, calls(rota)),
+            item(rota, on(staff)),
+            item(guess, on(staff, inferred=True)),
+            item(DAILY, on(staff)),
+        )
+    ).model_copy(update={"requirements": (python,)})
+    body = KEEP_AUDIT.replace(
+        "]}\n",
+        "], namespaces: [audit], triggers: [posts.posts_log], functions: [uuid, nope],"
+        " views: [daily], requirements: ['pl*']}\n",
+    )
+    result = planned(body, live=live)
+    assert result.left_out_views == (weekly, rota)
+    response = PlanResponse(outcome=Outcome.SUCCESS, plan=result)
+    lines = cli.summarize(response).splitlines()
+    assert lines[2:10] == [
+        "  exclude namespaces 'audit': 1 tables, 1 objects",
+        "  exclude functions 'uuid': function public.uuid()",
+        "  exclude functions 'nope': nothing",
+        "  exclude views 'daily': view public.daily",
+        "  exclude triggers 'posts.posts_log': trigger public.posts.posts_log",
+        "  exclude requirements 'pl*': extension plpython3u 1.0",
+        "  left out with an excluded table: materialized-view public.weekly",
+        "  left out with an excluded table: view public.rota",
+    ]
+    assert planned(KEEP_AUDIT, live=objects()).left_out_views == ()

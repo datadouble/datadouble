@@ -17,8 +17,25 @@ from datadouble.catalog import (
 )
 from datadouble.names import ColumnName, TableName
 from datadouble.resolve import ResolveError, Resolver
-from datadouble.spec import ObjectLevel, Strict, StrictKind, StrictLevel
-from datadouble.strict import Difference, Finding, Severity, check_strict, resolve_excludes
+from datadouble.spec import (
+    Exclude,
+    ObjectLevel,
+    Objects,
+    Selection,
+    SelectorKind,
+    Strict,
+    StrictKind,
+    StrictLevel,
+)
+from datadouble.strict import (
+    Difference,
+    Finding,
+    LeftOut,
+    Severity,
+    check_strict,
+    resolve_excludes,
+    resolve_selection,
+)
 from fakes import catalog, shop, table
 
 
@@ -119,10 +136,15 @@ def test_references() -> None:
 
 
 def test_excludes() -> None:
-    excludes = resolve_excludes(resolver(), ("dba_*", "audit.*", "zzz"), ("events",))
+    exclude = Exclude(tables=("dba_*", "audit.*", "zzz"))
+    excludes = resolve_excludes(resolver(), exclude, ("events",))
     assert {str(n) for n in excludes.excluded()} == {"public.dba_maint_runs", "audit.log"}
+    assert [m.kind for m in excludes.exclude] == [SelectorKind.TABLES] * 3
+    # An entry that matches nothing is recorded, and is no error.
     assert excludes.exclude[2].tables == ()
     assert {str(n) for n in excludes.structure_only_tables()} == {"public.events"}
+    assert excludes.objects() == frozenset()
+    assert excludes.requirements() == ()
 
 
 def lock_of(*tables: Table) -> CatalogLock:
@@ -138,7 +160,7 @@ def findings(
     level: StrictLevel,
     excluded: frozenset[TableName] = frozenset(),
 ) -> set[tuple[str, str, str]]:
-    report = check_strict(live, lock, excluded, Strict(data=level))
+    report = check_strict(live, lock, LeftOut(excluded), Strict(data=level))
     assert report.strict.data is level
     return {(f.difference.value, f.severity.value, f.object) for f in report.findings}
 
@@ -197,7 +219,7 @@ def test_removed_tables_and_columns_and_changed_keys_always_fail() -> None:
         ("table-changed", "fail", "public.orders"),
         ("table-removed", "fail", "public.gone"),
     }
-    report = check_strict(live, lock, frozenset(), Strict(data=StrictLevel.OFF))
+    report = check_strict(live, lock, LeftOut(), Strict(data=StrictLevel.OFF))
     assert report.failed()
     changed = next(f for f in report.findings if f.difference is Difference.COLUMN_CHANGED)
     assert changed.detail == "locked as integer (not null), now integer (null)"
@@ -221,7 +243,7 @@ def test_breaking_differences_fail_at_every_level() -> None:
     def breaks(finding: Finding) -> str | None:
         return f"it breaks {finding.object}"
 
-    report = check_strict(live, lock, frozenset(), Strict(data=StrictLevel.OFF), breaks)
+    report = check_strict(live, lock, LeftOut(), Strict(data=StrictLevel.OFF), breaks)
     assert {(f.object, f.severity.value, f.breaks) for f in report.findings} == {
         ("public.users.email", "fail", "it breaks public.users.email"),
         ("public.gone", "fail", None),
@@ -232,7 +254,7 @@ def test_breaking_differences_fail_at_every_level() -> None:
 
 def test_clean_report() -> None:
     lock = lock_of(USERS)
-    report = check_strict(catalog(USERS), lock, frozenset(), Strict())
+    report = check_strict(catalog(USERS), lock, LeftOut(), Strict())
     assert not report.failed()
     assert report.findings == ()
     assert ColumnName("id") in USERS.primary_key
@@ -252,14 +274,17 @@ def test_requirement_drift(level: StrictLevel, severity: str) -> None:
     hstore = Requirement(kind=RequirementKind.EXTENSION, name="hstore", version="1.8")
     lock = CatalogLock.of(_requiring(vector, cube))
     live = _requiring(vector.model_copy(update={"version": "0.8.7"}), hstore)
-    report = check_strict(live, lock, frozenset(), Strict(data=level))
+    report = check_strict(live, lock, LeftOut(), Strict(data=level))
     assert {(f.difference.value, f.severity.value, f.object) for f in report.findings} == {
         ("requirement-changed", "fail", "extension vector 0.8.7"),
         ("requirement-removed", "fail", "extension cube 1.5"),
         ("new-requirement", severity, "extension hstore 1.8"),
     }
     new = next(f for f in report.findings if f.difference is Difference.NEW_REQUIREMENT)
-    assert "sources.<name>.omit" in new.resolutions[1]
+    assert "exclude.requirements" in new.resolutions[1]
+    # An excluded requirement is not compared, in the lock or the live catalog.
+    quiet = check_strict(live, lock, LeftOut(requirements=frozenset({"vector", "cube"})), Strict())
+    assert [f.object for f in quiet.findings] == ["extension hstore 1.8"]
 
 
 def ref(kind: ObjectKind, name: str) -> ObjectRef:
@@ -283,7 +308,7 @@ def with_objects(*objects: SourceObject) -> Catalog:
 def object_findings(
     live: Catalog, lock: Catalog, strict: Strict, excluded: frozenset[TableName] = frozenset()
 ) -> set[tuple[str, str, str, str | None]]:
-    report = check_strict(live, CatalogLock.of(lock), excluded, strict)
+    report = check_strict(live, CatalogLock.of(lock), LeftOut(excluded), strict)
     return {
         (f.difference.value, f.severity.value, f.object, f.breaks)
         for f in report.findings
@@ -306,7 +331,7 @@ def test_object_differences_follow_each_kinds_level() -> None:
     }
     quiet = Strict(functions=ObjectLevel.OFF, triggers=ObjectLevel.OFF)
     assert object_findings(live, lock, quiet) == set()
-    report = check_strict(live, CatalogLock.of(lock), frozenset(), Strict())
+    report = check_strict(live, CatalogLock.of(lock), LeftOut(), Strict())
     assert not report.failed()
     changed = next(f for f in report.findings if f.difference is Difference.OBJECT_CHANGED)
     assert changed.ref == AUDIT
@@ -367,7 +392,7 @@ def test_inferred_edges_warn_and_never_fail() -> None:
     for level in (ObjectLevel.OFF, ObjectLevel.WARN):
         (found,) = object_findings(with_objects(trigger), lock, Strict(functions=level))
         assert found == expected
-    report = check_strict(with_objects(trigger), CatalogLock.of(lock), frozenset(), Strict())
+    report = check_strict(with_objects(trigger), CatalogLock.of(lock), LeftOut(), Strict())
     (finding,) = report.findings
     assert finding.detail.endswith(
         "; trigger public.users_audit may still need it (an inferred dependency)"
@@ -401,6 +426,76 @@ def test_the_planner_hook_judges_objects_too() -> None:
     def breaks(finding: Finding) -> str | None:
         return "a packaged table needs it" if finding.ref == AUDIT else None
 
-    report = check_strict(live, CatalogLock.of(lock), frozenset(), Strict(), breaks)
+    report = check_strict(live, CatalogLock.of(lock), LeftOut(), Strict(), breaks)
     (finding,) = report.findings
     assert (finding.severity, finding.breaks) == (Severity.FAIL, "a packaged table needs it")
+
+
+def test_excluded_objects_are_not_compared() -> None:
+    lock = with_objects(item(AUDIT), item(TOTAL), item(ACTIVE))
+    live = with_objects(item(AUDIT, "changed body"), item(ACTIVE), item(TRIGGER))
+    # A changed, a removed and a new object, all excluded: nothing differs.
+    left_out = LeftOut(objects=frozenset((AUDIT, TOTAL, TRIGGER)))
+    report = check_strict(live, CatalogLock.of(lock), left_out, Strict())
+    assert report.findings == ()
+
+
+def test_patterns_select_by_kind() -> None:
+    audit = TableName.of("audit", "log")
+    log_view = ObjectRef(kind=ObjectKind.VIEW, namespace=("audit",), name="recent")
+    overload = TOTAL.model_copy(update={"signature": "(integer)"})
+    procedure = ref(ObjectKind.PROCEDURE, "total_up")
+    postgis = Requirement(kind=RequirementKind.EXTENSION, name="postgis", version="3.6")
+    plpython = Requirement(kind=RequirementKind.EXTENSION, name="plpython3u", version="1.0")
+    found = shop().model_copy(
+        update={
+            "objects": tuple(item(r) for r in (AUDIT, TOTAL, overload, procedure, log_view)),
+            "requirements": (postgis, plpython),
+        }
+    )
+    r = Resolver(found, case_sensitive=False)
+    exclude = Exclude(
+        namespaces=("AUDIT", "nowhere"),
+        tables=("dba_*",),
+        functions=("public.total*", "total(Integer)", "audit"),
+        views=("audit",),
+        requirements=("pl*", "none"),
+    )
+    excludes = resolve_excludes(r, exclude, ())
+    by_entry = {(m.kind, m.pattern): m for m in excludes.exclude}
+    # A namespace takes its tables and its objects; one that matches nothing takes none.
+    assert by_entry[SelectorKind.NAMESPACES, "AUDIT"].tables == (audit,)
+    assert by_entry[SelectorKind.NAMESPACES, "AUDIT"].objects == (log_view,)
+    assert by_entry[SelectorKind.NAMESPACES, "nowhere"].tables == ()
+    # `functions` covers procedures, and a pattern with argument types matches them exactly.
+    assert by_entry[SelectorKind.FUNCTIONS, "public.total*"].objects == (
+        TOTAL,
+        overload,
+        procedure,
+    )
+    assert by_entry[SelectorKind.FUNCTIONS, "total(Integer)"].objects == (overload,)
+    assert by_entry[SelectorKind.FUNCTIONS, "audit"].objects == (AUDIT,)
+    # A kind matches only its own objects: no view is called `audit`.
+    assert by_entry[SelectorKind.VIEWS, "audit"].objects == ()
+    assert by_entry[SelectorKind.REQUIREMENTS, "pl*"].requirements == (plpython,)
+    assert by_entry[SelectorKind.REQUIREMENTS, "none"].requirements == ()
+    assert excludes.requirements() == (plpython,)
+    assert excludes.objects() == frozenset((log_view, TOTAL, overload, procedure, AUDIT))
+    left_out = excludes.left_out()
+    assert left_out.requirements == {"plpython3u"}
+    assert audit in left_out.tables
+    assert (left_out | LeftOut(requirements=frozenset({"postgis"}))).requirements == {
+        "plpython3u",
+        "postgis",
+    }
+    # The same patterns place tables and objects in a group, and name roots.
+    included = resolve_selection(r, Selection(tables=("users",), views=("*",)))
+    assert [(m.kind, len(m.tables), len(m.objects)) for m in included] == [
+        (SelectorKind.TABLES, 1, 0),
+        (SelectorKind.VIEWS, 0, 1),
+    ]
+    (root,) = resolve_selection(r, Objects(functions=("total_up",)))
+    assert root.objects == (procedure,)
+    assert Resolver(found, case_sensitive=True).objects({ObjectKind.FUNCTION}, "Total") == ()
+    # A table without a namespace is in none.
+    assert not r.in_namespace("*", ())

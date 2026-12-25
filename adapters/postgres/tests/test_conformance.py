@@ -73,7 +73,8 @@ sources:
       dsn:
         env: DATADOUBLE_TEST_POSTGRES_DSN
     image: PGVECTOR
-exclude: ["dba.*"]
+exclude:
+  tables: ["dba.*"]
 subset:
   unselected: none
   seeds:
@@ -274,9 +275,10 @@ def test_extensions_keep_their_versions_and_omitted_ones_go(tmp_path: Path) -> N
         settings = json.dumps(dict(source.connection))
         spec = parse_spec(
             f"name: scratch\nsources: {{app: {{engine: postgres, connection: {settings},"
-            f" image: {json.dumps(PGVECTOR)}, omit: [cube],"
+            f" image: {json.dumps(PGVECTOR)},"
             " server: {shared_preload_libraries: [pg_stat_statements]}}}\n"
             "subset: {seeds: {items: 'true', tags: 'true'}, unselected: none}\n"
+            "exclude:\n  requirements: [cube]\n"
             f"runtime: {json.dumps(runtime_for_tests())}\n"
         )
         with PostgresEngine().connect(source.connection) as session:

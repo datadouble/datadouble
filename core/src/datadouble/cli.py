@@ -34,7 +34,15 @@ from datadouble.prune import PruneTarget
 from datadouble.registry import RegistryError, installed
 from datadouble.replicate import Copy
 from datadouble.run import Stage
-from datadouble.spec import ImageFormat, ObjectLevel, Strategy, StrictKind, StrictLevel
+from datadouble.spec import (
+    ImageFormat,
+    ObjectLevel,
+    SelectorKind,
+    Strategy,
+    StrictKind,
+    StrictLevel,
+)
+from datadouble.strict import Match
 
 
 class _Arguments(argparse.Namespace):
@@ -1095,6 +1103,13 @@ def _error_lines(response: api.ErrorResponse) -> list[str]:
     return lines
 
 
+def _matched(match: Match) -> str:
+    """What an ``exclude`` entry left out: a namespace's counts, or each object or requirement."""
+    if match.kind is SelectorKind.NAMESPACES:
+        return f"{len(match.tables)} tables, {len(match.objects)} objects"
+    return ", ".join(str(found) for found in (*match.objects, *match.requirements)) or "nothing"
+
+
 def _plan_lines(response: api.PlanResponse) -> list[str]:
     planned = response.plan
     excluded = len(planned.excludes.excluded())
@@ -1105,6 +1120,12 @@ def _plan_lines(response: api.PlanResponse) -> list[str]:
         ),
     ]
     lines.extend(f"  image {g.name}: {len(g.tables)} tables" for g in planned.groups)
+    lines.extend(
+        f"  exclude {match.kind} {match.pattern!r}: {_matched(match)}"
+        for match in planned.excludes.exclude
+        if match.kind is not SelectorKind.TABLES
+    )
+    lines.extend(f"  left out with an excluded table: {view}" for view in planned.left_out_views)
     lines.extend(f"warning: {w}" for w in planned.warnings)
     return lines
 

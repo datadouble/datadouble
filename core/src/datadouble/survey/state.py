@@ -538,7 +538,7 @@ class State:
     def covering(self, table: TableKey, *, case_sensitive: bool) -> Coverage | None:
         """The table pattern whose accepted disposition ``table`` takes, if any.
 
-        A table a spec's ``exclude`` or ``structure_only`` covers only through
+        A table a spec's ``exclude.tables`` or ``structure_only`` covers only through
         a pattern has no decision of its own: it takes the pattern's, as a
         build does. Where several match, ``exclude`` wins, then the earliest
         decision. ``case_sensitive`` is the spec's setting of that name.

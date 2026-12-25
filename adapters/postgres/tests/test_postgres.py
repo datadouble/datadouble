@@ -93,7 +93,8 @@ sources:
   app:
     engine: postgres
     connection: CONNECTION
-exclude: ["items"]
+exclude:
+  tables: ["items"]
 subset:
   unselected: none
   seeds:
@@ -326,7 +327,7 @@ def test_schema_changes_after_planning_are_caught(source: PostgresScratch, tmp_p
 
 def test_excluded_parents_are_nulled(source: PostgresScratch, tmp_path: Path) -> None:
     spec = (
-        SPEC.replace('exclude: ["items"]', 'exclude: ["items", "parent"]')
+        SPEC.replace('tables: ["items"]', 'tables: ["items", "parent"]')
         .replace(
             "child.parent_id -> parent:\n      on_missing: stub",
             "child.parent_id -> parent:\n      on_missing: null",
@@ -338,7 +339,7 @@ def test_excluded_parents_are_nulled(source: PostgresScratch, tmp_path: Path) ->
 
 
 def test_corrupt_extracts_fail_to_load(source: PostgresScratch, tmp_path: Path) -> None:
-    spec = SPEC.replace('exclude: ["items"]\n', "")
+    spec = SPEC.replace('exclude:\n  tables: ["items"]\n', "")
     extracted = build(source, tmp_path, spec=spec, stages=(Stage.PLAN, Stage.EXTRACT))
     data = tmp_path / "work" / "scratch" / extracted.generation / "extract" / "data" / "app"
     for file in data.glob("*.copy"):
@@ -833,9 +834,10 @@ sources:
   app:
     engine: postgres
     connection: CONNECTION
-exclude: [items]
+exclude:
+  tables: [items]
 objects:
-  - function: public.greet
+  functions: [public.greet]
 subset:
   unselected: none
   seeds:
@@ -843,10 +845,24 @@ subset:
     clerks: "id = 1"
 images:
   billing:
-    include: ["billing.*"]
+    include:
+      tables: ["billing.*"]
+      functions: ["billing.*"]
+      views: ["billing.*"]
+      triggers: ["billing.*"]
+      types: ["billing.*"]
+      sequences: ["billing.*"]
+      events: ["billing.*"]
     standalone: true ROWS
   rest:
-    include: ["shop.*", "audit.*"]
+    include:
+      tables: ["shop.*", "audit.*"]
+      functions: ["shop.*", "audit.*"]
+      views: ["shop.*", "audit.*"]
+      triggers: ["shop.*", "audit.*"]
+      types: ["shop.*", "audit.*"]
+      sequences: ["shop.*", "audit.*"]
+      events: ["shop.*", "audit.*"]
     requires: [billing]
 anonymize:
   customers:
@@ -1093,18 +1109,20 @@ SCHEDULER_FILES = {
 }
 
 
-def install_scheduler(source: PostgresScratch) -> None:
-    """Install the extension's files on the source server, and create it in the scratch database.
+def install_extension(
+    source: PostgresScratch, extension: str, files: dict[str, str], then: str
+) -> None:
+    """Install an extension's files on the source server, and create it in the scratch database.
 
     The files go to a directory of their own in the server's data directory, found
     through ``extension_control_path`` for this session only, so nothing else on the
-    shared server sees them.
+    shared server sees them. ``then`` runs in the same session, which can see them.
     """
     with psycopg.connect(os.environ[source.variable], autocommit=True) as connection:
         found = connection.execute("SELECT pg_catalog.current_setting('data_directory')")
         (data,) = found.fetchone() or ("",)
         folder = f"{data}/dd-extension-{uuid.uuid4().hex[:12]}"
-        for name, text in SCHEDULER_FILES.items():
+        for name, text in files.items():
             encoded = base64.b64encode(text.encode()).decode()
             write = f"mkdir -p {folder}/extension && base64 -d > {folder}/extension/{name}"
             connection.execute(
@@ -1115,11 +1133,19 @@ def install_scheduler(source: PostgresScratch) -> None:
         connection.execute(
             sql.SQL("SET extension_control_path = {}").format(sql.Literal(f"$system:{folder}"))
         )
-        connection.execute("CREATE EXTENSION task_scheduler")
-        connection.execute(
-            "INSERT INTO scheduler.job (schedule, command) VALUES"
-            " ('0 * * * *', 'SELECT keep_me'), ('5 * * * *', 'SELECT not_me')"
-        )
+        connection.execute(sql.SQL("CREATE EXTENSION {}").format(sql.Identifier(extension)))
+        connection.execute(trusted(then))
+
+
+def install_scheduler(source: PostgresScratch) -> None:
+    """Install the scheduler on the source server, with two jobs besides its own."""
+    install_extension(
+        source,
+        "task_scheduler",
+        SCHEDULER_FILES,
+        "INSERT INTO scheduler.job (schedule, command) VALUES"
+        " ('0 * * * *', 'SELECT keep_me'), ('5 * * * *', 'SELECT not_me')",
+    )
 
 
 @pytest.fixture
@@ -1165,9 +1191,11 @@ SEED = "    scheduler.job: \"command LIKE '%keep%'\"\n"
 
 GROUPS = """images:
   jobs:
-    include: ["scheduler.*"]
+    include:
+      namespaces: [scheduler]
   rest:
-    include: ["public.*"]
+    include:
+      namespaces: [public]
 """
 
 
@@ -1216,18 +1244,20 @@ def test_extension_configuration_tables_are_copied(
     image, _ = unpack(tmp_path / "plain" / "store" / archive.key, tmp_path / "plain-unpacked")
     with working.restore(image, ImageFormat.PHYSICAL, tmp_path / "check" / "plain") as restored:
         assert set(restored.text_values(command)) == {"VACUUM"}
-    # Omitting the extension without excluding its table fails, saying so.
+    # Excluding the extension without excluding its table fails, saying so.
     omitting = SCHEDULED_SPEC.replace("SEEDS\n", SEED).replace(
-        "    connection: CONNECTION\n", "    connection: CONNECTION\n    omit: [task_scheduler]\n"
+        "subset:\n", "exclude:\n  requirements: [task_scheduler]\nsubset:\n"
     )
     with pytest.raises(PlanError) as caught:
         build(scheduled, tmp_path / "omitting", spec=omitting)
-    assert f"{job} is made by task_scheduler, which the copies omit" in str(caught.value.problems)
+    assert f"{job} is made by task_scheduler, which exclude leaves out" in str(
+        caught.value.problems
+    )
     # An excluded configuration table stays, as CREATE EXTENSION makes it, with only the
     # extension's own row.
     excluding = (
         SCHEDULED_SPEC.replace("SEEDS\n", "")
-        .replace("subset:\n", 'exclude: ["scheduler.job"]\nsubset:\n')
+        .replace("subset:\n", 'exclude:\n  tables: ["scheduler.job"]\nsubset:\n')
         .replace(
             "anonymize:\n  scheduler.job:\n    username:\n      expression: \"'scheduler'\"\n", ""
         )
@@ -1247,7 +1277,8 @@ sources:
   app:
     engine: postgres
     connection: CONNECTION
-exclude: ["items"]
+exclude:
+  tables: ["items"]
 subset:
   unselected: all
 store:
@@ -1307,3 +1338,84 @@ def test_replacements_are_cut_to_fit_their_column(source: PostgresScratch, tmp_p
     )
     with pytest.raises(AnonymizeError, match=outgrown):
         build(source, tmp_path / "paths", spec=LIMITED_SPEC + DOCUMENT_RULE, stages=stages)
+
+
+# An extension only functions and views use, as PL/Python is where monitoring
+# helpers are written in it. It stands in for one no working image has: nothing
+# installs it in the working clusters, so a copy can only be built without it.
+HOST_TOOLS_FILES = {
+    "host_tools.control": (
+        "comment = 'a test extension that code uses'\n"
+        "default_version = '1.0'\nrelocatable = false\nschema = pg_catalog\n"
+    ),
+    "host_tools--1.0.sql": (
+        "CREATE SCHEMA host;\n"
+        "CREATE DOMAIN host.load AS double precision;\n"
+        "CREATE FUNCTION host.load_average() RETURNS host.load\n"
+        "    LANGUAGE sql AS 'SELECT 0.5::host.load';\n"
+    ),
+}
+
+MONITORING = """
+CREATE FUNCTION public.get_load_average() RETURNS host.load
+    LANGUAGE sql AS 'SELECT host.load_average()';
+COMMENT ON FUNCTION public.get_load_average() IS 'for the monitoring agent';
+CREATE VIEW public.load_now AS SELECT host.load_average() AS load;
+CREATE FUNCTION public.shout(value text) RETURNS text LANGUAGE sql AS 'SELECT upper(value)';
+COMMENT ON FUNCTION public.shout(text) IS 'no application calls it';
+CREATE VIEW public.parents AS SELECT id FROM public.parent;
+CREATE MATERIALIZED VIEW public.child_kinds AS SELECT DISTINCT kind FROM public.child;
+CREATE INDEX child_kinds_kind ON public.child_kinds (kind);
+"""
+
+LEFT_OUT = """
+SELECT 1 FROM pg_catalog.pg_proc WHERE proname IN ('get_load_average', 'shout')
+UNION ALL
+SELECT 1 FROM pg_catalog.pg_class
+WHERE relname IN ('load_now', 'child_kinds', 'child_kinds_kind')
+UNION ALL
+SELECT 1 FROM pg_catalog.pg_extension WHERE extname = 'host_tools'
+UNION ALL
+SELECT 1 FROM pg_catalog.pg_description WHERE description = 'no application calls it'
+"""
+
+MONITORED_SPEC = """
+name: scratch
+sources:
+  app:
+    engine: postgres
+    connection: CONNECTION
+exclude:
+  tables: ["items"]
+  requirements: [host_tools]
+MORE
+subset:
+  unselected: none
+  seeds:
+    parent: "true"
+store:
+  - filesystem:
+      path: STORE
+"""
+
+
+def test_excluded_objects_are_left_out_of_copies(source: PostgresScratch, tmp_path: Path) -> None:
+    install_extension(source, "host_tools", HOST_TOOLS_FILES, MONITORING)
+    # With them excluded, and a function and a materialized view nothing needs, the
+    # copy builds without the extension and holds none of them.
+    more = (
+        "  functions: [get_load_average, 'shout(value text)']\n  views: [load_now, child_kinds]\n"
+    )
+    result = build(source, tmp_path / "left-out", spec=MONITORED_SPEC.replace("MORE\n", more))
+    assert not result.failed(), result.verification
+    (summary,) = result.images
+    working = working_databases(tmp_path / "check")
+    for image_format in (ImageFormat.LOGICAL, ImageFormat.PHYSICAL):
+        archive = next(a for a in summary.archives if a.format is image_format)
+        folder = tmp_path / f"unpacked-{image_format}"
+        image, _ = unpack(tmp_path / "left-out" / "store" / archive.key, folder)
+        scratch_folder = tmp_path / "check" / str(image_format)
+        with working.restore(image, image_format, scratch_folder) as restored:
+            assert restored.failing_rows(LEFT_OUT) == 0
+            # What the spec kept is there.
+            assert restored.failing_rows("SELECT id FROM public.parents") == 3

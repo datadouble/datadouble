@@ -13,8 +13,8 @@ A survey owns only some of a spec's settings:
 - ``extends`` and ``name``, from the size;
 - ``subset.seeds``, from the size's seeds;
 - ``subset.follow.down``, from the size's child edges, when it names any;
-- ``exclude`` and ``structure_only``, from the dispositions of tables and of
-  table patterns;
+- ``exclude.tables`` and ``structure_only``, from the dispositions of tables
+  and of table patterns;
 - ``anonymize``, from column and JSON path handling;
 - ``verify.pii_scan.allow``, from false alarms and public data that a PII scan
   finding backs;
@@ -33,7 +33,7 @@ whose layout it can't follow, such as a spec written as JSON, is written out
 again whole instead, which keeps its settings but loses its comments.
 
 Within the owned settings, entries the survey can't hold stay as written:
-short table names in ``exclude`` and ``structure_only``, patterns and short
+short table names in ``exclude.tables`` and ``structure_only``, patterns and short
 table names in ``anonymize``, ``anonymize`` tables that rewrite JSON inside JSON,
 ``allow`` entries with patterns of their own, and virtual references that
 name a parent table without its column, or several columns. The survey names tables in
@@ -42,7 +42,7 @@ full, and its entries replace written ones of the same name.
 Entries about a subject with an open proposal or question stay as written
 too, and the survey's own entries for that subject wait, so rendering before
 anyone decides never takes protection away. A size that extends another
-keeps its own ``exclude``, ``structure_only``, ``anonymize``, ``allow`` and
+keeps its own ``exclude.tables``, ``structure_only``, ``anonymize``, ``allow`` and
 ``virtual_fks`` while a proposal or question about the size is open.
 """
 
@@ -60,6 +60,7 @@ from datadouble.locales.base import Detector
 from datadouble.names import ColumnName, SpecName, check_name
 from datadouble.spec import (
     EXTENDS,
+    Exclude,
     ExpressionRule,
     Follow,
     PiiScan,
@@ -202,7 +203,7 @@ def table_key(text: str, table_parts: int, known: Known | None = None) -> TableK
 
 
 def listed(text: str, table_parts: int, known: Known | None = None) -> TableKey | PatternKey | None:
-    """The table or table pattern an ``exclude`` or ``structure_only`` entry names.
+    """The table or table pattern an ``exclude.tables`` or ``structure_only`` entry names.
 
     None for a short name, or a pattern no key can hold, which stay as written.
     """
@@ -372,7 +373,11 @@ def _json(value: object) -> JsonValue:
 
 
 def read_document(text: str, origin: str) -> dict[str, JsonValue]:
-    """A spec file's settings, as YAML reads them, in their JSON form."""
+    """A spec file's settings, as YAML reads them, in their JSON form.
+
+    A file that writes ``exclude`` as a list is refused: the survey reads and
+    writes the tables under ``exclude.tables``, and would lose the list.
+    """
     try:
         document = _json(yaml.safe_load(text))
     except (yaml.YAMLError, TypeError) as error:
@@ -382,6 +387,12 @@ def read_document(text: str, origin: str) -> dict[str, JsonValue]:
         return {}
     if not isinstance(document, dict):
         message = f"{origin} is not a mapping of spec settings"
+        raise SpecFileError(message)
+    if isinstance(document.get("exclude"), list):
+        message = (
+            f"{origin} writes `exclude` as a list; `exclude` is a mapping from a kind to its"
+            " patterns, so list each table under `exclude.tables`"
+        )
         raise SpecFileError(message)
     return document
 
@@ -395,8 +406,24 @@ def lookup(document: Mapping[str, JsonValue], path: Sequence[str]) -> JsonValue:
 
 
 def strings(value: JsonValue) -> list[str]:
-    """The strings in a list setting, such as ``exclude``."""
+    """The strings in a list setting, such as ``structure_only``."""
     return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
+
+
+EXCLUDE_TABLES: Final = ("exclude", "tables")
+"""Where a spec lists the tables it excludes."""
+
+STRUCTURE_ONLY: Final = ("structure_only",)
+"""Where a spec lists the tables it copies without rows."""
+
+TABLE_LISTS: Final = (EXCLUDE_TABLES, STRUCTURE_ONLY)
+"""The settings that list tables and table patterns, which the survey owns. The other
+kinds under ``exclude``, such as ``namespaces``, are written by hand."""
+
+
+def setting_name(path: Sequence[str]) -> str:
+    """A setting's path as people write it: ``exclude.tables``."""
+    return ".".join(path)
 
 
 # Rendered settings, with their comments
@@ -716,7 +743,7 @@ class RenderedSpec:
     def unread(self, existing: str) -> tuple[str, ...]:
         """What rendering would take out of ``existing`` that the survey has never seen.
 
-        A column's rule under ``anonymize``, or a table in ``exclude`` or
+        A column's rule under ``anonymize``, or a table in ``exclude.tables`` or
         ``structure_only``, whose subject has no decision or question at all. Drift
         proposes every entry of a file it reads, so such an entry is a hand edit made
         since, and taking it out would undo it without anyone deciding to.
@@ -725,11 +752,11 @@ class RenderedSpec:
         if not self._root(document):
             return ()
         found: list[str] = []
-        for setting in ("exclude", "structure_only"):
-            for name in strings(document.get(setting)):
+        for setting in TABLE_LISTS:
+            for name in strings(lookup(document, setting)):
                 table = listed(name, self.table_parts, self.known)
                 if table is not None and self._unrecorded(table):
-                    found.append(f"{setting} {name}")
+                    found.append(f"{setting_name(setting)} {name}")
         written = lookup(document, ("anonymize",))
         for name, columns in written.items() if isinstance(written, dict) else ():
             table = owned_table(name, columns, self.table_parts, self.known)
@@ -750,10 +777,10 @@ class RenderedSpec:
             *(() if self.follow is None else ((("subset", "follow", "down"), self.follow),)),
         )
         owned: tuple[Edit, ...] = (
-            (("exclude",), self._list("exclude", self.exclude, document) if root else None),
+            (EXCLUDE_TABLES, self._list(EXCLUDE_TABLES, self.exclude, document) if root else None),
             (
-                ("structure_only",),
-                self._list("structure_only", self.structure_only, document) if root else None,
+                STRUCTURE_ONLY,
+                self._list(STRUCTURE_ONLY, self.structure_only, document) if root else None,
             ),
             *sized,
             (("subset", "virtual_fks"), self._virtual(document) if root else None),
@@ -800,32 +827,32 @@ class RenderedSpec:
         return (path, Item("after_transform", kept) if kept else None)
 
     def _written_tables(self, document: Mapping[str, JsonValue]) -> dict[SubjectKey, list[str]]:
-        """The tables and patterns ``exclude`` and ``structure_only`` name, by current names."""
+        """The tables and patterns the file's table lists name, by current names."""
         found: dict[SubjectKey, list[str]] = {}
-        for setting in ("exclude", "structure_only"):
-            for name in strings(document.get(setting)):
+        for setting in TABLE_LISTS:
+            for name in strings(lookup(document, setting)):
                 key = listed(name, self.table_parts, self.known)
                 if key is not None:
                     found.setdefault(self._resolve(key), []).append(name)
         return found
 
     def _list(
-        self, key: str, rendered: tuple[Item, ...], document: Mapping[str, JsonValue]
+        self, path: tuple[str, ...], rendered: tuple[Item, ...], document: Mapping[str, JsonValue]
     ) -> Item | None:
         written = self._written_tables(document)
         held = {table for table in written if self._holds(table)}
         # A table in both lists is excluded, so its structure_only entry changes nothing.
         excluded: set[SubjectKey | None] = set()
-        if key == "structure_only":
+        if path == STRUCTURE_ONLY:
             excluded = {item.subject for item in self.exclude}
         kept = [
             Item(None, name)
-            for name in strings(document.get(key))
+            for name in strings(lookup(document, path))
             if (table := listed(name, self.table_parts, self.known)) is None
             or self._resolve(table) in held | excluded
         ]
         items = (*kept, *(item for item in rendered if item.subject not in held))
-        return Item(key, Section(items, sequence=True)) if items else None
+        return Item(path[-1], Section(items, sequence=True)) if items else None
 
     def _twice(self, column: ColumnKey, rule: JsonValue) -> set[SubjectKey]:
         """The paths a column's rule writes twice that nobody has decided since."""
@@ -987,7 +1014,7 @@ class RenderedSpec:
         """
         found: SubjectKey | None = None
         match where:
-            case ("exclude",) | ("structure_only",):
+            case ("exclude", "tables") | ("structure_only",):
                 found = listed(name, self.table_parts, self.known)
             case ("anonymize",):
                 found = table_key(name, self.table_parts, self.known)
@@ -1464,6 +1491,7 @@ class _UnspliceableError(Exception):
 
 _ORDERS: dict[tuple[str, ...], tuple[str, ...]] = {
     (): (EXTENDS, *Spec.model_fields),
+    ("exclude",): tuple(Exclude.model_fields),
     ("subset",): tuple(Subset.model_fields),
     ("subset", "follow"): tuple(Follow.model_fields),
     ("verify",): tuple(Verify.model_fields),

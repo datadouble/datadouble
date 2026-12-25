@@ -33,7 +33,14 @@ from pydantic import BaseModel, ConfigDict
 from pymssql import Connection
 
 from datadouble import progress
-from datadouble.catalog import Column, ColumnKind, ObjectKind, Requirement, SourceObject
+from datadouble.catalog import (
+    Column,
+    ColumnKind,
+    ObjectKind,
+    ObjectRef,
+    Requirement,
+    SourceObject,
+)
 from datadouble.engine import (
     EngineError,
     RestoredImage,
@@ -358,8 +365,9 @@ _PHASES: dict[ObjectKind, Phase] = {
 class LeftOut:
     """What a group's database leaves out of its schema.
 
-    Only a standalone group's leaves anything out besides what needs a
-    table it does not have.
+    Every group's leaves out the objects ``exclude`` names. Only a standalone
+    group's leaves anything else out besides what needs a table it does not
+    have.
     """
 
     objects: frozenset[tuple[Phase, str]] = frozenset()
@@ -371,17 +379,23 @@ class LeftOut:
     """Pulled-in tables without rows, which foreign keys may not point at."""
 
     @classmethod
-    def of(cls, objects: Iterable[SourceObject], group: PlannedGroup) -> Self:
-        """What ``group``'s database leaves out of the catalog's ``objects``."""
+    def of(
+        cls, objects: Iterable[SourceObject], group: PlannedGroup, excluded: Iterable[ObjectRef]
+    ) -> Self:
+        """What ``group``'s database leaves out: ``excluded``, and of ``objects`` if standalone."""
+
+        def named(refs: Iterable[ObjectRef]) -> frozenset[tuple[Phase, str]]:
+            return frozenset(
+                (_PHASES[ref.kind], object_name(ref.namespace[-1], ref.name))
+                for ref in refs
+                if ref.kind in _PHASES
+            )
+
         if not group.standalone:
-            return cls()
+            return cls(named(excluded))
         wanted = frozenset(group.objects)
         return cls(
-            frozenset(
-                (_PHASES[item.ref.kind], object_name(item.ref.namespace[-1], item.ref.name))
-                for item in objects
-                if item.ref not in wanted and item.ref.kind in _PHASES
-            ),
+            named(excluded) | named(item.ref for item in objects if item.ref not in wanted),
             frozenset(str(table) for table in group.rowless()),
         )
 
@@ -694,7 +708,11 @@ class MssqlWorking:
                 _configure(connection, index.database, schema)
                 for hook in hooks:
                     _execute(connection, "a before_load hook", hook.sql)
-                builder = _Builder(connection, schema, LeftOut.of(plan.catalog.objects, group))
+                builder = _Builder(
+                    connection,
+                    schema,
+                    LeftOut.of(plan.catalog.objects, group, plan.excludes.objects()),
+                )
                 builder.tables(members)
                 loaded = list(group_sources(group, index, extract))
                 for folder, table in progress.each("loading table", loaded, lambda f: f[1].table):

@@ -55,7 +55,7 @@ CAPABILITIES = Capabilities(
 )
 NOW = dt.datetime(2026, 11, 11, 12, 30, 15, 999, tzinfo=dt.UTC)
 HEADER = "name: shop\nsources: {app: {engine: fake}}\n"
-CYCLE_FREE = 'exclude: ["store", "staff", "dba_*", "audit.*"]\n'
+CYCLE_FREE = 'exclude: {tables: ["store", "staff", "dba_*", "audit.*"]}\n'
 
 
 def planned(
@@ -216,7 +216,7 @@ def test_strict_failures_stop_planning() -> None:
     )
     relaxed = planned("strict: {data: off}", live=live, lock=shop(), options=PlanOptions(now=NOW))
     assert any("new-table public.secrets" in w for w in relaxed.warnings)
-    excluded = planned('exclude: ["secrets"]', live=live, lock=shop())
+    excluded = planned('exclude: {tables: ["secrets"]}', live=live, lock=shop())
     assert TableName.of("public", "secrets") in excluded.excludes.excluded()
     overridden = planned(
         live=live,
@@ -328,13 +328,14 @@ def test_object_changes_warn_and_removing_what_a_trigger_calls_fails() -> None:
 
 
 def test_excluded_parents_need_fallbacks() -> None:
-    reasons = problems('exclude: ["users"]')
+    reasons = problems('exclude: {tables: ["users"]}')
     assert any(
         "references public.users (posts_user_id_fkey), which is excluded" in p for p in reasons
     )
     result = planned(
         """
-exclude: ["users"]
+exclude:
+  tables: ["users"]
 subset:
   edges:
     posts.user_id -> users:
@@ -425,7 +426,8 @@ subset:
 def test_references_of_excluded_tables_name_the_table() -> None:
     reasons = problems(
         """
-exclude: ["comments"]
+exclude:
+  tables: ["comments"]
 subset:
   edges:
     comments -> posts:
@@ -508,7 +510,8 @@ subset:
 def test_seeds() -> None:
     reasons = problems(
         """
-exclude: ["dba_*"]
+exclude:
+  tables: ["dba_*"]
 structure_only: ["events"]
 subset:
   seeds:
@@ -528,9 +531,11 @@ def test_groups() -> None:
         + """
 images:
   people:
-    include: ["users"]
+    include:
+      tables: ["users"]
   content:
-    include: ["posts", "comments", "categories"]
+    include:
+      tables: ["posts", "comments", "categories"]
     requires: [people]
 subset:
   edges:
@@ -558,18 +563,23 @@ def test_groups_without_requires_fail() -> None:
         + """
 images:
   base:
-    include: ["users"]
+    include:
+      tables: ["users"]
   people:
-    include: ["users"]
+    include:
+      tables: ["users"]
     requires: [base]
   other:
-    include: ["events"]
+    include:
+      tables: ["events"]
     requires: [base]
   content:
-    include: ["posts", "categories", "comments"]
+    include:
+      tables: ["posts", "categories", "comments"]
     requires: [people, other]
   orphans:
-    include: ["comments"]
+    include:
+      tables: ["comments"]
 subset:
   edges:
     comments.editor_id -> users:
@@ -588,7 +598,8 @@ def test_anonymization_rules() -> None:
     caps = CAPABILITIES.model_copy(update={"expressions": False})
     reasons = problems(
         """
-exclude: ["dba_*"]
+exclude:
+  tables: ["dba_*"]
 anonymize:
   dba_maint_runs:
     id:
@@ -958,7 +969,8 @@ verify:
   assertions:
     - name: none
       sql: "SELECT 1 WHERE false"
-exclude: ["dba_*"]
+exclude:
+  tables: ["dba_*"]
 """
     )
     assert [(str(a.column), a.patterns) for a in result.pii_allow] == [
@@ -1040,7 +1052,9 @@ def test_complete_engines_need_every_table_selected_or_excluded() -> None:
     assert caught.value.problems == ("public.tmp is neither selected nor excluded",)
     chosen = plan(
         parse_spec(
-            HEADER + "strict: {data: off}\nexclude: [tmp]\nsubset: {seeds: {avatars: '-type f'}}"
+            HEADER
+            + "strict: {data: off}\nexclude: {tables: [tmp]}\n"
+            + "subset: {seeds: {avatars: '-type f'}}"
         ),
         one(tree),
         None,
@@ -1059,7 +1073,7 @@ def test_paths_from_names_a_kept_column() -> None:
         (ColumnName("note"),),
         "{note}",
     )
-    assert problems(files + 'exclude: ["users", "posts", "comments"]\n') == (
+    assert problems(files + 'exclude: {tables: ["users", "posts", "comments"]}\n') == (
         "files.paths_from names public.users, which is excluded",
     )
 
@@ -1105,28 +1119,63 @@ def test_plan_error_message() -> None:
     assert PlanError(("a", "b")).__notes__ == ["a", "b"]
 
 
-def test_omitted_requirements() -> None:
+def without(requirements: str) -> str:
+    """``CYCLE_FREE`` with requirements to exclude too."""
+    return CYCLE_FREE.replace("]}\n", f"], requirements: [{requirements}]}}\n")
+
+
+def test_excluded_requirements() -> None:
     vector = Requirement(kind=RequirementKind.EXTENSION, name="vector", version="0.8.2")
     cube = Requirement(kind=RequirementKind.EXTENSION, name="cube", version="1.5")
     live = shop().model_copy(update={"requirements": (vector, cube)})
 
-    def plan_omitting(names: str) -> Plan:
-        spec = quiet(
-            parse_spec(
-                f"name: shop\nsources: {{app: {{engine: fake, omit: [{names}]}}}}\n" + CYCLE_FREE
-            )
-        )
+    def plan_without(names: str) -> Plan:
+        spec = quiet(parse_spec(HEADER + without(names)))
         return plan(spec, one(live), CatalogLock.of(live), CAPABILITIES, PlanOptions(now=NOW))
 
-    result = plan_omitting("vector")
+    result = plan_without("vector")
     assert result.omitted == (vector,)
     assert result.catalog.requirements == (cube,)
+    assert result.sources[0].requirements == (cube,)
+    # An entry is a pattern, and one that matches nothing is no problem: the
+    # source may have dropped what it named.
+    several = plan_without("'*e*', nope")
+    assert several.omitted == (vector, cube)
+    matched = {m.pattern: m.requirements for m in several.excludes.exclude if m.requirements}
+    assert matched == {"*e*": (vector, cube)}
+
+
+def test_strict_mode_does_not_compare_what_is_excluded() -> None:
+    vector = Requirement(kind=RequirementKind.EXTENSION, name="vector", version="0.8.2")
+    stamp = SourceObject(
+        ref=ObjectRef(kind=ObjectKind.FUNCTION, namespace=("public",), name="stamp"),
+        fingerprint="sha256:1",
+    )
+    locked = shop().model_copy(update={"requirements": (vector,), "objects": (stamp,)})
+    # Since the lock, the source dropped an excluded table, function and extension.
+    live = locked.model_copy(
+        update={
+            "tables": tuple(t for t in locked.tables if t.name.name != "staff"),
+            "requirements": (),
+            "objects": (),
+        }
+    )
+    body = without("vector").replace("]}\n", "], functions: [stamp]}\n")
+    result = planned(body, live=live, lock=locked)
+    assert result.strict is not None
+    assert result.strict.findings == ()
+    # Without the entries, each is a difference from the lock.
     with pytest.raises(PlanError) as caught:
-        plan_omitting("vector, nope")
-    assert "sources.app.omit names 'nope', which the source does not use" in caught.value.problems
+        planned(CYCLE_FREE.replace('"staff", ', ""), live=live, lock=locked)
+    assert caught.value.strict is not None
+    assert {f.difference.value for f in caught.value.strict.findings} == {
+        "table-removed",
+        "requirement-removed",
+        "object-removed",
+    }
 
 
-def test_tables_an_omitted_requirement_makes_must_be_excluded() -> None:
+def test_tables_an_excluded_requirement_makes_must_be_excluded() -> None:
     cron = Requirement(kind=RequirementKind.EXTENSION, name="pg_cron", version="1.6")
     base = shop().model_copy(update={"requirements": (cron,)})
     tables = tuple(
@@ -1138,17 +1187,15 @@ def test_tables_an_omitted_requirement_makes_must_be_excluded() -> None:
     assert live.fingerprint() != base.fingerprint()
 
     def plan_with(excludes: str) -> Plan:
-        spec = quiet(
-            parse_spec("name: shop\nsources: {app: {engine: fake, omit: [pg_cron]}}\n" + excludes)
-        )
+        spec = quiet(parse_spec(HEADER + excludes))
         return plan(spec, one(live), CatalogLock.of(live), CAPABILITIES, PlanOptions(now=NOW))
 
-    assert plan_with(CYCLE_FREE).omitted == (cron,)
+    assert plan_with(without("pg_cron")).omitted == (cron,)
     with pytest.raises(PlanError) as caught:
-        plan_with(CYCLE_FREE.replace('"staff", ', ""))
+        plan_with(without("pg_cron").replace('"staff", ', ""))
     (staff,) = (t.name for t in tables if t.name.name == "staff")
     assert (
-        f"{staff} is made by pg_cron, which the copies omit, so they have no such table;"
+        f"{staff} is made by pg_cron, which exclude leaves out, so copies have no such table;"
         " exclude it too"
     ) in caught.value.problems
 
@@ -1438,35 +1485,14 @@ def test_sources_share_the_engines_compatibility_line() -> None:
     assert two(versions=("8.0.40", "8.4.3")).sources
 
 
-def test_each_source_omits_its_own_requirements() -> None:
+def test_one_entry_excludes_a_requirement_from_every_source() -> None:
     vector = Requirement(kind=RequirementKind.EXTENSION, name="vector", version="0.8")
     first = shop().model_copy(update={"requirements": (vector,)})
     second = warehouse().model_copy(update={"requirements": (vector,)})
-    spec = quiet(
-        parse_spec(
-            "name: shop\nsources: {app: {engine: fake, omit: [vector]},"
-            " warehouse: {engine: fake, omit: [vector]}}\n" + CYCLE_FREE
-        )
-    )
-    sources = (*one(first, "app"), *one(second, "warehouse"))
-    result = plan(spec, sources, CatalogLock.of(merge(sources)), SEVERAL, PlanOptions(now=NOW))
+    result = two(first=first, second=second, header=TWO.replace(CYCLE_FREE, without("vector")))
     assert result.omitted == (vector,)
     assert result.catalog.requirements == ()
-
-
-def test_databases_without_tables_collide_and_problems_come_together() -> None:
-    with pytest.raises(PlanError) as caught:
-        two(versions=("17.4", "18.1"), namespaces=(("public", "shared"), ("warehouse", "shared")))
-    assert caught.value.problems == (
-        (
-            "shared is in sources app and warehouse; one working server holds every source,"
-            " so database names must not repeat across sources"
-        ),
-        (
-            "the sources run different version lines (app 17.4, warehouse 18.1); one working"
-            " server cannot hold them all, so every source must share a line"
-        ),
-    )
+    assert [s.requirements for s in result.sources] == [(), ()]
 
 
 def test_the_sources_agree_on_requirements() -> None:
@@ -1481,22 +1507,9 @@ def test_the_sources_agree_on_requirements() -> None:
         "extension vector is at version 0.8 in source app and 0.7 in source warehouse;"
         " one working server provides one version, so the sources must agree"
     )
-    with pytest.raises(PlanError) as caught:
-        two(
-            first=shop().model_copy(update={"requirements": (vector,)}),
-            second=warehouse().model_copy(update={"requirements": (vector,)}),
-            header="name: shop\nsources: {app: {engine: fake, omit: [vector]},"
-            " warehouse: {engine: fake}}\n" + CYCLE_FREE,
-        )
-    assert caught.value.problems == (
-        (
-            "source app omits extension vector, which source warehouse uses; one working"
-            " server holds every source, so omit it in every source that uses it, or in none"
-        ),
-    )
 
 
-def test_strict_mode_names_the_source_that_uses_a_requirement() -> None:
+def test_a_new_requirement_of_one_source_fails_strict_mode() -> None:
     vector = Requirement(kind=RequirementKind.EXTENSION, name="vector", version="0.8")
     second = warehouse().model_copy(update={"requirements": (vector,)})
     with pytest.raises(PlanError) as caught:
@@ -1506,8 +1519,6 @@ def test_strict_mode_names_the_source_that_uses_a_requirement() -> None:
         )
     assert caught.value.strict is not None
     (finding,) = caught.value.strict.findings
-    assert "leave it out with `sources.warehouse.omit`, then re-lock with `datadouble lock`" in (
-        finding.resolutions
-    )
+    assert "leave it out with `exclude.requirements`" in finding.resolutions
     result = two(second=second)
     assert [s.requirements for s in result.sources] == [(), (vector,)]
