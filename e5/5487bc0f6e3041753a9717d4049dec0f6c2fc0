@@ -1,0 +1,27 @@
+.github/workflows/ci.yml
+  s_e0244d84e5e0d9::t_e079356e8afce0 715
+.github/workflows/codeql.yml
+  s_e0244d84e5e0d9::t_a89fea8b6eda22 47,53
+.github/workflows/docs.yml
+  s_e0244d84e5e0d9::t_e61b44069f27f3 51
+.github/workflows/scorecards.yml
+  s_e0244d84e5e0d9::t_2d3d6376a42aa4 59
+.github/workflows/snyk.yml
+  s_e0244d84e5e0d9::t_4861073c9b25d5 75
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "e55487bc0f6e3041753a9717d4049dec0f6c2fc0",
+  "prompts": {},
+  "sessions": {
+    "s_e0244d84e5e0d9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3304f72f-ae26-4d49-90f1-c4bc913e54c0",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
