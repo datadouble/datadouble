@@ -1,0 +1,21 @@
+pyproject.toml
+  s_e0244d84e5e0d9::t_cb94a2cf9b3cb3 103
+uv.lock
+  s_e0244d84e5e0d9::t_65328f26ffff23 844,2334,2336,2338
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "0cd190d359707528e256bcd9669f2f7af13f336f",
+  "prompts": {},
+  "sessions": {
+    "s_e0244d84e5e0d9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3304f72f-ae26-4d49-90f1-c4bc913e54c0",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
