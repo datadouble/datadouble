@@ -126,6 +126,13 @@ load, and the error shows the shape to use.
   a table in an excluded namespace. A spec file whose `exclude` is a list is
   refused, with the shape to use.
 
+### Security
+
+- **Starlette 1.11.2.** 1.10.0 has two advisories for allocating resources
+  without limits (SNYK-PYTHON-STARLETTE-24583851 and
+  SNYK-PYTHON-STARLETTE-24633707). The refine session's server runs on
+  Starlette.
+
 ## [0.3.4] - 2026-12-17
 
 The survey proposes judge rules for a JSON column's paths only, and only
