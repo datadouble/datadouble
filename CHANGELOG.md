@@ -126,6 +126,10 @@ load, and the error shows the shape to use.
   a table in an excluded namespace. A spec file whose `exclude` is a list is
   refused, with the shape to use.
 
+- **Newer dependencies:** Faker 40.83, boto3 1.45.8, elastic-transport
+  9.6.2, pymssql 2.4.8, PyYAML 6.0.5 and redis 8.2.1; uv 0.14.0 in the
+  image; and newer development tools, test services and GitHub Actions.
+
 ### Security
 
 - **Starlette 1.11.2.** 1.10.0 has two advisories for allocating resources

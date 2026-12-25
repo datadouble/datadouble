@@ -13,7 +13,7 @@ authors = [{ name = "Tight Line LLC" }]
 requires-python = ">=3.13"
 dependencies = [
     "cryptography>=51.0.1",
-    "faker>=40.69.0",
+    "faker>=40.83.0",
     "pyjwt[crypto]>=2.15.1",
     "pydantic>=2.11",
     "pyyaml>=6.0.3",
