@@ -104,7 +104,7 @@ dev = [
     "pytest-xdist>=3.9.0",
 ]
 docs = ["zensical>=0.1.7"]
-screenshots = ["pillow>=11.3", "playwright>=1.56"]
+screenshots = ["pillow>=11.3", "playwright>=1.66.1"]
 
 [tool.ruff]
 target-version = "py313"
