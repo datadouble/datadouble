@@ -1,0 +1,111 @@
+.github/dependabot.yml
+  s_41bda92defa539::t_b2a52b9930b371 37
+.github/workflows/pr-images.yml
+  s_41bda92defa539::t_b822d700cdf982 166-253
+CHANGELOG.md
+  s_41bda92defa539::t_145b4f35c11cab 10-54
+README.md
+  s_41bda92defa539::t_4d095bcddbf0fc 36-58,82-83
+adapters/mysql/src/datadouble_mysql/profile.py
+  s_41bda92defa539::t_b0e83d9126afdb 14-18,22,28-37,43-44,50-52,80-82,86-95,97-100,102-121,151-158,160-258,309-310,313-330
+adapters/mysql/tests/test_mysql_profile.py
+  s_41bda92defa539::t_9d78769227dc50 10,15-21,25,131-218
+adapters/postgres/src/datadouble_postgres/profile.py
+  s_41bda92defa539::t_4a26c13812eb1d 15-19,23,28,31-32,85-90,101-107,109-111,116-119,121-134,141-162,189,191,199-206,208-232,283-287,289,291-292
+  s_41bda92defa539::t_6bf34ea45fa631 207
+adapters/postgres/src/datadouble_postgres/source.py
+  s_41bda92defa539::t_d508b1b40f2500 401-414
+adapters/postgres/tests/test_profile.py
+  s_41bda92defa539::t_2329b98d0d2679 19,158-168,179-216
+conftest.py
+  s_41bda92defa539::t_4298baf0c66c8e 21-32
+core/pyproject.toml
+  s_41bda92defa539::t_999b4a78cae789 43-46
+core/src/datadouble/api.py
+  s_41bda92defa539::t_6ceb8af305c698 298-300,901-903
+core/src/datadouble/classify.py
+  s_41bda92defa539::t_ea12fafee12f48 1-519
+core/src/datadouble/classify_openai.py
+  s_41bda92defa539::t_cefa8e4a924ac5 1-225
+core/src/datadouble/cli.py
+  s_41bda92defa539::t_7b8eb3d0db9c8a 227-231,236
+core/src/datadouble/discover.py
+  s_41bda92defa539::t_4f2baf1fd86add 26,29,31,41,44-60,65-66,75,108-121,344-393,410-420,435-436,504-505,526-543,701-719,744-766,769-771,849-903,926-935,970-971,975,978,993-996,1012,1014,1019-1047,1053-1054,1057-1058,1064-1065,1067-1106,1108-1193,1195-1218,1221-1300,1476-1477,1481,1483-1484,1486-1562,1564-1621,1677-1678,1685-1695,1711-1722,1729-1730,1804,1851-1880,1895,1898,1904-1955,2048-2064,2099-2109,2136-2197
+  s_41bda92defa539::t_d249947feec362 190,218,1424
+core/src/datadouble/engine.py
+  s_41bda92defa539::t_2e0f27bf8b9ad4 396-418,432-433,436-447
+core/src/datadouble/registry.py
+  s_41bda92defa539::t_32b81ced5c06be 9-10,22,49-51,83-91,135-137,145
+core/src/datadouble/spec.py
+  s_41bda92defa539::t_170aa7f56a2f5d 999-1010,1518-1519
+core/tests/test_classify.py
+  s_41bda92defa539::t_c641998980cb9b 1-675
+core/tests/test_classify_openai.py
+  s_41bda92defa539::t_7a3f75de3a1276 1-229
+core/tests/test_discover.py
+  s_41bda92defa539::t_3ffce4c9caa9f9 35-36,241-246,263,267-277,314,1074
+  s_41bda92defa539::t_31ab2886159e8a 827-841
+core/tests/test_judge.py
+  s_41bda92defa539::t_9035dd75beedb4 1-359
+docs/agent-skills.md
+  s_41bda92defa539::t_9eddc022b26054 165-169
+docs/anonymization.md
+  s_41bda92defa539::t_353968671992c5 1004
+docs/decisions.md
+  s_41bda92defa539::t_f3e021da98379d 2593-2594,2600,2648-2665
+docs/index.md
+  s_41bda92defa539::t_9c7be568dfb960 111-117,157-159
+docs/using/agent-skills.md
+  s_41bda92defa539::t_3a645ee4fbc723 34
+docs/using/ai-assisted-discovery.md
+  s_41bda92defa539::t_d4e1a6e9c7bb29 1-277
+docs/using/choosing-models.md
+  s_41bda92defa539::t_d0c82cc4771898 1-414
+docs/using/cli-reference.md
+  s_41bda92defa539::t_83448d33c43682 89
+docs/using/discover.md
+  s_41bda92defa539::t_12cee6f93e92c5 23-28,212-257,267-268,439-455,462-466,485,497,499
+docs/using/index.md
+  s_41bda92defa539::t_b3ed37060f7335 22-24
+docs/using/spec-reference.md
+  s_41bda92defa539::t_aee68673b3a5c9 44,116-123
+images/span-model/Dockerfile
+  s_41bda92defa539::t_1892ff24f8dab5 1-44
+images/span-model/requirements.txt
+  s_41bda92defa539::t_50a2f162e00d08 1-5
+images/span-model/server.py
+  s_41bda92defa539::t_88273536e22ad9 1-148
+pyproject.toml
+  s_41bda92defa539::t_18802622383034 122-129
+  s_41bda92defa539::t_567b10870f6c0e 19
+skills/datadouble-discover/SKILL.md
+  s_41bda92defa539::t_c043df4f1b0a9b 3,16-50,89-124
+skills/datadouble-pipeline/SKILL.md
+  s_41bda92defa539::t_c22f56c5651ec7 74-78
+skills/datadouble-sensitive-data/SKILL.md
+  s_41bda92defa539::t_c4b4adbe624b7f 130-141
+skills/datadouble-spec/SKILL.md
+  s_41bda92defa539::t_6044009eb1021f 14-16
+zensical.toml
+  s_41bda92defa539::t_a640ceee57dedd 36-37
+scripts/check_source.py
+  s_41bda92defa539::t_ef54fa28623a13 9-10,38-40
+tests/scripts/test_check_source.py
+  s_41bda92defa539::t_c908e613caf135 74-75,82-83
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "a5b4e95cdb5dff65f237d7f27f0bca240c6d58a4",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nmarden@avvo.com>"
+    }
+  }
+}

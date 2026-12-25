@@ -1,0 +1,34 @@
+docs/using/survey-and-refine.md
+  s_41bda92defa539::t_5bc94823a7d500 408,583-587,594-595,645-646
+  s_41bda92defa539::t_4e3eb65ef7d999 378-384,409,554-557,568-573
+  s_41bda92defa539::t_24cb09206d8cb5 558
+CHANGELOG.md
+  s_41bda92defa539::t_bbc85daa8ff1b2 53-54
+  s_41bda92defa539::t_b9edd5bc46dcd1 161-162
+  s_41bda92defa539::t_32f872d8b18282 61-69
+  s_41bda92defa539::t_98b3d74a63310c 52
+  s_41bda92defa539::t_e8cd7c301c8856 13-15,17,19-36,38-42,55-56,58-60,70-119,126-147,156,158-159,167,169-175
+  s_41bda92defa539::t_70cf9ff7ef7df9 148-155,157
+  s_41bda92defa539::t_5507862703ccc7 120
+  s_41bda92defa539::t_e9a7f1187a65e9 51
+  s_41bda92defa539::t_4c86523281c4cd 166
+  s_41bda92defa539::t_209d569875c372 43-50,121-125,160,163-165,176-177
+docs/concepts.md
+  s_41bda92defa539::t_31a74eb49b6ae0 343
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.3",
+  "base_commit_sha": "16d7d3bef4fa318964a23bf2579a8c2e21007718",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}

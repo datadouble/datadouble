@@ -1,0 +1,23 @@
+pyproject.toml
+  s_41bda92defa539::t_567b10870f6c0e 19
+scripts/check_source.py
+  s_41bda92defa539::t_ef54fa28623a13 9-10,38-40
+tests/scripts/test_check_source.py
+  s_41bda92defa539::t_c908e613caf135 74-75,82-83
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "00cbf8a4bad74da7375f6ac0620fc0c193af360e",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nmarden@avvo.com>"
+    }
+  }
+}

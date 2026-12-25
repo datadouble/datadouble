@@ -1,0 +1,39 @@
+TESTING.md
+  s_41bda92defa539::t_690e46d31f8b11 77,95-96,98-105
+adapters/mysql/tests/test_mysql.py
+  s_41bda92defa539::t_c591c144939bcc 460-461
+conftest.py
+  s_41bda92defa539::t_f4f0b86355ff71 6-8,36-66
+docs/decisions.md
+  s_41bda92defa539::t_00c1bccc24420a 2756-2767
+docs/how-our-ci-works.md
+  s_41bda92defa539::t_f2fd0a077c38d1 149-169
+pyproject.toml
+  s_41bda92defa539::t_9146182b45eb69 104,347
+scripts/integration.sh
+  s_41bda92defa539::t_ac0615883563b7 36,57,66-71,83,106
+tests/integration-groups.txt
+  s_41bda92defa539::t_302a454d36c015 6-8,13-24
+tests/scripts/test_integration_groups.py
+  s_41bda92defa539::t_e103cc68a9ca40 31,57,59-63,81
+tests/scripts/test_shard.py
+  s_41bda92defa539::t_ca12431e2dbcd6 89-99
+uv.lock
+  s_41bda92defa539::t_a6cd3e8ac44861 2,765,806,836-844,1654-1666
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "096909193042742be7bb9049d3ae6ae47711f560",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}

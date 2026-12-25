@@ -1,0 +1,45 @@
+CHANGELOG.md
+  s_41bda92defa539::t_60308de7f9713a 213-230
+README.md
+  s_41bda92defa539::t_f83e2e0dc592ac 7-63,65-113,138-154,181-190,192,202
+docs/architecture.md
+  s_41bda92defa539::t_97aba774dff2e4 6-7,42-59
+docs/concepts.md
+  s_41bda92defa539::t_8e66827eed146b 1-393
+docs/index.md
+  s_41bda92defa539::t_68da1b432c7513 11,14-97,99-173,180-181
+docs/llms.txt
+  s_41bda92defa539::t_61eb1ea69aacde 1-41
+docs/project/screenshots.md
+  s_41bda92defa539::t_475ebb6fa44695 1-66
+docs/using/index.md
+  s_41bda92defa539::t_21e750d55c0c97 1,3-5,7-11,13,15-17,21-25,27,30-32,37-38,42-43,49-56
+docs/using/quickstart.md
+  s_41bda92defa539::t_58e98af3bc9fc2 22-28,665-666
+docs/using/survey-and-refine.md
+  s_41bda92defa539::t_24cb09206d8cb5 1-686
+skills/datadouble-pipeline/SKILL.md
+  s_41bda92defa539::t_458ffc1ccfc28c 84-85
+skills/datadouble-refine/SKILL.md
+  s_41bda92defa539::t_a93e4d2affbf81 17-20
+skills/datadouble-survey/SKILL.md
+  s_41bda92defa539::t_53aaecf5c30dbb 19-22
+zensical.toml
+  s_41bda92defa539::t_69925cef4a0a90 19-23,25,31,37-56,63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.3",
+  "base_commit_sha": "2c4252f5805bece262f84ccd04ecea601d99bbb3",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}

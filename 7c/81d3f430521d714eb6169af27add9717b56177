@@ -1,0 +1,37 @@
+CHANGELOG.md
+  s_41bda92defa539::t_3bad5bb7a65f2f 55-70
+adapters/docker/src/datadouble_docker/runtime.py
+  s_41bda92defa539::t_93ebe5ebd0bbf4 20-24,36,45-46,51-52,147-177,179-180,213-214
+adapters/docker/tests/test_docker_runtime.py
+  s_41bda92defa539::t_59e8fb75da9516 11,16-18,113-177
+adapters/kubernetes/src/datadouble_kubernetes/runtime.py
+  s_41bda92defa539::t_3f610ec60a4ad1 35-41,67,74-75,85-86,130-133,184,187,191,193,254,264-284,309-314,316-320,322,325-326,370-378
+adapters/kubernetes/tests/test_kubernetes_runtime.py
+  s_41bda92defa539::t_28814ad932ed77 22,76-80,133-134,200-209,382-458
+core/src/datadouble/runtime.py
+  s_41bda92defa539::t_b0da7ceb5cb767 17-24,30-31,33-36,56,58,118-122,172-224
+core/tests/test_runtime.py
+  s_41bda92defa539::t_41069d3db74ae8 12,17,19,51-93
+docs/architecture.md
+  s_41bda92defa539::t_b13c57f736487d 1152-1166
+docs/decisions.md
+  s_41bda92defa539::t_2e5241e5f4a7a4 853-854,2668-2677
+skills/datadouble-build/SKILL.md
+  s_41bda92defa539::t_c729bfe38a3732 127-131
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "7c81d3f430521d714eb6169af27add9717b56177",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nmarden@avvo.com>"
+    }
+  }
+}

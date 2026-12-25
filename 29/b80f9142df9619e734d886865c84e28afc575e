@@ -1,0 +1,23 @@
+adapters/oracle/src/datadouble_oracle/script.py
+  s_41bda92defa539::t_138c72a0b562b6 118-181,277-309,386,389,424
+adapters/oracle/src/datadouble_oracle/server.py
+  s_41bda92defa539::t_0fa1b402107c5d 44-46,49
+adapters/oracle/tests/test_oracle_units.py
+  s_41bda92defa539::t_c0da549eaa9853 46,409-455
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "29b80f9142df9619e734d886865c84e28afc575e",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}

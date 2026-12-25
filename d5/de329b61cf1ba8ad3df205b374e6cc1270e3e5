@@ -1,0 +1,113 @@
+CHANGELOG.md
+  s_41bda92defa539::t_1730c08d945598 13-37
+adapters/mysql/src/datadouble_mysql/profile.py
+  s_41bda92defa539::t_cd2129ad352334 293-312
+adapters/mysql/tests/test_mysql_profile.py
+  s_41bda92defa539::t_7707f5f2b464af 43,130-144
+adapters/postgres/src/datadouble_postgres/profile.py
+  s_41bda92defa539::t_2568be0df8448c 270-292
+adapters/postgres/tests/test_profile.py
+  s_41bda92defa539::t_70f3ec11932c1e 30,136-150
+core/src/datadouble/engine.py
+  s_41bda92defa539::t_80d1a74f7e3a84 460-473
+core/src/datadouble/survey/assistant.py
+  s_41bda92defa539::t_78af1abeefc9ce 36,218-222,240-241,437
+core/src/datadouble/survey/budgets.py
+  s_41bda92defa539::t_d1f823f38c0f24 194-203
+core/src/datadouble/survey/drift.py
+  s_41bda92defa539::t_348f3dcca40766 248-256
+core/src/datadouble/survey/first.py
+  s_41bda92defa539::t_47ba4b36edda2a 60,93,98,103,106-107,357,361,559-567,666-680,754,756,764,766-767,771-784,787-791,794-865
+core/src/datadouble/survey/keys.py
+  s_41bda92defa539::t_2937602079e646 264-272
+core/src/datadouble/survey/mcp_server.py
+  s_41bda92defa539::t_cbbafa97e060e3 421-433,767
+core/src/datadouble/survey/model.py
+  s_41bda92defa539::t_e35d2c9e67e495 41,64,67,125-133,155-157,183-185,491-556,642-645,661,711-713,804-810,859,910-911
+core/src/datadouble/survey/profiling.py
+  s_41bda92defa539::t_0d62b72f6ee9e2 94,494-513,536-537,873-878,1587-1727,2331,2334,2345,2361
+core/src/datadouble/survey/render.py
+  s_41bda92defa539::t_7185527eaae801 15,24-27,61-70,639-640,687,693-695,1156,1334
+core/src/datadouble/survey/roots.py
+  s_41bda92defa539::t_ba7801247fd8a9 1-259
+core/src/datadouble/survey/seeding.py
+  s_41bda92defa539::t_2d770b6f07e237 1-441
+core/src/datadouble/survey/serve.py
+  s_41bda92defa539::t_580e06116ecd52 55,1593-1598,1847
+core/src/datadouble/survey/session.py
+  s_41bda92defa539::t_8b6cae4bfcdb27 63,112,133,160,171,502,505-507,509,511,513-515,518-524,567-568,1555,2328-2329,2332-2364
+core/src/datadouble/survey/state.py
+  s_41bda92defa539::t_40cf3bd962e7e1 351,366-368
+core/src/datadouble/survey/ui/app.js
+  s_41bda92defa539::t_9c3ffe93e7877f 49-52,1078,1453-1491,2405,2426-2510,2554,2575-2576,2579,2631-2633
+core/src/datadouble/survey/ui/model.js
+  s_41bda92defa539::t_d54acff750b1c2 778-779,783-785,1047-1049,1051-1056,1104,1122-1123,1977-2051
+core/tests/fixtures/survey-0.2.0/crm-30d.yml
+  s_41bda92defa539::t_971fff5c5e16a0 1-11
+core/tests/fixtures/survey-0.2.0/crm-365d.yml
+  s_41bda92defa539::t_e1d7be0f89f098 1-11
+core/tests/fixtures/survey-0.2.0/crm-7d.yml
+  s_41bda92defa539::t_59bdb10915ed18 1-11
+core/tests/fixtures/survey-0.2.0/crm-90d.yml
+  s_41bda92defa539::t_b5efa62f601abd 1-11
+core/tests/fixtures/survey-0.2.0/crm-all.yml
+  s_41bda92defa539::t_e3b08d268ef110 1-69
+core/tests/fixtures/survey-0.2.0/crm-qa.yml
+  s_41bda92defa539::t_70a9a29adf404c 1-15
+core/tests/fixtures/survey-0.2.0/events.jsonl
+  s_41bda92defa539::t_a8cd07762d1dc3 1-197
+core/tests/js/model.test.js
+  s_41bda92defa539::t_bbae4733096a3f 716-719,751-762,1542-1585
+core/tests/test_survey_budgets.py
+  s_41bda92defa539::t_cd635e15c389a9 160-168,200
+core/tests/test_survey_first.py
+  s_41bda92defa539::t_88dc9b3f501ba5 28,47,58,166,178,233-250,259-263,277,302,341-345,347-350,453-454,620,842,867-922
+core/tests/test_survey_inquiries.py
+  s_41bda92defa539::t_5d4106681df582 330-338
+core/tests/test_survey_keys.py
+  s_41bda92defa539::t_010a49bc7f35bb 303-307
+core/tests/test_survey_mcp.py
+  s_41bda92defa539::t_b0720b0dfb4616 265,288,362
+core/tests/test_survey_profiling.py
+  s_41bda92defa539::t_28814a5f33a4f0 245-246,287-299
+core/tests/test_survey_roots.py
+  s_41bda92defa539::t_65f6739dd2d3f9 1-745
+dev/screenshots/generate.py
+  s_41bda92defa539::t_37e0830436154e 284
+dev/screenshots/shots.py
+  s_41bda92defa539::t_fd133521f8bd2f 414,419-424
+docs/decisions.md
+  s_41bda92defa539::t_ab4e6f41745ced 3034-3045
+docs/survey-format.md
+  s_41bda92defa539::t_5371d6287e6020 298-301,310-311,324,328
+docs/survey-rendering.md
+  s_41bda92defa539::t_c28c7e1c71b7f1 35,41-42,64-68,336-337
+docs/using/refine-api.md
+  s_41bda92defa539::t_9e1253c245feb9 340-357,417
+docs/using/refine.md
+  s_41bda92defa539::t_7b49471c60e1df 1367-1382,1529
+docs/using/survey-and-refine.md
+  s_41bda92defa539::t_7da7cccc8463f4 687-694,697-698,701-741,798,818,837-839
+docs/using/survey.md
+  s_41bda92defa539::t_49e88230205608 113,149-150,180,186,192-194,211-249,252-253,257-260,263-283,286-287,295-296,399-404,446-447,507-509
+skills/datadouble-refine/SKILL.md
+  s_41bda92defa539::t_9a2e9bebde4d64 159-170,180,254-255
+skills/datadouble-survey/SKILL.md
+  s_41bda92defa539::t_0bbb9775200740 78-79,117-121,127-129,137-138,141-144,231-241
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.3",
+  "base_commit_sha": "d5de329b61cf1ba8ad3df205b374e6cc1270e3e5",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}

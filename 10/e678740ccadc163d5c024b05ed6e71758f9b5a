@@ -1,0 +1,40 @@
+core/src/datadouble/classify_openai.py
+  s_41bda92defa539::t_dc756e3c9e55f0 31,47,146,157,184,193-198,226
+  s_41bda92defa539::t_e855980624bfba 28
+core/src/datadouble/classify.py
+  s_41bda92defa539::t_49e61e28e7b6aa 38-39,52,109-114,433-505,514,523,545-546,570,591
+  s_41bda92defa539::t_94a70259e49152 34
+core/tests/test_classify_openai.py
+  s_41bda92defa539::t_f0237cc2d125b6 313-318,320-322,329,350
+  s_41bda92defa539::t_f312f90d8c9a15 7,19,27,112,256,259,261,263-299,319,330
+  s_41bda92defa539::t_009caf0fb40804 309-312,333,343,351
+  s_41bda92defa539::t_d0206a67c8c9fc 6,334-342,344-349,352-364
+core/tests/test_judge.py
+  s_41bda92defa539::t_3a9369c7592a58 411-412,415
+CHANGELOG.md
+  s_41bda92defa539::t_a5a6d13ac6c7d6 13-24,41-43
+docs/decisions.md
+  s_41bda92defa539::t_b184030758ae52 2733-2744
+docs/using/choosing-models.md
+  s_41bda92defa539::t_0e05f8d897d72e 130-132,271-293
+core/tests/test_classify.py
+  s_41bda92defa539::t_335e03c7ece506 33,198-217,236
+core/src/datadouble/discover.py
+  s_41bda92defa539::t_cc7eb1e08b6f25 24,1263-1268,1270
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "10e678740ccadc163d5c024b05ed6e71758f9b5a",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}

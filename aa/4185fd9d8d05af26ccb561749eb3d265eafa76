@@ -1,0 +1,33 @@
+CHANGELOG.md
+  s_41bda92defa539::t_1435ea141ad4d7 10-19
+core/src/datadouble/classify.py
+  s_41bda92defa539::t_7b6d1f25980fe5 103-104
+core/src/datadouble/classify_openai.py
+  s_41bda92defa539::t_e6216b00a8c96b 19-22
+core/src/datadouble/discover.py
+  s_41bda92defa539::t_16636c36ab03bc 23,30,939,1230-1234,1238-1240,1243,1247,1251-1257,1260-1261,1268-1272,1278-1279,1282,1284-1289,1291-1299,1303-1304
+core/tests/test_judge.py
+  s_41bda92defa539::t_e76bb20943fc80 7-8,15,155-159,168-179,207,223-225,419-462
+docs/decisions.md
+  s_41bda92defa539::t_ccd28ecbf13626 2707-2718
+docs/using/ai-assisted-discovery.md
+  s_41bda92defa539::t_beb9997d324577 121-126,164
+docs/using/choosing-models.md
+  s_41bda92defa539::t_78a3b725c1fadc 125,244,255-258,264
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "aa4185fd9d8d05af26ccb561749eb3d265eafa76",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}

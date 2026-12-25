@@ -1,0 +1,41 @@
+CHANGELOG.md
+  s_41bda92defa539::t_4b08b6aebdf93f 19-20,39-40
+core/src/datadouble/survey/batch.py
+  s_41bda92defa539::t_287d1451942b9a 416,423-452
+core/src/datadouble/survey/profiling.py
+  s_41bda92defa539::t_b134faa93fd5c2 2027-2044,2076-2078,2081
+core/src/datadouble/survey/serve.py
+  s_41bda92defa539::t_4bef4458d12b3e 740
+core/src/datadouble/survey/session.py
+  s_41bda92defa539::t_e365f546aabe16 1532-1540,1563-1564,1976-1986,2019,3052-3056
+core/src/datadouble/survey/ui/app.js
+  s_41bda92defa539::t_36acb8e925eb8c 3288-3290
+core/tests/test_judge.py
+  s_41bda92defa539::t_1c430c2ea4586c 20,549-566
+core/tests/test_survey_batch.py
+  s_41bda92defa539::t_2cdb53ee2d28e1 661-676
+core/tests/test_survey_changes.py
+  s_41bda92defa539::t_3c6ac0ba113946 1014-1015,1017-1018,1027-1032
+core/tests/test_survey_policies.py
+  s_41bda92defa539::t_bf272b2c82d70d 294-308
+docs/using/ai-assisted-survey.md
+  s_41bda92defa539::t_de401a5fdc78d4 103-105
+docs/using/refine.md
+  s_41bda92defa539::t_8c7468e592b02d 560-562,811-815
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.3",
+  "base_commit_sha": "a1f165e5a87f7ea881454e4fea22f91311e2710b",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}

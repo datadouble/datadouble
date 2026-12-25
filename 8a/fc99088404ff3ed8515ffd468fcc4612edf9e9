@@ -1,0 +1,19 @@
+core/src/datadouble/survey/ui/app.js
+  s_41bda92defa539::t_e17dfc97687501 893,930
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.3",
+  "base_commit_sha": "8afc99088404ff3ed8515ffd468fcc4612edf9e9",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "unknown"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}

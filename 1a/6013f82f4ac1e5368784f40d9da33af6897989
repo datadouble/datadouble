@@ -1,0 +1,97 @@
+CHANGELOG.md
+  s_41bda92defa539::t_70cf9ff7ef7df9 210-239
+adapters/mssql/src/datadouble_mssql/__init__.py
+  s_41bda92defa539::t_95419979750a60 170
+adapters/mysql/src/datadouble_mysql/__init__.py
+  s_41bda92defa539::t_afb8eb03edcb34 137
+adapters/oracle/src/datadouble_oracle/__init__.py
+  s_41bda92defa539::t_ed60a1553d061c 123
+adapters/postgres/src/datadouble_postgres/__init__.py
+  s_41bda92defa539::t_3eb0de5a6b6c64 123
+core/pyproject.toml
+  s_41bda92defa539::t_6dd1542775e985 19
+core/src/datadouble/api.py
+  s_41bda92defa539::t_d18a6137bf542c 14,63,1367-1371,1408
+core/src/datadouble/classify.py
+  s_41bda92defa539::t_1bc3b07f1ece1c 326-337
+core/src/datadouble/classify_openai.py
+  s_41bda92defa539::t_3a977a7f804714 103-111,286-332
+core/src/datadouble/planner.py
+  s_41bda92defa539::t_0b6022764710d2 175-178
+core/src/datadouble/spec.py
+  s_41bda92defa539::t_bb03ebee79c1b7 678-680,688-690
+core/src/datadouble/survey/code.py
+  s_41bda92defa539::t_3206c4879d80be 1-343
+core/src/datadouble/survey/hooks.py
+  s_41bda92defa539::t_ae3f1b1f9957d0 1-240
+core/src/datadouble/survey/mcp_server.py
+  s_41bda92defa539::t_9616c5f656941f 114-115,303-323,507,510,512-515,520,522,525,527,529,531-534,536-551,565-566,577-578
+core/src/datadouble/survey/model.py
+  s_41bda92defa539::t_9b8cda46fb066e 183-197,269-278,280,788-799,801-805,809-817,824,828-833,956
+core/src/datadouble/survey/render.py
+  s_41bda92defa539::t_6fb428e65f4f38 77,106,581-582,622,625-647,992-1023,1064,1086
+core/src/datadouble/survey/serve.py
+  s_41bda92defa539::t_bd580ec4094f50 54,56-65,80-81,84,520-619,1148-1158,1162-1176,1258-1263
+core/src/datadouble/survey/session.py
+  s_41bda92defa539::t_c89433a20584b7 51-54,57,59,68,70,85,92-93,117-123,266-296,482-485,487-501,504-566,644-647,771,792-892,979,995,1119-1133,1135-1231,1234-1240,1245-1248,1250-1251,1254-1289,1291-1315,1318-1319
+core/src/datadouble/survey/sql.py
+  s_41bda92defa539::t_5c6681b88f4f52 1-298
+core/src/datadouble/survey/state.py
+  s_41bda92defa539::t_21ddc9334e24ad 42,98-109,348-349,495,972,989-1000,1005-1009
+core/tests/test_classify_openai.py
+  s_41bda92defa539::t_c93588085165c9 26,438-471
+core/tests/test_survey_access.py
+  s_41bda92defa539::t_5ecf5765bedc44 224-226
+core/tests/test_survey_adopt.py
+  s_41bda92defa539::t_8ad69fd902174f 17,35,150-155
+core/tests/test_survey_cli.py
+  s_41bda92defa539::t_035e16228030b2 9-10,309-343
+core/tests/test_survey_code.py
+  s_41bda92defa539::t_42639042e9c135 1-476
+core/tests/test_survey_hooks.py
+  s_41bda92defa539::t_6a49b734c1d99e 1-436
+core/tests/test_survey_keys.py
+  s_41bda92defa539::t_ed2a36d2b8bc2f 258-261
+core/tests/test_survey_mcp.py
+  s_41bda92defa539::t_c41f40af4bb7bc 34,36,39,258-259,271-272,275-276,314,338-340,343,345,355,359-364
+core/tests/test_survey_serve.py
+  s_41bda92defa539::t_5c87536acdc920 26,31-32,35,37,39,274-289,292-330,332-344,747-750
+core/tests/test_survey_session.py
+  s_41bda92defa539::t_ff77c9b46b6584 25,42,773-778
+core/tests/test_survey_sql.py
+  s_41bda92defa539::t_7cb97e1f7be6c6 1-151
+docs/anonymization.md
+  s_41bda92defa539::t_cdc6b1d6071c38 757-758,765-773
+docs/decisions.md
+  s_41bda92defa539::t_47a1d5d959b48c 2845,2895-2919
+docs/survey-format.md
+  s_41bda92defa539::t_5880cea9c98b07 146,148-154,197,199,207-217,412-415
+docs/using/refine-api.md
+  s_41bda92defa539::t_f71212725067e4 186-218,256-259,263-264,291-305,307
+docs/using/refine.md
+  s_41bda92defa539::t_3d29fe3734fc78 163-164,375-429,482-543,886-889,897-899
+docs/using/spec-reference.md
+  s_41bda92defa539::t_992f2cf00270a7 265,648
+skills/datadouble-refine/SKILL.md
+  s_41bda92defa539::t_545befeb83eb1c 115-129,132
+skills/datadouble-spec/SKILL.md
+  s_41bda92defa539::t_ce437a84febd7e 184-191
+uv.lock
+  s_41bda92defa539::t_780e3e1dde30d5 454,471,2070-2078
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.3",
+  "base_commit_sha": "1a6013f82f4ac1e5368784f40d9da33af6897989",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}

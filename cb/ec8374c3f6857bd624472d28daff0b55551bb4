@@ -1,0 +1,23 @@
+CHANGELOG.md
+  s_41bda92defa539::t_61498a60564480 159-160,326-349
+docs/using/refine.md
+  s_41bda92defa539::t_20cf674b977750 838,842-844,846,848-853,859-999,1005-1006,1011-1014,1023-1034,1044-1045,1047-1048,1057-1101
+skills/datadouble-refine/SKILL.md
+  s_41bda92defa539::t_53ace7ec495cee 137-144
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.3",
+  "base_commit_sha": "cbec8374c3f6857bd624472d28daff0b55551bb4",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}

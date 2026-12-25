@@ -1,0 +1,49 @@
+CHANGELOG.md
+  s_41bda92defa539::t_01e5e474f1f055 25-27,36-38
+adapters/mysql/tests/test_mysql_profile.py
+  s_41bda92defa539::t_85194cff5b72b2 129-134,138-139,141,143
+adapters/postgres/tests/test_profile.py
+  s_41bda92defa539::t_14812fba243813 135-140,144-145,147,149
+core/src/datadouble/survey/first.py
+  s_41bda92defa539::t_4c6c05899a45c1 60,103,361,667-671,675,682,758,760,767,798,802-805,811,832-900
+core/src/datadouble/survey/model.py
+  s_41bda92defa539::t_16e50be22b24aa 184-185,490-495,542-543
+core/src/datadouble/survey/profiling.py
+  s_41bda92defa539::t_a6889e27ee18af 101-102,496-497,499-502,504,506,531-532,1583,1588-1589,1592-1596,1599,1601-1602,1605-1614,1616-1617,1620-1640,1651,2293,2309
+core/src/datadouble/survey/roots.py
+  s_41bda92defa539::t_26ce27bc06ed03 16-23,25-30,36-42,54-57,94-95,127-128,131-138,140,149,154-177,197,200,217-249,255,257-258,263-271,311-312,320,322
+core/src/datadouble/survey/seeding.py
+  s_41bda92defa539::t_7406fca6a6b38b 14-18,56,75-76,131,134-135,138-139,141-150,152,157,161,163-171,177,198,208-209,219-224,234-243,276-277,280-281,299,317,417-422
+core/src/datadouble/survey/session.py
+  s_41bda92defa539::t_dc680461e721a7 169,2308,2316,2341-2342
+core/tests/test_survey_first.py
+  s_41bda92defa539::t_91f58af14c7838 36,870-871,883-890,892,896,903-910,912-923,926-957
+core/tests/test_survey_roots.py
+  s_41bda92defa539::t_9e19396e763b2e 28,30,43,54,56,67,69,81,83,154-212,504-612,844-846,848-853,857,859
+docs/decisions.md
+  s_41bda92defa539::t_c27f46c709fcd6 3038-3039
+docs/survey-format.md
+  s_41bda92defa539::t_feef73ebc2ba4b 298,300
+docs/using/refine.md
+  s_41bda92defa539::t_a331a17de9b7e4 1372-1373
+docs/using/survey.md
+  s_41bda92defa539::t_071b46f5f562a8 186,229-237,239-246,259-264,278-287,300-305,529
+skills/datadouble-refine/SKILL.md
+  s_41bda92defa539::t_8cfe1cd63f601e 165-171
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.3",
+  "base_commit_sha": "d26c687cdf8f09e92ed2d30d9a4c4b0d20d57519",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}

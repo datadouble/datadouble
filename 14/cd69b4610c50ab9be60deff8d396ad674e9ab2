@@ -1,0 +1,54 @@
+core/pyproject.toml
+  s_41bda92defa539::t_41eede3758ba6b 36-39
+core/src/datadouble/cli.py
+  s_41bda92defa539::t_bc528281c76c15 209,227-253,379-382,1024,1235-1238,1255-1256,1283-1288,1374-1376
+uv.lock
+  s_41bda92defa539::t_c51ce3df3b4a1d 6-7,123-131,458-462,467,473,761,802,902-914,930-954,994-1020,1214-1251,1343-1354,1601-1614,1831-1855,1919-2012,2068-2080,2147-2155
+CHANGELOG.md
+  s_41bda92defa539::t_dd122ff3c6448d 153-170
+docs/using/refine-api.md
+  s_41bda92defa539::t_703361b1ffef5a 8-9
+docs/using/refine.md
+  s_41bda92defa539::t_c909b8c0386a09 575-680
+pyproject.toml
+  s_41bda92defa539::t_cfc87c52dfb581 73,136-138
+core/tests/test_survey_mcp.py
+  s_41bda92defa539::t_f3ff5790aaf00f 1-503
+tests/scripts/test_plugin.py
+  s_41bda92defa539::t_96c2a044150986 26
+core/src/datadouble/survey/pull.py
+  s_41bda92defa539::t_1f5a44ef031f55 67-76,220,234,236,238-239,241-242
+skills/datadouble-refine/SKILL.md
+  s_41bda92defa539::t_df204002fe8867 1-192
+docs/using/agent-skills.md
+  s_41bda92defa539::t_27ce42ac32feaa 35
+docs/agent-skills.md
+  s_41bda92defa539::t_7678a4523f3298 77-78,87
+docs/decisions.md
+  s_41bda92defa539::t_d23700fb58aeb7 2868-2878
+  s_41bda92defa539::t_36e0a3a2cc2436 2867
+docs/using/cli-reference.md
+  s_41bda92defa539::t_8ff212315ad01b 250,310-319
+core/src/datadouble/survey/mcp_server.py
+  s_41bda92defa539::t_7862ff102d3a66 1-523
+core/src/datadouble/api.py
+  s_41bda92defa539::t_bf245b928c0439 153,587-602,625,650-651,860-868,886,1414-1417,1420-1421,1425-1440,1497-1502,1657
+skills/datadouble-survey/SKILL.md
+  s_41bda92defa539::t_fc245d3ac264db 155-159
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.3",
+  "base_commit_sha": "14cd69b4610c50ab9be60deff8d396ad674e9ab2",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}

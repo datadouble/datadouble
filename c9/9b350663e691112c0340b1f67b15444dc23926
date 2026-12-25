@@ -1,0 +1,47 @@
+CHANGELOG.md
+  s_41bda92defa539::t_ea4e54241a3c69 23-37
+core/src/datadouble/survey/drift.py
+  s_41bda92defa539::t_c4e815ce3b59f9 192-195,199-208,310-313,417,490
+core/src/datadouble/survey/model.py
+  s_41bda92defa539::t_220cf33aac8d3f 1196-1198
+core/src/datadouble/survey/serve.py
+  s_41bda92defa539::t_71dfb84cbac75d 328,544-551,612
+core/src/datadouble/survey/session.py
+  s_41bda92defa539::t_13c5476f60db7f 2794-2798,2813-2838
+core/src/datadouble/survey/state.py
+  s_41bda92defa539::t_2b518bf24c0070 265,1256-1263
+core/src/datadouble/survey/ui/app.js
+  s_41bda92defa539::t_cd6c929b4d55ac 240-242,1600-1625,1643
+core/src/datadouble/survey/ui/model.js
+  s_41bda92defa539::t_c7df704db2e5ed 326-328,334-336,557-559,563-564,860-863
+core/tests/js/fixtures.js
+  s_41bda92defa539::t_7f3432b8e158a5 75
+core/tests/js/model.test.js
+  s_41bda92defa539::t_cb6f545313b383 674-694
+core/tests/test_survey_adopt.py
+  s_41bda92defa539::t_595d453ea1f8b8 159-163
+core/tests/test_survey_changes.py
+  s_41bda92defa539::t_b96016e4562fdd 31,34,953-999
+docs/using/refine-api.md
+  s_41bda92defa539::t_f7b93ec4960880 145-146,188-191
+docs/using/refine.md
+  s_41bda92defa539::t_707875188a9c6f 789-801,1314-1315
+skills/datadouble-refine/SKILL.md
+  s_41bda92defa539::t_64d4a3e1fa7504 140-144
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.3",
+  "base_commit_sha": "c99b350663e691112c0340b1f67b15444dc23926",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}

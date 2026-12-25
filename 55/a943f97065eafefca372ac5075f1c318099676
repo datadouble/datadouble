@@ -1,0 +1,47 @@
+core/src/datadouble/survey/session.py
+  s_41bda92defa539::t_9838e6914412cf 331,335,337,339,341
+  s_41bda92defa539::t_c3fd2439f6771f 327-330
+core/src/datadouble/survey/pull.py
+  s_41bda92defa539::t_b75aa2672e9942 178
+  s_41bda92defa539::t_1fe6f74b7d2ffb 159-167
+core/tests/test_survey_round_trip.py
+  s_41bda92defa539::t_ef440839c80193 28,154-233
+core/src/datadouble/survey/drift.py
+  s_41bda92defa539::t_68b1edda6d8037 70,153-154,353-354,391-392,456
+core/src/datadouble/survey/ui/app.js
+  s_41bda92defa539::t_ab08e567ec7618 212,435
+core/src/datadouble/survey/render.py
+  s_41bda92defa539::t_da35c3368c212d 802,1306-1307,1313,1454
+  s_41bda92defa539::t_ae9645729ba4df 231
+  s_41bda92defa539::t_7b41678ec5f067 482-530,557-558,571,632-647,649-650,658-686,695-705,708-710,714-737,744-749,752-754,756,859,894-903,924,946-962,976,979-983,1004,1339,1383,1388,1424,1426-1433,1447,1458-1459,1461-1462,1464-1471
+  s_41bda92defa539::t_eba5ebc72d461c 1164-1165
+  s_41bda92defa539::t_c6842de45f1362 200-204,1162-1163,1166,1301-1305
+core/tests/test_survey_render.py
+  s_41bda92defa539::t_d59b74e31a8bbe 610-648,798-806
+docs/survey-rendering.md
+  s_41bda92defa539::t_d8c479c7de61cc 92-96,177-178,184-185,215-217,241-242,251-254,303-305
+docs/survey-format.md
+  s_41bda92defa539::t_274a5c70d68292 88-90
+core/tests/test_survey_inquiries.py
+  s_41bda92defa539::t_ea5febf32d1872 975-976,978-987,989-1000
+core/src/datadouble/survey/inquiries.py
+  s_41bda92defa539::t_3dbee0d54f611b 333-334,336-338,340-352,889-894,903
+pyproject.toml
+  s_41bda92defa539::t_b1b8d1315c9034 19
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.3",
+  "base_commit_sha": "55a943f97065eafefca372ac5075f1c318099676",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}

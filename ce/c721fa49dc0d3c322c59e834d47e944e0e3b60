@@ -1,0 +1,39 @@
+CHANGELOG.md
+  s_41bda92defa539::t_379e390259e941 13-23
+core/src/datadouble/jsonpath.py
+  s_41bda92defa539::t_e912fd2fa36463 129
+  s_41bda92defa539::t_99919cc86a39fa 127
+  s_41bda92defa539::t_d5472dc41a41fc 126,128,130-132,136,138-141,143
+docs/anonymization.md
+  s_41bda92defa539::t_379e390259e941 437-442
+core/tests/test_jsonpath.py
+  s_41bda92defa539::t_0d6765132691ba 85-93,180-193,200-203
+  s_41bda92defa539::t_114cf4fb12fcee 194-197,199
+  s_41bda92defa539::t_0f25360c3c1abc 198
+  s_41bda92defa539::t_26a77e40a34af1 204-205
+adapters/mysql/tests/test_mysql.py
+  s_41bda92defa539::t_f0236f673646aa 185-187,191
+  s_41bda92defa539::t_35e9ec880e06fa 183,241-242
+  s_41bda92defa539::t_a62f571ee17ede 192,243
+  s_41bda92defa539::t_12636582530614 184
+core/src/datadouble/anonymize.py
+  s_41bda92defa539::t_f0236f673646aa 447
+  s_41bda92defa539::t_d5472dc41a41fc 450-451,453,465-467
+  s_41bda92defa539::t_e912fd2fa36463 452
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.3",
+  "base_commit_sha": "cec721fa49dc0d3c322c59e834d47e944e0e3b60",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}

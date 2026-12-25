@@ -1,0 +1,48 @@
+docs/survey-rendering.md
+  s_41bda92defa539::t_caa496c024b77d 38,40-41,49,111-130,179-183,205-206,210,249-251,258,283-284
+core/src/datadouble/survey/first.py
+  s_41bda92defa539::t_c06b950fa22847 27-28,39-46,49,53,76,88,101,117-124,166-167,184-188,195-197,216,261-266,269,271,274-284,300,302,334,336-339,346-349,351-356,358-364,366,376-416,423-424,552-575,578-579,591-592,598-603,618,636-637,652-688
+core/tests/test_survey_access.py
+  s_41bda92defa539::t_0df26172e9d2bd 615-617
+  s_41bda92defa539::t_f8dbb68dd957b4 430,480
+  s_41bda92defa539::t_b124cf4470b96b 29,614
+core/tests/test_survey_render.py
+  s_41bda92defa539::t_8caa4111a246a8 45,64,810-814,912-913,919-923,938,996-1129
+core/src/datadouble/survey/render.py
+  s_41bda92defa539::t_ae9645729ba4df 17-18,31-33,39-40,73,100,199-240,463-464,500,588-605,673,695,741-756
+core/src/datadouble/survey/session.py
+  s_41bda92defa539::t_ce2e7099309bb6 134-158,527-531,546,556,558-559
+skills/datadouble-survey/SKILL.md
+  s_41bda92defa539::t_5c8fb5c7ef9c3f 122,132-137
+CHANGELOG.md
+  s_41bda92defa539::t_0197f2e5f6d238 139-143
+docs/using/survey.md
+  s_41bda92defa539::t_565f48dd1c4803 139-148,160-161,165-171,188,198-200
+core/tests/test_survey_first.py
+  s_41bda92defa539::t_be9a9d1bb5daa7 6,11,27-28,90-93,326,333-336,618-869
+core/src/datadouble/survey/drift.py
+  s_41bda92defa539::t_1c61d5d187087e 55,74,98,266-303,407-408,445
+core/src/datadouble/survey/pull.py
+  s_41bda92defa539::t_b75aa2672e9942 139-140
+  s_41bda92defa539::t_170741797e5b42 132-135
+core/tests/test_survey_pull.py
+  s_41bda92defa539::t_c21f6915a03888 450-456
+pyproject.toml
+  s_41bda92defa539::t_678b6a971f54d1 19
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.3",
+  "base_commit_sha": "8bafd80ea971cce9d1610279e5b3ee82c6bd587a",
+  "prompts": {},
+  "sessions": {
+    "s_41bda92defa539": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d075de1-3c94-4d2b-85ed-6504dde613d7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
