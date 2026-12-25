@@ -1,0 +1,21 @@
+Dockerfile
+  s_e0244d84e5e0d9::t_84d2c4e2616e84 16
+compose.yaml
+  s_e0244d84e5e0d9::t_25cac47a61d958 182,212,307
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "9df653d51bba10ebe1821f8ea2ccf83735cff86b",
+  "prompts": {},
+  "sessions": {
+    "s_e0244d84e5e0d9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3304f72f-ae26-4d49-90f1-c4bc913e54c0",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
