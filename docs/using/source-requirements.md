@@ -128,10 +128,28 @@ Three rules apply:
 - An entry that matches no requirement is not an error, so check the name. A
   misspelt entry leaves the requirement in, and the build fails with
   `requirement_unmet` as before.
-For a column of an excluded extension's type, exclude the column's table
-under `exclude.tables`, and a function written in its language under
-`exclude.functions`. The plan doesn't check this, so what you miss fails at
-`load`.
+
+For PostgreSQL, the plan finds the objects that use an excluded extension and
+fails, naming each one with the entry to add:
+
+```
+function shop.public.get_load_average() uses extension plpython3u, which
+exclude leaves out, so copies cannot have it; exclude it too, with
+'shop.public.get_load_average()' or a pattern that matches it under
+`exclude.functions`
+```
+
+Add the entry, or one pattern for all of them:
+
+```yaml
+exclude:
+  requirements: [plpython3u]
+  functions: ["get_load_*"]
+```
+
+A table is different. For a column of an excluded extension's type, exclude
+the column's table under `exclude.tables`. The plan doesn't check this, so a
+table you miss fails at `load`, and the error names the table.
 
 ### All three together
 

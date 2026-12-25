@@ -174,8 +174,9 @@ requirement at the version the source runs (`pg_extension.extversion`).
 - **A managed service's own extensions** (`aws_s3`, `aws_commons`,
   `rds_tools`, `google_ml_integration`, `azure`) are in no public image.
   Leave them out with `exclude.requirements`, and exclude whatever uses them.
-  The plan does not check what uses an excluded extension, so what a spec
-  misses fails at `load`.
+  The plan names each function, view, trigger or type that uses an excluded
+  extension, with the `exclude` entry that leaves it out. A table with a
+  column of an excluded extension's type is not checked, and fails at `load`.
 - **Configuration tables are copied.** An extension's configuration tables
   (`pg_extension.extconfig`, such as `pg_cron`'s `cron.job`) are in the
   catalog, so seeds, `exclude`, `structure_only` and `anonymize` rules apply

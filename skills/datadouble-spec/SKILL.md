@@ -141,7 +141,9 @@ objects:
 - **A source has no `omit`.** The requirements that the copies leave out go
   under `exclude.requirements`, at the top of the spec, for every source.
 - **Nothing is excluded because something else was.** A kept table or object
-  that needs an excluded one fails the plan, naming both. The two exceptions are the views
+  that needs an excluded one fails the plan, naming both. For an object that
+  uses an excluded requirement, the failure also gives the `exclude` entry
+  that leaves the object out. The two exceptions are the views
   over an excluded table and the foreign keys into it: the copies leave
   them out, and the plan lists them. Adding the entry is the person's
   decision, as any exclude is.
@@ -544,7 +546,8 @@ fails with `requirement_unmet` when the working image lacks one.
 - **Leaving one out is the person's decision.** `exclude.requirements` drops
   a requirement from the copies, and anything that uses it must be excluded
   too: its tables under `exclude.tables`, and the functions written in its
-  language under `exclude.functions`. Explain that, and add
+  language under `exclude.functions`. For PostgreSQL the plan fails naming
+  each object that uses it, with the entry to add. Explain that, and add
   entries only when the person asks (rule 4). Managed services' own
   extensions, such as `aws_s3` on Amazon RDS, are the usual case.
 - **SQL Server images disappear.** The default image is the source's release

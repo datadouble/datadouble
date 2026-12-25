@@ -164,7 +164,7 @@ Everything an entry matches is absent from every image. A kept table or object t
 | `types` | list of string |  | User-defined types. |
 | `sequences` | list of string |  | Sequences. |
 | `events` | list of string |  | Scheduled events. |
-| `requirements` | list of string |  | Requirements the sources use that copies go without, by name. Requirements are extensions, plugins and modules. Anything that uses an excluded requirement must be excluded too: the plan fails for a table the requirement makes, and the build fails for anything else. |
+| `requirements` | list of string |  | Requirements the sources use that copies go without, by name. Requirements are extensions, plugins and modules. Anything that uses an excluded requirement must be excluded too: the plan fails for a table the requirement makes and for an object the catalog says uses it, and the build fails for anything else. |
 
 ### ExpressionRule
 

@@ -1401,6 +1401,29 @@ store:
 
 def test_excluded_objects_are_left_out_of_copies(source: PostgresScratch, tmp_path: Path) -> None:
     install_extension(source, "host_tools", HOST_TOOLS_FILES, MONITORING)
+    database = source.database
+    with PostgresEngine().connect(source.connection) as session:
+        uses = {str(o.ref): o.uses for o in session.catalog().objects if o.uses}
+    assert uses == {
+        f"function {database}.public.get_load_average()": ("host_tools",),
+        f"view {database}.public.load_now": ("host_tools",),
+    }
+    # The plan names what uses the excluded extension, and the entry that leaves it out.
+    with pytest.raises(PlanError) as caught:
+        build(source, tmp_path / "using", spec=MONITORED_SPEC.replace("MORE\n", ""))
+    assert caught.value.problems == (
+        (
+            f"function {database}.public.get_load_average() uses extension host_tools, which"
+            " exclude leaves out, so copies cannot have it; exclude it too, with"
+            f" '{database}.public.get_load_average()' or a pattern that matches it under"
+            " `exclude.functions`"
+        ),
+        (
+            f"view {database}.public.load_now uses extension host_tools, which exclude leaves"
+            f" out, so copies cannot have it; exclude it too, with '{database}.public.load_now'"
+            " or a pattern that matches it under `exclude.views`"
+        ),
+    )
     # With them excluded, and a function and a materialized view nothing needs, the
     # copy builds without the extension and holds none of them.
     more = (

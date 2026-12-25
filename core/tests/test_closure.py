@@ -20,6 +20,7 @@ from datadouble.closure import Pulled, ordered, pulled_rows
 from datadouble.names import ColumnName, GroupName, TableName
 from datadouble.outcome import Outcome
 from datadouble.planner import PlanError, PlannedGroup
+from datadouble.resolve import Resolver
 from datadouble.spec import PulledRows
 from datadouble.subset import AllRows, Edge, EdgeMode, NoRows, ValuesIn
 from fakes import FakeSource, shop
@@ -866,6 +867,46 @@ def test_namespaces_need_an_engine_that_has_them() -> None:
     # A source without tables has nothing to tell by.
     empty = Catalog(engine=shop().engine, tables=())
     assert planned("exclude: {namespaces: [audit]}\n", live=empty).tables == ()
+
+
+def test_what_is_kept_cannot_use_an_excluded_requirement() -> None:
+    python = Requirement(kind=RequirementKind.EXTENSION, name="plpython3u", version="1.0")
+    vector = Requirement(kind=RequirementKind.EXTENSION, name="vector", version="0.8")
+    score = ObjectRef(kind=ObjectKind.FUNCTION, namespace=("public",), name="score")
+    live = objects(
+        extra=(
+            item(score).model_copy(update={"uses": ("plpython3u", "vector")}),
+            # A view over an excluded table is left out, whatever it uses.
+            item(DAILY, on(T("public", "staff"))).model_copy(update={"uses": ("plpython3u",)}),
+        )
+    ).model_copy(update={"requirements": (python, vector)})
+
+    def excluding(more: str) -> str:
+        return KEEP_AUDIT.replace("]}\n", f"], {more}}}\n")
+
+    with pytest.raises(PlanError) as caught:
+        planned(excluding("requirements: [plpython3u]"), live=live)
+    assert caught.value.problems == (
+        (
+            "function public.score uses extension plpython3u, which exclude leaves out, so"
+            " copies cannot have it; exclude it too, with 'public.score' or a pattern that"
+            " matches it under `exclude.functions`"
+        ),
+    )
+    # The entry the message gives settles it, and so does a pattern.
+    for pattern in ("public.score", "sc*"):
+        result = planned(
+            excluding(f"requirements: [plpython3u], functions: [{pattern}]"), live=live
+        )
+        assert result.omitted == (python,)
+        assert result.excludes.objects() == frozenset((score,))
+    # A requirement the copies keep is no problem.
+    assert planned(KEEP_AUDIT, live=live).omitted == ()
+    # The pattern names a routine by its argument types too, and a trigger by its table.
+    assert Resolver.pattern_of(STAMP) == "public.stamp()"
+    resolver = Resolver(objects(), case_sensitive=True)
+    for ref in (STAMP, USERS_STAMP, POSTS_SEQ, WRITE_LOG):
+        assert resolver.objects({ref.kind}, Resolver.pattern_of(ref)) == (ref,)
 
 
 def test_the_plan_lists_what_exclude_matched_and_the_views_left_out() -> None:

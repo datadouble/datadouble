@@ -125,6 +125,11 @@ class Resolver:
             )
         )
 
+    @staticmethod
+    def pattern_of(ref: ObjectRef) -> str:
+        """A pattern that matches ``ref`` and nothing else: its full name and argument types."""
+        return ".".join((*ref.namespace, ref.name)) + (ref.signature or "")
+
     def requirements(self, pattern: str) -> tuple[Requirement, ...]:
         """Every requirement whose name a glob matches, in catalog order."""
         return tuple(

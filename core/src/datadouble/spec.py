@@ -864,7 +864,8 @@ class Exclude(Selection):
     """Requirements the sources use that copies go without, by name.
     Requirements are extensions, plugins and modules. Anything that uses an
     excluded requirement must be excluded too: the plan fails for a table the
-    requirement makes, and the build fails for anything else."""
+    requirement makes and for an object the catalog says uses it, and the
+    build fails for anything else."""
 
     def by_kind(self) -> dict[SelectorKind, tuple[str, ...]]:
         """The patterns of each kind this model has a list for."""

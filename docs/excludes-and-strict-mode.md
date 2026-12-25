@@ -92,6 +92,11 @@ excluded, the plan fails and names both:
   function. Where Datadouble only inferred the dependency from a routine's
   body, the plan warns instead (see
   [exact and inferred edges](#exact-and-inferred-edges)).
+- **A kept object that uses an excluded requirement.** A function written in
+  PL/Python can't exist in a copy without the `plpython3u` extension. The
+  failure names the function, the requirement and the `exclude` entry that
+  leaves the function out. The PostgreSQL adapter reports what each object
+  uses.
 - **A kept table that an excluded requirement makes,** such as `pg_cron`'s
   `cron.job`. Exclude the table too.
 

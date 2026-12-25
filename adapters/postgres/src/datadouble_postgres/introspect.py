@@ -288,6 +288,29 @@ WHERE d.deptype IN ('n', 'a')
 """
 """Every normal and automatic dependency, a view's rule standing for the view."""
 
+_USES = """
+SELECT DISTINCT
+  CASE WHEN d.classid = 'pg_catalog.pg_rewrite'::regclass
+       THEN 'pg_catalog.pg_class'::regclass ELSE d.classid END::oid,
+  CASE WHEN d.classid = 'pg_catalog.pg_rewrite'::regclass THEN r.ev_class ELSE d.objid END,
+  x.extname
+FROM pg_catalog.pg_depend d
+LEFT JOIN pg_catalog.pg_rewrite r
+  ON d.classid = 'pg_catalog.pg_rewrite'::regclass AND r.oid = d.objid
+JOIN pg_catalog.pg_depend m
+  ON m.classid = d.refclassid AND m.objid = d.refobjid AND m.deptype = 'e'
+  AND m.refclassid = 'pg_catalog.pg_extension'::regclass
+JOIN pg_catalog.pg_extension x ON x.oid = m.refobjid
+WHERE d.deptype IN ('n', 'a')
+  AND d.classid IN ('pg_catalog.pg_proc'::regclass, 'pg_catalog.pg_class'::regclass,
+                    'pg_catalog.pg_trigger'::regclass, 'pg_catalog.pg_type'::regclass,
+                    'pg_catalog.pg_rewrite'::regclass)
+  AND x.extname <> 'plpgsql'
+ORDER BY 1, 2, 3
+"""
+"""Each object and an extension it cannot exist without: one whose member it
+depends on, such as its language, a type it names or a function it calls. A
+view's rule stands for the view."""
 
 _TABLE_DEPENDS = """
 SELECT DISTINCT n.relid, d.refclassid::oid, d.refobjid
@@ -596,6 +619,12 @@ def _objects(
             needs[owner].append(Dependency(object=target))
         elif isinstance(owner, TableName) and isinstance(target, TableName) and target != owner:
             needs[owner].append(Dependency(table=target))
+    uses: defaultdict[ObjectRef, list[str]] = defaultdict(list)
+    cursor.execute(_USES)
+    for classid, objid, extension in cursor.fetchall():
+        owner = nodes.get((int(str(classid)), int(str(objid))))
+        if isinstance(owner, ObjectRef):
+            uses[owner].append(str(extension))
     plain = [SourceObject(ref=ref, fingerprint="") for ref in definitions]
     candidates = Candidates.of(table_list, plain)
     objects = tuple(
@@ -611,6 +640,7 @@ def _objects(
                     _PYTHON if language.startswith("plpython") else _DIALECT,
                 ),
             ),
+            uses=tuple(uses[ref]),
         )
         for ref, (definition, body, language) in definitions.items()
     )

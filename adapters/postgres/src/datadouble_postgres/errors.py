@@ -11,6 +11,8 @@ SQLSTATE comes with its condition name and a plain explanation where the
 adapter knows them (decision 158).
 """
 
+from collections.abc import Iterator
+
 import psycopg
 
 from datadouble.engine import EngineError
@@ -157,6 +159,23 @@ def database_error(error: psycopg.Error, action: str) -> EngineError:
     return EngineError(f"{action} failed: {labelled(diag.sqlstate, primary + where, meaning)}")
 
 
+def _without_commands(tool: str, lines: list[str]) -> Iterator[str]:
+    """The lines without the statements ``pg_restore`` quotes after an error.
+
+    A ``Command was:`` block runs to the tool's next message. It can hold a
+    whole function body, which would crowd out the lines that name the
+    archive entry and the error.
+    """
+    quoted = False
+    for line in lines:
+        if line.startswith("Command was:"):
+            quoted = True
+        elif line.startswith(f"{tool}: "):
+            quoted = False
+        if not quoted:
+            yield line
+
+
 def tool_error(tool: str, status: int, stderr: str) -> EngineError:
     """An :class:`EngineError` for a failed PostgreSQL command-line tool.
 
@@ -167,7 +186,7 @@ def tool_error(tool: str, status: int, stderr: str) -> EngineError:
     raised = redact.raises(stderr)
     lines = [
         line.strip() if keep else redact(line.strip(), raised=raised)
-        for line in stderr.splitlines()
+        for line in _without_commands(tool, stderr.splitlines())
         if line.strip() and not line.strip().startswith(_NOISE)
     ]
     summary = "; ".join(lines[-3:]) or "no output"

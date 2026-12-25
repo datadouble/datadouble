@@ -550,3 +550,23 @@ def test_changes_show_what_a_column_is_generated_from() -> None:
         " (email), was text (text) not null"
     )
     assert [str(change) for change in changes(old, newer)] == [derived]
+
+
+def test_what_objects_use_is_written_only_when_they_use_something(tmp_path: Path) -> None:
+    path = tmp_path / "catalog.lock"
+    function = SourceObject(ref=AUDIT, fingerprint=definition_fingerprint("x"))
+    bare = catalog(table("users", ["id"])).model_copy(update={"objects": (function,)})
+    write_lock(CatalogLock.of(bare), path)
+    (written,) = json.loads(path.read_text(encoding="utf-8"))["catalog"]["objects"]
+    # An object that uses nothing is written, and hashes, as before objects said.
+    assert "uses" not in written
+    using = bare.model_copy(
+        update={"objects": (function.model_copy(update={"uses": ("vector", "cube", "cube")}),)}
+    )
+    assert using.fingerprint() != bare.fingerprint()
+    lock = CatalogLock.of(using)
+    assert lock.catalog.objects[0].uses == ("cube", "vector")
+    write_lock(lock, path)
+    assert read_lock(path) == lock
+    (written,) = json.loads(path.read_text(encoding="utf-8"))["catalog"]["objects"]
+    assert written["uses"] == ["cube", "vector"]

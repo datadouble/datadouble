@@ -14,6 +14,19 @@ A spec now selects tables, objects, namespaces and requirements one way, by
 kind. This changes the spec format: `exclude`, `include` and `objects` are
 mappings, and a source's `omit` is gone. A spec in the earlier shape fails to
 load, and the error shows the shape to use.
+
+### Fixed
+
+- **A function that uses an excluded extension fails the plan, and a spec can
+  leave it out** ([#408](https://github.com/datadouble/datadouble/issues/408),
+  decision 408). A PostgreSQL source whose only users of an extension were
+  functions, such as PL/Python monitoring helpers, could not be copied without
+  the extension: the plan passed, and `load` failed after the whole extract
+  with a piece of a function's body. The plan now names each function, view,
+  trigger or type that uses an excluded extension, with the `exclude` entry
+  that leaves it out. A failed `pg_restore` reports the archive entry and
+  PostgreSQL's error, without the statement.
+
 ### Changed
 
 - **`exclude`, `include` and `objects` are mappings from a kind to patterns**
@@ -76,8 +89,9 @@ load, and the error shows the shape to use.
   shape fails with one line per key to change, such as ``sources.app.omit: a
   source has no `omit`; list the requirements the copies leave out under the
   spec's `exclude.requirements` ``. A spec that loads may still fail the
-  plan: a kept table or object that needs an excluded object fails,
-  and the failure names both. PostgreSQL identifies a function by its arguments, names
+  plan: a kept function, view, trigger or type that uses an excluded
+  requirement, or needs an excluded object, must be excluded by name, and the
+  failure names it. PostgreSQL identifies a function by its arguments, names
   included, so one overload is `"shout(value text)"` and `shout` is every
   overload. [Excludes and strict
   mode](https://datadouble.tightlinesoftware.com/excludes-and-strict-mode/#excludes) describes the kinds and
