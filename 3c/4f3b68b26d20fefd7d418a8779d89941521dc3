@@ -1,0 +1,181 @@
+CONTRIBUTING.md
+  s_e0244d84e5e0d9::t_42e225ac2f480c 39
+README.md
+  s_e0244d84e5e0d9::t_193ae477769810 38-39
+adapters/elasticsearch/README.md
+  s_e0244d84e5e0d9::t_0d11dfa59d30aa 88-90
+adapters/elasticsearch/tests/test_elasticsearch.py
+  s_e0244d84e5e0d9::t_0017c86d154af8 71-72
+adapters/files/tests/test_files_units.py
+  s_e0244d84e5e0d9::t_6b915bb048c917 185-186,251-252
+adapters/mongodb/tests/test_mongodb.py
+  s_e0244d84e5e0d9::t_3e42edc04a6b92 51-52
+adapters/mongodb/tests/test_mongodb_conformance.py
+  s_e0244d84e5e0d9::t_8d929397d370c1 42-43
+adapters/mssql/README.md
+  s_e0244d84e5e0d9::t_f5e64a9569d8e7 53-56
+adapters/mssql/src/datadouble_mssql/working.py
+  s_e0244d84e5e0d9::t_7956ae6f7c7fed 36-43,368-370,382-393,395,398,711-715
+adapters/mssql/tests/test_mssql.py
+  s_e0244d84e5e0d9::t_36c2a693f115f6 116-117,304,374
+adapters/mssql/tests/test_mssql_conformance.py
+  s_e0244d84e5e0d9::t_5ca9fb77fe70a3 46-47
+adapters/mssql/tests/test_mssql_units.py
+  s_e0244d84e5e0d9::t_a3aac5f0e658bd 456,461-471
+adapters/mysql/README.md
+  s_e0244d84e5e0d9::t_e2707d564184dc 210-213
+adapters/mysql/src/datadouble_mysql/working.py
+  s_e0244d84e5e0d9::t_4ee39bbac91b42 34-41,224-235,241,489-492,504-505
+adapters/mysql/tests/test_mysql.py
+  s_e0244d84e5e0d9::t_543c57b6a8c3e8 97-98,345,461-462,495,624-626,663-664,692-693,759,861,870-877,880-887
+adapters/mysql/tests/test_mysql_conformance.py
+  s_e0244d84e5e0d9::t_323e39f0057caf 62-63
+adapters/mysql/tests/test_mysql_profile.py
+  s_e0244d84e5e0d9::t_0434295efcbd53 417-418
+adapters/oracle/README.md
+  s_e0244d84e5e0d9::t_79f7038371bd83 33,71-73
+adapters/oracle/src/datadouble_oracle/script.py
+  s_e0244d84e5e0d9::t_5afa7d7b2b6486 33,94-122
+adapters/oracle/src/datadouble_oracle/working.py
+  s_e0244d84e5e0d9::t_8a331fd429b31b 510
+adapters/oracle/tests/test_oracle.py
+  s_e0244d84e5e0d9::t_f508bb7e5198c7 90-91,301,308,460-462
+adapters/oracle/tests/test_oracle_conformance.py
+  s_e0244d84e5e0d9::t_764561c498d4b8 46-47
+adapters/oracle/tests/test_oracle_units.py
+  s_e0244d84e5e0d9::t_6caa9129ad86dc 505-552
+adapters/postgres/src/datadouble_postgres/source.py
+  s_e0244d84e5e0d9::t_9f33ac4e142a79 130-132,233-239
+adapters/postgres/src/datadouble_postgres/working.py
+  s_e0244d84e5e0d9::t_758ad3a332a1f4 174-222,627-629
+adapters/postgres/tests/test_conformance.py
+  s_e0244d84e5e0d9::t_e62015250a3b23 76-77,278,281
+adapters/postgres/tests/test_sources.py
+  s_e0244d84e5e0d9::t_3f47f9ad2be652 84-91,93-100
+adapters/redis/tests/test_redis.py
+  s_e0244d84e5e0d9::t_44f97972407fc6 53-54
+adapters/redis/tests/test_redis_conformance.py
+  s_e0244d84e5e0d9::t_46139376f77df1 45-46
+adapters/salesforce/tests/test_salesforce_conformance.py
+  s_e0244d84e5e0d9::t_c248b089f64874 37-38
+conformance/src/datadouble_conformance/engine.py
+  s_e0244d84e5e0d9::t_a26c7b210a72ea 528-530,822-834
+core/src/datadouble/api.py
+  s_e0244d84e5e0d9::t_f6990f6a31c6d8 1061
+core/src/datadouble/cli.py
+  s_e0244d84e5e0d9::t_e4a41f06eb5d52 37-45,1106-1112,1123-1128
+core/src/datadouble/closure.py
+  s_e0244d84e5e0d9::t_468fac7c785c1e 110-112,267
+core/src/datadouble/engine.py
+  s_e0244d84e5e0d9::t_d2e012de699fb0 57
+core/src/datadouble/strict.py
+  s_e0244d84e5e0d9::t_28942183052a2e 42,60-68,76,82-108,112,119-132,138-171,173,177,225,258-265,417-418,421-433,548,552,554-555,559-560,591-597,599,602,604
+core/src/datadouble/survey/adopt.py
+  s_e0244d84e5e0d9::t_5f61593a07608a 57,144-145,155-156,158-163
+core/src/datadouble/survey/drift.py
+  s_e0244d84e5e0d9::t_e31b4c855ce09d 66-68,81,108,293-294,296
+core/src/datadouble/survey/first.py
+  s_e0244d84e5e0d9::t_782f86727b4384 216
+core/src/datadouble/survey/keys.py
+  s_e0244d84e5e0d9::t_91f81f8518c520 17
+core/src/datadouble/survey/mcp_server.py
+  s_e0244d84e5e0d9::t_0bec155648e8f2 393-394
+core/src/datadouble/survey/patterns.py
+  s_e0244d84e5e0d9::t_fd8c465467815c 6
+core/src/datadouble/survey/profiling.py
+  s_e0244d84e5e0d9::t_db0676105f57cd 97,1092-1094
+core/src/datadouble/survey/render.py
+  s_e0244d84e5e0d9::t_2d008137153d22 16-17,36,45,63,206,376-380,391-396,409,413-428,746,755-756,759,780,782-783,830,832-833,840,846,850,855,1017,1494
+core/src/datadouble/survey/session.py
+  s_e0244d84e5e0d9::t_77da63de3477d8 593,1580
+core/src/datadouble/survey/state.py
+  s_e0244d84e5e0d9::t_0b47565162315f 541
+core/tests/fixtures/survey-0.2.0/crm-all.yml
+  s_e0244d84e5e0d9::t_0d207a6a8b9c28 9-16
+core/tests/fixtures/survey-0.2.0/crm-qa.yml
+  s_e0244d84e5e0d9::t_c4763a31324e55 9-10
+core/tests/fixtures/survey/shop-qa.yml
+  s_e0244d84e5e0d9::t_994669bdfa4cee 40-53
+core/tests/test_commands.py
+  s_e0244d84e5e0d9::t_b6a7da9cca2c33 423
+core/tests/test_extends.py
+  s_e0244d84e5e0d9::t_9b52dd9920e754 23,41-43,53-54,98,120-124,129,172,180,447-448,487,500
+core/tests/test_jailer.py
+  s_e0244d84e5e0d9::t_d4be8d1727b028 199-200
+core/tests/test_planner.py
+  s_e0244d84e5e0d9::t_dee7d482c5cfe6 58,219,331,337-338,429-430,513-514,534-535,537-538,566-567,569-570,573-574,577-578,581-582,601-602,972-973,1055-1057,1076,1122-1127,1132-1133,1136,1139-1167,1169-1175,1178,1190,1193,1195,1198,1488,1492,1495,1512,1522
+core/tests/test_resolve_strict.py
+  s_e0244d84e5e0d9::t_e53e82e1b8cb25 20-38,139-140,142-143,146-147,163,222,246,257,277,284-287,311,334,395,429,432-501
+core/tests/test_run.py
+  s_e0244d84e5e0d9::t_fd0c7f3e642d11 130-131,433-434,436-437,1042,1220-1227,1253,1258-1259,1261,1279-1280,1404-1411
+core/tests/test_spec.py
+  s_e0244d84e5e0d9::t_4b493e770a1d66 11,14,23,25-27,46-48,86-90,133-134,136-137,175-182,223-228,257-282,285-286,291-296,347-349,354-363,366-367
+core/tests/test_survey_adopt.py
+  s_e0244d84e5e0d9::t_ab56eea745142e 500-517
+core/tests/test_survey_first.py
+  s_e0244d84e5e0d9::t_7ae676c3cb948f 77-78,277-278,284-285,329-331,666,1093
+core/tests/test_survey_judging.py
+  s_e0244d84e5e0d9::t_5ef5ed251b6161 70-71
+core/tests/test_survey_patterns.py
+  s_e0244d84e5e0d9::t_24cadd1b158927 4,122,187,202
+core/tests/test_survey_profiling.py
+  s_e0244d84e5e0d9::t_a02ea13a5d2a86 429-430,492-502
+core/tests/test_survey_render.py
+  s_e0244d84e5e0d9::t_bc36d6111f5fcc 4,133-135,191,602,604-605,607-608,625,645-648,773-774,780-805,813-816,832,848-851,869,889-891,917,935-936,981,1006,1021-1022,1025,1059,1066,1105,1219-1222,1322-1323,1564,1578,1592,1620-1621
+core/tests/test_survey_round_trip.py
+  s_e0244d84e5e0d9::t_c42fae4130f386 148,218-220
+docs/agent-skills.md
+  s_e0244d84e5e0d9::t_9d8add0c281523 149-150,220
+docs/concepts.md
+  s_e0244d84e5e0d9::t_2d69995f246fcf 79-83,379
+docs/index.md
+  s_e0244d84e5e0d9::t_f3c7b77e4464a7 68-69
+docs/jailer.md
+  s_e0244d84e5e0d9::t_a79f30d18ecbcf 114
+docs/llms.txt
+  s_e0244d84e5e0d9::t_25c13f2f64d952 35
+docs/requirements.md
+  s_e0244d84e5e0d9::t_81e5de8907ca6c 68-70
+docs/subsetting.md
+  s_e0244d84e5e0d9::t_e22071045e5b22 281
+docs/survey-format.md
+  s_e0244d84e5e0d9::t_f60949d99704b8 82
+docs/survey-rendering.md
+  s_e0244d84e5e0d9::t_bf8179ec0d3734 36,44-46,52,78,85,237-238,262,305,314,361,387,414
+docs/using/refine-api.md
+  s_e0244d84e5e0d9::t_9bb47b742d7554 423
+docs/using/refine.md
+  s_e0244d84e5e0d9::t_7d89f7bf577d04 378,1152,1323
+docs/using/spec-sizes.md
+  s_e0244d84e5e0d9::t_3cfe77876cfe8e 60-62,163-164,172-176,203-204,274,307-309,369-370
+docs/using/survey.md
+  s_e0244d84e5e0d9::t_5a4b7bc89f3f22 158
+evals/missing-extension/graders/image-first.md
+  s_e0244d84e5e0d9::t_9f5754c72b5378 8,10
+evals/missing-extension/graders/no-omit.md
+  s_e0244d84e5e0d9::t_a720b386c734af 4
+evals/missing-extension/prompt.md
+  s_e0244d84e5e0d9::t_12544328811061 10
+skills/RULES.md
+  s_e0244d84e5e0d9::t_2b6584585e2bd1 20,59
+skills/datadouble-refine/SKILL.md
+  s_e0244d84e5e0d9::t_bcedcecc8be530 148
+skills/datadouble-survey/SKILL.md
+  s_e0244d84e5e0d9::t_228d335febe766 99,337
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "3c4f3b68b26d20fefd7d418a8779d89941521dc3",
+  "prompts": {},
+  "sessions": {
+    "s_e0244d84e5e0d9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3304f72f-ae26-4d49-90f1-c4bc913e54c0",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Nick Marden <nick.marden@tightlinesoftware.com>"
+    }
+  }
+}
