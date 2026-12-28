@@ -10,6 +10,8 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-28
+
 ### Changed
 
 - **Newer dependencies:** sqlglot 30.41.0; Docker in Docker 29.10.2 and
