@@ -10,6 +10,12 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+### Changed
+
+- **Newer dependencies:** sqlglot 30.41.0; Docker in Docker 29.10.2 and
+  SeaweedFS 4.59 in the test services; a newer Python base image for the
+  span model; and newer development tools and GitHub Actions.
+
 ## [0.4.0] - 2026-12-25
 
 A spec now selects tables, objects, namespaces and requirements one way, by
