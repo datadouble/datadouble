@@ -179,7 +179,7 @@ services:
 
   # An S3-compatible object store (SeaweedFS) for the S3 storage adapter.
   s3:
-    image: chrislusf/seaweedfs:4.58@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168
+    image: chrislusf/seaweedfs:4.59@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
     command: ["server", "-s3", "-dir=/data", "-ip.bind=0.0.0.0"]
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8333/ || exit 1"]
@@ -190,7 +190,7 @@ services:
   # A Docker daemon for the Docker replicate adapter's tests, isolated from the
   # host's. It needs a privileged container.
   docker:
-    image: docker:29.10.1-dind@sha256:788c403e819858c41171119a6fa32ac79431d3ea5b50596a9712a5a7db5a1679
+    image: docker:29.10.2-dind@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
     privileged: true
     environment:
       DOCKER_TLS_CERTDIR: ""
