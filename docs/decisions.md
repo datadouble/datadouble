@@ -3027,6 +3027,8 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 
 ### 307. The assistant plans in the session, and the browser acts {#decision-307}
 
+*Amended by [decision 420](#decision-420): the web view has no assistant panel.*
+
 **Decided:** A refine session has an assistant. A person types a request in plain words, and the session's judge model turns it into a plan of the API's ordinary writes. The session only plans, and the browser sends each write once the person confirms the plan. The [API](using/refine-api.md#post-assistant) documents it.
 
 - **The judge model plans, inside the boundary.** Only a generative `openai` judge plans, the model the session already runs for verdicts and examples. A session without one answers `503`, and no model outside the boundary is asked.
@@ -3294,6 +3296,25 @@ An `exclude` entry that matches nothing passes because sources change under a sp
 Bare strings and second names for a kind (`schemas` for `namespaces`) were both left out. With one shape and one name, a spec reads the same way everywhere and an error can show the exact entry to add.
 
 Amends [decisions 9](#decision-9), [107](#decision-107), [129](#decision-129) and [131](#decision-131).
+
+### 420. The refine web view is a React page built on Ant Design {#decision-420}
+
+**Decided:** The refine session's web view is rewritten as React components on Ant Design, in strict TypeScript, with a build step. [The refine web view's design](refine-ui.md) holds the whole design: its words, layout, screens, flows, visual values and build.
+
+- **The design lives in the repository.** That page and its pictures are the record. Nobody needs the drawing file they came from.
+- **The page is all that changes.** The API, the spec, the event log and the command line keep their behaviour and their terms. The session only learns to serve font files. The page has plainer words of its own, and the design maps each to the spec's.
+- **The security policy stays.** The page still loads only the session's own files, with no inline script or style. Ant Design's styles are extracted to a file when the page is built, and a browser test fails on any style the policy blocks.
+- **Vite builds the page into the wheel.** Building the Python package builds the page. The output is not committed. `make check` lints, type-checks and tests it, so developing the page needs Node and npm. Installing Datadouble from a package needs neither.
+- **The status and count rules stay plain modules,** with no React in them and their own tests.
+- **The assistant panel leaves the page.** `POST /assistant` stays for other clients.
+
+**Why:** The page had grown to about 6,000 lines of hand-written modules, and the redesign replaces almost all of its views. Ant Design supplies the tables, trees, forms and dialogs, with keyboard and screen reader support that would otherwise be written by hand. Components keep each part of the page small enough to change alone.
+
+Hand-written components with the new look were the alternative. They would have kept the page free of npm packages and a build, at the cost of writing and maintaining every control. A nonce in the policy was the fallback for Ant Design's styles. A trial showed it isn't needed.
+
+After a judge pass, every column has a verdict and a suggestion, so the assistant panel had little left to do.
+
+Amends [decision 307](#decision-307).
 
 ## Open
 
