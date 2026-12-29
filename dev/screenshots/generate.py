@@ -604,8 +604,12 @@ def demo() -> Iterator[Session]:
         shutil.rmtree(CODE_HOME, ignore_errors=True)
         (CODE_HOME / "shop-web").mkdir(parents=True)
         code_base(CODE_HOME / "shop-web")
+        # A clean environment, as the nightly run gives its own runner: datadouble refuses
+        # to survey on a CI vendor's machine, to keep production data off it, and the only
+        # source this reads is the invented shop in the container started above.
         env = {
-            **os.environ,
+            "HOME": os.environ["HOME"],
+            "PATH": os.environ["PATH"],
             "SHOP_DSN": dsn,
             "DATADOUBLE_BOUNDARY": "inside",
             "DATADOUBLE_MODELS": str(work / "models.yml"),
