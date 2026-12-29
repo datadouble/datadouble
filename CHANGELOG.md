@@ -10,6 +10,47 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+### Changed
+
+- **The refine web view has a new design**
+  ([#420](https://github.com/datadouble/datadouble/issues/420), decision
+  420). An area list and the schema tree sit beside the open table, which has
+  tabs for its rules, a row preview and its references. A review panel walks
+  through what waits. The page uses plainer words than the spec, and
+  [its design](https://datadouble.tightlinesoftware.com/refine-ui/) maps
+  each to the spec's. The spec and the event log are unchanged.
+  Links to the old page open the new one, but not at the same place.
+- **A git checkout builds the web view with `make page`,** which needs Node.js
+  22.18 or later and npm. Released packages and images include it.
+
+### Added
+
+- **Connections**, a diagram of the tables a table refers to and those that
+  refer to it.
+- **Public data or False alarm for a whole table**, as one policy, from the
+  table's settings.
+- `GET /events/stream` sends a `pulled` message when someone pulls the survey,
+  and a preview whose source can't be connected to answers `503
+  source_unreachable`.
+
+### Fixed
+
+- **The web view no longer saves over a decision made while a form was open.**
+  It says what changed and asks before it goes on. A reason typed to reject one
+  suggestion no longer goes to a newer one.
+- **An outdated or unreviewed Public data decision can be accepted** from the
+  web view. The page sent no reason, so the session refused it.
+- **Accept all works with a reason** when a suggestion needs one.
+- **Lock this decision locks that decision only,** not everything about the
+  column.
+- **Adding a code base no longer says it failed** when it worked.
+- A batch's plan counts False alarm among the choices that keep real values.
+
+### Removed
+
+- **The assistant panel.** Try on sample, Used by code and Ask the judge are in
+  a column's settings. `POST /assistant` stays in the API.
+
 ## [0.4.1] - 2026-12-28
 
 ### Changed

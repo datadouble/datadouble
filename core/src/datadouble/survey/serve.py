@@ -18,8 +18,8 @@ It also sends the live work claims, as a ``claims`` message with no id,
 whenever they change.
 
 The session also serves its web view: ``GET /`` and ``GET /ui/{name}`` send
-the static files in the ``ui`` directory beside this module, a page and the
-modules it loads, which read and write through the same API.
+the page built from ``core/ui`` and the files it loads, which read and write
+through the same API.
 """
 
 import asyncio
@@ -128,6 +128,7 @@ from datadouble.survey.session import (
     Rescanned,
     SessionError,
     SetBudget,
+    SourceUnreachableError,
     StaleVersionError,
     Supersede,
     Written,
@@ -852,6 +853,7 @@ _FAILURES: tuple[tuple[type[Exception], int, str], ...] = (
     (NotFoundError, 404, "not_found"),
     (ClosedError, 410, "closed"),
     (NoSourceError, 503, "no_source"),
+    (SourceUnreachableError, 503, "source_unreachable"),
     (NoPlannerError, 503, "no_model"),
     (PlanFailedError, 502, "model"),
     (QueueFullError, 429, "too_many_inquiries"),
@@ -944,6 +946,8 @@ _MEDIA = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8",
+    ".woff2": "font/woff2",
+    ".txt": "text/plain; charset=utf-8",
 }
 
 
@@ -957,9 +961,16 @@ class Asset:
 
 
 def ui_assets() -> dict[str, Asset]:
-    """The web view's files by name, from the ``ui`` directory in the package."""
+    """The web view's files by name, from the ``page`` directory in the package.
+
+    ``make page`` builds them from ``core/ui``, and every released package has
+    them. A checkout nobody built them in has none.
+    """
     found: dict[str, Asset] = {}
-    for entry in files("datadouble.survey").joinpath("ui").iterdir():
+    page = files("datadouble.survey").joinpath("page")
+    if not page.is_dir():
+        return found
+    for entry in page.iterdir():
         media = _MEDIA.get(Path(entry.name).suffix)
         if media is not None and entry.is_file():
             body = entry.read_bytes()
@@ -1070,7 +1081,11 @@ class _Api:
                 wanted = name or request.path_params["name"]
                 asset = self.assets.get(wanted)
                 if asset is None:
-                    message = f"the web view has no file {wanted!r}"
+                    message = (
+                        f"the web view has no file {wanted!r}"
+                        if self.assets
+                        else "this checkout has no web view yet: build it with `make page`"
+                    )
                     raise NotFoundError(message)
                 return _served(request, asset)
             except _EXPLAINED as error:
@@ -1439,6 +1454,7 @@ class _Api:
         sent = since
         quiet = 0
         claimed = "[]"
+        pulled = self.refine.last_pull
         try:
             while True:
                 wake.clear()
@@ -1459,6 +1475,11 @@ class _Api:
                 if claims != claimed:
                     yield f'event: claims\ndata: {{"claims":{claims}}}\n\n'
                     claimed = claims
+                # Nor is a pull an event of the survey: it only reads.
+                if self.refine.last_pull != pulled:
+                    pulled = self.refine.last_pull
+                    said = json.dumps(_pulled(pulled), separators=(",", ":"))
+                    yield f'event: pulled\ndata: {{"pulled":{said}}}\n\n'
                 if ending:
                     return
                 try:
@@ -1493,8 +1514,8 @@ class _Api:
 
     async def release(self, request: Request, caller: Caller) -> Response:
         body = await self._body(request, ReleaseClaim)
-        grant: Grant = request.state.grant
-        anyone = grant.role.covers(Role.OWNER)
+        with self.refine.reading() as state:
+            anyone = rights.role_at(state, caller, None).covers(Role.OWNER)
         released = await run_in_threadpool(lambda: self.refine.release(caller, body, anyone=anyone))
         return JSONResponse({"released": _claim(released)})
 

@@ -38,10 +38,10 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 IMAGE = "postgres:18-trixie@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42"
 OWNER = "ana"
-WIDTH = 1280
-HEIGHT = 800
+WIDTH = 1440
+HEIGHT = 900
 CODE_HOME = Path("/tmp/datadouble-demo")
-"""Where the demo's code base is, a short path the Code tab shows; emptied before and after."""
+"""Where the demo's code base is, a short path the Code area shows; emptied before and after."""
 
 SPEC = """\
 name: shop
@@ -203,6 +203,13 @@ class Session:
         """A subject's version, for ``if_version``."""
         return int(str(self.call("GET", f"/subjects/{key}")["version"]))
 
+    def current(self, key: str) -> str | None:
+        """The method of a column's handling now, or None when nobody decided it."""
+        for decision in self.call("GET", f"/subjects/{key}")["decisions"]:
+            if decision["status"] == "accepted" and decision["channel"] == "handling":
+                return decision["choice"]["method"]
+        return None
+
 
 @contextlib.contextmanager
 def session(work: Path, env: Mapping[str, str]) -> Iterator[Session]:
@@ -325,7 +332,7 @@ def act(page: Page, step: tuple[str, ...], base: str) -> None:
         case ("open", where):
             page.goto("about:blank")
             page.goto(f"{base}/#{where}")
-            page.wait_for_selector("#tabs [role=tab]")
+            page.wait_for_selector(".shell")
         case ("click", selector):
             page.locator(selector).first.click()
         case ("fill", selector, text):
@@ -553,31 +560,39 @@ def take(page: Page, shot: shots.Shot, base: str, out: Path) -> None:
     )
 
 
-def shoot(s: Session, out: Path, only: set[str]) -> None:
-    """Every shot, or the ones named, each in a fresh page signed in as the owner."""
+@contextlib.contextmanager
+def signed_in(s: Session) -> Iterator[Page]:
+    """A browser page signed in as the owner.
+
+    ``PLAYWRIGHT_SERVER`` names a Playwright server to use instead of a
+    browser on this machine, for a machine that lacks a browser's libraries.
+    """
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
+        server = os.environ.get("PLAYWRIGHT_SERVER")
+        browser = playwright.chromium.connect(server) if server else playwright.chromium.launch()
         context = browser.new_context(
             viewport={"width": WIDTH, "height": HEIGHT}, color_scheme="light", device_scale_factor=1
         )
         page = context.new_page()
         page.goto(f"{s.url}/?token={s.token}")
-        page.wait_for_selector("#tabs [role=tab]")
+        page.wait_for_selector(".shell")
+        yield page
+        browser.close()
+
+
+def shoot(s: Session, out: Path, only: set[str]) -> None:
+    """Every shot, or the ones named, on one page signed in as the owner."""
+    with signed_in(s) as page:
         for shot in shots.SHOTS:
             if only and shot["name"] not in only:
                 continue
             print(f"screenshots: {shot['name']}", flush=True)
             take(page, shot, s.url, out)
-        browser.close()
 
 
-def main() -> None:
-    """Build the demo, serve it, and write the screenshots."""
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--out", type=Path, default=ROOT / "docs/assets/refine")
-    parser.add_argument("names", nargs="*", help="only these shots, by file name")
-    args = parser.parse_args()
-    args.out.mkdir(parents=True, exist_ok=True)
+@contextlib.contextmanager
+def demo() -> Iterator[Session]:
+    """A refine session over a survey of the invented shop, with what happened since."""
     judge, url = model.serve()
     with tempfile.TemporaryDirectory(prefix="datadouble-screenshots-") as temp, database() as dsn:
         work = Path(temp)
@@ -612,9 +627,20 @@ def main() -> None:
         )
         with session(work, env) as s:
             seed(s, str(CODE_HOME / "shop-web"))
-            shoot(s, args.out, set(args.names))
+            yield s
     judge.shutdown()
     shutil.rmtree(CODE_HOME, ignore_errors=True)
+
+
+def main() -> None:
+    """Build the demo, serve it, and write the screenshots."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--out", type=Path, default=ROOT / "docs/assets/refine")
+    parser.add_argument("names", nargs="*", help="only these shots, by file name")
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    with demo() as s:
+        shoot(s, args.out, set(args.names))
 
 
 if __name__ == "__main__":

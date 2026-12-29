@@ -102,8 +102,9 @@ no tree and no tool rail, and a side panel opens there for settings.
 ### Sidebar {#sidebar}
 
 The mark is the green cube with the name beside it (A5). Below it are the
-pipeline's name with the engine and its version in small text (B1), and then
-the items:
+pipeline's name and, in small text, the names of its sources (B1). The API
+doesn't give a source's engine or version, so the page doesn't show them,
+although the mockups do. Then come the items:
 
 | Group | Item | Its badge counts |
 | --- | --- | --- |
@@ -129,9 +130,9 @@ far a running [judge pass](using/refine.md#judge-pass) has got, and when the
 survey was last pulled (D13). It reads **Not pulled yet**, **Pulled just now**
 or **Changed since last pull**.
 
-It shows **Source not reachable** in red after a preview or a count fails
-because the source didn't answer, until one succeeds. The API has no status
-field for this, so the page knows only what its own requests met.
+It shows **Source not reachable** in red after a preview can't connect to the
+source, until a preview succeeds. The API has no status field for this, so the
+page knows only what its own previews met.
 
 ### Narrow windows {#narrow}
 
@@ -173,7 +174,8 @@ has more than one source (B1).
 - The right side of a table's row says how many of its rows wait, such as **3
   to review**, or **Done**, **Not copied** or **Public data**.
 - The right side of a column's row says what the copy holds, such as
-  **Fake**. A suggestion shows as **Real → Fake**.
+  **Fake**. A suggestion shows as **Real → Fake**. The tree leaves out each
+  method's detail, such as which kind of fake, since Rules has it.
 - A closed row counts what is below it.
 - Children load 100 at a time (D17).
 - The arrow keys move. Right opens a row and left closes it.
@@ -238,8 +240,11 @@ Rules has a row for each column.
   column's settings with that method picked.
 - A JSON column's row expands to its paths, each with its own rule (D3).
 - A column that a hook rewrites names the hook, and has no menu.
-- A wide table has a toolbar: **Find a column**, **Only columns to review**
-  and **Accept all…**. Its rows load 100 at a time (D17).
+- A table with more than 12 columns has a toolbar: **Find a column**, **Only
+  columns to review** and **Accept all…**. Its rows load 100 at a time (D17).
+- An example is a value invented for the page, the same one for each kind of
+  fake, or one the judge wrote for that column. It never comes from the
+  source.
 
 What a waiting row's buttons do depends on why it waits:
 
@@ -340,8 +345,15 @@ Three things can appear at the top of any panel (D9):
 
 - a banner when someone has claimed the subject, with their name;
 - a notice when a lock holds it, with who locked it and why;
-- a message when a save was refused because the subject changed. It says what
-  changed, and the form keeps what you typed.
+- a message when somebody decided or suggested something on the subject while
+  its settings were open. It says what stands now. **Save** does nothing until
+  you press **Keep my choices**, which keeps what you typed, or **Start from
+  the change**.
+
+The page follows every change as it happens, so it always sends the newest
+version, and the session would take a save over a decision nobody had read.
+That is why the page itself has to stop it. A new fact, such as a count, stops
+nothing.
 
 ### Review {#review}
 
@@ -441,14 +453,19 @@ The panel also has **Lock this decision**, the **Why** section, **Used by
 code**, which lists where each code base reads or writes the column, and
 **Ask the judge** on a column the judge has not read (E13). The footer has
 **Cancel**, **Save** and **Save and next**, which goes to the next waiting
-column.
+column. A lock placed here holds the decision and nothing else.
+
+A JSON column takes a rule only while no path inside it has one, since the
+settings file gives a column one rule or rules for its paths. The choices that
+keep real values stand beside either.
 
 ### Table settings {#table-settings}
 
 ![Table settings with Public data chosen](assets/refine-ui/flow-3-2.png)
 
 - **What should end up in the copy?** Copy with rows, Copy empty or Don't
-  copy.
+  copy. The choice is what stands now. A suggestion is named beside its
+  choice and never picked, so changing something else here doesn't accept it.
 - **Personal data in this table.** Decide column by column, Public data or
   False alarm (C1).
 - **Time column.** The column that says when a row was written, for smaller
@@ -511,7 +528,8 @@ tree rows for a table, schema or database (C5). It opens one dialog.
 The dialog has two tick boxes: accept the suggestions, and confirm what
 nobody reviewed. It names what it leaves for you, such as columns with an open
 question or a lock, and how many columns would keep real values. It has an
-optional reason.
+optional reason. The page asks for the plan again when the reason changes,
+because a suggestion of Public data can't be accepted without one.
 
 The tree's search box, statuses and Changed since all narrow what the batch
 covers, and the dialog says which of them apply. A batch over a database asks
@@ -571,7 +589,8 @@ lists the starting tables as rows, each with its table and condition, and the
 references it follows under it (D15). It also has:
 
 - a button to add a row, and the two ways to seed each core table;
-- **Estimate this size**, which counts in the source;
+- **Estimate this size**, which counts in the source. The list of sizes shows
+  the total, and hovering it shows the count for each table;
 - **Find large tables with no seed**.
 
 ## The other pages {#other-pages}
@@ -786,7 +805,8 @@ Icons are 14 px, in one colour. They come from Ant Design's icon set through
 the `@ant-design/icons` package (E6). These are the names in use:
 
 - areas: `table`, `filter`, `database`, `code`, `console-sql`, `team`, `undo`;
-- the tree: `folder`, `key`, `link`, `number`, `font-size`, `down`, `right`;
+- the tree: `folder`, `key`, `link`, `number`, `font-size`, `calendar` for
+  dates and times, `down`, `right`;
 - statuses: `message` for a question, `sync` for outdated, `info-circle` for
   suggested, `exclamation-circle` for unresolved, `check` for reviewed,
   `stop` for not copied, `lock` for locked;
@@ -813,15 +833,18 @@ Design. This section has what a builder needs to know.
 ### Code {#code}
 
 - The page is React components in strict TypeScript, built with Vite (A1, A2,
-  E2, E3).
+  E2, E3). Its source is `core/ui`: `src/model` has the rules, `src/api` the
+  requests, `src/session` the state the parts of the page share, and
+  `src/views` and `src/parts` the components.
 - The rules for statuses, counts and the tree are plain TypeScript modules
-  with no React in them, with their own tests (E5). They carry over the
-  behaviour of `model.js` and its tests.
-- `make check` lints, type-checks and tests the page. CI installs Node, and
-  Dependabot watches the npm packages.
-- The page is built when the Python package is built, and ships inside the
-  wheel. The built files are not committed. Someone who installs from a git
-  checkout runs one make target first (E4).
+  with no React in them, with their own tests in `core/ui/test` (E5).
+- `make test-js`, which `make check` runs, builds, lints, type-checks and
+  tests the page. Dependabot watches the npm packages.
+- `make page` builds the page into `core/src/datadouble/survey/page`, which
+  git ignores. The release workflow and the image's build run it first, so
+  every released package and image has the page. Someone who works from a git
+  checkout runs it once (E4). Until then the session answers 404 at `/` with
+  that instruction, and the API works.
 - A generated notices file beside the built page has the licence of every
   package in the bundle.
 - The session serves files by a flat name, `/ui/{name}`, so the build writes
@@ -856,8 +879,15 @@ parts:
 `@ant-design/cssinjs` has to be the same version Ant Design uses. With two
 copies in the bundle, the provider has no effect.
 
-A browser test opens the page under the real policy, opens a dialog, a menu
-and a message, and fails on any blocked style.
+One control doesn't work under the policy. A text area with `autoSize` writes
+its height into a `style` attribute, which the policy blocks. The page's text
+areas grow with the CSS property `field-sizing: content` instead. A browser
+without that property shows a text area of a fixed height that scrolls.
+
+`make test-page` opens every part of the page in a browser under the real
+policy, on a session over an invented shop. It opens dialogs, menus and
+messages, and fails on anything the policy blocks and on any error. CI runs
+it on every pull request.
 
 In the trial, the script was 1.0 MB (316 kB compressed) and the stylesheet
 983 kB (108 kB compressed). The session doesn't compress its files today.

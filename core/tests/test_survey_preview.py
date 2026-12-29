@@ -7,6 +7,7 @@ import datetime as dt
 import json
 import uuid
 from collections.abc import Iterator
+from contextlib import AbstractContextManager
 from pathlib import Path
 
 import httpx
@@ -19,6 +20,7 @@ from test_survey_session import ANA, BEN, MAPPER, NEW, Rows, accept, propose
 
 from datadouble.anonymize import AnonymizeError, Anonymizer
 from datadouble.catalog import ColumnKind
+from datadouble.engine import EngineError
 from datadouble.names import ColumnName
 from datadouble.spec import (
     ExpressionRule,
@@ -36,7 +38,8 @@ from datadouble.spec import (
 )
 from datadouble.survey import preview as previewing
 from datadouble.survey.access import Grant
-from datadouble.survey.keys import ColumnKey, PathKey, PatternKey, TableKey
+from datadouble.survey.inquiries import Inside
+from datadouble.survey.keys import ColumnKey, PathKey, PatternKey, SubjectKey, TableKey
 from datadouble.survey.model import (
     DecisionAccepted,
     Disposition,
@@ -425,6 +428,22 @@ def test_a_failed_sample_quotes_nothing(tmp_path: Path) -> None:
         with served(application(refine, AsOwner(refine))) as client:
             body = preview(client, status=422)
             assert body["message"] == ("sampling crm.contacts failed or ran past the time limit")
+    finally:
+        refine.stop()
+
+
+def test_a_source_that_cannot_be_reached_says_only_that(tmp_path: Path) -> None:
+    class Away:
+        def inside(self, subject: SubjectKey) -> AbstractContextManager[Inside]:
+            message = f"no route to db.internal.example for {subject}"
+            raise EngineError(message)
+
+    refine = Refine.start(tmp_path / "state", NEW, Away())
+    try:
+        with served(application(refine, AsOwner(refine))) as client:
+            body = preview(client, status=503)
+            assert body["error"] == "source_unreachable"
+            assert body["message"] == "the source that holds crm.contacts can't be reached"
     finally:
         refine.stop()
 

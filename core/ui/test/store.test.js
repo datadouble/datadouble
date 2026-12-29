@@ -1,0 +1,106 @@
+/*
+ * Copyright (c) 2026- Tight Line LLC
+ * SPDX-License-Identifier: MIT
+ */
+
+// What the store does when the session refuses, fails or answers late.
+
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, test, vi } from "vitest";
+
+import { summary } from "./fixtures.js";
+
+const KEY = "crm.a.b";
+const SURVEY = { pipeline: "crm", seq: 9, version: 1, table_parts: 2, session: null, claims: [], sources: [] };
+const HUMAN = { id: "ana", kind: "human" };
+
+let answers;
+let sent;
+let Store;
+let actions;
+
+const reply = (status, body) => ({ ok: status < 400, status, json: async () => body, text: async () => "" });
+
+beforeEach(async () => {
+  sent = [];
+  answers = new Map();
+  vi.stubGlobal("location", { hash: "", pathname: "/", search: "" });
+  vi.stubGlobal("history", { replaceState: () => undefined });
+  vi.stubGlobal("fetch", async (path, options) => {
+    const method = options?.method ?? "GET";
+    sent.push([method, path, options?.body === undefined ? undefined : JSON.parse(options.body)]);
+    const answer = answers.get(`${method} ${path}`);
+    return typeof answer === "function" ? answer() : answer ?? reply(404, { error: "not_found", message: "none" });
+  });
+  ({ Store } = await import("../src/session/store.ts"));
+  actions = await import("../src/session/actions.ts");
+  answers.set("GET survey", reply(200, SURVEY));
+  answers.set("GET changes", reply(200, { changes: [] }));
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+function subject(extra = {}) {
+  const found = summary(KEY, "column", "crm.a", { decided: { handling: HUMAN } });
+  return { ...found, facts: [], decisions: [], questions: [], events: [], ...extra };
+}
+
+async function ready() {
+  const store = new Store();
+  answers.set(`GET subjects/${KEY}`, reply(200, subject()));
+  await store.refresh([KEY]);
+  return store;
+}
+
+test("a write the session took is saved, even when the page can't read what followed", async () => {
+  const store = await ready();
+  answers.set("POST changes", reply(200, { event: { seq: 12, subject: KEY } }));
+  answers.set(`GET subjects/${KEY}`, reply(500, null));
+  vi.useFakeTimers();
+  assert.equal(await store.write("changes", { subject: KEY }, KEY, "Saved it"), true);
+  assert.equal(store.notice.tone, "warn");
+  assert.match(store.notice.text, /^The session took it/);
+  store.signedOut = "over"; // stops the retries
+});
+
+test("a refused write says so, and a code base is read again under the key the session gave it", async () => {
+  const store = await ready();
+  answers.set("POST changes", reply(422, { error: "refused", message: "no" }));
+  assert.equal(await store.write("changes", { subject: KEY }, KEY, "Saved it"), false);
+  assert.equal(store.notice.tone, "error");
+  answers.set("POST code", reply(200, { event: { seq: 13, subject: "code/web@1f" } }));
+  answers.set("GET subjects/code%2Fweb%401f", reply(200, { ...subject(), key: "code/web@1f", kind: "code", parent: null }));
+  assert.equal(await store.write("code", { name: "web" }, "code/web", "Added web"), true);
+  assert.deepEqual([store.notice.tone, store.notice.text], ["done", "Added web"]);
+  assert.ok(sent.some(([, path]) => path === "subjects/code%2Fweb%401f"));
+});
+
+test("public data is agreed with again for the reason it gives, and a lock holds one decision", async () => {
+  const store = await ready();
+  const id = store.summaryOf(KEY).current.handling;
+  const decision = { id, choice: { channel: "handling", method: "public_data" } };
+  const node = { key: KEY, name: "b", level: "column" };
+  answers.set(`POST decisions/${id}/accept`, reply(200, { event: { seq: 14, subject: KEY } }));
+  answers.set(`GET subjects/${KEY}`, reply(200, subject({ decisions: [{ ...decision, reasoning: "It is on the site" }] })));
+  assert.equal(await actions.settle(store, node, decision, "accept", "b: confirmed", true), true);
+  assert.equal(sent.findLast(([method]) => method === "POST")[2].reasoning, "It is on the site");
+  answers.set("POST locks", reply(200, { event: { seq: 15, subject: KEY } }));
+  store.tree = { nodes: new Map([[KEY, { summary: store.summaryOf(KEY) }]]) };
+  assert.equal(await actions.lock(store, KEY, "settled"), true);
+  const [, , body] = sent.findLast(([, path]) => path === "locks");
+  assert.deepEqual([body.decision, "subject" in body], [id, false]);
+});
+
+test("only a source that can't be reached shows as down", async () => {
+  const { ApiError } = await import("../src/api/client.ts");
+  const store = await ready();
+  store.sourceAnswered(new ApiError(503, { error: "no_source" }));
+  assert.equal(store.sourceDown, false);
+  store.sourceAnswered(new ApiError(503, { error: "source_unreachable" }));
+  assert.equal(store.sourceDown, true);
+  store.sourceAnswered();
+  assert.equal(store.sourceDown, false);
+});

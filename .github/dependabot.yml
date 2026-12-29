@@ -59,3 +59,19 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+
+  # The refine session's web view. Its packages move together: Ant Design and
+  # its style packages have to match (docs/refine-ui.md#csp).
+  - package-ecosystem: npm
+    directory: /core/ui
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      page-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+      page-security:
+        applies-to: security-updates
+        patterns: ["*"]

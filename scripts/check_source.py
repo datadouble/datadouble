@@ -33,7 +33,7 @@ SPDX = "SPDX-License-Identifier: MIT"
 
 _HASH_COMMENT_SUFFIXES = frozenset({".py", ".sh", ".toml", ".yml", ".yaml", ".properties"})
 _HASH_COMMENT_NAMES = ("Dockerfile", "Makefile", ".dockerignore", ".gitignore")
-_BLOCK_COMMENT_SUFFIXES = frozenset({".css", ".js"})
+_BLOCK_COMMENT_SUFFIXES = frozenset({".css", ".js", ".ts", ".tsx"})
 
 _DIRECTIVE = re.compile(
     r"#\s*(noqa\b|type:\s*ignore|pyright:\s*ignore|pragma:\s*no cover|NOSONAR\b)"

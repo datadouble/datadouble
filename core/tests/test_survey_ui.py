@@ -4,10 +4,10 @@
 """A refine session's web view: its files, how they are served, and the API it reads."""
 
 import datetime as dt
-import fnmatch
+import shutil
 import tomllib
 from collections.abc import Iterator, Mapping
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 import httpx
 import pytest
@@ -34,11 +34,34 @@ from datadouble.survey.session import Refine
 from datadouble.survey.state import State
 
 ROOT = Path(__file__).resolve().parents[2]
-FILES = ("api.js", "app.css", "app.js", "index.html", "model.js", "sync.js")
+PAGE = {
+    "index.html": '<!doctype html><script type="module" src="ui/page.js"></script>',
+    "page.js": "export {};",
+    "index.css": ":root {}",
+    "inter.woff2": "not really a font",
+    "notices.txt": "Licences",
+}
+"""A stand-in for the page ``make page`` builds, so these tests need no Node."""
 
 
 @pytest.fixture
-def refine(tmp_path: Path) -> Iterator[Refine]:
+def package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A package directory with the stand-in page in it, where the session looks for its own."""
+    (tmp_path / "package" / "page").mkdir(parents=True)
+    for name, body in PAGE.items():
+        (tmp_path / "package" / "page" / name).write_text(body)
+
+    def packaged(package: str) -> Path:
+        assert package == "datadouble.survey"
+        return tmp_path / "package"
+
+    monkeypatch.setattr(serving, "files", packaged)
+    return tmp_path / "package"
+
+
+@pytest.fixture
+def refine(tmp_path: Path, package: Path) -> Iterator[Refine]:
+    del package
     started = Refine.start(tmp_path / "state", NEW, Rows(Source()))
     yield started
     started.wait_for_inquiries(10)
@@ -61,21 +84,27 @@ def test_the_page_is_served_with_a_strict_policy(client: httpx.Client) -> None:
     assert page.headers["x-content-type-options"] == "nosniff"
     assert page.headers["referrer-policy"] == "no-referrer"
     assert page.headers["cache-control"] == "no-cache"
-    assert '<script type="module" src="ui/app.js"></script>' in page.text
-    module = client.get("/ui/model.js")
+    assert page.text == PAGE["index.html"]
+    module = client.get("/ui/page.js")
     assert module.headers["content-type"] == "text/javascript; charset=utf-8"
     assert module.headers["content-security-policy"] == UI_CSP
-    assert client.get("/ui/app.css").headers["content-type"] == "text/css; charset=utf-8"
+    kinds = {
+        "index.css": "text/css; charset=utf-8",
+        "inter.woff2": "font/woff2",
+        "notices.txt": "text/plain; charset=utf-8",
+    }
+    for name, kind in kinds.items():
+        assert client.get(f"/ui/{name}").headers["content-type"] == kind
 
 
 def test_an_unchanged_file_is_not_sent_again(client: httpx.Client) -> None:
-    first = client.get("/ui/app.js")
+    first = client.get("/ui/page.js")
     tag = first.headers["etag"]
-    again = client.get("/ui/app.js", headers={"If-None-Match": tag})
+    again = client.get("/ui/page.js", headers={"If-None-Match": tag})
     assert again.status_code == 304
     assert again.content == b""
     assert again.headers["etag"] == tag
-    assert client.get("/ui/app.js", headers={"If-None-Match": '"other"'}).status_code == 200
+    assert client.get("/ui/page.js", headers={"If-None-Match": '"other"'}).status_code == 200
 
 
 def test_the_web_view_has_only_its_own_files(client: httpx.Client) -> None:
@@ -86,20 +115,21 @@ def test_the_web_view_has_only_its_own_files(client: httpx.Client) -> None:
     assert client.get("/", headers={"Host": "rebound.example.com"}).status_code == 421
 
 
-def test_the_web_view_reads_only_its_kinds_of_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ui = tmp_path / "ui"
-    (ui / "nested.js").mkdir(parents=True)
-    (ui / "README.md").write_text("not served\n")
-    (ui / "index.html").write_text("<!doctype html>\n")
+def test_the_web_view_reads_only_its_kinds_of_file(package: Path) -> None:
+    (package / "page" / "nested.js").mkdir()
+    (package / "page" / "README.md").write_text("not served\n")
+    assert sorted(ui_assets()) == sorted(PAGE)
 
-    def packaged(package: str) -> Path:
-        assert package == "datadouble.survey"
-        return tmp_path
 
-    monkeypatch.setattr(serving, "files", packaged)
-    assert list(ui_assets()) == ["index.html"]
+def test_a_checkout_with_no_page_built_says_how_to_build_it(refine: Refine, package: Path) -> None:
+    shutil.rmtree(package / "page")
+    assert ui_assets() == {}
+    with served(application(refine, AsOwner(refine))) as http:
+        missing = http.get("/")
+        assert missing.status_code == 404
+        assert "make page" in missing.json()["message"]
+        # The API works without it.
+        assert http.get("/me").status_code == 200
 
 
 def test_a_browser_signs_in_on_the_page(refine: Refine) -> None:
@@ -159,66 +189,19 @@ def test_an_event_source_resumes_from_its_last_event_id(client: httpx.Client) ->
         assert [frame["id"] for frame in read_frames(response.iter_lines(), 10)] == ["3", "4"]
 
 
-_UI = ROOT / "core" / "src" / "datadouble" / "survey" / "ui"
-
-
-def _ignored(pattern: str, relative: PurePosixPath) -> bool:
-    """Whether a .gitignore line matches a file or one of its directories.
-
-    Like git, a pattern with a slash before its end is anchored to the
-    .gitignore's directory, and one without matches any part of the path.
-    ``fnmatch`` lets ``*`` cross slashes, so this errs toward matching.
-    """
-    pattern = pattern.strip()
-    if not pattern or pattern.startswith(("#", "!")):
-        return False
-    anchored = "/" in pattern.rstrip("/")
-    pattern = pattern.strip("/")
-    if anchored:
-        whole = str(relative)
-        return fnmatch.fnmatch(whole, pattern) or fnmatch.fnmatch(whole, f"{pattern}/*")
-    return any(fnmatch.fnmatch(part, pattern) for part in relative.parts)
-
-
-def test_the_web_view_ships_in_the_wheel() -> None:
+def test_the_built_page_ships_in_the_wheel() -> None:
     # Checked from the packaging rules rather than by building a wheel: a build
     # needs the build backend from the network and a writable uv cache, and the
-    # integration container's test users have neither.
-    assert sorted(path.name for path in _UI.iterdir()) == list(FILES)
-    # importlib.resources finds every one, and each is a kind the session serves.
-    assert sorted(ui_assets()) == list(FILES)
+    # integration container's test users have neither. The release workflow
+    # looks inside the wheel it built.
     config = tomllib.loads((ROOT / "core" / "pyproject.toml").read_text())
     assert config["build-system"]["build-backend"] == "hatchling.build"
-    build = config["tool"]["hatch"]["build"]
-    # The wheel packs src/datadouble whole. An exclude, only-include, sources or
-    # force-include rule could leave the web view out: check it here if one comes.
-    assert set(build) == {"targets"}, "hatch's build settings changed: check the web view ships"
-    assert build["targets"] == {"wheel": {"packages": ["src/datadouble"]}}, (
-        "the wheel's packaging rules changed: check the web view ships"
-    )
-    assert _UI.is_relative_to(ROOT / "core" / "src" / "datadouble")
-    # Hatchling leaves out what git ignores: no .gitignore on the way down may match.
-    for name in FILES:
-        file = _UI / name
-        for directory in (path for path in file.parents if path.is_relative_to(ROOT)):
-            ignore = directory / ".gitignore"
-            if ignore.is_file():
-                relative = PurePosixPath(file.relative_to(directory).as_posix())
-                for line in ignore.read_text().splitlines():
-                    assert not _ignored(line, relative), f"{ignore} ignores {relative}: {line!r}"
-
-
-def test_a_gitignore_line_is_read_as_git_reads_it() -> None:
-    path = PurePosixPath("core/src/datadouble/survey/ui/app.js")
-    assert _ignored("*.js", path)
-    assert _ignored("ui/", path)
-    assert _ignored("/core/src", path)
-    assert _ignored("core/src/datadouble/survey/ui/app.js", path)
-    assert not _ignored("dist/", path)
-    assert not _ignored("# *.js", path)
-    assert not _ignored("!app.js", path)
-    assert not _ignored("", path)
-    assert not _ignored("/src", path)
+    # Git ignores the built page, so hatchling would leave it out: `artifacts`
+    # puts it back.
+    assert config["tool"]["hatch"]["build"] == {
+        "artifacts": ["src/datadouble/survey/page/*"],
+        "targets": {"wheel": {"packages": ["src/datadouble"]}},
+    }, "hatch's build settings changed: check the web view ships"
 
 
 def _no_scan(state: State) -> Mapping[SubjectKey, Mapping[str, int]]:

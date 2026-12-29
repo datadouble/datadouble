@@ -283,6 +283,10 @@ class NoSourceError(SessionError):
     """An inquiry asked of a session that has no source to ask."""
 
 
+class SourceUnreachableError(SessionError):
+    """A preview of a source that can't be connected to."""
+
+
 class QueueFullError(SessionError):
     """An inquiry asked while as many are running or waiting as the session takes."""
 
@@ -1377,6 +1381,7 @@ class Refine:
             if record:
                 at = dt.datetime.now(dt.UTC)
                 self.last_pull = Pull(at=at, seq=self.state.seq, by=caller.actor.id)
+                self._notify()
         return data
 
     def budget_of(self, actor: str) -> Budget | None:

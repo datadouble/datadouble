@@ -78,5 +78,9 @@ raw-options = { search_parent_directories = true }
 [tool.uv]
 cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
 
+# The refine session's built web view, which git ignores (`make page`).
+[tool.hatch.build]
+artifacts = ["src/datadouble/survey/page/*"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/datadouble"]

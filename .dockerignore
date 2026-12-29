@@ -13,3 +13,8 @@ dist
 site
 .cache
 .claude
+# The runtime image builds the refine session's web view itself.
+**/node_modules
+core/src/datadouble/survey/page
+core/ui/src/generated
+core/ui/.coverage
