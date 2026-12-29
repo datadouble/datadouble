@@ -8,9 +8,9 @@
 // and how fast the tree is with thousands of columns.
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test } from "vitest";
 
-import * as model from "../../src/datadouble/survey/ui/model.js";
+import * as model from "./model.js";
 import { AGENT, HUMAN, SESSION, bigSurvey, summary } from "./fixtures.js";
 
 const MARKS = { session: 5, pulled: 0 };
@@ -207,19 +207,19 @@ test("what a build does with a subject nobody decided is said in words", () => {
   const { nodes } = small();
   const kept = Object.fromEntries([...nodes.values()].filter((node) => node.kept !== null).map((node) => [node.id, node.kept]));
   assert.deepEqual(kept, {
-    "crm.contacts.name": "Kept real: nobody has judged it yet",
-    "crm.contacts.phone": "Kept real: nobody has judged it yet",
+    "crm.contacts.name": { judged: null },
+    "crm.contacts.phone": { judged: null },
     // A table with no history of its own has no disposition yet.
-    "crm.leads": "Kept: no disposition yet",
+    "crm.leads": { judged: null },
     // A JSON column is answered through its paths.
-    "crm.leads.payload:$.city": "Kept real: nobody has judged it yet",
+    "crm.leads.payload:$.city": { judged: null },
   });
   // An excluded table's columns copy no values.
   assert.equal(nodes.get("shop.audit.who").kept, null);
   const column = (options) =>
     model.buildTree([summary("crm.t", "table", null, { decided: { disposition: HUMAN } }), summary("crm.t.c", "column", "crm.t", options)], 2).nodes.get("crm.t.c");
-  assert.equal(column({ judged: "none" }).kept, "Kept real: the judge found nothing personal");
-  assert.equal(column({ judged: "phone_number" }).kept, "Kept real: no handling yet, though the judge read it as phone number");
+  assert.equal(model.held(column({ judged: "none" })).warning, null);
+  assert.equal(model.held(column({ judged: "phone_number" })).warning, "judge read a phone number");
   assert.equal(model.confirmable(column({ judged: "none" })), true);
   assert.equal(model.confirmable(column({ judged: "email" })), false);
   assert.equal(model.confirmable(column({})), false);
@@ -245,31 +245,19 @@ test("a fresh survey reads mostly unreviewed, and only what the session counts u
   assert.deepEqual(counts, { question: 1, stale: 0, proposed: 0, unresolved: 1, unreviewed: 25, accepted: 0, adopted: 0, excluded: 0 });
   const id = tree.nodes.get("shop.orders.id");
   assert.equal(id.status, "unreviewed");
-  assert.equal(id.kept, "Kept real: the judge found nothing personal");
-  assert.deepEqual(model.rowSummary(id), { text: "keep real", by: "judge", warn: false, proposed: null, pattern: null });
-  assert.deepEqual(model.rowSummary(tree.nodes.get("shop.orders")), { text: "keep", by: "default", warn: false, proposed: null, pattern: null });
+  assert.deepEqual(model.held(id), { text: "Real", suggested: null, real: true, warning: null });
+  assert.deepEqual(model.agreeWith(id), { act: "keep", verb: "Confirm" });
+  assert.deepEqual(model.keepChoice(id), { channel: "handling", method: "keep_real" });
+  assert.deepEqual(model.keepChoice(tree.nodes.get("shop.orders")), { channel: "disposition", disposition: "keep" });
   // A column the judge read as personal, that nobody decided, never looks settled.
-  assert.deepEqual(model.rowSummary(tree.nodes.get("shop.reviews.body")), { text: "keep real", by: "judge read free text", warn: true, proposed: null, pattern: null });
-  assert.deepEqual(model.rowActions(id, "owner").map((each) => each.action), ["confirm", "ask", "change"]);
-  assert.deepEqual(model.rowActions(id, "owner")[0], { action: "confirm", icon: "✓", label: "Confirm: keep real" });
-  assert.deepEqual(model.rowActions(id, "contributor").map((each) => each.action), ["ask", "change"]);
-  assert.deepEqual(model.rowActions(tree.nodes.get("shop.orders"), "decider")[0], { action: "confirm", icon: "✓", label: "Confirm: keep" });
+  assert.deepEqual(model.held(tree.nodes.get("shop.reviews.body")), { text: "Real", suggested: null, real: true, warning: "judge read free text" });
+  assert.deepEqual(model.agreeWith(tree.nodes.get("shop.reviews.body")), { act: "open", panel: "questions" });
+  assert.deepEqual(model.agreeWith(tree.nodes.get("shop.reviews.rating")), { act: "open", panel: "settings" });
   // Each row has one status: a question outranks being unresolved.
   const view = { ...model.DEFAULT_VIEW, show: ["unresolved"] };
   const shown = model.visibleRows(tree, view, { session: 0, pulled: 0 }, new Set(["database:shop", "shop.reviews"]), new Map());
   assert.deepEqual(shown.map((row) => row.node.id), ["database:shop", "shop.reviews", "shop.reviews.rating"]);
   assert.equal(tree.nodes.get("shop.reviews.body").status, "question");
-});
-
-test("the Schema tab counts what the toggles that wait for a person count", () => {
-  const tree = small();
-  const counts = model.statusCounts(tree);
-  assert.equal(model.tabCounts(tree, null).schema, model.ATTENTION.reduce((total, id) => total + counts[id], 0));
-  assert.deepEqual(Object.keys(model.TAB_COUNT_HELP), model.TABS.map((tab) => tab.id));
-  assert.equal(model.dispositionDone("keep"), "kept");
-  assert.equal(model.dispositionDone("structure_only"), "kept without its rows");
-  assert.equal(model.dispositionDone("exclude"), "excluded");
-  assert.equal(model.dispositionDone("other_thing"), "other thing");
 });
 
 test("the status toggles count only what the name and changed filters let through", () => {
@@ -370,24 +358,13 @@ test("an excluded table, and everything in it, reads as excluded whatever waits 
   assert.equal(counts.unreviewed, 0);
   assert.equal(counts.proposed, 0);
   // With Excluded off, nothing of the excluded tables shows.
-  const rows = model.visibleRows(tree, { ...model.DEFAULT_VIEW }, { session: 0, pulled: 0 }, new Set(["database:crm", "crm.live"]), new Map());
+  const rows = model.visibleRows(tree, { ...model.DEFAULT_VIEW, show: model.ATTENTION }, { session: 0, pulled: 0 }, new Set(["database:crm", "crm.live"]), new Map());
   assert.deepEqual(
     rows.map((row) => row.node.id),
     ["database:crm", "crm.live", "crm.live.f"],
   );
-  // Their questions stay open: the row still offers the answer.
-  assert.ok(model.rowActions(tree.nodes.get("crm.old.d"), "owner").some((action) => action.action === "answer"));
-});
-
-test("a closed table's question pill says its questions are on its columns", () => {
-  const tree = model.buildTree(
-    [summary("crm.t", "table", null, { decided: { disposition: HUMAN } }), summary("crm.t.a", "column", "crm.t", { questions: [3] })],
-    2,
-  );
-  assert.equal(model.tallyWords(tree.nodes.get("crm.t"), "question"), "? 1 in columns");
-  assert.equal(model.tallyWords(tree.nodes.get("database:crm"), "question"), "? 1");
-  const answer = model.rowActions(tree.nodes.get("crm.t.a"), "owner").find((action) => action.action === "answer");
-  assert.equal(answer.icon, "? Answer");
+  assert.equal(model.tableWords(tree.nodes.get("crm.old")), "Not copied");
+  assert.equal(model.tableWords(tree.nodes.get("crm.live")), "1 to review");
 });
 
 test("a structure-only table's columns need no handling", () => {
@@ -432,9 +409,9 @@ test("a column a hook rewrites needs no handling, and its paths none either", ()
   assert.deepEqual(nodes.get("crm.contacts.email").reasons, []);
   assert.equal(nodes.get("crm.contacts.email").status, "accepted");
   assert.deepEqual(nodes.get("crm.contacts.extra:$.city").reasons, []);
-  assert.equal(nodes.get("crm.contacts.name").kept, "Kept real: nobody has judged it yet");
+  assert.deepEqual(nodes.get("crm.contacts.name").kept, { judged: null });
   assert.equal(nodes.get("crm.contacts.email").kept, null);
-  assert.deepEqual(model.rowSummary(nodes.get("crm.contacts.email")), { text: "rewritten by mask.sql", by: null, warn: false, proposed: null, pattern: null });
+  assert.deepEqual(model.held(nodes.get("crm.contacts.email")), { text: "Hook: rewritten by mask.sql", suggested: null, real: false, warning: null });
 });
 
 test("a table a pattern covers takes the pattern's disposition, the stronger of the two winning", () => {
@@ -462,15 +439,11 @@ test("a table a pattern covers takes the pattern's disposition, the stronger of 
   assert.equal(model.dispositionOf(nodes.get("crm.log_plain")), "structure_only");
   assert.equal(nodes.get("crm.log_plain").status, "accepted");
   assert.deepEqual(nodes.get("crm.log_plain.id").reasons, []);
-  assert.equal(nodes.get("crm.plain").kept, "Kept: no disposition yet");
+  assert.deepEqual(nodes.get("crm.plain").kept, { judged: null });
   assert.equal(nodes.get("crm.temp_1").kept, null);
   assert.equal(model.dispositionOf(nodes.get("crm.plain")), undefined);
   assert.equal(nodes.has("crm.gone"), false);
-  assert.deepEqual(model.rowSummary(nodes.get("crm.log_plain")), { text: "structure only", by: "pattern log_*", warn: false, proposed: null, pattern: "log_*" });
-  assert.equal(model.describeCoverage(exclude), "Excluded by the table pattern temp_*");
-  assert.equal(model.describeCoverage(structure), "Copied without rows (structure_only) by the table pattern log_*");
-  assert.equal(model.describeCoverage(null), null);
-  assert.equal(model.describeCoverage(undefined), null);
+  assert.deepEqual([model.held(nodes.get("crm.log_plain")).text, model.decidedBy(nodes.get("crm.log_plain"))], ["Copy empty", "The pattern log_*"]);
 });
 
 test("a node counts what is below it, by status, and knows the worst of it", () => {
@@ -493,42 +466,7 @@ test("a node counts what is below it, by status, and knows the worst of it", () 
     adopted: 1,
     excluded: 2,
   });
-  assert.equal(model.statusInfo("stale").label, "Stale");
-  assert.equal(model.statusInfo("nonsense"), null);
-});
-
-test("each tab counts what waits for a person there", () => {
-  const tree = model.buildTree(
-    [
-      ...small().root.children.flatMap(function all(node) {
-        return [node.summary, ...node.children.flatMap(all)].filter(Boolean);
-      }),
-      summary("size/qa", "size", null, { decided: { sizes: HUMAN } }),
-      summary("size/dev", "size", null, { decided: { sizes: SESSION } }),
-      summary("pattern/audit_*", "pattern", null, { proposals: [{ channel: "disposition", disposition: "exclude" }] }),
-      summary("code/web@abc", "code", null, { stale: [4] }),
-      summary("policy/pii", "policy", null, { questions: [5] }),
-    ],
-    2,
-  );
-  const survey = {
-    sources: [
-      { name: "crm", variables: [{ name: "CRM_URL", set: true }, { name: "CRM_PASSWORD", set: false }] },
-      { name: "shop", variables: [{ name: "SHOP_URL", set: true }] },
-    ],
-  };
-  const extra = {
-    code: { coverage: { excluded_used: ["crm.old", "crm.older"] } },
-    hooks: [
-      { check: "writes_undeclared" },
-      { check: "ok", proposals: [{ state: "open" }] },
-      { check: "ok", proposals: [{ state: "replaced" }, { state: "kept" }] },
-      { check: "ok", proposals: [] },
-      { check: "ok" },
-    ],
-  };
-  assert.deepEqual(model.tabCounts(tree, survey, extra), { schema: 7, sources: 1, sizes: 1, patterns: 1, code: 3, hooks: 2 });
-  assert.deepEqual(model.tabCounts(model.buildTree([], 2), null), { schema: 0, sources: 0, sizes: 0, patterns: 0, code: 0, hooks: 0 });
+  assert.equal(model.statusInfo("stale").label, "Outdated");
 });
 
 // The view
@@ -537,7 +475,7 @@ test("closed nodes keep their children out of the rows", () => {
   const rows = rowsOf(small());
   assert.deepEqual(labels(rows), ["crm", "shop"]);
   assert.deepEqual(
-    rows.map((row) => [row.expandable, row.open, row.hits]),
+    rows.map((row) => [row.expandable, row.open, model.waitingIn(row.node)]),
     [
       [true, false, 5],
       [true, false, 2],
@@ -548,7 +486,7 @@ test("closed nodes keep their children out of the rows", () => {
 test("open nodes show the children whose status the view shows, or that lead to one", () => {
   const tree = small();
   const everything = [...tree.nodes.keys()];
-  assert.deepEqual(labels(rowsOf(tree, {}, everything)), [
+  assert.deepEqual(labels(rowsOf(tree, { show: model.ATTENTION }, everything)), [
     "crm",
     "  contacts",
     "    name",
@@ -603,68 +541,53 @@ test("the changed filter keeps what changed since the session opened or the last
 test("a long list shows a page at a time", () => {
   const tree = model.buildTree(bigSurvey({ databases: 1, schemas: 1, tables: 1, columns: 250, every: 1000 }), 3);
   const open = ["database:db0", "schema:db0.schema0", "db0.schema0.table000"];
-  const first = rowsOf(tree, {}, open);
-  assert.equal(first.length, 3 + model.PAGE + 1);
+  const first = rowsOf(tree, { show: model.ATTENTION }, open);
+  // The database's only schema shares its row.
+  assert.equal(first.length, 2 + model.PAGE + 1);
   assert.deepEqual(labels(first.slice(-1)), ["more 100/250"]);
   assert.equal(first.at(-1).node.id, "db0.schema0.table000");
-  const more = rowsOf(tree, {}, open, new Map([["db0.schema0.table000", 200]]));
-  assert.equal(more.length, 3 + 200 + 1);
-  const all = rowsOf(tree, {}, open, new Map([["db0.schema0.table000", 300]]));
-  assert.equal(all.length, 3 + 250);
+  const more = rowsOf(tree, { show: model.ATTENTION }, open, new Map([["db0.schema0.table000", 200]]));
+  assert.equal(more.length, 2 + 200 + 1);
+  const all = rowsOf(tree, { show: model.ATTENTION }, open, new Map([["db0.schema0.table000", 300]]));
+  assert.equal(all.length, 2 + 250);
   assert.equal(all.at(-1).type, "node");
 });
 
 test("the view round-trips through the URL's hash", () => {
-  assert.deepEqual(model.parseHash(""), { ...model.DEFAULT_VIEW, show: [...model.ATTENTION] });
+  assert.deepEqual(model.parseHash(""), model.DEFAULT_VIEW);
   assert.equal(model.formatHash(model.DEFAULT_VIEW), "");
+  const plain = { ...model.DEFAULT_VIEW };
   const views = [
-    { tab: "sizes", q: "", show: [...model.ATTENTION], changed: "all", subject: null },
-    { tab: "schema", q: "*email* x", show: ["stale", "proposed"], changed: "pull", subject: 'crm."order items".id' },
-    { tab: "schema", q: "a+b&c=d", show: [], changed: "session", subject: "crm.leads.payload:$.city" },
-    { tab: "hooks", q: "", show: ALL, changed: "all", subject: "size/qa" },
+    { ...plain, area: "sizes" },
+    { ...plain, q: "*email* x", show: ["stale", "proposed"], changed: "pull", subject: 'crm."order items".id', panel: "review" },
+    { ...plain, q: "a+b&c=d", show: [], changed: "session", subject: "crm.leads.payload:$.city", tab: "preview" },
+    { ...plain, show: [...model.ATTENTION] },
   ];
   for (const view of views) {
     assert.deepEqual(model.parseHash(model.formatHash(view)), view);
   }
-  assert.equal(model.formatHash(views[1]), "#q=*email*+x&show=stale,proposed&changed=pull&s=crm.%22order+items%22.id");
-  // Statuses go in a fixed order, whatever order the view holds them in.
-  assert.equal(model.formatHash({ ...views[0], tab: "schema", show: ["proposed", "stale"] }), "#show=stale,proposed");
+  assert.equal(model.formatHash(views[1]), "#s=crm.%22order+items%22.id&panel=review&q=*email*+x&show=stale,proposed&changed=pull");
+  // A quick choice of statuses goes by its name, and others in a fixed order.
+  assert.equal(model.formatHash(views[3]), "#show=review");
+  assert.equal(model.formatHash({ ...plain, show: ["proposed", "stale"] }), "#show=stale,proposed");
+  assert.deepEqual(["all", "review", "done"].map((id) => model.chipOf(model.CHIPS.find((chip) => chip.id === id).show)), ["all", "review", "done"]);
+  assert.equal(model.chipOf(["stale"]), null);
 });
 
 test("a hash with unknown values falls back to the defaults", () => {
-  const view = model.parseHash("#tab=nowhere&changed=nonsense&show=stale,bogus");
-  assert.equal(view.tab, "schema");
+  const view = model.parseHash("#tab=nowhere&area=moon&panel=odd&changed=nonsense&show=stale,bogus");
+  assert.equal(view.tab, "rules");
+  assert.equal(view.area, "schemas");
+  assert.equal(view.panel, null);
   assert.equal(view.changed, "all");
   assert.deepEqual(view.show, ["stale"]);
   assert.equal(view.subject, null);
-  assert.deepEqual(model.parseHash("tab=code").tab, "code");
+  assert.deepEqual(model.parseHash("area=code").area, "code");
+  assert.equal(model.parseHash("#s=..").subject, null);
+  assert.equal(model.parseHash("#s=crm.contacts").subject, "crm.contacts");
 });
 
 // Rows and their actions
-
-test("a row's actions follow the caller's role at its subject", () => {
-  const { nodes } = small();
-  const actions = (key, role) => model.rowActions(nodes.get(key), role).map((each) => each.action);
-  assert.deepEqual(actions("crm.contacts.name", "decider"), ["accept", "reject", "change"]);
-  assert.deepEqual(actions("crm.contacts.name", "owner"), ["accept", "reject", "change"]);
-  assert.deepEqual(actions("crm.contacts.name", "contributor"), ["change"]);
-  assert.deepEqual(actions("crm.contacts.name", null), []);
-  assert.deepEqual(actions("crm.contacts.phone", "decider"), ["ask", "change"]);
-  assert.deepEqual(actions("crm.contacts.phone", "contributor"), ["ask", "change"]);
-  assert.deepEqual(actions("crm.contacts.phone", undefined), []);
-  assert.deepEqual(actions("shop.orders.note", "decider"), ["answer", "change"]);
-  assert.deepEqual(actions("shop.orders.note", "contributor"), ["answer", "change"]);
-  assert.deepEqual(actions("crm.contacts.email", "decider"), ["change"]);
-  assert.deepEqual(actions("database:crm", "owner"), []);
-  const name = model.rowActions(nodes.get("crm.contacts.name"), "decider");
-  assert.equal(name[0].label, "Accept fake: name");
-  assert.equal(name[1].label, "Reject fake: name");
-  assert.equal(name[2].label, "Change to something else");
-  assert.equal(model.rowActions(nodes.get("crm.contacts"), "decider")[0].label, "Change disposition");
-  assert.equal(model.rowActions(nodes.get("crm.contacts.email"), "decider")[0].label, "Change handling");
-  assert.equal(model.rowActions(nodes.get("crm.contacts.email"), "contributor")[0].label, "Propose a different handling");
-  assert.equal(model.rowActions(nodes.get("crm.contacts"), "contributor")[0].label, "Propose a different disposition");
-});
 
 test("a question addressed to deciders or owners needs that role to answer", () => {
   assert.equal(model.mayAnswer({ to: null }, "contributor"), true);
@@ -677,15 +600,6 @@ test("a question addressed to deciders or owners needs that role to answer", () 
   assert.equal(model.mayAnswer({ to: null }, null), false);
 });
 
-test("a closed column's question pill says its questions are on its paths", () => {
-  const tree = model.buildTree(
-    [summary("crm.t", "table", null, { decided: { disposition: HUMAN } }), summary("crm.t.a", "column", "crm.t"), summary("crm.t.a:$.b", "path", "crm.t.a", { questions: [3] })],
-    2,
-  );
-  assert.equal(model.tallyWords(tree.nodes.get("crm.t.a"), "question"), "? 1 in paths");
-  assert.equal(model.tallyWords(tree.nodes.get("crm.t"), "question"), "? 1 in columns");
-});
-
 test("a path the spec gives two rules waits undecided, not kept real, until someone picks", () => {
   const { nodes } = model.buildTree(
     [summary("crm.t", "table", null, { decided: { disposition: HUMAN } }), summary("crm.t.a", "column", "crm.t"), summary("crm.t.a:$.b[*].c", "path", "crm.t.a", { questions: [3], choosing: 2 })],
@@ -693,41 +607,53 @@ test("a path the spec gives two rules waits undecided, not kept real, until some
   );
   const path = nodes.get("crm.t.a:$.b[*].c");
   assert.equal(path.kept, null);
-  assert.deepEqual(model.rowSummary(path), { text: "undecided", by: "2 rules in the spec", warn: true, proposed: null, pattern: null });
-  // Nothing to confirm and nothing to ask the judge: the question offers the rules.
-  assert.deepEqual(model.rowActions(path, "owner").map((action) => action.action), ["answer", "change"]);
+  assert.deepEqual(model.held(path), { text: "2 rules to choose from", suggested: null, real: false, warning: null });
+  assert.deepEqual(model.agreeWith(path), { act: "open", panel: "questions" });
 });
 
-test("a table a pattern decides links to the pattern, until it has a disposition of its own", () => {
-  const covered = { pattern: "pattern/temp_*", glob: "temp_*", disposition: "exclude", decision: 4 };
-  const { nodes } = model.buildTree(
-    [summary("crm.temp_1.id", "column", "crm.temp_1"), summary("crm.temp_2", "table", null, { decided: { disposition: HUMAN } })],
-    2,
-    { "crm.temp_1": covered, "crm.temp_2": covered },
-  );
-  assert.deepEqual(model.rowActions(nodes.get("crm.temp_1"), "contributor").map((each) => each.action), ["pattern", "change"]);
-  assert.deepEqual(model.rowActions(nodes.get("crm.temp_1"), "contributor")[0], { action: "pattern", icon: "→", label: "Go to the pattern temp_*" });
-  assert.deepEqual(model.rowActions(nodes.get("crm.temp_2"), "contributor").map((each) => each.action), ["change"]);
-});
-
-test("a row says its current decision, and a proposal beside it", () => {
+test("a row says what the copy holds, who decided it, and what is suggested instead", () => {
   const { nodes } = small();
-  assert.deepEqual(model.rowSummary(nodes.get("crm.contacts")), { text: "keep", by: "ana@example.com", warn: false, proposed: null, pattern: null });
-  assert.deepEqual(model.rowSummary(nodes.get("crm.contacts.email")), { text: "keep real", by: "ana@example.com", warn: false, proposed: null, pattern: null });
-  // A proposal that would change what happens shows as an arrow.
-  assert.deepEqual(model.rowSummary(nodes.get("crm.contacts.name")), { text: "keep real", by: null, warn: false, proposed: "fake: name", pattern: null });
-  assert.deepEqual(model.rowSummary(nodes.get("crm.leads")), { text: "keep", by: "default", warn: false, proposed: null, pattern: null });
-  assert.deepEqual(model.rowSummary(nodes.get("crm.leads.payload:$.phone")), { text: "keep real", by: "survey", warn: false, proposed: null, pattern: null });
-  assert.deepEqual(model.rowSummary(nodes.get("shop.customers")), { text: "keep", by: "spec", warn: false, proposed: null, pattern: null });
-  assert.deepEqual(model.rowSummary(nodes.get("shop.audit.who")), { text: "", by: null, warn: false, proposed: null, pattern: null });
-  assert.deepEqual(model.rowSummary(nodes.get("database:crm")), { text: "", by: null, warn: false, proposed: null, pattern: null });
-  // One that would leave it as it is only names who proposed it, and ✓ confirms it.
+  const row = (key) => {
+    const node = nodes.get(key);
+    return [model.held(node).text, model.held(node).suggested, model.decidedBy(node)];
+  };
+  assert.deepEqual(row("crm.contacts"), ["Copy with rows", null, "ana@example.com"]);
+  assert.deepEqual(row("crm.contacts.email"), ["Real", null, "ana@example.com"]);
+  assert.deepEqual(row("crm.contacts.name"), ["Real", "Fake (full name)", null]);
+  assert.deepEqual(row("crm.leads"), ["Copy with rows", null, null]);
+  assert.deepEqual(row("crm.leads.payload:$.phone"), ["Real", null, "The survey"]);
+  assert.deepEqual(row("shop.customers"), ["Copy with rows", null, "The settings file"]);
+  assert.deepEqual(row("shop.audit.who"), ["", null, null]);
+  assert.equal(model.held(nodes.get("crm.contacts.name"), false).suggested, "Fake");
+  // A suggestion that would leave it as it is has nothing to show.
   const same = model.buildTree([summary("crm.t", "table", null, { proposals: [{ channel: "disposition", disposition: "keep" }] })], 2).nodes.get("crm.t");
-  assert.deepEqual(model.rowSummary(same), { text: "keep", by: "survey", warn: false, proposed: null, pattern: null });
-  assert.equal(model.rowActions(same, "owner")[0].label, "Confirm keep");
-  assert.equal(model.shortActor({ ...SESSION, model: "judge" }), "judge");
-  assert.equal(model.shortActor({ id: "unknown", kind: "unknown" }), "hand edit");
-  assert.equal(model.shortActor(AGENT), "helper");
+  assert.equal(model.held(same).suggested, null);
+  // A policy for a whole table, and one that isn't.
+  const by = (id) => model.decidedBy(model.buildTree([summary("crm.t.a", "column", "crm.t", { decided: { handling: { id, kind: "policy" } } })], 2).nodes.get("crm.t.a"));
+  assert.equal(by("policy/table-crm-t-01234567"), "The table's policy");
+  assert.equal(by("policy/staff"), "The policy staff");
+  assert.deepEqual([{ ...SESSION, model: "judge" }, { id: "unknown", kind: "unknown" }, AGENT].map(model.shortActor), ["the judge", "a hand edit", "helper"]);
+});
+
+test("the tick on a waiting row accepts, confirms, or opens what a person has to look at", () => {
+  const { nodes } = small();
+  const act = (key) => {
+    const way = model.agreeWith(nodes.get(key));
+    return way && [way.act, way.verb ?? way.panel];
+  };
+  assert.deepEqual(act("crm.contacts.name"), ["accept", "Accept"]);
+  assert.deepEqual(act("crm.leads.payload:$.phone"), ["accept", "Confirm"]);
+  assert.deepEqual(act("crm.leads"), ["keep", "Confirm"]);
+  assert.deepEqual(act("crm.contacts.phone"), ["open", "settings"]);
+  assert.deepEqual(act("shop.orders.note"), ["open", "questions"]);
+  assert.equal(act("crm.contacts.email"), null);
+  const old = summary("crm.t", "table", null, { decided: { disposition: HUMAN }, stale: [101] });
+  old.live[0].stale = true;
+  const stale = model.agreeWith(model.buildTree([old], 2).nodes.get("crm.t"));
+  assert.deepEqual([stale.act, stale.verb, stale.decision.id], ["accept", "Accept again", 101]);
+  assert.deepEqual([null, "contributor", "decider", "owner"].map(model.mayDecide), [false, false, true, true]);
+  assert.equal(model.tableKey(nodes.get("crm.leads.payload:$.phone")), "crm.leads");
+  assert.equal(model.tableKey(undefined), null);
 });
 
 test("the newest proposal and the current decision are found among the live ones", () => {
@@ -735,46 +661,41 @@ test("the newest proposal and the current decision are found among the live ones
     decided: { handling: HUMAN },
     proposals: [FAKE_NAME, { channel: "handling", method: "hash", rule: { hash: {} } }],
   });
-  assert.equal(model.newestProposal(found).choice.method, "hash");
-  assert.equal(model.newestProposal(summary("crm.a", "table", null)), null);
-  assert.equal(model.newestProposal(null), null);
+  assert.equal(model.newestProposal(found, null).choice.method, "hash");
+  assert.equal(model.newestProposal(summary("crm.a", "table", null), null), null);
+  assert.equal(model.newestProposal(null, null), null);
   assert.equal(model.currentLive(found, "handling").by, HUMAN);
   assert.equal(model.currentLive(found, "relations"), null);
   assert.equal(model.currentLive(null, "handling"), null);
-  assert.equal(model.unreviewedBy(found), false);
-  assert.equal(model.unreviewedBy(summary("crm.a", "table", null, { decided: { disposition: { id: "?", kind: "unknown" } } })), true);
-  // A policy's acceptance is reviewed: a person accepted the policy.
-  assert.equal(model.unreviewedBy(summary("crm.a", "table", null, { decided: { disposition: { id: "policy/staff", kind: "policy" } } })), false);
 });
 
 // Words
 
 test("choices read as a few words", () => {
   const cases = [
-    [{ channel: "disposition", disposition: "structure_only" }, "structure only"],
-    [{ channel: "handling", method: "keep_real" }, "keep real"],
-    [{ channel: "handling", method: "fake", rule: { faker: "email" } }, "fake: email"],
-    [{ channel: "handling", method: "fake", rule: { faker: "email", unique: true } }, "fake: email, unique"],
-    [{ channel: "handling", method: "fixed", rule: { fixed: "0.0.0.0" } }, 'fixed: "0.0.0.0"'],
-    [{ channel: "handling", method: "fixed", rule: { fixed: null } }, "fixed: null"],
-    [{ channel: "handling", method: "fixed", rule: { fixed: 0 } }, "fixed: 0"],
-    [{ channel: "handling", method: "scrub", rule: { scrub: ["email", "person"] } }, "scrub: email, person"],
-    [{ channel: "handling", method: "expression", rule: { expression: "upper(name)" } }, "expression: upper(name)"],
-    [{ channel: "handling", method: "expression", rule: { expression: "'x'" }, where: "id > 3" }, "expression: 'x' where id > 3"],
-    [{ channel: "handling", method: "hash", rule: { hash: {} } }, "hash"],
-    [{ channel: "handling", method: "format_preserving", rule: { format_preserving: {} } }, "format preserving"],
-    [{ channel: "handling", method: "public_data" }, "public data"],
-    [{ channel: "relations", parent: "crm.a.id" }, "references crm.a.id"],
-    [{ channel: "relations" }, "references nothing"],
-    [{ channel: "sizes", seeds: { "crm.a": "id < 10" }, extends: "qa" }, "1 seed, extends qa"],
-    [{ channel: "sizes", seeds: { "crm.a": "true", "crm.b": "true" } }, "2 seeds"],
-    [{ channel: "sizes" }, "0 seeds"],
-    [{ channel: "sizes", seeds: { "*": "TRUE" }, follow: ["a -> b.c"] }, "1 seed, follows 1 edge down"],
-    [{ channel: "sizes", seeds: {}, follow: ["a -> b.c", "b -> d.e"] }, "0 seeds, follows 2 edges down"],
+    [{ channel: "disposition", disposition: "structure_only" }, "Copy empty"],
+    [{ channel: "handling", method: "keep_real" }, "Real"],
+    [{ channel: "handling", method: "fake", rule: { faker: "email" } }, "Fake (email address)"],
+    [{ channel: "handling", method: "fake", rule: { faker: "email", unique: true } }, "Fake (email address, every value different)"],
+    [{ channel: "handling", method: "fixed", rule: { fixed: "0.0.0.0" } }, 'Same value ("0.0.0.0")'],
+    [{ channel: "handling", method: "fixed", rule: { fixed: null } }, "Same value (null)"],
+    [{ channel: "handling", method: "fixed", rule: { fixed: 0 } }, "Same value (0)"],
+    [{ channel: "handling", method: "scrub", rule: { scrub: ["email", "person"] } }, "Clean text (email, person)"],
+    [{ channel: "handling", method: "expression", rule: { expression: "upper(name)" } }, "SQL expression (upper(name))"],
+    [{ channel: "handling", method: "expression", rule: { expression: "'x'" }, where: "id > 3" }, "SQL expression ('x' where id > 3)"],
+    [{ channel: "handling", method: "hash", rule: { hash: {} } }, "Hash"],
+    [{ channel: "handling", method: "format_preserving", rule: { format_preserving: {} } }, "Keep the format"],
+    [{ channel: "handling", method: "public_data" }, "Public data"],
+    [{ channel: "relations", parent: "crm.a.id" }, "refers to crm.a.id"],
+    [{ channel: "relations" }, "refers to nothing"],
+    [{ channel: "sizes", seeds: { "crm.a": "id < 10" }, extends: "qa" }, "starts from 1 table, built on qa"],
+    [{ channel: "sizes", seeds: { "crm.a": "true", "crm.b": "true" } }, "starts from 2 tables"],
+    [{ channel: "sizes" }, "starts from 0 tables"],
+    [{ channel: "sizes", seeds: { "*": "TRUE" }, follow: ["a -> b.c"] }, "starts from 1 table, follows 1 reference"],
+    [{ channel: "sizes", seeds: {}, follow: ["a -> b.c", "b -> d.e"] }, "starts from 0 tables, follows 2 references"],
     [{ channel: "time", column: "created_at" }, "time column created_at"],
     [{ channel: "time" }, "no time column"],
     [{ channel: "policy", statement: "Fake every email." }, "Fake every email."],
-    [{ channel: "other" }, "other"],
   ];
   for (const [choice, words] of cases) {
     assert.equal(model.describeChoice(choice), words);
@@ -787,40 +708,39 @@ test("facts read as counts and shapes", () => {
     [{ fact: "count", rows: 4 }, "4 rows"],
     [{ fact: "volume", rows: 3, bytes: 10 }, "3 rows, 10 bytes"],
     [{ fact: "volume", bytes: 10 }, "10 bytes"],
-    [{ fact: "volume" }, "volume unknown"],
-    [{ fact: "structure", kind: "text", type: "varchar(20)", nullable: false }, "varchar(20) (text), not null"],
-    [{ fact: "structure", kind: "text", type: "text", nullable: true }, "text (text), nullable"],
+    [{ fact: "volume" }, "size not known"],
+    [{ fact: "structure", kind: "text", type: "varchar(20)", nullable: false }, "varchar(20), required"],
+    [{ fact: "structure", kind: "text", type: "text", nullable: true }, "text, can be empty"],
     [
       { fact: "shape", sampled: 10, nulls: 1, classes: { email: 9 }, signals: { email: 9, phone: 1 }, prose: 2 },
-      "shape: 10 sampled; 1 null; classes: email 9; signals: email 9, phone 1; 2 prose",
+      "10 values sampled, 1 empty; the scan found email 9, phone 1",
     ],
-    [{ fact: "shape", sampled: 10, nulls: 10 }, "shape: 10 sampled; 10 null"],
-    [{ fact: "distinct", sampled: 10, distinct: 3 }, "3 distinct of 10 sampled"],
-    [{ fact: "verdict", kind: "email", confidence: 0.9, agreed: 3, calls: 3, model: "m" }, "verdict email, confidence 0.9 (3 of 3 calls, m)"],
-    [{ fact: "label", kind: "name", checked: 5, hits: 2, max_score: 0.8, model: "m" }, "label name: 2 of 5, best score 0.8 (m)"],
+    [{ fact: "shape", sampled: 10, nulls: 10 }, "10 values sampled, 10 empty"],
+    [{ fact: "distinct", sampled: 10, distinct: 3 }, "3 different of 10 sampled"],
+    [{ fact: "verdict", kind: "email", confidence: 0.9, agreed: 3, calls: 3, model: "m" }, "the judge read an email"],
+    [{ fact: "label", kind: "name", checked: 5, hits: 2, max_score: 0.8, model: "m" }, "a detector found name in 2 of 5"],
     [
       { fact: "example", kind: "email", example: "a@example.com", model: "m", checked: 20, rejected: 2 },
-      "synthetic email example the judge wrote: a@example.com (checked against 20 sampled values, 2 earlier examples dropped as too close)",
+      "synthetic example: a@example.com (checked against 20 sampled values, 2 earlier examples dropped as too close)",
     ],
-    [{ fact: "reference", parent: "crm.a.id", checked: 5, matched: 5, declared: true }, "5 of 5 match crm.a.id (declared)"],
-    [{ fact: "reference", parent: "crm.a.id", checked: 5, matched: 4 }, "4 of 5 match crm.a.id"],
+    [{ fact: "reference", parent: "crm.a.id", checked: 5, matched: 5, declared: true }, "5 of 5 values match crm.a.id (declared)"],
+    [{ fact: "reference", parent: "crm.a.id", checked: 5, matched: 4 }, "4 of 5 values match crm.a.id"],
     [{ fact: "reference", parent: "crm.a.id", checked: 0, matched: 0, declared: true }, "declared reference to crm.a.id"],
     [{ fact: "time", column: "at", indexed: true, named: true, newest: "2026-12-01T00:00:00Z" }, "time column at: indexed, named like a time, newest 2026-12-01"],
     [{ fact: "time", column: "at" }, "time column at: the only time column read"],
-    [{ fact: "core", role: "root", rank: 1, tables: 3, rows: 900, share: 0.854 }, "core table, rank 1: 3 tables and 85% of rows descend from it"],
-    [{ fact: "core", role: "candidate", rank: 2, tables: 1, rows: 9, share: 0.01 }, "core table candidate, rank 2: 1 table and 1% of rows descend from it"],
-    [{ fact: "core", role: "lookup", referenced_by: 4, tables: 0 }, "lookup that 4 tables refer to: copied whole, not a core table"],
-    [{ fact: "core", role: "none", tables: 0 }, "not a core table"],
+    [{ fact: "core", role: "root", rank: 1, tables: 3, rows: 900, share: 0.854 }, "Core table, 3 tables below"],
+    [{ fact: "core", role: "candidate", rank: 2, tables: 1, rows: 9, share: 0.01 }, "Candidate, 1 table below"],
+    [{ fact: "core", role: "lookup", referenced_by: 4, tables: 0 }, "Lookup, 0 tables below"],
+    [{ fact: "core", role: "none", tables: 0 }, "Other, 0 tables below"],
     [
       { fact: "seed", seeding: "own", table: "crm.a", column: "at", days: 30, selected: 10, rows: 40, bytes: 400, estimated: true },
-      "seeding crm.a on at over 30 days selects about 10 rows, 40 rows and 400 bytes in all",
+      "30 days of crm.a by at: about 10 rows, 40 rows in all",
     ],
-    [{ fact: "seed", seeding: "child", table: "crm.b", column: "at", days: 7, selected: 1, rows: 2, bytes: 3 }, "seeding crm.b on at over 7 days selects 1 rows, 2 rows and 3 bytes in all"],
+    [{ fact: "seed", seeding: "child", table: "crm.b", column: "at", days: 7, selected: 1, rows: 2, bytes: 3 }, "7 days of crm.b by at: 1 row, 2 rows in all"],
     [{ fact: "code_use", code: "code/web@abc", path: "app.rb", line: 3, use: "read" }, "read in code/web@abc app.rb:3"],
     [{ fact: "code_use", code: "code/web@abc", path: "app.rb", use: "join" }, "join in code/web@abc app.rb"],
-    [{ fact: "rule_trial", tried: 5, changed: 4, errors: { engine: 1 }, left: { email: 1 } }, "rule trial: changed 4 of 5; errors: engine 1; scan still finds: email 1"],
-    [{ fact: "rule_trial", tried: 5, changed: 5 }, "rule trial: changed 5 of 5; no errors; the PII scan finds nothing left"],
-    [{ fact: "new_kind", rows: 1 }, '{"fact":"new_kind","rows":1}'],
+    [{ fact: "rule_trial", tried: 5, changed: 4, errors: { engine: 1 }, left: { email: 1 } }, "Changed 4 of 5 sampled values, failed: engine 1, and the scan still finds email 1."],
+    [{ fact: "rule_trial", tried: 5, changed: 5 }, "Changed 5 of 5 sampled values, none failed, and the scan finds no personal data left."],
   ];
   for (const [fact, words] of facts) {
     assert.equal(model.describeFact(fact), words);
@@ -833,7 +753,7 @@ test("an example's check says how many values it was checked against and how man
   assert.equal(model.describeCheck({ checked: 7, rejected: 1 }), "(checked against 7 sampled values, 1 earlier example dropped as too close)");
 });
 
-test("fact chips show the newest live fact of each kind and how much code uses the subject", () => {
+test("the newest live verdict is found, and the code that uses the subject", () => {
   const records = [
     { id: 1, contradicted: false, fact: { fact: "structure", kind: "text", type: "text", nullable: true } },
     { id: 2, contradicted: false, fact: { fact: "shape", sampled: 10, nulls: 1, signals: { email: 9 } } },
@@ -848,15 +768,6 @@ test("fact chips show the newest live fact of each kind and how much code uses t
     { id: 11, contradicted: false, fact: { fact: "code_use", code: "code/web@abc", path: "lib.rb", use: "read" } },
     { id: 12, contradicted: true, fact: { fact: "code_use", code: "code/web@abc", path: "old.rb", use: "read" } },
   ];
-  assert.deepEqual(model.factChips(records), [
-    { kind: "structure", text: "text nullable" },
-    { kind: "shape", text: "10 sampled · 1 null · detector: email 9/10" },
-    { kind: "distinct", text: "9 distinct of 10 sampled" },
-    { kind: "verdict", text: "judge: email 0.9 (3/3)" },
-    { kind: "code_use", text: "code: 3 uses in 2 files" },
-  ]);
-  assert.deepEqual(model.factChips([records[8]]), [{ kind: "code_use", text: "code: 1 use in 1 file" }]);
-  assert.deepEqual(model.factChips([]), []);
   assert.equal(model.latestVerdict(records).id, 7);
   assert.equal(model.latestVerdict(records.filter((record) => record.id !== 7 && record.id !== 3)), null);
   assert.equal(model.latestVerdict([]), null);
@@ -889,21 +800,9 @@ test("every event reads as who did what, never as a number", () => {
     assert.doesNotMatch(described.text, bare, type);
     assert.equal(described.title, "event 77");
   }
-  assert.equal(model.describeEvent({ seq: 1, type: "decision.accepted", actor: SESSION, decision: 3 }, context).text, "survey accepted fake: email");
-  assert.equal(model.describeEvent({ seq: 1, type: "fact.observed", actor: SESSION, fact: { fact: "shape", sampled: 240, nulls: 60 } }).text, "survey recorded \"profile: 240 sampled, 60 null\"");
+  assert.equal(model.describeEvent({ seq: 1, type: "decision.accepted", actor: SESSION, decision: 3 }, context).text, "The survey accepted Fake (email address)");
+  assert.equal(model.describeEvent({ seq: 1, type: "fact.observed", actor: SESSION, fact: { fact: "shape", sampled: 240, nulls: 60 } }).text, "The survey found: 240 values sampled, 60 empty");
   assert.equal(model.describeEvent({ seq: 1, type: "decision.accepted", actor: HUMAN, decision: 99 }).text, "ana@example.com accepted a decision");
-});
-
-test("the page's own text shows no bare fact, event or decision numbers", async () => {
-  const { readFile } = await import("node:fs/promises");
-  const source = await readFile(new URL("../../src/datadouble/survey/ui/app.js", import.meta.url), "utf8");
-  // A number may sit in a tooltip, a request path or a focus key, never in text a reader sees.
-  const shown = source
-    .split("\n")
-    .map((line) => line.replace(/(title|focus|"aria-label"|tip): `[^`]*`/g, "").replace(/`[a-z]+\/\$\{[^`]*`/g, ""))
-    .join("\n");
-  assert.doesNotMatch(shown, /`#\$\{/);
-  assert.doesNotMatch(shown, /\b(event|fact|decision|change|question|inquiry) \$\{[a-z.]*(id|seq|event|decision)\}/);
 });
 
 test("evidence, actors and times read as words", () => {
@@ -912,23 +811,21 @@ test("evidence, actors and times read as words", () => {
     facts: [{ id: 2, fact: { fact: "verdict", kind: "free_text", confidence: 0.62, agreed: 1, calls: 1, model: "judge" } }],
     decisions: [{ id: 3, choice: { channel: "handling", method: "fake", rule: { faker: "email" } } }],
   });
-  assert.deepEqual(model.describeEvidence({ event: 4 }, context), { text: "ana@example.com accepted fake: email", title: "event 4" });
-  assert.deepEqual(model.describeEvidence({ event: 2 }, context), { text: "judge read it as free text, 0.62", title: "fact 2" });
+  assert.deepEqual(model.describeEvidence({ event: 4 }, context), { text: "ana@example.com accepted Fake (email address)", title: "event 4" });
+  assert.deepEqual(model.describeEvidence({ event: 2 }, context), { text: "the judge read free text", title: "fact 2" });
   assert.deepEqual(model.describeEvidence({ event: 9 }), { text: "something recorded elsewhere in the survey", title: "event 9" });
   assert.equal(model.describeEvidence({ code: "code/web@abc", path: "a.rb", line: 2 }).text, "code/web@abc a.rb:2");
   assert.equal(model.describeEvidence({ code: "code/web@abc", path: "a.rb" }).text, "code/web@abc a.rb");
   assert.equal(model.describeEvidence({ scan: "email", found: 3 }).text, "scan email, 3 found");
   assert.equal(model.describeEvidence({ scan: "email" }).text, "scan email");
   assert.equal(model.describeEvidence({ hook: "UPDATE t SET a = 1" }).text, "the hook statement UPDATE t SET a = 1");
-  assert.equal(model.plainFact({ fact: "shape", sampled: 240, nulls: 60 }), "profile: 240 sampled, 60 null");
-  assert.equal(model.plainFact({ fact: "verdict", kind: "none", confidence: 0.9 }), "judge read it as nothing personal, 0.9");
   assert.equal(model.describeActor(HUMAN), "ana@example.com");
   assert.equal(model.describeActor(SESSION), "the survey");
   assert.equal(model.describeActor({ ...SESSION, model: "judge" }), "the survey's judge");
   assert.equal(model.describeActor({ id: "session/refine", kind: "session" }), "the refine session");
   assert.equal(model.describeActor({ id: "session/nightly", kind: "session" }), "the nightly session");
   assert.equal(model.describeActor(AGENT), "the agent helper acting for ana@example.com");
-  assert.equal(model.describeActor({ id: "unknown", kind: "unknown" }), "someone the survey can't name, such as a hand edit to the spec");
+  assert.equal(model.describeActor({ id: "unknown", kind: "unknown" }), "someone the survey can't name, such as a hand edit to the settings file");
   assert.equal(model.shortTime("2026-12-11T10:05:30+00:00"), "2026-12-11 10:05");
   assert.equal(model.shortTime("2026-12-11T10:05:30-02:00"), "2026-12-11 12:05");
   assert.equal(model.shortTime("not a time"), "not a time");
@@ -937,13 +834,13 @@ test("evidence, actors and times read as words", () => {
 test("the judge pass's progress reads as one line and a bar", () => {
   const pass = { state: "running", tables: 12, judged: 3, failed: 0, columns: 140, columns_judged: 30, model: "judge-small", skipped: 0, errors: [] };
   assert.equal(model.describePass(null), null);
-  assert.equal(model.describePass(pass), "Judge pass running with judge-small: 3 of 12 tables, 30 of 140 columns judged");
-  assert.equal(model.describePass({ ...pass, state: "starting" }), "Judge pass starting");
+  assert.equal(model.describePass(pass), "The judge is reading with judge-small: 3 of 12 tables, 30 of 140 columns");
+  assert.equal(model.describePass({ ...pass, state: "starting" }), "The judge pass is starting");
   assert.equal(
     model.describePass({ ...pass, state: "done", judged: 11, failed: 1, model: null, errors: ["crm.orders: it failed"] }),
-    "Judge pass done with no judge model, so only the detectors ran: 11 of 12 tables, 30 of 140 columns judged, 1 failed; latest error: crm.orders: it failed",
+    "The judge pass is done with the detectors only, since the session has no judge model: 11 of 12 tables, 30 of 140 columns, 1 failed. Latest error: crm.orders: it failed",
   );
-  assert.equal(model.describePass({ ...pass, state: "stopped" }), "Judge pass stopped: 3 of 12 tables, 30 of 140 columns judged");
+  assert.equal(model.describePass({ ...pass, state: "stopped" }), "The judge pass stopped: 3 of 12 tables, 30 of 140 columns");
   assert.deepEqual(model.passProgress(pass), { fraction: 0.25, word: "running" });
   assert.deepEqual(model.passProgress({ ...pass, tables: 0, judged: 0, state: "done" }), { fraction: 1, word: "done" });
   assert.deepEqual(model.passProgress({ ...pass, state: "waiting for the judge" }).word, "waiting");
@@ -981,30 +878,27 @@ test("saving the rule a subject has reviews it, or turns down the proposal besid
   assert.deepEqual(model.keeping({ ...reviewed, choice }, { ...proposal, choice }), { decision: { ...proposal, choice }, action: "reject" });
 });
 
-test("a hook statement proposed as a rule says what became of it", () => {
-  assert.equal(model.hookProposalState("open").label, "✦ could be a rule");
-  assert.equal(model.hookProposalState("replaced").label, "✓ replaced by a rule");
-  assert.equal(model.hookProposalState("kept").label, "kept in the hook");
-});
-
-test("a change in the drawer says what it did, what it replaced and what undo does", () => {
+test("a change says what it did, what it replaced and what undo does", () => {
   const fake = { channel: "handling", method: "fake", rule: { faker: "email" } };
   const keep = { channel: "handling", method: "keep_real" };
   const change = (kind, extra = {}) => model.describeChange({ kind, subject: "crm.contacts.email", choice: fake, before: "accepted", replaced: null, ...extra });
-  assert.deepEqual(change("change", { before: "unresolved" }), { text: "Set crm.contacts.email to fake: email", note: "" });
-  assert.deepEqual(change("change", { replaced: { id: 4, choice: keep } }), { text: "Changed crm.contacts.email to fake: email", note: "was keep real" });
-  assert.deepEqual(change("accept"), { text: "Accepted on crm.contacts.email: fake: email", note: "" });
-  assert.deepEqual(change("reject"), { text: "Rejected on crm.contacts.email: fake: email", note: "undo puts it back as proposed" });
-  assert.deepEqual(change("supersede"), { text: "Removed from crm.contacts.email: fake: email", note: "" });
-  assert.deepEqual(change("confirm", { replaced: { id: 4, choice: keep } }), {
-    text: "Confirmed on crm.contacts.email: fake: email",
-    note: "was keep real · undo makes it read as from spec again",
+  assert.deepEqual(change("change"), { text: "Set crm.contacts.email to Fake (email address)", note: "" });
+  assert.deepEqual(change("change", { replaced: { id: 4, choice: keep } }), { text: "Set crm.contacts.email to Fake (email address)", note: "It was Real" });
+  assert.equal(change("accept").text, "Accepted Fake (email address) for crm.contacts.email");
+  assert.equal(change("reject").text, "Rejected Fake (email address) for crm.contacts.email");
+  assert.equal(change("supersede").text, "Took back Fake (email address) from crm.contacts.email");
+  assert.equal(change("confirm").text, "Confirmed Fake (email address) for crm.contacts.email");
+  assert.equal(change("lock").text, "Lock crm.contacts.email: Fake (email address)");
+  // A policy is named by its reason and what it decides, never by its key.
+  const policy = model.tablePolicy("crm.vendors", "false_alarm", "Vendors are companies");
+  assert.deepEqual(change("change", { subject: "policy/table-crm-vendors-01234567", choice: policy }), {
+    text: 'Made the policy "Vendors are companies", which decides False alarm on crm.vendors.*',
+    note: "Undo leaves what it decided Outdated",
   });
-  assert.deepEqual(change("lock"), { text: "lock on crm.contacts.email: fake: email", note: "" });
   // A code base's change has no choice to describe.
   const code = (kind) => model.describeChange({ kind, subject: "code/app@abc123", channel: null, choice: null, before: "absent", replaced: null });
-  assert.deepEqual(code("add_code"), { text: "Added code base code/app@abc123", note: "undo takes it out again, with its uses" });
-  assert.deepEqual(code("remove_code"), { text: "Removed code base code/app@abc123", note: "undo puts it back at that revision, with its uses" });
+  assert.deepEqual(code("add_code"), { text: "Added the code base code/app@abc123", note: "Undo takes it out again, with its uses" });
+  assert.deepEqual(code("remove_code"), { text: "Removed the code base code/app@abc123", note: "Undo puts it back, with its uses" });
 });
 
 // Following the session
@@ -1084,7 +978,7 @@ test("a blank form starts from the method asked for, with sensible fields", () =
   assert.equal(model.formFromChoice(undefined).method, "keep_real");
   // A subject nobody has decided opens with nothing picked, and saving asks for a pick.
   assert.equal(model.formFromChoice(null, null).method, null);
-  assert.deepEqual(model.choiceFromForm(model.formFromChoice(null, null)), { error: "Pick a handling first." });
+  assert.deepEqual(model.choiceFromForm(model.formFromChoice(null, null)), { error: "Choose what the copy holds first." });
   assert.deepEqual(model.choiceFromForm(model.formFromChoice(null, "hash")), { choice: { channel: "handling", method: "hash", rule: { hash: {} } } });
   // A where clause read from the rule itself is kept.
   assert.equal(model.formFromChoice({ channel: "handling", method: "expression", rule: { expression: "x", where: "id > 1" } }).where, "id > 1");
@@ -1097,8 +991,8 @@ test("a form that is missing something says what", () => {
   }
   assert.deepEqual(blank("hash", { length: "8" }), { choice: { channel: "handling", method: "hash", rule: { hash: { length: 8 } } } });
   assert.match(blank("scrub", { scrub: [] }).error, /at least one kind/);
-  assert.match(blank("fixed", { fixedType: "number", fixed: "" }).error, /must be a number/);
-  assert.match(blank("fixed", { fixedType: "number", fixed: "ten" }).error, /must be a number/);
+  assert.match(blank("fixed", { fixedType: "number", fixed: "" }).error, /isn't a number/);
+  assert.match(blank("fixed", { fixedType: "number", fixed: "ten" }).error, /isn't a number/);
   assert.match(blank("expression", { expression: "  " }).error, /Write the expression/);
   // Text around an expression or a where clause is trimmed.
   assert.deepEqual(blank("expression", { expression: " upper(x) ", where: "  " }), { choice: { channel: "handling", method: "expression", rule: { expression: "upper(x)" } } });
@@ -1149,30 +1043,31 @@ test("the path to a subject names its table's source only when asked, and only w
 
 test("a proposed handling says why: the judge's verdict and why that kind gets it", () => {
   const verdict = { id: 41, fact: { fact: "verdict", kind: "free_text", confidence: 0.875, agreed: 2, calls: 3, model: "judge-small" } };
-  const choice = model.suggestHandling("free_text", "notes");
   assert.equal(
-    model.whySuggested(verdict),
-    "The judge model judge-small reads the column as free text, 88% sure; 2 of 3 calls agreed." +
-      " Free text can mention anyone, so a scrub replaces the emails, phone numbers, names and addresses it finds and keeps the rest.",
+    model.whySuggested(verdict).text,
+    "The judge read this as free text." +
+      " Free text can mention anyone, so the emails, phone numbers, names and addresses found in it are replaced.",
   );
+  // The numbers stay in the tooltip.
+  assert.equal(model.whySuggested(verdict).title, "judge-small, 88% sure, 2 of 3 calls agreed");
   const none = { id: 7, fact: { fact: "verdict", kind: "none", confidence: 1, agreed: 3, calls: 3, model: "judge-small" } };
-  assert.match(model.whySuggested(none), /holds nothing personal, so its real values can be kept\.$/);
+  assert.match(model.whySuggested(none).text, /^The judge found nothing personal\. It holds nothing personal, so its real values can stay\.$/);
   // The judge's own reason, when it gave one, says why in place of the numbers.
   const reasoned = { id: 42, fact: { ...verdict.fact, reason: "Long notes written by staff" } };
   assert.equal(
-    model.whySuggested(reasoned),
-    "The judge model judge-small reads the column as free text: Long notes written by staff." +
-      " Free text can mention anyone, so a scrub replaces the emails, phone numbers, names and addresses it finds and keeps the rest.",
+    model.whySuggested(reasoned).text,
+    "The judge read this as free text: Long notes written by staff." +
+      " Free text can mention anyone, so the emails, phone numbers, names and addresses found in it are replaced.",
   );
   // No internal ids, and no repeat of the choice the proposal's own line names.
   for (const each of [verdict, reasoned, none]) {
-    assert.doesNotMatch(model.whySuggested(each), /fact \d|event \d|Proposed:/);
+    assert.doesNotMatch(model.whySuggested(each).text, /fact \d|event \d|Proposed:/);
   }
-  assert.match(model.whySuggested({ id: 1, fact: { ...reasoned.fact, reason: "Addresses at many domains." } }), /domains\. Free text/);
+  assert.match(model.whySuggested({ id: 1, fact: { ...reasoned.fact, reason: "Addresses at many domains." } }).text, /domains\. Free text/);
   assert.match(model.describeFact(reasoned.fact), /: Long notes written by staff$/);
   for (const kind of ["person", "email", "phone_number", "address", "national_id", "payment_card", "date_of_birth", "ip_address", "credential"]) {
     const each = { id: 1, fact: { ...verdict.fact, kind } };
-    assert.doesNotMatch(model.whySuggested(each), /holds nothing personal/);
+    assert.doesNotMatch(model.whySuggested(each).text, /holds nothing personal/);
   }
 });
 
@@ -1432,11 +1327,11 @@ test("a line of Markdown splits into plain text and inline code", () => {
 // The row preview
 
 test("a grid cell shows its value on one line, and says why when it has none", () => {
-  assert.deepEqual(model.cellView(undefined), { kind: "omitted", text: "too large to send" });
-  assert.deepEqual(model.cellView(null), { kind: "omitted", text: "too large to send" });
-  assert.deepEqual(model.cellView({ value: null, withheld: "expression" }), { kind: "withheld", text: "expression: runs in the source", standIn: false });
-  assert.deepEqual(model.cellView({ value: null, error: "bad faker" }), { kind: "error", text: "rule failed: bad faker", standIn: false });
-  assert.deepEqual(model.cellView({ value: null }), { kind: "null", text: "∅ null", standIn: false });
+  assert.deepEqual(model.cellView(undefined), { kind: "omitted", text: "too large to send", standIn: false });
+  assert.deepEqual(model.cellView(null), { kind: "omitted", text: "too large to send", standIn: false });
+  assert.deepEqual(model.cellView({ value: null, withheld: "expression" }), { kind: "withheld", text: "runs in the source", standIn: false });
+  assert.deepEqual(model.cellView({ value: null, error: "bad faker" }), { kind: "error", text: "the rule failed: bad faker", standIn: false });
+  assert.deepEqual(model.cellView({ value: null }), { kind: "null", text: "empty", standIn: false });
   assert.deepEqual(model.cellView({ value: "ana@example.com", stand_in: true }), { kind: "text", text: "ana@example.com", standIn: true });
   assert.deepEqual(model.cellView({ value: "two\n  lines" }), { kind: "text", text: "two lines", standIn: false });
   const long = "x".repeat(1500);
@@ -1505,31 +1400,25 @@ test("arrow keys move around the grid and stop at its edges", () => {
   assert.equal(model.moveCell(at, "ArrowDown", 3, 0), at);
 });
 
-test("the preview's note says what the switches show", () => {
-  assert.match(model.previewNote("real", "none"), /^Real, no masking:/);
-  assert.match(model.previewNote("synthetic", "none"), /^Synthetic, no masking:/);
-  assert.match(model.previewNote("real", "spec"), /^Real: sampled rows with the rules as the spec stands\./);
-  assert.match(model.previewNote("real", "proposals"), /with the rules with every open proposal accepted\./);
-  assert.match(model.previewNote("synthetic", "spec"), /^Synthetic: sampled rows with the rules as the spec stands, on the session's server\./);
-  assert.match(model.previewNote("synthetic", "proposals"), /every open proposal accepted, on the session's server\. .*italic/);
+test("the preview's note says what the switches show, and a column's rule reads in the page's words", () => {
+  assert.equal(model.previewNote("real", "none"), "These are real values: the source's rows before any rule.");
+  assert.match(model.previewNote("real", "spec"), /the rows as decided so far\.$/);
+  assert.match(model.previewNote("synthetic", "proposals"), /every open suggestion accepted\. .*italic is synthetic/);
+  const words = ([method, rule]) => model.ruleWords({ name: "x", method, rule });
+  const said = [
+    [null, "no rule", "Real"],
+    ["public_data", "public data", "Public data"],
+    ["fake", "faker `ipv4`", "Fake (IP address)"],
+    ["fake", "faker `email`", "Fake (email address)"],
+    ["scrub", "scrub `email, phone_number`", "Clean text (email, phone number)"],
+    ["fixed", "fixed `a_b`", "Same value (a_b)"],
+    ["format_preserving", "format_preserving", "Keep the format"],
+    ["paths", "paths (`$.user.ip`, `$.user.email`)", "Rules for $.user.ip, $.user.email"],
+  ];
+  assert.deepEqual(said.map(words), said.map((each) => each[2]));
 });
 
-// The assistant's plans, budgets and claims
-
-test("a plan step is sent with the version of the subject it names, or of the survey", () => {
-  const versions = new Map([["crm.contacts.email", 41]]);
-  assert.deepEqual(model.stepRequest({ path: "subjects/crm.contacts.email/propose", body: { reasoning: "PII." }, version_of: "crm.contacts.email" }, versions, 90), {
-    path: "subjects/crm.contacts.email/propose",
-    body: { reasoning: "PII.", if_version: 41 },
-  });
-  assert.deepEqual(model.stepRequest({ path: "subjects/crm.new/propose", body: {}, version_of: "crm.new" }, versions, 90).body, { if_version: 0 });
-  assert.deepEqual(model.stepRequest({ path: "sizes", body: { name: "qa" }, version_of: null }, versions, 90).body, { name: "qa", if_version: 90 });
-  assert.deepEqual(model.stepRequest({ path: "sizes", body: { if_version: 3 } }, versions, 90).body, { if_version: 90 });
-  // The step itself is left as it was.
-  const step = { path: "x", body: { a: 1 }, version_of: null };
-  model.stepRequest(step, versions, 90);
-  assert.deepEqual(step.body, { a: 1 });
-});
+// Budgets and claims
 
 test("a budget reads as its limits an hour", () => {
   assert.equal(model.describeBudget(null), "no limit");
@@ -1595,8 +1484,9 @@ test("a survey of 5,000 columns builds and shows fast", () => {
   const [found, foundTime] = timed({ q: "*.col9", show: ["proposed"] }, []);
   assert.equal(found.length, 2 + 10 + 100 + 100);
   assert.ok(found.filter((row) => row.node.level === "column").every((row) => row.node.status === "proposed" && row.label === "col9"));
-  const [glob, globTime] = timed({ q: "db1.schema4.*" }, []);
-  assert.equal(glob.length, 1 + 1 + 50 + 500);
+  const [glob, globTime] = timed({ q: "db1.schema4.*", show: ["accepted", "unreviewed", "proposed"] }, []);
+  // The tables match too, so they stay closed.
+  assert.equal(glob.length, 1 + 1 + 50);
   started = performance.now();
   for (let n = 0; n < 10; n += 1) {
     model.buildTree(summaries, 3);
@@ -1614,11 +1504,11 @@ test("a proposal's supporters are named after its proposer", () => {
   const bot = { id: "mapper", kind: "agent", sponsor: "ana@example.com" };
   assert.equal(model.describeSupporters([]), null);
   assert.equal(model.describeSupporters(undefined), null);
-  assert.equal(model.describeSupporters([ben]), "Also proposed by ben@example.com.");
-  assert.equal(model.describeSupporters([ben, bot, ben]), "Also proposed by ben@example.com, the agent mapper acting for ana@example.com and ben@example.com.");
+  assert.equal(model.describeSupporters([ben]), "Also suggested by ben@example.com.");
+  assert.equal(model.describeSupporters([ben, bot, ben]), "Also suggested by ben@example.com, the agent mapper acting for ana@example.com and ben@example.com.");
 });
 
-test("a table's time column says why the survey picked it, or who decided it", () => {
+test("a table's time column is the newest one found", () => {
   const records = [
     { id: 1, contradicted: false, fact: { fact: "time", column: "old" } },
     { id: 3, contradicted: true, fact: { fact: "time", column: "gone" } },
@@ -1628,10 +1518,7 @@ test("a table's time column says why the survey picked it, or who decided it", (
   const fact = model.timeFact(records);
   assert.equal(fact.column, "created_at");
   assert.equal(model.timeFact([]), null);
-  assert.equal(model.describeTime(fact, null), "created_at, which the survey picked: indexed.");
-  assert.equal(model.describeTime(fact, { choice: { channel: "time", column: "signed_up" }, by: { id: "ana" } }), "signed_up, as ana decided.");
-  assert.equal(model.describeTime(null, { choice: { channel: "time" } }), "None: a person decided no column says when a row was made.");
-  assert.deepEqual(model.factChips([records[2]]), [{ kind: "time", text: "time: created_at (indexed)" }]);
+  assert.equal(model.timeReasons(fact), "indexed");
 });
 
 test("core tables group their ways to seed, and a window moves", () => {
@@ -1653,8 +1540,8 @@ test("core tables group their ways to seed, and a window moves", () => {
   const tables = model.coreTables(core);
   assert.deepEqual(tables.map((entry) => [entry.table, entry.ways.length]), [["crm.contacts", 2], ["crm.countries", 0]]);
   assert.deepEqual(model.coreTables(null), []);
-  assert.equal(model.describeWay(core.ways[0]), "Seed crm.contacts on its own time column, created_at");
-  assert.equal(model.describeWay(core.ways[1]), "Seed crm.notes, its busiest child, on at, and follow crm.contacts's edges down");
+  assert.equal(model.describeWay(core.ways[0]), "Start from crm.contacts, by its own time column created_at");
+  assert.equal(model.describeWay(core.ways[1]), "Start from crm.notes, which has the most rows below it, by at, and copy what refers to crm.contacts");
   assert.deepEqual(model.rewindow(window, 7), {
     name: "contacts-7d",
     choice: { extends: "all", seeds: { "crm.contacts": "created_at >= :as_of - INTERVAL '7 days'", "crm.notes": "FALSE" }, follow: ["crm.contacts -> crm.notes.contact_id"] },
@@ -1679,21 +1566,21 @@ test("a database, schema or table row offers Accept… when something below it w
   assert.equal(model.offersBatch(quiet, "owner"), false);
 });
 
-test("a batch's preview is counted in words", () => {
-  assert.equal(model.describeKind("handling/keep_real"), "keep real");
-  assert.equal(model.describeKind("disposition/structure_only"), "kept without its rows");
-  assert.equal(model.describeKind("relations"), "relations");
-  assert.equal(model.describeKinds({ "disposition/keep": 2, "handling/null": 1 }), "2 kept, 1 null");
-  assert.equal(
-    model.describeSkipped([
-      { subject: "a", why: "question" },
-      { subject: "b", why: "question" },
-      { subject: "c", why: "needs_handling" },
-      { subject: "d", why: "something_new" },
-    ]),
-    "2 with an open question, 1 that need a handling chosen, 1 something new",
-  );
-  assert.equal(model.describeSkipped([]), "");
+test("a batch says what it leaves for the person, and what it will do", () => {
+  const skipped = [
+    { subject: "a", why: "question" },
+    { subject: "b", why: "question" },
+    { subject: "c", why: "needs_handling" },
+    { subject: "d", why: "something_new" },
+  ];
+  assert.deepEqual(model.leftFor(skipped), [
+    { why: "with an open question", count: 2, subjects: ["a", "b"] },
+    { why: "that may hold personal data and need a choice", count: 1, subjects: ["c"] },
+    { why: "something new", count: 1, subjects: ["d"] },
+  ]);
+  assert.equal(model.describeTotal({ count: 0, keepsReal: 0 }), "Nothing is ticked.");
+  assert.equal(model.describeTotal({ count: 1, keepsReal: 0 }), "1 decision becomes yours. None of them keeps real values.");
+  assert.equal(model.describeTotal({ count: 5, keepsReal: 2 }), "5 decisions become yours. 2 of them keep real values.");
 });
 
 test("a batch's Accept works once something is ticked and a database is named", () => {
@@ -1706,33 +1593,27 @@ test("a batch's Accept works once something is ticked and a database is named", 
   assert.equal(model.batchChoice(database, { proposals: true, unreviewed: false }, " crm ").ready, true);
 });
 
-test("a batch's dialog says it takes only what the tree shows", () => {
-  assert.equal(
-    model.describeBatchView({ show: ["unreviewed", "proposed"], changed: "all" }),
-    "Only what the tree shows: Proposed, Unreviewed.",
-  );
-  assert.equal(
-    model.describeBatchView({ show: ["proposed"], changed: "pull" }, "*email*"),
-    "Only what the tree shows: Proposed; changed since the last pull; matching *email*.",
-  );
-  assert.equal(model.describeBatchView({ show: [], changed: "session" }), "Only what the tree shows: no status; changed since this session opened.");
+test("a batch's dialog says which of the tree's filters narrow it", () => {
+  const view = (extra) => ({ ...model.DEFAULT_VIEW, ...extra });
+  assert.equal(model.narrowedBy(view({}), null), null);
+  assert.equal(model.narrowedBy(view({ show: ["unreviewed", "proposed"] }), null), "The tree's filters narrow this to the statuses Suggested and Not reviewed.");
+  assert.equal(model.narrowedBy(view({ changed: "pull" }), "*email*"), "The tree's filters narrow this to names matching *email* and what changed since the last pull.");
+  assert.match(model.narrowedBy(view({ changed: "session" }), null), /since this session opened\.$/);
 });
 
 test("Changes shows a batch as one entry, and a batch in a subject's history", () => {
   const batch = (counts, filter = null) => model.describeChange({ kind: "batch", subject: "crm.public", choice: null, before: "waiting", replaced: null, batch: { accepted: 0, confirmed: 0, kept: 0, filter, ...counts } });
   assert.deepEqual(batch({ accepted: 1, confirmed: 2, kept: 3 }), {
-    text: "Accepted 1 proposal, confirmed 2, kept 3 as a build does in crm.public",
-    note: "undo takes back all of it",
+    text: "Accepted 1 suggestion, confirmed 2 and kept 3 as they were in crm.public",
+    note: "Undo takes back all of it",
   });
-  assert.equal(batch({ accepted: 4 }, "orders*").text, "Accepted 4 proposals in crm.public (filter orders*)");
+  assert.equal(batch({ accepted: 4 }, "orders*").text, "Accepted 4 suggestions in crm.public (matching orders*)");
   assert.equal(batch({ confirmed: 1 }).text, "Confirmed 1 in crm.public");
-  const confirm = model.describeChange({ kind: "confirm", subject: "crm.a.b", choice: { channel: "handling", method: "keep_real" }, before: "unreviewed", replaced: null });
-  assert.equal(confirm.note, "undo makes it unreviewed again");
   const who = { id: "ana", kind: "human" };
   const scope = { first: 9, scope: "crm.public" };
-  assert.equal(model.describeEvent({ type: "decision.confirmed", actor: who, decision: 4, batch: scope }).text, "ana confirmed a decision in a batch over crm.public");
-  assert.equal(model.describeEvent({ type: "decision.accepted", actor: who, decision: 4, batch: { ...scope, filter: "ord*" } }).text, "ana accepted a decision in a batch over crm.public (filter ord*)");
-  assert.equal(model.describeEvent({ type: "decision.proposed", actor: who, choice: { channel: "disposition", disposition: "keep" }, batch: scope }).text, "ana chose keep in a batch over crm.public");
+  assert.equal(model.describeEvent({ type: "decision.confirmed", actor: who, decision: 4, batch: scope }).text, "ana confirmed a decision with everything in crm.public");
+  assert.equal(model.describeEvent({ type: "decision.accepted", actor: who, decision: 4, batch: { ...scope, filter: "ord*" } }).text, "ana accepted a decision with everything in crm.public");
+  assert.equal(model.describeEvent({ type: "decision.proposed", actor: who, choice: { channel: "disposition", disposition: "keep" }, batch: scope }).text, "ana chose Copy with rows with everything in crm.public");
   assert.equal(model.describeEvent({ type: "decision.accepted", actor: who, decision: 4 }).text, "ana accepted a decision");
 });
 
@@ -1754,4 +1635,57 @@ test("a refusal is put plainly, with the open subject named as this one", () => 
     lead: "Couldn't save. The session is closed.",
     more: "",
   });
+});
+
+test("a suggestion about what the copy holds comes before one about anything else", () => {
+  const node = (options) => model.buildTree([summary("crm.t", "table", null, options)], 2).nodes.get("crm.t");
+  const keep = { channel: "disposition", disposition: "keep" };
+  const time = { channel: "time", column: "made_at" };
+  const both = node({ proposals: [keep, time] });
+  assert.deepEqual(model.suggestionFor(both).choice, keep);
+  assert.equal(model.newestProposal(both.summary, null).choice.channel, "time");
+  assert.equal(model.held(node({ proposals: [time] })).suggested, null);
+  assert.deepEqual(model.agreeWith(node({ proposals: [time] })).decision.choice, time);
+});
+
+test("a form notices a new decision or suggestion on its channel, and nothing else", () => {
+  const now = (options, channels = ["handling"]) => model.standing(summary("crm.a.b", "column", "crm.a", options), channels);
+  const before = now({ decided: { handling: HUMAN } });
+  assert.equal(now({ decided: { handling: HUMAN } }), before);
+  assert.notEqual(now({ decided: { handling: HUMAN }, id: 200 }), before);
+  assert.notEqual(now({ decided: { handling: HUMAN }, proposals: [FAKE_NAME] }), before);
+  assert.equal(now({ decided: { handling: HUMAN }, proposals: [{ channel: "relations", parent: "crm.c.id" }] }), before);
+  assert.equal(model.standing(null, ["handling"]), "[]");
+  const offered = summary("crm.a.b", "column", "crm.a", { proposals: [FAKE_NAME] });
+  const brief = offered.live[0];
+  const amended = { ...offered, live: [{ ...brief, choice: { channel: "handling", method: "hash", rule: { hash: {} } } }] };
+  assert.notEqual(model.standing(amended, ["handling"]), model.standing(offered, ["handling"]));
+  assert.notEqual(model.briefKey(amended.live[0]), model.briefKey(brief));
+});
+
+test("a column whose paths have rules takes only a choice that keeps real values", () => {
+  const no = (method) => model.whyNot(method, { path: false, nullable: true, pathsRuled: true });
+  assert.match(no("hash"), /rules of their own/);
+  assert.equal(no("keep_real"), null);
+  assert.equal(no("public_data"), null);
+});
+
+test("two sizes start alike whatever order their tables are in, and the latest time is found among gaps", () => {
+  assert.equal(model.sameSeeds({ a: "1", b: "2" }, { b: "2", a: "1" }), true);
+  assert.equal(model.sameSeeds({ a: "1" }, { a: "2" }), false);
+  assert.equal(model.sameSeeds({ a: "1" }, { a: "1", b: "2" }), false);
+  assert.equal(model.latest([null, "2026-02-01", "2026-10-01", null]), "2026-10-01");
+  assert.equal(model.latest([null]), null);
+  assert.deepEqual(model.startsFrom({ a: " TRUE ", b: "1 = 0", c: "x > 1", d: "" }), ["c"]);
+});
+
+test("a key follows every rename of it and of what it is in", () => {
+  const events = [
+    { type: "subject.renamed", old: "crm.a", subject: "crm.b" },
+    { type: "decision.accepted", subject: "crm.b" },
+    { type: "subject.renamed", old: "crm.b.x", subject: "crm.b.y" },
+  ];
+  assert.equal(model.renamedTo(events, "crm.a.x"), "crm.b.y");
+  assert.equal(model.renamedTo(events, "crm.a.x:$.k"), "crm.b.y:$.k");
+  assert.equal(model.renamedTo(events, "crm.ab"), "crm.ab");
 });

@@ -51,7 +51,7 @@ from datadouble.survey.model import (
 )
 from datadouble.survey.state import DecisionRecord, QuestionStatus, RefusedError, Review, State
 
-_KEEPS_REAL = frozenset({Method.KEEP_REAL, Method.PUBLIC_DATA})
+_KEEPS_REAL = frozenset({Method.KEEP_REAL, Method.PUBLIC_DATA, Method.FALSE_ALARM})
 """Handling methods that copy a column's real values."""
 
 _WITHOUT_ROWS = frozenset({Disposition.EXCLUDE, Disposition.STRUCTURE_ONLY})

@@ -13,7 +13,7 @@ run again (docs/project/screenshots.md).
 
 Steps:
 
-- ``("open", HASH)`` loads the page at that hash, such as ``tab=sizes``;
+- ``("open", HASH)`` loads the page at that hash, such as ``area=sizes``;
 - ``("click", SELECTOR)``, ``("fill", SELECTOR, TEXT)``,
   ``("type", SELECTOR, TEXT)`` (key by key), ``("press", SELECTOR, KEY)``;
 - ``("wait", SELECTOR)``, until it shows, and ``("gone", SELECTOR)``,
@@ -64,7 +64,7 @@ class Shot(TypedDict, total=False):
     rows: str
     """Elements a ``height`` cut keeps whole: the cut ends where the last one that fits ends."""
     viewport: int
-    """The browser window's height for this shot, when 800 isn't enough."""
+    """The browser window's height for this shot, when 900 isn't enough."""
     marks: list[Mark]
     frames: list[Frame]
 
@@ -75,375 +75,291 @@ EMAIL = f"{CUSTOMERS}.email"
 EVENTS = "shop.public.events"
 VENDORS = "shop.public.vendors"
 
-ROW = ".pane.list .row"
-DETAIL = ".pane.detail"
-REASON = f"{DETAIL} textarea[placeholder='Optional']"
+PANEL = "aside.panel"
+CARD = ".card.focus"
+MODAL = ".ant-modal-container"
+TOOLBAR = ".main .toolbar"
 
 
 def row(name: str) -> str:
     """The tree row whose name is exactly ``name``."""
-    return f"{ROW}:has(button.name:text-is('{name}'))"
+    return f".tree-row:has(.label:text-is('{name}'))"
 
 
-def field(label: str) -> str:
-    """The input of the form field with this label."""
-    return f".field:has(label:text-is('{label}')) :is(input, textarea)"
+def button(name: str) -> str:
+    """A button by its exact words."""
+    return f'role=button[name="{name}"]'
 
 
-def cell(label: str) -> str:
-    """The handling grid's cell for a method."""
-    return f".methods button:has(b:text-is('{label}'))"
+def option(label: str) -> str:
+    """The choice with this label in a side panel's settings."""
+    return f"{PANEL} .option:has(.ant-radio-label:has-text('{label}'))"
+
+
+def pick(label: str) -> Step:
+    """Choose it."""
+    return ("click", f"{option(label)} input")
 
 
 SHOTS: list[Shot] = [
     {
         "name": "regions.png",
-        "steps": [
-            ("open", f"s={NOTES}"),
-            ("wait", ".card.ai"),
-        ],
-        "crop": ["body"],
+        "steps": [("open", f"s={NOTES}&panel=review"), ("wait", f"{CARD} .why")],
+        "crop": [".shell"],
         "marks": [
-            {"box": "header .top", "label": "1 Header", "side": "top", "gutter": True},
-            {"box": "#tabs", "label": "2 Tabs", "side": "left", "gutter": True},
-            {"box": ".toolbar", "label": "3 Toolbar", "side": "left", "gutter": True},
-            {"box": ".pane.list", "label": "4 Tree", "side": "left", "gutter": True},
-            {
-                "box": f"{row('vendors')} .acts",
-                "label": "5 Row buttons",
-                "side": "bottom",
-                "gutter": True,
-            },
-            {"box": DETAIL, "label": "6 Detail pane", "side": "bottom", "gutter": True},
-            {"box": ".card.ai", "label": "7 Assistant", "side": "right", "gutter": True},
-            {
-                "box": "#open-changes",
-                "label": "8 Changes, opens the drawer",
-                "side": "top",
-                "gutter": True,
-            },
+            {"box": ".sidebar", "label": "1 Areas", "side": "left", "gutter": True},
+            {"box": ".tree-pane", "label": "2 Tree", "side": "top", "gutter": True},
+            {"box": ".table-head", "label": "3 Path and tabs", "side": "top", "gutter": True},
+            {"box": ".grid", "label": "4 Rules", "side": "bottom", "gutter": True},
+            {"box": PANEL, "label": "5 Side panel", "side": "top", "gutter": True},
+            {"box": ".rail", "label": "6 Tools", "side": "right", "gutter": True},
+            {"box": ".status-bar", "label": "7 Status bar", "side": "right", "gutter": True},
         ],
     },
     {
-        "name": "schema-filters.png",
+        "name": "tree-filters.png",
         "steps": [
-            ("open", "q=customers.*&show=unresolved,proposed,question,unreviewed"),
+            ("open", f"s={CUSTOMERS}&q=customers.*&show=review"),
             ("wait", row("notes")),
+            ("click", ".tree-tools button[aria-label='Filters']"),
+            ("wait", ".ant-popover"),
         ],
-        "crop": [".toolbar", ".pane.list"],
-        "height": 420,
-        "rows": ROW,
+        "crop": [".tree-pane", ".ant-popover"],
+        "height": 560,
+        "marks": [],
+    },
+    {
+        "name": "review-card.png",
+        "steps": [("open", f"s={EMAIL}&panel=review"), ("wait", f"{CARD} .why")],
+        "crop": [PANEL],
+        "height": 470,
         "marks": [
-            {"box": ".toolbar .search", "label": "Name filter", "side": "left", "gutter": True},
-            {
-                "box": ".toolbar .chip.st-question",
-                "label": "Status toggles",
-                "side": "top",
-                "gutter": True,
-                "span": ".toolbar .chip.st-unreviewed",
-            },
+            {"box": f"{CARD} .why", "label": "Why", "side": "left", "gutter": True},
         ],
+    },
+    {
+        "name": "rules.png",
+        "steps": [("open", f"s={CUSTOMERS}"), ("wait", ".grid tbody tr")],
+        "crop": [".main .main"],
+        "height": 420,
+        "marks": [],
+    },
+    {
+        "name": "table-settings.png",
+        "steps": [
+            ("open", f"s={VENDORS}&panel=settings"),
+            pick("Public data"),
+            ("type", f"{PANEL} .option-body input", "The businesses we list on the site"),
+        ],
+        "crop": [PANEL],
+        "height": 560,
+        "marks": [],
+    },
+    {
+        "name": "connections.png",
+        "steps": [("open", "s=shop.public.orders&tab=connections"), ("wait", "svg.diagram")],
+        "crop": [".main .main"],
+        "height": 420,
+        "marks": [],
     },
     {
         "name": "table-patterns.png",
         "steps": [
-            ("open", "tab=patterns"),
-            ("wait", "#content input"),
-            ("type", "#glob", "tmp_*"),
-            ("wait", ".matches li"),
+            ("open", "area=patterns"),
+            ("type", "input[placeholder='*_old']", "tmp_*"),
+            ("wait", ".code:text-is('shop.public.tmp_import_0412')"),
         ],
-        "crop": [".twocol > div:first-child"],
-        "marks": [
-            {"box": ".matches", "label": "What it would match", "side": "right", "gutter": True}
-        ],
-    },
-    {
-        "name": "code-tab.png",
-        "steps": [("open", "tab=code"), ("wait", "text=shop-web")],
-        "crop": ["#content"],
-        "height": 250,
+        "crop": ["main.main"],
+        "height": 620,
         "marks": [],
     },
     {
-        "name": "column-detail.png",
-        "steps": [
-            ("open", f"s={EMAIL}"),
-            ("click", f"{DETAIL} button:has-text('Change')"),
-            ("wait", ".methods"),
-        ],
-        "viewport": 1000,
-        "crop": [DETAIL],
-        "height": 900,
-        "marks": [
-            {"box": f"{DETAIL} .facts", "label": "Facts", "side": "right"},
-            {
-                "box": f"{DETAIL} .card[aria-label=Handling]",
-                "label": "Handling",
-                "side": "left",
-                "gutter": True,
-            },
-            {"box": ".card.ai", "label": "Assistant", "side": "right", "gutter": True},
-        ],
+        "name": "code.png",
+        "steps": [("open", "area=code"), ("wait", "text=shop-web")],
+        "crop": ["main.main"],
+        "height": 480,
+        "marks": [],
+    },
+    {
+        "name": "column-settings.png",
+        "steps": [("open", f"s={EMAIL}&panel=settings"), ("wait", option("Fake"))],
+        "viewport": 1100,
+        "crop": [PANEL, ".rail"],
+        "marks": [],
     },
     {
         "name": "column-change.gif",
-        "steps": [("open", f"s={NOTES}"), ("wait", ".card.ai")],
-        "viewport": 1200,
-        "crop": [f"{DETAIL} .card[aria-label=Handling]"],
+        "steps": [("open", f"s={NOTES}&panel=settings"), ("wait", option("Clean text"))],
+        "viewport": 1100,
+        "crop": [PANEL],
         "frames": [
-            {"steps": [], "hold": 1400, "marks": [{"box": cell("Scrub"), "pad": 14}]},
+            {"steps": [], "hold": 1400, "marks": [{"box": option("Clean text")}]},
             {
-                "steps": [("click", cell("Scrub"))],
+                "steps": [pick("Clean text")],
                 "hold": 1400,
-                "marks": [{"box": "fieldset:has(legend:text-is('Find'))"}],
+                "marks": [{"box": f"{PANEL} .option-body"}],
             },
             {
-                "steps": [("click", "label:has-text('person') input")],
+                "steps": [("click", f"{PANEL} .ant-checkbox-wrapper:has-text('Person') input")],
                 "hold": 1400,
-                "marks": [{"box": "label:has-text('person')"}],
+                "marks": [{"box": f"{PANEL} .ant-checkbox-wrapper:has-text('Person')"}],
             },
             {
-                "steps": [("type", REASON, "It names people.")],
-                "hold": 2800,
-                "marks": [{"box": REASON}],
+                "steps": [
+                    ("click", button("Try on sample")),
+                    ("wait", "text=sampled values"),
+                ],
+                "hold": 3500,
+                "marks": [{"box": f"{PANEL} [aria-live=polite]"}],
             },
         ],
     },
     {
         "name": "column-public-data.png",
         "steps": [
-            ("open", f"s={VENDORS}.contact_phone"),
-            ("click", f"{DETAIL} button:has-text('Change')"),
-            ("click", cell("Public data")),
-            (
-                "type",
-                field("Reason (required)"),
-                "Office numbers of the businesses we list, shown on every product page.",
-            ),
+            ("open", f"s={VENDORS}.contact_phone&panel=settings"),
+            pick("Public data"),
+            ("type", f"{PANEL} .option-body input", "Office numbers, shown on every product page"),
         ],
-        "viewport": 1000,
-        "crop": [DETAIL],
-        "height": 860,
+        "viewport": 1100,
+        "crop": [PANEL],
         "marks": [
-            {"box": cell("Public data"), "label": "Chosen", "side": "right"},
             {
-                "box": field("Reason (required)"),
+                "box": f"{PANEL} .option-body",
                 "label": "Why it is public",
-                "side": "right",
+                "side": "left",
+                "gutter": True,
             },
         ],
     },
     {
-        "name": "column-kept.png",
+        "name": "column-history.png",
         "steps": [
-            ("open", f"s={EVENTS}.payload:$.action"),
-            ("wait", f"{DETAIL} button:has-text('Confirm')"),
+            ("open", f"s={EMAIL}&panel=history"),
+            ("click", "text=Show scans and suggestions"),
+            ("wait", ".trail li"),
         ],
-        "crop": [f"{DETAIL} .card:has(h3:text-is('Handling'))"],
-        "marks": [
-            {
-                "box": f"{DETAIL} .current",
-                "label": "What a build does now",
-                "side": "right",
-                "gutter": True,
-            },
-            {
-                "box": f"{DETAIL} button:has-text('Confirm')",
-                "label": "Make it your decision",
-                "side": "bottom",
-                "gutter": True,
-            },
+        "crop": [PANEL],
+        "marks": [],
+    },
+    {
+        "name": "accept-all.png",
+        "steps": [
+            ("open", f"s={CUSTOMERS}&panel=review"),
+            ("click", "text=Accept all in customers"),
+            ("wait", f"{MODAL} [role=status]"),
         ],
+        "crop": [MODAL],
+        "marks": [],
     },
     {
         "name": "changes-undo.gif",
-        "steps": [("open", ""), ("click", "#open-changes"), ("wait", "#changes .change")],
-        "crop": ["#changes"],
+        "steps": [("open", "area=changes"), ("wait", button("Undo"))],
+        "crop": ["main.main"],
         "height": 470,
         "frames": [
             {
                 "steps": [],
                 "hold": 1500,
-                "marks": [{"box": "#changes .change >> nth=0 >> button", "side": "left"}],
+                "marks": [{"box": f"tbody tr >> nth=0 >> {button('Undo')}"}],
             },
             {
                 "steps": [
-                    ("click", "#changes .change >> nth=0 >> button"),
-                    ("wait", "#changes .change.undone"),
+                    ("click", f"tbody tr >> nth=0 >> {button('Undo')}"),
+                    ("wait", "td:text-is('Undone')"),
                 ],
                 "hold": 4500,
                 "marks": [
-                    {"box": "#changes .change.undone"},
-                    {"box": "#changes .change >> nth=1 >> button"},
+                    {"box": "td:text-is('Undone')", "pad": 0},
+                    {"box": f"tbody tr >> nth=1 >> {button('Undo')}"},
                 ],
-            },
-        ],
-    },
-    {
-        "name": "assistant-synthetic-values.png",
-        "steps": [
-            ("open", f"s={NOTES}"),
-            ("click", ".card.ai button:has-text('Show synthetic values')"),
-            ("wait", ".card.ai .answer:not(.running)"),
-        ],
-        "viewport": 1200,
-        "crop": [".card.ai"],
-        "marks": [],
-    },
-    {
-        "name": "assistant-try-on-sample.png",
-        "steps": [
-            ("open", f"s={NOTES}"),
-            ("click", cell("Scrub")),
-            ("click", "button:has-text('Try on sample')"),
-            ("wait", ".card.ai .answer:not(.running)"),
-        ],
-        "viewport": 1200,
-        "crop": [f"{DETAIL} .card[aria-label=Handling]", ".card.ai"],
-        "marks": [
-            {
-                "box": "fieldset:has(legend:text-is('Find'))",
-                "label": "Kinds to find",
-                "side": "right",
-            },
-            {
-                "box": ".card.ai .answer",
-                "label": "What the trial did",
-                "side": "right",
-                "gutter": True,
             },
         ],
     },
     {
         "name": "preview-synthetic.png",
         "steps": [
-            ("open", f"s={CUSTOMERS}"),
-            ("click", ".card.pv button:has-text('Sample rows')"),
-            ("wait", ".pvgrid td"),
-            ("click", ".seg button:has-text('With proposals accepted')"),
-            ("wait", ".pvgrid .hm.prop"),
-            ("click", ".card.pv button[aria-label='Full width']"),
+            ("open", f"s={CUSTOMERS}&tab=preview"),
+            ("click", button("Sample rows")),
+            ("wait", ".grid.preview td"),
+            ("click", ".toolbar .ant-select"),
+            ("click", ".ant-select-item:has-text('With suggestions accepted')"),
+            ("wait", ".grid.preview :text('(suggested)')"),
+            ("click", "button:has-text('Full width')"),
         ],
-        "crop": [".card.pv"],
+        "crop": [".main .main"],
+        "height": 480,
         "marks": [],
     },
     {
         "name": "preview-inspector.png",
         "steps": [
-            ("open", f"s={EVENTS}"),
-            ("click", ".card.pv button:has-text('Sample rows')"),
-            ("wait", ".pvgrid td"),
-            ("click", ".seg button:has-text('With proposals accepted')"),
-            ("wait", ".pvgrid td"),
-            ("click", ".card.pv button[aria-label='Full width']"),
-            ("click", ".pvgrid tbody tr >> nth=0 >> td:has(.jchip)"),
+            ("open", f"s={EVENTS}&tab=preview"),
+            ("click", button("Sample rows")),
+            ("wait", ".grid.preview td"),
+            ("click", ".toolbar .ant-select"),
+            ("click", ".ant-select-item:has-text('With suggestions accepted')"),
+            ("wait", ".grid.preview :text('(suggested)')"),
+            ("click", "button:has-text('Full width')"),
+            ("click", ".grid.preview td .tag"),
             ("wait", ".inspector"),
         ],
-        "crop": [".card.pv"],
+        "crop": [".main .main"],
         "marks": [],
     },
     {
         "name": "preview-real-consent.gif",
         "steps": [
-            ("open", f"s={CUSTOMERS}"),
-            ("click", ".card.pv button:has-text('Sample rows')"),
-            ("wait", ".pvgrid td"),
+            ("open", f"s={CUSTOMERS}&tab=preview"),
+            ("click", button("Sample rows")),
+            ("wait", ".grid.preview td"),
         ],
-        "crop": ["#content"],
-        "height": 600,
-        "rows": ".card.pv",
+        "crop": ["main.main"],
+        "height": 560,
         "frames": [
-            {"steps": [], "hold": 1500, "marks": [{"box": ".seg button.real"}]},
             {
-                "steps": [("click", ".seg button.real"), ("wait", "#modal .modal")],
-                "hold": 3500,
-                "marks": [{"box": "#modal button:has-text('I understand')"}],
+                "steps": [],
+                "hold": 1500,
+                "marks": [{"box": ".ant-segmented-item:has-text('Real')"}],
             },
             {
                 "steps": [
-                    ("click", "#modal button:has-text('I understand')"),
-                    ("wait", ".realbar"),
+                    ("click", ".ant-segmented-item:has-text('Real')"),
+                    ("click", f"{MODAL} .ant-checkbox-input >> nth=0"),
+                    ("click", f"{MODAL} .ant-checkbox-input >> nth=1"),
                 ],
+                "hold": 3500,
+                "marks": [{"box": button("Show real values")}],
+            },
+            {
+                "steps": [("click", button("Show real values")), ("wait", ".realbar")],
                 "hold": 3000,
             },
         ],
     },
     {
-        "name": "column-why.png",
+        "name": "sizes.png",
         "steps": [
-            ("open", f"s={NOTES}"),
-            ("click", ".card.ai button:has-text('Propose a handling')"),
-            ("wait", f"{DETAIL} .why"),
+            ("open", "area=sizes"),
+            ("click", button("Change")),
+            ("wait", f"{PANEL} [aria-label=Estimate]"),
         ],
-        "crop": [f"{DETAIL} .card:has(h3:text-is('Handling'))"],
-        "marks": [
-            {
-                "box": f"{DETAIL} .why",
-                "label": "The judge's reason",
-                "side": "right",
-                "gutter": True,
-            }
-        ],
-    },
-    {
-        "name": "column-history.png",
-        "steps": [
-            ("open", f"s={EMAIL}"),
-            ("click", f"{DETAIL} summary:has-text('All decisions')"),
-            ("click", f"{DETAIL} summary:has-text('History')"),
-            ("wait", f"{DETAIL} .trail li"),
-        ],
-        "viewport": 1400,
-        "crop": [
-            f"{DETAIL} details:has(summary:has-text('All decisions'))",
-            f"{DETAIL} details:has(summary:has-text('History'))",
-        ],
-        "marks": [
-            {
-                "box": f"{DETAIL} .trail",
-                "label": "History in words",
-                "side": "right",
-                "gutter": True,
-            },
-        ],
-    },
-    {
-        "name": "sizes-tab.png",
-        "steps": [
-            ("open", "tab=sizes"),
-            ("wait", "section[aria-label='Core tables'] .core"),
-        ],
-        "crop": ["#content"],
-        "height": 650,
-        "marks": [
-            {
-                "box": "section[aria-label='Core tables'] tr:has(.pill)",
-                "label": "Proposed",
-                "side": "left",
-                "gutter": True,
-            },
-        ],
-    },
-    {
-        "name": "sources-tab.png",
-        "steps": [("open", "tab=sources"), ("wait", "text=SHOP_DSN")],
-        "crop": ["#content"],
-        "height": 170,
+        "crop": ["main.main", PANEL],
+        "height": 680,
         "marks": [],
     },
     {
-        "name": "hooks-tab.png",
-        "steps": [("open", "tab=hooks"), ("wait", "text=tidy events")],
-        "crop": ["#content"],
-        "height": 290,
-        "marks": [
-            {"box": "#content .pill.danger", "label": "Check result", "side": "top"},
-            {
-                "box": "#content :text('could be a rule') >> nth=1 >> xpath=..",
-                "label": "Proposed rule",
-                "side": "left",
-                "gutter": True,
-            },
-        ],
+        "name": "sources.png",
+        "steps": [("open", "area=sources"), ("wait", "text=SHOP_DSN")],
+        "crop": ["main.main"],
+        "height": 230,
+        "marks": [],
+    },
+    {
+        "name": "hooks.png",
+        "steps": [("open", "area=hooks"), ("wait", "text=tidy events")],
+        "crop": ["main.main"],
+        "height": 480,
+        "marks": [],
     },
 ]

@@ -389,7 +389,16 @@ data: {"claims":[{"subject":"crm.contacts","actor":{"id":"survey-agent","kind":"
 ```
 
 It sends none until there is a claim, and an empty list once the last one
-goes. The stream ends after `session.closed`, and when
+goes. When someone [pulls the survey](refine.md#pull), the stream says so in
+the same way, as `GET /survey` does under `pulled`. A stream opened after a
+pull starts with the last one:
+
+```text
+event: pulled
+data: {"pulled":{"at":"2026-12-12T09:20:00+00:00","seq":63,"by":"ana@example.com"}}
+```
+
+The stream ends after `session.closed`, and when
 the session stops.
 
 ## Writing {#writing}
@@ -512,7 +521,7 @@ Accepts what waits inside a table, schema or database at once, as one
 | Field | Holds |
 | --- | --- |
 | `scope` | A database (`crm`), schema (`crm.public`) or table key, or a glob of keys such as `crm.public.order*`. It holds every subject it names and everything inside them. |
-| `filter` | Optional: the web view's name filter, which narrows the batch to the keys it matches, as the Schema tree matches them. |
+| `filter` | Optional: the web view's name filter, which narrows the batch to the keys it matches, as the tree matches them. |
 | `show` | Optional: the statuses the Schema tree shows, such as `["proposed", "unreviewed"]`. The batch takes only subjects whose status is one of them. Default: every status. |
 | `changed` | Optional: the tree's "changed since" filter, `all` (the default), `session` (since the session opened) or `pull` (since the last pull). The batch takes only subjects that changed since then. |
 | `proposals` | Accept each open proposal. Default false. |
@@ -667,10 +676,10 @@ A person can ask for something in plain words, such as "show me an example of
 what this column holds" or "fake these the same way as
 `crm.contacts.email`". The session asks its judge model, which runs inside
 the privacy boundary, to turn the request into a plan: the writes above that
-would carry it out. The endpoint only plans. It writes nothing and runs
-nothing, so like `POST /render` it takes no `reasoning` or `if_version`. The
-web view shows the plan, and once the person confirms it, the browser sends
-each step itself with the person's own sign-in. Their role, locks, grants
+would carry it out. The endpoint only plans, and the web view doesn't use it. It writes nothing and runs
+nothing, so like `POST /render` it takes no `reasoning` or `if_version`. A
+client shows the plan, and once the person confirms it, sends each step
+itself with the person's own sign-in. Their role, locks, grants
 and budget then apply to every step, as if they had clicked the buttons.
 
 The body holds the `request`, up to 2,000 characters, and optionally the
@@ -952,6 +961,7 @@ that explains it:
 | 502 | `provider` | Signing in through the organization's provider, which couldn't be reached or answered with something the session can't use. |
 | 502 | `model` | A request to the assistant, whose judge model failed. The message quotes neither the request nor the model's answer. |
 | 503 | `no_source` | An inquiry or a preview, in a session started without a spec. |
+| 503 | `source_unreachable` | A preview of rows whose source can't be connected to. |
 | 503 | `no_model` | A request to the assistant, in a session with no judge model that can plan: one started without a spec, or whose judge isn't a generative `openai` model. |
 
 A 409 is not a failure to report: the caller reads the missed events, decides

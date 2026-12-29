@@ -752,6 +752,8 @@ def test_an_item_names_its_kind_as_a_grant_does() -> None:
     assert batching.Item(EMAIL, batching.Action.ACCEPT, relations, 1).kind == "relations"
     assert not batching.Item(EMAIL, batching.Action.ACCEPT, relations, 1).keeps_real
     assert batching.Item(EMAIL, batching.Action.KEEP, PUBLIC, None).keeps_real
+    wrong = HandlingChoice(method=Method.FALSE_ALARM)
+    assert batching.Item(EMAIL, batching.Action.ACCEPT, wrong, 1).keeps_real
 
 
 def test_inside_holds_what_a_scope_names_and_what_sits_in_it() -> None:

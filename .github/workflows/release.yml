@@ -107,6 +107,7 @@ jobs:
             production.cloudflare.docker.com:443
             production.cloudfront.docker.com:443
             *.r2.cloudflarestorage.com:443
+            registry.npmjs.org:443
             pypi.org:443
             files.pythonhosted.org:443
             release-assets.githubusercontent.com:443
@@ -224,6 +225,7 @@ jobs:
             raw.githubusercontent.com:443
             release-assets.githubusercontent.com:443
             objects.githubusercontent.com:443
+            registry.npmjs.org:443
             pypi.org:443
             files.pythonhosted.org:443
 
@@ -239,8 +241,24 @@ jobs:
         with:
           python-version: "3.13"
 
+      # The core package carries the refine session's web view, built first.
+      - name: Build the web view
+        run: make page
+
       - name: Build every package
         run: uv build --all-packages --out-dir dist
+
+      - name: The core package has the web view
+        run: |
+          for file in dist/datadouble-[0-9]*.whl; do
+            python3 -c '
+          import sys, zipfile
+          names = zipfile.ZipFile(sys.argv[1]).namelist()
+          wanted = {f"datadouble/survey/page/{name}" for name in ("index.html", "page.js", "index.css", "notices.txt")}
+          missing = wanted - set(names)
+          sys.exit(f"{sys.argv[1]} has no {sorted(missing)}" if missing else 0)
+          ' "$file"
+          done
 
       # A package built at any other version (a development version, from a
       # checkout that lost the tag) must not reach PyPI.

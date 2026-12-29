@@ -64,6 +64,7 @@ jobs:
             ghcr.io:443
             pkg-containers.githubusercontent.com:443
             releases.astral.sh:443
+            registry.npmjs.org:443
             pypi.org:443
             files.pythonhosted.org:443
             dl.k8s.io:443

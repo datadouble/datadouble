@@ -246,3 +246,20 @@ def test_the_event_stream_sends_claims_when_they_change(refine: Refine) -> None:
         _clock(refine).advance(minutes=31)
         (expired,) = read_frames(lines, 1)
         assert json.loads(expired["data"]) == {"claims": []}
+
+
+def test_the_event_stream_says_when_the_survey_is_pulled(refine: Refine) -> None:
+    with (
+        served(application(refine, AsOwner(refine))) as client,
+        client.stream("GET", "/events/stream", params={"since": 1}) as response,
+    ):
+        lines = response.iter_lines()
+        refine.pull(Caller(refine.owner))  # only a recorded pull counts
+        refine.pull(Caller(refine.owner), record=True)
+        (frame,) = read_frames(lines, 1)
+        assert frame["event"] == "pulled"
+        assert "id" not in frame
+        assert json.loads(frame["data"])["pulled"]["by"] == refine.owner.id
+        with client.stream("GET", "/events/stream", params={"since": 1}) as late:
+            (first,) = read_frames(late.iter_lines(), 1)
+        assert first == frame  # a stream opened after the pull starts with it

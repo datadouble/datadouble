@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 # Stages:
+#   page       the refine session's web view, built from core/ui
 #   builder    Datadouble and every first-party adapter, for the runtime image
 #   tools      the programs Datadouble drives: the docker command and kubectl
 #              (container runtimes and Kubernetes adapters) and cosign (signing)
@@ -23,6 +24,13 @@ ENV UV_COMPILE_BYTECODE=1 \
     UV_FROZEN=1
 WORKDIR /src
 
+FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS page
+WORKDIR /src/core/ui
+COPY core/ui/package.json core/ui/package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY core/ui/ ./
+RUN npm run build
+
 FROM base AS builder
 ENV UV_PROJECT_ENVIRONMENT=/opt/datadouble
 # The packages take their version from Git (decision 165), which the build
@@ -31,6 +39,7 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/datadouble
 ARG DATADOUBLE_VERSION=0.0.0.dev0
 COPY pyproject.toml uv.lock ./
 COPY core/ core/
+COPY --from=page /src/core/src/datadouble/survey/page/ core/src/datadouble/survey/page/
 COPY adapters/ adapters/
 COPY ci/ ci/
 COPY conformance/ conformance/

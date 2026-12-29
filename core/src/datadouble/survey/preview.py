@@ -87,7 +87,12 @@ from datadouble.survey.profiling import (
     json_key,
 )
 from datadouble.survey.profiling import value_class as class_of
-from datadouble.survey.session import NoSourceError, NotFoundError, Refine
+from datadouble.survey.session import (
+    NoSourceError,
+    NotFoundError,
+    Refine,
+    SourceUnreachableError,
+)
 from datadouble.survey.state import RefusedError, State
 
 PAGE = 5
@@ -707,6 +712,11 @@ class Previews:
                 )
         except InquiryError as error:
             raise RefusedError(str(error)) from None
+        except EngineError:
+            # Sampling is caught above, so this is connecting or reading the catalog. The
+            # engine's message can name the host.
+            message = f"the source that holds {table} can't be reached"
+            raise SourceUnreachableError(message) from None
 
 
 def _table(inside: Inside, key: TableKey) -> Table:

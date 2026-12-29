@@ -20,3 +20,8 @@ site/
 # The default work directory of `datadouble run`.
 .datadouble/
 node_modules/
+
+# The refine web view, which `make page` builds from core/ui.
+core/src/datadouble/survey/page/
+core/ui/src/generated/
+core/ui/.coverage/
