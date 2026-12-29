@@ -140,7 +140,8 @@ jobs:
         with:
           egress-policy: block
           # npm and PyPI for the packages, Playwright's own server for the
-          # browser, and Docker Hub, through its mirror, for PostgreSQL.
+          # browser, which sends the download on to Google's storage, and
+          # Docker Hub, through its mirror, for PostgreSQL.
           allowed-endpoints: >
             github.com:443
             api.github.com:443
@@ -153,6 +154,7 @@ jobs:
             registry.npmjs.org:443
             cdn.playwright.dev:443
             playwright.download.prss.microsoft.com:443
+            storage.googleapis.com:443
             mirror.gcr.io:443
             registry-1.docker.io:443
             auth.docker.io:443

@@ -11,9 +11,8 @@ import { theme } from "../src/theme.ts";
 // Write every Ant Design style the page can use, with its theme, as one
 // stylesheet: the page's Content-Security-Policy allows no `<style>` element.
 
-const css = extractStyle((node) => <ConfigProvider theme={theme}>{node}</ConfigProvider>)
-  .replace(/<style[^>]*>/g, "")
-  .replace(/<\/style>/g, "\n");
+const html = extractStyle((node) => <ConfigProvider theme={theme}>{node}</ConfigProvider>);
+const css = [...html.matchAll(/<style[^>]*>([^<]*)<\/style>/g)].map((found) => `${found[1]}\n`).join("");
 if (!css.includes(".dd")) {
   throw new Error("the extracted styles don't carry the theme's variables: check cssVar.key");
 }
