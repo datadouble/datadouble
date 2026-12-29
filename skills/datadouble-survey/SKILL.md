@@ -213,18 +213,19 @@ and so on. With the wrong number every rule becomes a question instead of
 a proposal.
 
 A session also serves a web view at `/` (`docs/using/refine.md#web-view`),
-where a person reviews the survey as a tree and accepts or rejects
-proposals. Point people at the session's address, never at a URL holding a
-token. It shows a column with no handling decision as unresolved, so propose
-`keep_real`, `public_data` or `false_alarm`, with your reasoning, for a
-column that needs no rule. A table's details there have a row preview
-(`docs/using/refine.md#web-preview`): sampled rows under no rules, the
-spec's rules or the open proposals, with made-up values in place of real
-ones. Suggest it when a person wants to see what a rule does to whole rows.
-Real values in it need the session started with `--allow-real-preview` and
-go only to the owner, who must agree that their browser is inside the
-privacy boundary. Never add that flag yourself; only the owner decides it,
-and each real view is recorded in the survey.
+where a person reviews the survey as a tree and accepts or rejects proposals.
+Point people at the session's address, never at a URL holding a token. It shows
+a column with no handling decision as Not reviewed, so propose `keep_real`,
+`public_data` or `false_alarm`, with your reasoning, for a column that needs no
+rule. A table's Preview tab there shows a row preview
+(`docs/using/refine.md#web-preview`): sampled rows under no rules, the spec's
+rules or the open proposals, with synthetic values in place of real ones.
+Suggest it when a person wants to see what a rule does to whole rows. Real
+values in it need the session started with `--allow-real-preview` and go only
+to the owner, who must agree that their browser and computer may show personal
+data from this source, and that they will keep it from leaking. Never add that
+flag yourself; only the owner decides it, and each real view is recorded in the
+survey.
 
 Go through it with the person in this order, and wait for answers:
 
@@ -236,7 +237,7 @@ Go through it with the person in this order, and wait for answers:
    table and its time column make sense to them; a wrong time column is a
    `time` decision on the table, and a wrong core table usually means a
    missing or wrong reference. They accept a proposal, add one at another
-   window, or add one for another candidate in the Sizes tab. Sizes are
+   window, or add one for another candidate in the Sizes area. Sizes are
    specs that extend the base spec (see `datadouble-spec` and
    `docs/using/spec-sizes.md`).
 2. **Tables.** For each clutter exclusion, stale-table question and large

@@ -637,7 +637,7 @@ export function actionsFor(decision: Pick<Decision, "status" | "review"> & { sta
  * What saving the rule a subject already has does, for a person who decides
  * there. If the proposal beside it gives the same rule in place of a hook
  * statement, saving accepts it, so the rule replaces the statement. If the
- * rule waits for review, saving reviews it, as "Looks right" does, and that
+ * rule waits for review, saving reviews it, as Confirm does, and that
  * settles the proposals open beside it. If it is reviewed already, saving
  * rejects the open proposal, keeping the rule. Null when nothing waits, so
  * saving changes nothing.

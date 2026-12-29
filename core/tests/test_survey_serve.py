@@ -267,8 +267,11 @@ def test_a_decisions_life_through_the_api(client: httpx.Client) -> None:
 def test_questions_and_code_through_the_api(client: httpx.Client) -> None:
     asked = write(client, "/questions", None, question="Which sizes do we need?")
     seq = number(event(asked)["seq"])
+    open_ones = items(get(client, "/survey")["questions"])
     answered = write(client, f"/questions/{seq}/answer", None, answer="QA and dev.")
     assert event(answered)["answer"] == "QA and dev."
+    assert [each["question"] for each in open_ones] == ["Which sizes do we need?"]
+    assert get(client, "/survey")["questions"] == []
     other = event(write(client, "/questions", EMAIL, subject=EMAIL, question="Sent?", to="ben"))
     withdrawn = write(client, f"/questions/{other['seq']}/withdraw", EMAIL)
     assert event(withdrawn)["type"] == "question.withdrawn"

@@ -652,7 +652,7 @@ def _same_choice(current: DecisionRecord, choice: Choice, reasoning: str | None)
 type ViewStatus = Literal[
     "question", "stale", "proposed", "unresolved", "unreviewed", "accepted", "adopted", "excluded"
 ]
-"""A status the Schema tree can show, as the web view names it."""
+"""A status the schema tree can show, as the web view names it."""
 
 type Changed = Literal["all", "session", "pull"]
 """The web view's "changed since" filter: any time, since the session opened, or the last pull."""
@@ -664,7 +664,7 @@ class AcceptBatch(_Request):
     ``scope`` is a database, schema or table key, or a glob of keys;
     ``filter`` is the web view's name filter, ``show`` the statuses it shows
     and ``changed`` its "changed since" filter, which narrow it as they narrow
-    the Schema tree. ``dry_run`` only says what the batch would do. A database
+    the schema tree. ``dry_run`` only says what the batch would do. A database
     scope needs ``confirm`` set to the database's name. ``digest`` is the
     preview's: the batch is refused if what it would write is no longer what
     the preview showed.

@@ -200,11 +200,6 @@ SHOTS: list[Shot] = [
                 "marks": [{"box": f"{PANEL} .option-body"}],
             },
             {
-                "steps": [("click", f"{PANEL} .ant-checkbox-wrapper:has-text('Person') input")],
-                "hold": 1400,
-                "marks": [{"box": f"{PANEL} .ant-checkbox-wrapper:has-text('Person')"}],
-            },
-            {
                 "steps": [
                     ("click", button("Try on sample")),
                     ("wait", "text=sampled values"),
@@ -344,8 +339,9 @@ SHOTS: list[Shot] = [
             ("click", button("Change")),
             ("wait", f"{PANEL} [aria-label=Estimate]"),
         ],
+        "viewport": 1100,
         "crop": ["main.main", PANEL],
-        "height": 680,
+        "height": 950,
         "marks": [],
     },
     {

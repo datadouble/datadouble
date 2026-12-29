@@ -43,6 +43,9 @@ entry here says how to move to it.
 - **Accept all works with a reason** when a suggestion needs one.
 - **Lock this decision locks that decision only,** not everything about the
   column.
+- **The survey's own question about sizes shows in the web view,** at the top of
+  Sizes. `GET /survey` lists the open questions about the whole survey.
+- A preview no longer marks a `fixed` value as synthetic.
 - **Adding a code base no longer says it failed** when it worked.
 - A batch's plan counts False alarm among the choices that keep real values.
 
@@ -667,7 +670,7 @@ rest together in a refine session's web view before pulling the specs.
   It proposes a handling with the judge's one-sentence reason, shows
   checked synthetic examples, tries a rule on the sample, and turns a
   request in plain words into a plan that runs only when you confirm. See
-  [asking the assistant](https://datadouble.tightlinesoftware.com/using/survey-and-refine/#assistant).
+  [asking the assistant](https://datadouble.tightlinesoftware.com/using/refine-api/#post-assistant).
 - **`datadouble refine open` and `pull`** ([#295](https://github.com/datadouble/datadouble/issues/295),
   decision 198). A committed survey lives beside its specs, and a pull
   writes the survey and the specs it renders into a checkout. See

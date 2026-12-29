@@ -54,6 +54,7 @@ from datadouble.spec import (
     ExpressionRule,
     FakerKind,
     FakerRule,
+    FixedRule,
     FormatPreservingRule,
     HashRule,
     Locale,
@@ -404,7 +405,7 @@ _WHOLE = (FakerRule, HashRule, NullRule)
 """Rules that replace a whole value with one made from it: a synthetic preview runs
 them on the real value, as a build does, since nothing of it is left."""
 
-_MADE = (*_WHOLE, FormatPreservingRule)
+_MADE = (*_WHOLE, FixedRule, FormatPreservingRule)
 """Rules whose output holds nothing of what they read. Others leave some of a stand-in in
 place (``scrub``, ``paths``), or all of it (no rule), so their cells are marked."""
 

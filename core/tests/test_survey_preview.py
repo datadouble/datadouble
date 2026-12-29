@@ -207,6 +207,7 @@ def test_the_spec_and_proposals_rules(refine: Refine, client: httpx.Client) -> N
     accept(refine, propose(refine, col("nickname"), handling(Method.HASH, {"hash": {}})))
     accept(refine, propose(refine, col("short"), handling(Method.KEEP_REAL)))
     accept(refine, propose(refine, col("account_id"), handling(Method.FALSE_ALARM)))
+    accept(refine, propose(refine, col("name"), handling(Method.FIXED, {"fixed": "Someone"})))
     phones = PathKey(col("profile"), "$.contact.phones[*]")
     accept(refine, propose(refine, phones, handling(Method.FAKE, {"faker": "phone_number"})))
     propose(refine, col("city"), handling(Method.FORMAT_PRESERVING, {"format_preserving": {}}))
@@ -221,6 +222,7 @@ def test_the_spec_and_proposals_rules(refine: Refine, client: httpx.Client) -> N
     assert header(spec, "email")["method"] == "fake"
     assert all("stand_in" not in c and "@" in str(c["value"]) for c in cells(spec, "email"))
     assert values(spec, "notes") == [None] * 5
+    assert cells(spec, "name") == [{"value": "Someone"}] * 5  # nothing stands in for a real value
     assert all(len(str(v)) == HashOptions().length for v in values(spec, "nickname"))
     assert header(spec, "short")["rule"] == "keep real"
     assert all(c["stand_in"] is True for c in cells(spec, "short"))

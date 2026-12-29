@@ -12,13 +12,14 @@ import { answer, choose, nameOf } from "../session/actions.ts";
 import { useStore } from "../session/store.ts";
 import { Notices } from "./Notices.tsx";
 
-function Asked({ node, question }: { node: TreeNode; question: Question }): ReactElement {
+/** One question, about a subject or, with no `subject`, about the whole survey. */
+export function Asked({ subject, name, question }: { subject: string | null; name: string; question: Question }): ReactElement {
   const store = useStore();
   const [words, setWords] = useState("");
   const [busy, setBusy] = useState(false);
-  const key = node.key ?? "";
+  const key = subject ?? "";
   const open = question.status === "open";
-  const may = mayAnswer(question, store.roleAt(key));
+  const may = mayAnswer(question, store.roleAt(subject));
   const act = (work: Promise<boolean>): void => {
     setBusy(true);
     void work.finally(() => setBusy(false));
@@ -29,13 +30,15 @@ function Asked({ node, question }: { node: TreeNode; question: Question }): Reac
       store.notify("warn", "Public data needs a reason, which stays beside the column. Choose it here and say why.");
       return;
     }
-    act(choose(store, key, nameOf(node), choice, words.trim() || `Picked ${describeChoice(choice)} in answer to the question`));
+    act(choose(store, key, name, choice, words.trim() || `Picked ${describeChoice(choice)} in answer to the question`));
   };
   return (
-    <section className={`card${open ? " focus" : ""}`} aria-label={`A question about ${nameOf(node)}`}>
-      <button type="button" className="link small" onClick={() => store.go({ subject: key })}>
-        {nameOf(node)}
-      </button>
+    <section className={`card${open ? " focus" : ""}`} aria-label={`A question about ${name}`}>
+      {subject === null ? null : (
+        <button type="button" className="link small" onClick={() => store.go({ subject })}>
+          {name}
+        </button>
+      )}
       <p>{question.question}</p>
       <span className="muted small">
         {atStart(describeActor(question.asked_by))} asked{question.to === "role/owner" ? " an owner" : question.to === "role/decider" ? " whoever decides here" : question.to ? ` ${question.to}` : ""}
@@ -55,17 +58,17 @@ function Asked({ node, question }: { node: TreeNode; question: Question }): Reac
             <>
               <Input.TextArea aria-label="Your answer" placeholder="Your answer" rows={2} value={words} onChange={(event) => setWords(event.target.value)} />
               <div className="row wrap">
-                <Button type={(question.choices ?? []).length > 0 ? "default" : "primary"} disabled={words.trim() === "" || busy} onClick={() => act(answer(store, key, question, words.trim()))}>
+                <Button type={(question.choices ?? []).length > 0 ? "default" : "primary"} disabled={words.trim() === "" || busy} onClick={() => act(answer(store, subject, question, words.trim()))}>
                   Answer
                 </Button>
-                {(question.choices ?? []).length === 0 ? <Button onClick={() => store.go({ subject: key, panel: "settings" })}>Change…</Button> : null}
+                {(question.choices ?? []).length === 0 && subject !== null ? <Button onClick={() => store.go({ subject: key, panel: "settings" })}>Change…</Button> : null}
               </div>
             </>
           ) : (
             <span className="muted small">Only {question.to === "role/owner" ? "an owner" : "someone who decides here"} can answer it.</span>
           )}
           {question.asked_by.id === store.me?.actor.id ? (
-            <button type="button" className="link small" onClick={() => act(store.write(`questions/${question.id}/withdraw`, { reasoning: "Withdrawn by the person who asked" }, key, "Withdrew the question"))}>
+            <button type="button" className="link small" onClick={() => act(store.write(`questions/${question.id}/withdraw`, { reasoning: "Withdrawn by the person who asked" }, subject, "Withdrew the question"))}>
               Withdraw it
             </button>
           ) : null}
@@ -104,7 +107,7 @@ export function Questions({ table, node }: { table: TreeNode; node: TreeNode }):
       <Notices subject={key} />
       {open.length === 0 ? <p className="muted">No open questions.</p> : null}
       {open.map((each) => (
-        <Asked key={each.question.id} {...each} />
+        <Asked key={each.question.id} subject={each.node.key} name={nameOf(each.node)} question={each.question} />
       ))}
       <section className="card" aria-label="Ask a question">
         <h3>Ask about {nameOf(node)}</h3>
@@ -119,7 +122,7 @@ export function Questions({ table, node }: { table: TreeNode; node: TreeNode }):
       </section>
       {settled.length > 0 ? <h3>Answered</h3> : null}
       {settled.map((each) => (
-        <Asked key={each.question.id} {...each} />
+        <Asked key={each.question.id} subject={each.node.key} name={nameOf(each.node)} question={each.question} />
       ))}
     </>
   );

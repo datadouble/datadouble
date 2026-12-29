@@ -302,6 +302,8 @@ export interface Survey {
   pulled?: { at: string; seq: number; by: string } | null;
   sources?: Source[];
   restart_help?: boolean;
+  /** Open questions about the survey as a whole. */
+  questions?: Question[];
 }
 
 export interface RoleGrant {

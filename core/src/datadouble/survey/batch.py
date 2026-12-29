@@ -18,7 +18,7 @@ that no person has looked at. :func:`plan` works out, for a scope, what one
   that would replace a decision, and columns that need a handling chosen.
 
 A scope is a database, schema or table key, or a glob of keys, and holds
-every subject it names and everything inside them. Like the Schema tree, a
+every subject it names and everything inside them. Like the schema tree, a
 batch sees only what the view shows: the name filter, the statuses shown,
 and what changed since the session opened or the last pull. Its
 :attr:`Plan.digest` names what it would write, so a write can refuse once
@@ -182,7 +182,7 @@ class Asked:
     """The columns a hook declares it rewrites, which so need no handling."""
     check: Check
     show: frozenset[str] | None = None
-    """The statuses the view shows, as the Schema tree names them; None shows every one."""
+    """The statuses the view shows, as the schema tree names them; None shows every one."""
     since: int | None = None
     """Only subjects that changed after this event, when the view asks for that."""
 
@@ -227,7 +227,7 @@ def _cuts(text: str) -> list[int]:
 
 
 def name_matches(wanted: str, key: str) -> bool:
-    """Whether the web view's name filter matches a key, as the Schema tree matches it.
+    """Whether the web view's name filter matches a key, as the schema tree matches it.
 
     A filter without ``*`` or ``?`` matches any key that holds it; one with
     them must match a whole key, or the end of one from a part boundary.
@@ -244,7 +244,7 @@ def name_matches(wanted: str, key: str) -> bool:
 
 
 def _subjects(state: State) -> list[DataKey]:
-    """Every table, column and JSON path the Schema tree shows, with tables only columns name."""
+    """Every table, column and JSON path the schema tree shows, with tables only columns name."""
     found: set[DataKey] = set()
     for record in state.walk():
         key: SubjectKey | None = record.key
@@ -305,7 +305,7 @@ def plan(state: State, asked: Asked) -> Plan:
 
 
 def _changed(state: State, asked: Asked, key: SubjectKey) -> bool:
-    """Whether the subject changed when the view asks, as the Schema tree's filter reads it."""
+    """Whether the subject changed when the view asks, as the schema tree's filter reads it."""
     if asked.since is None:
         return True
     record = state.subject(key)
@@ -313,7 +313,7 @@ def _changed(state: State, asked: Asked, key: SubjectKey) -> bool:
 
 
 def _status(*, question: bool, stale: bool, proposed: bool, unreviewed: bool) -> str | None:
-    """The subject's status in the Schema tree, among those a batch acts on; None for others."""
+    """The subject's status in the schema tree, among those a batch acts on; None for others."""
     for status, applies in (
         ("question", question),
         ("stale", stale),
@@ -361,7 +361,7 @@ def _plan_subject(
         proposed=bool(proposed),
         unreviewed=bool(unreviewed) or kept is not None,
     )
-    # What waits inside an excluded table reads as excluded, as the Schema tree shows it.
+    # What waits inside an excluded table reads as excluded, as the schema tree shows it.
     status = "excluded" if _excluded(state, asked, _table_of(key)) else waits
     if waits is None or (asked.show is not None and status not in asked.show):
         return
@@ -530,7 +530,7 @@ def _needs_handling(
 def _excluded(state: State, asked: Asked, table: TableKey) -> bool:
     """Whether a build leaves the table out: its own decision or a table pattern excludes it.
 
-    The Schema tree shows such a table, and everything in it, as excluded,
+    The schema tree shows such a table, and everything in it, as excluded,
     whatever waits there, so a view that hides excluded tables leaves them
     out of its batch too.
     """

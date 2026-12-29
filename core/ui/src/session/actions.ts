@@ -78,7 +78,7 @@ export async function choose(store: Store, key: string, name: string, choice: Ch
   return store.write("decisions", { subject: key, choice, reasoning: reason || "Suggested on the page" }, key, `Suggested ${what} for ${name}`);
 }
 
-export async function answer(store: Store, key: string, question: Question, words: string): Promise<boolean> {
+export async function answer(store: Store, key: string | null, question: Question, words: string): Promise<boolean> {
   return store.write(`questions/${question.id}/answer`, { answer: words, reasoning: words }, key, `Answered ${shortActor(question.asked_by)}`);
 }
 
