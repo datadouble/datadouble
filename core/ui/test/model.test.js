@@ -1678,3 +1678,14 @@ test("two sizes start alike whatever order their tables are in, and the latest t
   assert.equal(model.latest([null]), null);
   assert.deepEqual(model.startsFrom({ a: " TRUE ", b: "1 = 0", c: "x > 1", d: "" }), ["c"]);
 });
+
+test("a key follows every rename of it and of what it is in", () => {
+  const events = [
+    { type: "subject.renamed", old: "crm.a", subject: "crm.b" },
+    { type: "decision.accepted", subject: "crm.b" },
+    { type: "subject.renamed", old: "crm.b.x", subject: "crm.b.y" },
+  ];
+  assert.equal(model.renamedTo(events, "crm.a.x"), "crm.b.y");
+  assert.equal(model.renamedTo(events, "crm.a.x:$.k"), "crm.b.y:$.k");
+  assert.equal(model.renamedTo(events, "crm.ab"), "crm.ab");
+});

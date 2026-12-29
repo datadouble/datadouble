@@ -72,6 +72,17 @@ export function touched(events: { type: string; subject?: string | null }[], mos
   return { keys: [...keys], everything: everything || keys.size > most };
 }
 
+/** Where the log's renames took a key, whether it was renamed itself or something it is in was. */
+export function renamedTo(events: readonly { type: string; subject?: string | null; old?: string }[], key: string): string {
+  let now = key;
+  for (const { type, subject, old } of events) {
+    if (type === "subject.renamed" && subject && old !== undefined && (now === old || now.startsWith(`${old}.`) || now.startsWith(`${old}:`))) {
+      now = subject + now.slice(old.length);
+    }
+  }
+  return now;
+}
+
 /**
  * What the page does after its event stream fails, given what `GET /me` then
  * says (`probe`: "ok", "unauthorized" or "unreachable") and whether the

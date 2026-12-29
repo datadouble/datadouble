@@ -7,7 +7,7 @@ import { createContext, useContext, useState, useSyncExternalStore } from "react
 import { ApiError, get, post, refusedAs, subjectPath } from "../api/client.ts";
 import { optional, readAll, readDetails, readLog, summaryOf } from "../api/read.ts";
 import type { Access, Budgets, Change, Code, Coverage, Detail, FactRecord, Hook, Inquiry, Me, Policy, Role, Summary, Survey, SurveyEvent } from "../api/types.ts";
-import { ACCESS_EVENTS, afterStreamError, EVENT_TYPES, type Probe, retryDelay, touched } from "../model/events.ts";
+import { ACCESS_EVENTS, afterStreamError, EVENT_TYPES, type Probe, renamedTo, retryDelay, touched } from "../model/events.ts";
 import { decidesAt, roleAt } from "../model/keys.ts";
 import { referencesIn, type ReferenceLog } from "../model/references.ts";
 import { standing } from "../model/rows.ts";
@@ -357,18 +357,28 @@ export class Store {
     for (const key of this.details.keys()) {
       this.outdated.add(key);
     }
-    const viewed = this.view.subject;
-    if (viewed !== null && !this.summaries.has(viewed)) {
-      const detail = await this.readDetail(viewed);
-      if (detail !== null && detail.key !== viewed) {
-        // Renamed: the view follows the subject to its new key.
-        this.view = { ...this.view, subject: detail.key };
-        this.writeHash();
-      }
-    }
     this.rebuild();
+    await this.followRename();
     this.watchPass();
     this.changed();
+  }
+
+  /**
+   * A subject renamed since somebody wrote the address: the view follows it to
+   * its new key. The survey's log says where it went, so nothing is asked of
+   * the session by a name that only the address gave.
+   */
+  private async followRename(): Promise<void> {
+    const viewed = this.view.subject;
+    if (viewed === null || this.tree === null || this.tree.nodes.has(viewed)) {
+      return;
+    }
+    const events = await readLog(get).catch(() => []);
+    const now = renamedTo(events, viewed);
+    if (this.view.subject === viewed && this.tree.nodes.has(now)) {
+      this.view = { ...this.view, subject: now };
+      this.writeHash();
+    }
   }
 
   async loadFeatures(): Promise<void> {

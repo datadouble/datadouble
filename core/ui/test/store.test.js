@@ -104,3 +104,16 @@ test("only a source that can't be reached shows as down", async () => {
   store.sourceAnswered();
   assert.equal(store.sourceDown, false);
 });
+
+test("an address with an old name opens the renamed column, and asks the session for no name it doesn't know", async () => {
+  answers.set("GET subjects", reply(200, { subjects: [summary(KEY, "column", "crm.a")], covered: {} }));
+  answers.set("GET events?since=0", reply(200, { events: [{ seq: 3, type: "subject.renamed", old: "crm.old", subject: "crm.a" }] }));
+  answers.set("GET events?since=3", reply(200, { events: [] }));
+  for (const [named, opened] of [["crm.old.b", KEY], ["crm.never", "crm.never"]]) {
+    const store = new Store();
+    store.view = { ...store.view, subject: named };
+    await store.loadAll();
+    assert.equal(store.view.subject, opened);
+  }
+  assert.deepEqual(sent.filter(([, path]) => path.startsWith("subjects/")), []);
+});
