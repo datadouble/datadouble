@@ -260,3 +260,6 @@ def test_the_event_stream_says_when_the_survey_is_pulled(refine: Refine) -> None
         assert frame["event"] == "pulled"
         assert "id" not in frame
         assert json.loads(frame["data"])["pulled"]["by"] == refine.owner.id
+        with client.stream("GET", "/events/stream", params={"since": 1}) as late:
+            (first,) = read_frames(late.iter_lines(), 1)
+        assert first == frame  # a stream opened after the pull starts with it

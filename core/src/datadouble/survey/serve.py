@@ -1454,7 +1454,7 @@ class _Api:
         sent = since
         quiet = 0
         claimed = "[]"
-        pulled = self.refine.last_pull
+        pulled = None
         try:
             while True:
                 wake.clear()
@@ -1475,9 +1475,11 @@ class _Api:
                 if claims != claimed:
                     yield f'event: claims\ndata: {{"claims":{claims}}}\n\n'
                     claimed = claims
-                # Nor is a pull an event of the survey: it only reads.
-                if self.refine.last_pull != pulled:
-                    pulled = self.refine.last_pull
+                # Nor is a pull an event of the survey: it only reads. A new stream starts with
+                # the last one, which may have come after its reader read the survey.
+                last = self.refine.last_pull
+                if last != pulled:
+                    pulled = last
                     said = json.dumps(_pulled(pulled), separators=(",", ":"))
                     yield f'event: pulled\ndata: {{"pulled":{said}}}\n\n'
                 if ending:

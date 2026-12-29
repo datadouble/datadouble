@@ -389,8 +389,9 @@ data: {"claims":[{"subject":"crm.contacts","actor":{"id":"survey-agent","kind":"
 ```
 
 It sends none until there is a claim, and an empty list once the last one
-goes. When someone [pulls the survey](refine.md#pull), the stream says so in the same way, as
-`GET /survey` does under `pulled`:
+goes. When someone [pulls the survey](refine.md#pull), the stream says so in
+the same way, as `GET /survey` does under `pulled`. A stream opened after a
+pull starts with the last one:
 
 ```text
 event: pulled
