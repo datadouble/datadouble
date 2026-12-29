@@ -344,7 +344,7 @@ def _session_arguments(serving: argparse.ArgumentParser) -> None:
         action="store_true",
         default=None,
         help="let the session's owner preview a table's real rows in the web view, each view"
-        " recorded in the survey; the browser must count as inside the privacy boundary",
+        " recorded in the survey; the owner confirms first that the browser may show personal data",
     )
     serving.add_argument(
         "--oidc",

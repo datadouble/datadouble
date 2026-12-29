@@ -300,7 +300,7 @@ more, named `<core>-<n>d` or `<core>-by-<child>-<n>d`, such as
 
 The survey accepts none of them. Which table a copy starts from, and how
 far back, is for the people who use it. So the survey asks one question
-about the core tables, with each proposal and its estimate. The Sizes tab
+about the core tables, with each proposal and its estimate. The Sizes area
 of a [refine session](survey-and-refine.md#sizes) shows the ranking and
 every way at every window, ready to accept, move to another window, or add
 for another core table.
@@ -446,7 +446,7 @@ written. An indexed date or timestamp column comes first, then names:
 `created`, `inserted` and `added` before `date`, `time`, `_at` and `_on`,
 and those before `updated` and `modified`. The survey records its pick as
 a `time` fact: the column, whether it is indexed, whether its name says it
-is a time, and its newest value. The table's detail pane shows it. When the
+is a time, and its newest value. The table's settings show it. When the
 pick is wrong, such as an import date that says nothing about when a row
 was made, a person changes it with a `time` decision on the table. Seeded
 sizes and their estimates use the decision from then on.
@@ -491,7 +491,7 @@ checkout, for you to commit.
 
 The work in that session runs in this order:
 
-1. Answer the core-table question in the Sizes tab: accept a proposed size,
+1. Answer the core-table question in the Sizes area: accept a proposed size,
    change its window, or pick another core table.
 2. Read the application's code for the tables it queries, and decide what
    to do with tables nothing reads. Code can prove a table is used, but not

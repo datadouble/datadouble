@@ -278,7 +278,7 @@ has:
 
 The page keeps everything else a preview does today (D12). A cell opens an
 inspector, JSON shows as a tree, columns resize, and **Full width** hides the
-tree and the tool rail. An `expression` rule's cells stay empty, since it
+tree and the tool rail. An `expression` rule's cells say **runs in the source**, since it
 runs in the source's engine.
 
 **Real values.** The Values switch appears only for the session's owner, and
@@ -592,6 +592,10 @@ references it follows under it (D15). It also has:
 - **Estimate this size**, which counts in the source. The list of sizes shows
   the total, and hovering it shows the count for each table;
 - **Find large tables with no seed**.
+
+A question about the survey as a whole, such as the survey's own question of
+which sizes to keep, has no table to show it on. Such questions stand at the top
+of Sizes and add to its count, since that is what the survey asks about.
 
 ## The other pages {#other-pages}
 

@@ -38,7 +38,7 @@ function groups(store: Store): { title: string; items: Item[] }[] {
       items: [
         { area: "schemas", label: "Schemas", icon: <TableOutlined />, count: ATTENTION.reduce((total, id) => total + (tally[id] ?? 0), 0), help: "tables, columns and JSON paths that wait for a person" },
         { area: "patterns", label: "Table patterns", icon: <FilterOutlined />, count: others("pattern"), help: "that wait for a person" },
-        { area: "sizes", label: "Sizes", icon: <SizesIcon />, count: others("size"), help: "that wait for a person" },
+        { area: "sizes", label: "Sizes", icon: <SizesIcon />, count: others("size") + (store.survey?.questions ?? []).length, help: "that wait for a person" },
       ],
     },
     { title: "Setup", items: setup },

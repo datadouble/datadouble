@@ -15,6 +15,7 @@ import { Field, Status, WithReason } from "../parts/common.tsx";
 import { Empty, Page, type Room, Sheet, SidePanel, useWidth } from "../parts/layout.tsx";
 import { type Store, useSeen, useStore } from "../session/store.ts";
 import { Moved } from "./Notices.tsx";
+import { Asked } from "./Questions.tsx";
 import { briefKey } from "../model/rows.ts";
 
 interface SizeForm {
@@ -374,10 +375,20 @@ export function Sizes({ room }: { room: Room }): ReactElement {
   const [form, setForm] = useState<{ turn: number; form: SizeForm } | null>(null);
   const sizes = sizesOf(store.tree?.others["size"] ?? []);
   const tables = coreTables(core);
+  const asked = store.survey?.questions ?? [];
   const edit = (next: SizeForm): void => setForm({ turn: Date.now(), form: next });
   return (
     <div className="area">
       <Page title="Sizes">
+        {asked.length > 0 ? (
+          <Sheet title="Questions about the whole survey">
+            <div className="stack pad">
+              {asked.map((question) => (
+                <Asked key={question.id} subject={null} name="the whole survey" question={question} />
+              ))}
+            </div>
+          </Sheet>
+        ) : null}
         <Sheet title="Sizes" about="Each size is one copy you can build." extra={<Button onClick={() => edit(formOf("new", "", { seeds: {} }))}>New size</Button>}>
           {sizes.length === 0 ? (
             <Empty>The survey has no sizes yet.</Empty>

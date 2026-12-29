@@ -24,12 +24,11 @@ the order you work in:
 1. name the source, and survey it (sections 1 and 2);
 2. start a refine session, and learn what each region of its web view
    shows (3 and 4);
-3. decide the tables, then the columns, with the help of the assistant and
-   a preview of the rows (5 to 8);
-4. choose the sizes, and check the sources and hooks (9 and 10);
-5. bring in an agent, if you want one (11);
+3. decide the tables, then the columns, with a preview of the rows (5 to 7);
+4. choose the sizes, and check the sources and hooks (8 and 9);
+5. bring in an agent, if you want one (10);
 6. pull the survey and the specs into your repository, and build the image
-   (12 and 13).
+   (11 and 12).
 
 It assumes you know what a spec, a seed and an anonymization rule are. The
 [concepts](../concepts.md) page introduces them.
@@ -152,7 +151,7 @@ them bare, such as `customers`.
 
 The session reads the source's catalog and takes every setting in the
 files as a decision adopted from the spec, which the web view shows as
-**From spec**. It then runs a judge pass
+**From the settings file**. It then runs a judge pass
 in the background over every column the specs give no rule, and proposes a
 rule wherever the evidence says one is needed. Everything else on this
 page works the same way. [Starting a survey from its
@@ -189,312 +188,285 @@ options matter for this walk-through:
 
 ## 4. What you're looking at {#web-view}
 
-The web view shows a lot at once. This section names each region of the
-page, what it shows and what you do there, so the rest of this page can
-refer to them by name. The page keeps no state of the survey's own: it
-reads the survey from the session, and a change anyone makes shows up
+The web view shows a table at a time, with everything around it that helps
+you decide. This section names each region of the page, so the rest of this
+page can refer to them by name. The page keeps no state of the survey's own:
+it reads the survey from the session, and a change anyone makes shows up
 within a moment. Every button calls the same API an agent calls, as you, so
 your role applies to what the page does.
 
 <figure markdown="span">
-  ![The whole web view with eight numbered regions outlined: 1 the header, 2 the tabs, 3 the toolbar, 4 the tree, 5 a row's buttons, 6 the detail pane, 7 the assistant, 8 the Changes button](../assets/refine/regions.png)
-  <figcaption>The eight regions of the page, numbered as in the table below. Here <code>customers.notes</code> is selected: its row in the tree (4) is highlighted, and the detail pane (6) shows its facts and handling.</figcaption>
+  ![The whole web view with seven numbered regions outlined: 1 the areas, 2 the tree, 3 the path and tabs, 4 the table's rules, 5 the side panel, 6 the tools, 7 the status bar](../assets/refine/regions.png)
+  <figcaption>The regions of the page, numbered as in the table below. The table <code>customers</code> is open and its column <code>notes</code> is selected, so the Review panel shows that column's card.</figcaption>
 </figure>
 
-| # | Region | What it shows | What you do there |
-|---|---|---|---|
-| 1 | [Header](#header) | The pipeline, whether the page is live, when the session opened and was last pulled | Open Access, sign out |
-| 2 | [Tabs](#tabs) | Schema, Sources, Sizes, Table patterns, Code and Hooks, each with a count of what waits for a person | Switch between kinds of subject |
-| 3 | [Toolbar](#toolbar) | The name filter, a toggle per status with how many rows the filters let through, and a "changed since" choice | Narrow the tree |
-| 4 | [Tree](#tree) | One row per database, schema, table, column and JSON path: what a build does with it, and who said so | Pick a subject |
-| 5 | [Row buttons](#row-buttons) | Icon buttons on each row | Confirm, accept, reject, answer, ask the judge, change |
-| 6 | [Detail pane](#detail) | The selected subject's facts, handling, questions, decisions and history | Decide |
-| 7 | [Assistant](#assistant-panel) | Buttons and a box that ask the judge model about the subject | Get a proposal, synthetic values, code uses |
-| 8 | [Changes](#changes-drawer) | A button with the number of changes you can still undo, which opens the Changes drawer | Undo |
-
-### Header {#header}
-
-The header names the pipeline and says whether the page is live, when the
-session opened and by whom, and when the survey was last pulled. While a
-[judge pass](refine.md#judge-pass) runs, it shows how far the pass has got.
-On the right are **Access**, which opens a drawer of claims, budgets, roles
-granted within parts of the survey, agents' grants, locks and policies,
-**Changes**, your name and role, and **Sign out**.
-
-### Tabs {#tabs}
-
-There is a tab for each kind of thing the survey decides. **Code** and
-**Hooks** appear when the session has code bases or the specs have hooks.
-
-| Tab | What it holds | Its count |
+| # | Region | What it shows |
 |---|---|---|
-| Schema | Databases, schemas, tables, columns and JSON paths | Rows whose status waits for a person |
+| 1 | [Areas](#areas) | Schemas, where most of the work is, and the other areas, each with a count of what waits for a person |
+| 2 | [Tree](#tree) | Every schema, table, column and JSON path, with what waits or what the copy will hold |
+| 3 | Path and tabs | Where the open table is, and its three tabs: Rules, [Preview](#preview) and [Connections](#connections) |
+| 4 | [Rules](#rules) | A row for each column: what the copy will hold, and who decided it |
+| 5 | [Side panel](#panels) | One tool at a time for the table or column you selected |
+| 6 | Tools | The buttons that open Review, Questions, History and Settings |
+| 7 | Status bar | Whether the page is live, when the session opened, how far a [judge pass](refine.md#judge-pass) has got, and when the survey was last pulled, or that it changed since |
+
+The page uses plainer words than the spec does. It says **Don't copy** for
+`exclude`, **Clean text** for `scrub` and **the settings file** for the spec.
+[The design page](../refine-ui.md#words) lists every word beside the spec's.
+
+### Areas {#areas}
+
+| Area | What it holds | Its count |
+|---|---|---|
+| Schemas | Databases, schemas, tables, columns and JSON paths | Those that wait for a person |
+| Table patterns | Globs such as `tmp_*` that leave tables out or copy them empty | Patterns that wait |
+| Sizes | Each size of copy, what it is built on, its window and where it starts | Sizes that wait, plus open questions about the whole survey |
 | Sources | Each source and the names of its connection variables, never their values | Sources with a variable that isn't set |
-| Sizes | Each size of copy, what it extends, its window and its seeds | Sizes with a proposal, a stale decision, a question or an unreviewed acceptance |
-| Table patterns | Globs such as `tmp_*` that exclude tables or copy them without rows | The same, for patterns |
-| Code | The code bases that use the source, and what their code reads | Code bases waiting for a person, plus excluded tables some code uses |
+| Code | The code bases that use the source, and what their code reads | Code bases that wait, plus tables that aren't copied but some code uses |
 | Hooks | The scripts the specs run during a build. Read-only | Hooks that write undeclared columns, or whose statements could be rules |
+| Access | Claims, budgets, roles, agents' grants, locks and policies | None |
+| My changes | Every change you made in this session | Those you can still undo |
 
-A tab's tooltip says what its count means there. The rest of this section
-describes the Schema tab, where most of the work happens. Sections 5 to 10
-cover the other tabs.
+**Code** and **Hooks** appear when the session has code bases or the specs
+have hooks. **Sign out** is behind your name at the bottom. The rest of this
+section describes Schemas. Sections 5 to 9 cover the other areas.
 
-### Toolbar and statuses {#toolbar}
+### Tree and statuses {#tree}
 
-Every table, column and JSON path has exactly one **status**, shown as a
-colored stripe, an icon and a word, so color is never the only sign of it.
-When more than one applies, the first in this list wins:
+The right side of a table's row says how many wait in it, counting the table
+itself, its columns and their JSON paths, such as **7 to review**, or **Done**,
+**Not copied** or **Public data**. The right side of a column's row says what
+the copy will hold, such as **Fake** or **Real**. An arrow, as in **Real →
+Fake**, shows what an open suggestion would change. A closed row counts what is
+below it.
 
-| Status | Icon | Means |
-|---|---|---|
-| Question | ? | A question about it is open. |
-| Stale | ⟳ | An accepted decision rests on a fact or decision that has changed. |
-| Proposed | ◐ | A proposal waits for a person. |
-| Unresolved | ⨯ | The session counts it unresolved for a reason none of the statuses above names. |
-| Unreviewed | ◇ | Only the survey, the session or an agent accepted its decision, or nobody decided and the row says what a build does instead. |
-| Accepted | ✓ | A person decided it, or a policy a person accepted did. |
-| From spec | ≡ | Its decision came from a hand-written spec, and nobody has confirmed it yet. |
-| Excluded | ⊘ | It, or its table, is excluded, so no build copies it. Whatever waits there counts here. |
+Every table, column and JSON path has exactly one **status**, shown as a word,
+most with an icon. When more than one applies, the first in this list wins:
 
-An excluded table, and everything in it, is Excluded whatever else is
-open there, so unchecking Excluded hides it. Its questions and proposals
-stay open, and its rows and details still show them.
+| Status | Means |
+|---|---|
+| Not copied | It, or its table, is left out of the copy. Whatever waits there counts here |
+| Question | A question about it is open |
+| Outdated | A decision rests on a fact or decision that has changed |
+| Suggested | A suggestion waits for a person |
+| Unresolved | The session counts it unresolved for a reason none of the statuses above names |
+| Not reviewed | Only the survey, the session or an agent accepted its decision, or nobody decided it |
+| Reviewed | A person decided it, a policy a person accepted did, a table pattern covers it, or a hook rewrites it |
+| From the settings file | Its decision came from a hand-written spec, and nobody has confirmed it yet |
 
-The first five wait for a person, and their toggles are on by default.
-The toolbar has a toggle per status.
-
-The name filter at the left narrows the tree: a plain word matches anywhere
-in a name, and a glob such as `customers.*` or `*email*` matches as a
-table pattern does. The choice under it keeps only what changed since the
-session opened or since the last pull.
-
-Each toggle's count is how many rows with that status the name filter and
-the "changed since" choice let through, so it says what the tree would show
-with that toggle on. With no filter, the five waiting counts add up to the
-Schema tab's count. The tab's count ignores the filters. Accepted, From spec
-and Excluded rows need nobody, so the tab leaves them out.
+Question, Outdated, Suggested, Unresolved and Not reviewed wait for a person.
+**To review** above the tree keeps those five, **Done** keeps the other three,
+and **All** keeps everything. The funnel opens the eight statuses as tick
+boxes, and **Changed since**, which keeps what changed since the session
+opened or since the last pull.
 
 <figure markdown="span">
-  ![The toolbar with the name filter set to customers.* and the Question, Stale, Proposed, Unresolved and Unreviewed toggles on, above the customers rows, each with a colored stripe](../assets/refine/schema-filters.png)
-  <figcaption>The name filter <code>customers.*</code> and the five status toggles that wait for a person. The counts follow the filter: one question, two proposals and three unreviewed rows among the <code>customers</code> rows. Each row's stripe has its status's color.</figcaption>
+  ![The tree's search box with customers.* in it, the To review choice on, and the funnel's list of eight statuses open with a count beside each](../assets/refine/tree-filters.png)
+  <figcaption>The search <code>customers.*</code> with the funnel open. The counts follow the search: one question, two suggestions and three decisions nobody reviewed.</figcaption>
 </figure>
 
-The address keeps the tab, the subject in view and the filters, such as
-`#tab=schema&show=unresolved,proposed&s=shop.public.customers.email`, so
-sending someone the address sends them the same view. It never holds a
-token.
+The search box takes a plain word, which matches anywhere in a name, or a glob
+such as `customers.*` or `*email*`. The count beside Schemas ignores the
+search and the filters, so it is the work left.
 
-### Tree {#tree}
+The address keeps the area, the subject, the tab, the panel and the filters,
+such as `#s=shop.public.customers.email&panel=review`. Send someone the address
+and they see the same view. It never holds a token.
 
-Each row in the tree says one thing: what a build will do with its
-subject, then who said so. `fake: email · survey` is a rule the survey
-chose, `keep · ana` a table a person kept, `exclude · pattern tmp_*` a
-table a pattern excludes, and `keep real · default` a column nobody
-decided, whose real values a build copies. An arrow appears only when an
-open proposal would change what happens, as in `keep → exclude`. A closed
-table shows how many rows of each waiting status are below it, such as
-`◇ 4`; its question count says the questions are on its columns, as
-`? 1 in columns`. A row with an open question shows a `?` pill of its own,
-open or closed.
-
-A subject nobody decided blocks nothing, since a build already keeps a
-table with no disposition and copies a column with no handling as it is.
-When the judge read such a column as something personal, its row says
-what the judge read, such as `keep real · judge read free text`, in the
-warning color, so a column that may hold personal data never looks
-settled.
-
-### Row buttons {#row-buttons}
-
-Each row's buttons do the common things without opening it:
-
-- ✓ confirms what the row says, or accepts the proposal its arrow shows;
-- ✕ rejects the newest proposal;
-- **? Answer** answers a question, and carries the same `?` as the row's pill;
-- ✦ asks the judge to propose a handling, on a column with none;
-- ✎ changes it.
-
-A row shows only the buttons your role there allows. Anyone signed in may
-ask, answer and propose, so for a contributor ✎ proposes a change instead
-of making it. Only someone who decides there, a decider or an owner,
-confirms, accepts and rejects.
-
-A database, schema or table row with proposals or unreviewed decisions
-inside it also has ✓…, **Accept…**. It previews a batch over everything
-inside the row that the tree shows, with its name filter, status toggles
-and "changed since" filter, which the dialog names: how many proposals it would
-accept and how many unreviewed decisions it would confirm, counted by kind,
-how many of them keep real values, and what it skips, such as a column
-with an open question. Tick either side or both, add a reason if you like,
-and accept; a whole database asks you to type its name first. The batch is
-one entry in Changes, and its Undo takes all of it back. [Accepting what
-waits in bulk](refine.md#batch) has the details.
-
-### Detail pane {#detail}
-
-Clicking a row opens its subject in the detail pane, under the path to it:
-the database, the schema and the table, and first the source when the spec
-has more than one. The pane shows the subject's facts as chips, its
-handling or disposition with the actions your role allows, its questions,
-every decision with its reasoning and evidence, and its history, every
-event about it in order. Evidence and history say what each fact or event
-was in plain words, such as "judge read it as email, 0.99" or "profile:
-240 sampled, 0 null". Their numbers, which the API and the event log use,
-show only when you hover over the dotted underline. A banner says when
-someone has claimed the subject, so a proposal may be coming, and when a
-lock holds it. [Decide the columns](#columns) walks through the pane.
+### Rules {#rules}
 
 <figure markdown="span">
-  ![The bottom of the detail pane for customers.email with All decisions and History open: the accepted fake email decision with its reasoning, then seven events in plain words, such as survey recorded "profile: 240 sampled, 0 null", survey recorded "judge read it as email, 0.99", survey proposed fake: email, and ana recorded a code use in app/store.py](../assets/refine/column-history.png)
-  <figcaption>The history of <code>customers.email</code>, oldest first: what the survey found, the rule it proposed and accepted on its own finding, and the code use a person recorded. Hover over an underlined entry for its number.</figcaption>
+  ![The Rules tab of customers: a row for each column with its type, what the judge read, what the copy will hold, an example, who decided it and its status](../assets/refine/rules.png)
+  <figcaption>The rules of <code>customers</code>. An example in italic is synthetic. <code>notes</code> is in the warning color, because it would be copied as it is although the judge read free text in it.</figcaption>
 </figure>
 
-### Assistant {#assistant-panel}
+A column nobody decided blocks nothing, since a build already copies it as it
+is. When the judge read such a column as something personal, the row says so,
+as in **Real, judge read free text**. So a column that may hold personal data
+never looks settled.
 
-The assistant, beside the detail pane, has buttons that ask the judge
-model about the subject in view, and a box that takes a request in plain
-words. [Ask the assistant](#assistant) covers both.
+Point at a row that waits, and its status gives way to buttons. The tick
+accepts the suggestion, or confirms a decision nobody reviewed. The cross
+rejects a suggestion, and asks for the reason. A column nobody
+decided gets no tick when the judge read it as personal or never read it, so
+nobody waves it through. The menu
+under **In the copy** lists every method, and picking one opens the column's
+settings with it chosen.
 
-### Changes {#changes-drawer}
+With the keyboard, `j` and `k` move between rows, `a` does what the tick does
+and `r` what the cross does. Where a row has no tick, `a` opens its Settings or
+Questions.
 
-**Changes** opens a drawer of every change you made in the session,
-newest first, with **Undo** on each one that can still be undone, or why
-not. After each change, a message at the bottom of the page says what it
-did, with its own **Undo**. [Undo](#undo) shows it at work.
+### Side panel {#panels}
+
+- **Review** walks through what waits in the table, a card at a time. It opens
+  by itself when you open a table where something waits, if the window is wide
+  enough.
+- **Questions** lists the open and answered questions, and asks new ones. When a
+  question offers choices, pressing one decides the column and answers it.
+- **History** lists everything that happened to the column or table.
+- **Settings** changes what the copy holds.
+
+What you may do there depends on your [role](refine.md#roles). Someone who
+decides there accepts, rejects and saves. A contributor sees **Suggest** in
+place of **Save**, and what they choose waits for someone who decides.
+
+<figure markdown="span">
+  ![The Review card for customers.email: what the copy holds now, an example, the reason under Why, and the buttons Change and Confirm](../assets/refine/review-card.png)
+  <figcaption>The card for <code>customers.email</code>. <b>Why</b> says what the judge read and why that leads to this rule. Point at it for the judge's confidence.</figcaption>
+</figure>
+
+<figure markdown="span">
+  ![The History panel for customers.email with scans and suggestions shown: the code that reads it, the survey's decision, what the judge read and what profiling counted](../assets/refine/column-history.png)
+  <figcaption>The history of <code>customers.email</code>, newest first. <b>Show scans and suggestions</b> adds what the survey and the judge did.</figcaption>
+</figure>
+
+### Connections {#connections}
+
+The Connections tab draws the tables one reference away: those this table
+refers to on the left, and those that refer to it on the right. It says which
+rows a copy brings along. A solid line is a reference the database declares or
+a person decided. A dashed line is one the survey worked out from the values.
+Click a table to put it in the middle.
+
+<figure markdown="span">
+  ![Connections for orders: customers on the left, orders in the middle and order_items on the right, joined by lines between the columns](../assets/refine/connections.png)
+  <figcaption><code>orders</code> refers to <code>customers</code>, and <code>order_items</code> refers to <code>orders</code>.</figcaption>
+</figure>
 
 ### Where to start {#order}
 
 A good order to work in is tables first, then columns, then sizes. A table
-you exclude has no columns to decide, and sizes are easier to judge once
-you know which tables a copy holds. Nothing enforces the order. Leave the
-five waiting toggles on and work down the tree until the Schema tab's
-count is zero.
+you leave out has no columns to decide, and sizes are easier to judge once
+you know which tables a copy holds. Nothing enforces the order. Choose **To
+review** and work down the tree until the count beside Schemas is gone.
 
 ## 5. Decide the tables {#tables}
 
-Each table has a **disposition**: keep it, copy its structure without its
-rows (`structure_only`), or exclude it. The survey excluded the tables that
-look like clutter, such as `orders_backup_2023`, and asked about the tables
-nothing has written to for a year. Every other table reads `keep ·
-default`: a build keeps it until someone decides otherwise.
+Each table has a **disposition**: copy it with its rows (`keep`), copy it
+empty (`structure_only`), or don't copy it (`exclude`). The survey left out the
+tables that look like clutter, such as `orders_backup_2023`, and asked about
+the tables nothing has written to for a year. A build copies every other table
+with its rows until someone decides otherwise.
 
-Select a table to see its facts, such as its row count, size and newest
-write, and its disposition. **Confirm** makes `keep` your decision, and
-**Change** picks another disposition.
+Press the table's name above the tabs, then **Settings**, to see its
+disposition and change it. When other tables refer to the one you leave out,
+the panel names the references: the copy fails unless the spec gives each a
+[fallback](../excludes-and-strict-mode.md).
+
+<figure markdown="span">
+  ![The settings of the table vendors: Copy with rows, Copy empty or Don't copy, then Public data chosen for the whole table with the reason typed](../assets/refine/table-settings.png)
+  <figcaption>One reason for a whole table. <code>vendors</code> holds the businesses that sell through the shop, which the site lists.</figcaption>
+</figure>
+
+**Personal data in this table** settles every column at once, when all of it
+is public or none of it is personal. The page says how many columns that
+decides and which it leaves alone, because a person or the spec already
+decided them, and asks you to confirm. It is a [policy](#policies), so it also
+decides columns added later.
 
 ### Table patterns {#patterns}
 
 Clutter often follows a naming habit, such as `tmp_` for leftovers from
 imports. A **table pattern** decides every table its glob matches, now and
-later, so a new `tmp_` table never needs a decision of its own. In the
-Table patterns tab, add `tmp_*` with the disposition `exclude`. As you type,
-the tab lists the tables the glob would match, exactly as a build matches
-them, and warns about any table a spec keeps by name.
+later, so a new `tmp_` table never needs a decision of its own. In Table
+patterns, type `tmp_*` and choose **Don't copy**. As you type, the page lists
+the tables the glob would match, exactly as a build matches them, and warns
+about any table a spec keeps by name.
 
 <figure markdown="span">
-  ![The Table patterns tab after typing tmp_* with the disposition exclude: the matching table tmp_import_0412 listed under the field with its newest write](../assets/refine/table-patterns.png)
-  <figcaption>Typing <code>tmp_*</code> lists the tables it would exclude before you save it. Check the list for a table you meant to keep.</figcaption>
+  ![Table patterns with tmp_* typed under New pattern and Don't copy chosen: the matching table tmp_import_0412 is listed, under a warning that the settings file or a person keeps it by name](../assets/refine/table-patterns.png)
+  <figcaption>Typing <code>tmp_*</code> lists the tables it would leave out before you add it, and warns about one that is kept by name.</figcaption>
 </figure>
 
-A pattern can't take out a table a person kept with its rows. The session
-refuses such a pattern and names the kept tables it matches, shown under
-the glob, and it refuses keeping a table a pattern covers, naming the
-pattern. Narrow the pattern or change those decisions first. Removing a
-pattern asks a question on each table it covered that has no disposition
-of its own, so none is left undecided.
+A pattern can't take out a table a person decided to keep. The session
+refuses such a pattern and names the kept tables it matches, and it refuses
+keeping a table a pattern covers, naming the pattern. Narrow the pattern or
+change those decisions first. Removing a pattern asks a question on each table
+it covered that has no disposition of its own, so none is left undecided.
 
-The tab's **Suggest patterns for dead tables** looks for groups of tables
-with no write in a number of days and no use in any code base, and offers
-to propose a pattern for each.
+Under **Unused tables**, **Look for them** finds groups of tables with no write
+in a number of days and no use in any code base, and **Suggest** suggests a
+pattern for each.
 
 ### What the code uses {#code}
 
-The best evidence that a table is needed is code that reads it. In the
-Code tab, an owner adds the application's code base by its git URL or by a
-directory on the session's server, with a branch, tag or commit, and the
-paths to scan. A private repository needs a token: give the name of the
-server variable that holds it, never the token. The session scans the
-code, pins the code base to the commit it scanned, and records each place
-the code uses a table or column as a fact on it.
+The best evidence that a table is needed is code that reads it. In Code, an
+owner adds the application's code base by its git URL or by a directory on
+the session's server, with a branch, tag or commit, and the paths to scan. A
+private repository needs a token: give the name of the server variable that
+holds it, never the token. The session scans the code, pins the code base to
+the commit it scanned, and records each place the code uses a table or column
+as a fact on it.
 
 <figure markdown="span">
-  ![The Code tab with one code base: its location, pinned commit, paths and uses, and below it the coverage lists](../assets/refine/code-tab.png)
-  <figcaption>The coverage under the code base is the part to read: kept tables no code reads, and excluded tables some code does.</figcaption>
+  ![The Code area with one code base: its location, pinned commit, paths and uses, and below it the tables that are not copied but used, and copied but not used](../assets/refine/code.png)
+  <figcaption>Read the two lists under the code base: tables some code uses that the copy leaves out, and tables the copy holds that no code reads.</figcaption>
 </figure>
 
-Each table in the coverage opens in the Schema tab. Code can prove a table
-is used. It can't prove a table is unused, since another program may read
-the same database, so treat the first list as candidates and check them
-with the people who own the tables. **Rescan** reads the code base again at
-its ref's newest commit. Adding or removing a code base is a change the
-owner can undo like any other; a rescan isn't.
+Code can prove a table is used. It can't prove a table is unused, since
+another program may read the same database, so treat the second list as
+candidates and check them with the people who own the tables. A table's name in
+either list opens it. **Rescan** reads
+the code base again at its ref's newest commit. Adding or removing a code base
+is a change the owner can undo like any other. A rescan isn't.
 
 ## 6. Decide the columns {#columns}
 
-Every column of a kept table has a **handling**: an anonymization rule, or
-a decision that its real values stay. Select a column to see it in the
-detail pane.
+Every column of a table that is copied with rows has a **handling**: an
+anonymization rule, or a decision that its real values stay. Open a table and
+let Review take you through the columns that wait, or select a column and open
+Settings.
 
 <figure markdown="span">
-  ![The detail pane for customers.email: facts as chips across the top, the Handling section with the survey's fake email rule and a Confirm button, the handling cards with Fake outlined as suggested, the faker settings and an optional reason, and the assistant on the right](../assets/refine/column-detail.png)
-  <figcaption>Facts first: 240 sampled, 240 distinct, the judge's verdict <code>email 0.99</code>, and one use in the code. Under Handling, the survey's <code>fake: email</code> is Unreviewed, with Confirm to make it yours. The card the judge suggests is outlined.</figcaption>
+  ![Column settings for customers.email: Fake chosen with its kind and language, the other methods in three groups with a hint each, the reason under Why, and the code that uses it](../assets/refine/column-settings.png)
+  <figcaption>The settings of <code>customers.email</code>. The methods are in three groups: replace the values, remove them, or keep the real ones. The chosen one shows its settings under it.</figcaption>
 </figure>
-
-The **facts** at the top are what the survey and later inquiries found, as
-chips: the column's type, how many values were sampled and how many were
-null or distinct, the judge model's verdict with its confidence and how
-many calls agreed, and where code uses it. Below them, **Handling** says
-what a build does now and who decided it, with the actions your role
-allows. The handling form has the ten methods as cards, the settings of
-the one picked, and a reason, which is optional for every method but
-`public_data`. The card the judge's verdict suggests is outlined.
 
 ### Confirm {#confirm}
 
-`customers.email` has the survey's `fake: email`, unreviewed. The facts
-agree, so press **Confirm**. The decision is now yours, the row's status
-becomes Accepted, and the line the spec renders loses its "unreviewed"
-note. You can give a reason; the survey keeps it with the decision, and
-rendering writes it as the comment above the rule.
+`customers.email` has the survey's rule, a fake email address, which nobody
+has reviewed. The reason holds up, so press **Confirm** on its card. The
+decision is now yours, the status becomes Reviewed, and the line the spec
+renders loses its "unreviewed" note.
 
-A column the judge found nothing personal in, which nobody decided, reads
-as Unreviewed with what a build does with it. **Confirm** there records a
-`keep_real` as your own decision.
+A column the judge found nothing personal in, which nobody decided, has
+Confirm too. It records a `keep_real` as your own decision. A
+decision from a hand-written spec waits for nobody, but you can confirm it in
+its settings. A suggestion has **Accept** and **Reject**. Rejecting needs a
+reason, which whoever suggested it reads.
 
-<figure markdown="span">
-  ![The Handling section of the JSON path events.payload:$.action: Unreviewed, "Kept real: the judge found nothing personal", with Confirm and Change buttons](../assets/refine/column-kept.png)
-  <figcaption>The sentence says what a build does now. Confirm makes it your decision; Change picks something else.</figcaption>
-</figure>
-
-A decision adopted from a hand-written spec shows as From spec, with
-**Looks right** to confirm it. A proposal has **Accept** and **Reject**.
-Rejecting needs a reason, which the proposer reads.
+When a decision is Outdated, its card says what changed since. **Accept
+again** keeps it.
 
 ### Change {#change}
 
-To change a decision, press **Change** and pick another card. A column
-with no handling yet, where the judge read something personal, opens with
-the form already showing: nothing is picked, and the card the verdict
-suggests is outlined.
+To change a decision, press **Change…** on the card, or open Settings, and
+pick another method. A card with a question has **Open the question** instead.
 
-`customers.notes` is such a column. The judge read it as free text, and
-the survey left it without a rule, so it is still kept real. Pick
-**Scrub**, the suggested card. Its Find list comes with `email` and
-`phone_number` ticked. Tick
-`person` too, since staff notes name people, which only the span model
-finds. Give a reason if you like, and press **Save handling**. A change is
-proposed, accepted and put in place of any old decision in one step.
+`customers.notes` has no rule. The judge read it as free text, and the survey
+asked what to do with it. Pick **Clean text**, which removes the personal data
+it finds and leaves the rest. **Email address** and **Phone number** come
+ticked. Staff notes name people too, and only **Person** removes names. It
+needs the span model, so tick it when your session has one. Without it, names
+stay in the text, and a trial that finds no personal data left doesn't mean
+they are gone. **Try on sample** then runs the rule on sampled values and
+says how many it changed, how many it failed on and why, and what the personal
+data scan still finds. It reports counts, never a value.
 
 <figure markdown="span">
-  ![An animation of the handling form for customers.notes, step by step: the form opens with nothing picked and Scrub outlined as suggested; Scrub is picked and its Find list shows email and phone number ticked; person is ticked; the reason "It names people." is typed](../assets/refine/column-change.gif)
-  <figcaption>Each step of the change. Watch the Find list: <code>person</code> is ticked last, which makes the build run the span model over the column. Save handling then decides it.</figcaption>
+  ![An animation of the settings of customers.notes, step by step: nothing is picked; Clean text is picked with email address and phone number ticked; Try on sample reports what the rule changed](../assets/refine/column-change.gif)
+  <figcaption>Each step of the change. The last one shows what the rule did to the sample, before anything is saved.</figcaption>
 </figure>
 
-Before you save, **Try on sample**, under the form, runs the rule you are
-filling in on sampled values and reports what it did, as counts
-([ask the assistant](#assistant)). A column with no handling at all takes a
-choice the same way. A contributor sees **Propose** in place of Save: what
-they pick goes to a decider as a proposal.
+Give a reason if you like, and press **Save**, or **Save and next** to go on
+to the next column that waits. When a person had asked a question about the
+column, the page offers to answer it with what you decided.
+
+On a column the judge hasn't read, **Ask the judge** in Settings asks for its
+verdict and suggests what that verdict leads to. It suggests nothing when the
+judge finds nothing personal. It spends your
+[budget](refine.md#budgets), if the owner set one.
 
 ### Values that stay real {#keep-real}
 
@@ -510,29 +482,47 @@ why:
   notes your own staff write. It changes nothing the scan accepts.
 - **Public data**: the values are personal data in form, but public.
   `vendors.contact_phone` holds the office numbers of the businesses that
-  sell through the shop, which every product page shows. The decision's
-  reason is required: it says why the values are public. The rendered spec
-  carries it as a comment beside the column, and tells the PII scan to
-  accept the kinds of finding the column's evidence showed.
+  sell through the shop, which every product page shows. The reason is
+  required: it says why the values are public. The rendered spec carries it
+  as a comment beside the column, and tells the PII scan to accept the kinds
+  of finding the column's evidence showed.
 
 <figure markdown="span">
-  ![The handling form for vendors.contact_phone with the Public data card chosen and the required Reason box filled in: "Office numbers of the businesses we list, shown on every product page."](../assets/refine/column-public-data.png)
-  <figcaption>Public data takes a reason, marked required. The reason ends up in the spec, so write it for the next reader of the spec.</figcaption>
+  ![Column settings for vendors.contact_phone with Public data chosen and its reason typed: "Office numbers, shown on every product page"](../assets/refine/column-public-data.png)
+  <figcaption>Public data needs a reason. It ends up in the spec, so write it for the next reader of the spec.</figcaption>
 </figure>
 
 ### Fixed values and JSON paths {#fixed-and-paths}
 
 `events.ip_address` holds visitors' IP addresses. Nothing in a copy needs
-them, so pick **Fixed** with the value `0.0.0.0`. Every row gets that
-value. `fixed` works on text, integer, decimal, float, boolean, date and
-timestamp columns, and the plan checks that the value fits the column's
-type before anything is copied
-([one value in every row](../anonymization.md#fixed)).
+them, so pick **Same value** with `0.0.0.0`. Every row gets that value. It
+works on text, integer, decimal, float, boolean, date and timestamp columns,
+and the plan checks that the value fits the column's type before anything is
+copied ([one value in every row](../anonymization.md#fixed)).
 
-`events.payload` is JSON. The survey found the paths inside it, and the
-tree shows them under the column, such as `$.user.email` and `$.action`.
-Each path takes a handling of its own, the same way a column does, and the
-rendered spec writes them as one `paths` rule for the column.
+`events.payload` is JSON. The survey found the paths inside it, and Rules
+shows them under the column, such as `$.user.email` and `$.action`. Each path
+takes a rule of its own, the same way a column does, and the rendered spec
+writes them as one `paths` rule for the column.
+
+### Many at once {#accept-all}
+
+**Accept all…** settles what waits in a table, a schema or a database in one
+step. It is at the foot of Review, above the rows of a table with more than 12
+columns, and on a tree row when you point at it. The dialog counts how
+many suggestions it would accept, how many decisions it would confirm, and how
+many of those keep real values. It names what it leaves for you, such as a
+column with an open question. The tree's search and filters narrow what it
+covers, and the dialog says so. A whole database asks you to type its name
+first.
+
+<figure markdown="span">
+  ![The Accept all dialog for customers: accept 3 suggestions, confirm 3 decisions nobody reviewed, two of them keep real values, and notes is left because it has an open question](../assets/refine/accept-all.png)
+  <figcaption>Both boxes are ticked to start with. Clear one to leave those for later.</figcaption>
+</figure>
+
+The batch is one entry in My changes, and its Undo takes all of it back.
+[Accepting what waits in bulk](refine.md#batch) has the details.
 
 ### Policies {#policies}
 
@@ -540,31 +530,36 @@ Some reasons settle many columns at once. "Vendors' contact details stay
 real, because we publish them" covers every contact column of `vendors`
 today, and the next one someone adds. A **policy** states that once: a
 statement, a selector over subject keys, column names and judge verdicts,
-and the handling it decides. Only a person accepts one. Accepting it
-decides every subject it selects that no person decided, and it goes on
-deciding new subjects that come to match. The Access drawer lists each
-policy with how many subjects it decides. A decision a policy made counts
-as reviewed and names the policy, and replacing the policy flags every
-decision it made for review. [Policies](refine.md#policies) has the
-details.
+and the handling it decides. A table's settings write one for the whole table
+([above](#tables)). An agent can suggest one with any selector.
+
+Only a person accepts a policy. Accepting it decides every subject it selects
+that no person decided, and it goes on deciding new subjects that come to
+match. Access lists each policy with how many subjects it decides. A decision a
+policy made counts as reviewed and names the policy, and replacing the policy
+flags every decision it made for review. [Policies](refine.md#policies) has
+the details.
 
 ### Undo {#undo}
 
-Every change you make in the session can be undone, newest first. Open
-**Changes** in the header to see them, each with what it replaced.
-**Undo** puts back what was there before:
+After each change, a message says what it did, with **Undo**. My changes lists
+them all, newest first. **Undo** puts back what was there before:
 
 - a change brings back the decision it replaced, exactly as it was;
 - an acceptance leaves the subject as it was before, without a decision;
-- a rejection returns the decision to proposed;
-- a confirmation is taken back.
+- a rejection returns the decision to a suggestion;
+- a confirmation is taken back;
+- an accepted policy is taken back, and what it decided stays, marked Outdated.
+
+Accepting an Outdated decision again can't be undone. Change the decision
+instead.
 
 A later change on the same subject blocks an undo until that change is
 undone itself.
 
 <figure markdown="span">
-  ![An animation of the Changes drawer: the second change to products.description is undone first, which frees the Undo on the first change to it](../assets/refine/changes-undo.gif)
-  <figcaption>The older change to <code>products.description</code> says why it can't be undone yet: who made the later change, and when. Undoing the newest change frees it.</figcaption>
+  ![An animation of My changes: the second change to products.description is undone first, which frees the Undo on the first change to it](../assets/refine/changes-undo.gif)
+  <figcaption>The older change to <code>products.description</code> says why it can't be undone yet. Undoing the newest change frees it.</figcaption>
 </figure>
 
 Undo never removes anything from the survey's log. It writes new events
@@ -573,104 +568,52 @@ undoing.
 
 ### When someone else got there first {#conflicts}
 
-Several people and agents can work on one survey at once. If someone
-changes a subject after your page showed it, the session refuses your
-change. The page reads the subject again, shows what changed, and keeps
-what you typed. Read the change, then decide again.
+Several people and agents can work on one survey at once. If someone decides
+or suggests something on a column while you have its settings open, the panel
+says what stands now, and saves nothing until you choose. **Keep my choices**
+keeps what you typed, and **Start from the change** opens the settings again
+with what stands.
 
-When two people or agents propose the same choice, the second doesn't make
-a second proposal. It joins the open one as a supporter, with its own
-reasoning, and the detail pane names who supports each proposal, so there
-is still one proposal to decide.
+When two people or agents suggest the same thing, the second joins the open
+suggestion as a supporter, with its own reasoning. The card names them all, so
+there is still one suggestion to decide.
 
-## 7. Ask the assistant {#assistant}
+## 7. Preview the rows {#preview}
 
-The assistant asks the judge model inside the boundary about the subject
-in view, through the same inquiries an agent asks, as you. What it sends
-and gets back are names, counts, shapes, verdicts and made-up examples,
-never a real value. Each request spends your budget, if the owner set one.
+Deciding a table's rules is easier with whole rows in front of you. The
+Preview tab starts empty, since sampling reads the source. Press **Sample rows**
+and it shows five rows, sampled by the session inside the boundary, with five
+more on each request. Two switches choose what it shows:
 
-- **Propose a handling** asks the judge for a verdict on the column, then
-  proposes the handling that verdict suggests, for a person to accept or
-  reject. The proposal's **Why** says which model read the column as what
-  kind and gives the judge's own one-sentence reason, then why that kind
-  gets that handling. A verdict with no reason says instead how sure the
-  judge was and how many of its calls agreed. The session drops a reason
-  that contains any value the judge read. When the verdict suggests the
-  current handling, it says so and proposes nothing.
-- **Show synthetic values** asks the judge for a few invented examples of
-  what the column holds, checked against the sampled values so none is too
-  close to a real one, and marked as made up.
-- **How does the code use it?** lists the places each code base reads or
-  writes the column, scanning a code base first if it hasn't been.
-- **Try on sample**, in the handling form, runs the rule you are filling in
-  on the sample and says, as counts, how many values it changed, how many
-  it failed on and why, and what the PII scan still finds in what it made.
+- **Rules**: No masking, As decided so far, or With suggestions accepted,
+  which puts every open suggestion on top of the decisions.
+- **Values**: Synthetic, the default, or Real. Only the owner of a session
+  started with `--allow-real-preview` sees this switch. Everyone else always
+  sees synthetic values.
+
+The rules run as a build runs them, so a preview shows what a copy of the table
+would hold. The one exception is an SQL expression, which runs in the source's
+engine: its cells say **runs in the source**, and Try on sample shows what it
+makes. In Synthetic, every value that would be real is an invented value in the
+same shape, in italic: an email is a fake email, a date a valid date, and other
+text the same characters with each letter and digit replaced. A value a rule
+makes, such as a fake, a hash or a null, shows as the rule makes it.
 
 <figure markdown="span">
-  ![The Handling section for customers.notes after Propose a handling: the proposal scrub email, phone_number, person, address by ana, and under it the Why, which says the judge model read the column as free text, quotes its one-sentence reason, and says why free text gets a scrub](../assets/refine/column-why.png)
-  <figcaption>The proposal's <b>Why</b> carries the judge's own sentence, "Staff notes that sometimes name people and contacts", then why free text gets a scrub. Read it before you accept.</figcaption>
+  ![The preview of customers with synthetic values and suggestions accepted: a grid whose headers show each column's rule, stand-in values in italic and faked values in plain text](../assets/refine/preview-synthetic.png)
+  <figcaption>Italic cells stand in for values a build would copy as they are, such as <code>notes</code>, which has no rule. Plain cells are what a rule makes. Each header names its column's rule, and "(suggested)" marks one that is only suggested.</figcaption>
 </figure>
 
-<figure markdown="span">
-  ![The assistant for customers.notes after Show synthetic values: several invented notes, each marked as made up, with how many sampled values it was checked against](../assets/refine/assistant-synthetic-values.png)
-  <figcaption>Invented notes in the shape of the real ones. Each says how many sampled values it was checked against, so you know none of them is a real note.</figcaption>
-</figure>
+A header's edge drags to widen its column. **Only columns that change** hides
+the columns the rules leave alone, and **Full width** hides the tree and the
+panel. Clicking a cell, or pressing Enter on it, shows its whole value beside
+the grid: a JSON document as a tree, and, with suggestions accepted, a cell a
+suggestion changes with its value before and after. The arrow keys move between
+cells and Escape closes the value.
 
 <figure markdown="span">
-  ![The handling form for customers.notes with Scrub picked and email and phone number ticked, and the assistant showing the trial's answer: changed 50 of 200, no errors, the PII scan finds nothing left](../assets/refine/assistant-try-on-sample.png)
-  <figcaption>Try on sample with <code>scrub</code> for emails and phone numbers. Its answer appears in the assistant: the rule changed 50 of 200 sampled values, failed on none, and the PII scan finds nothing left in what it made.</figcaption>
-</figure>
-
-Every answer is recorded in the survey as facts and proposals, just as an
-agent's would be, so the people and agents who come after you see it too.
-The Sizes and Table patterns tabs have assistant buttons of their own,
-covered in sections 5 and 9.
-
-The box below the buttons takes a request in plain words, such as "fake
-these the same way as `customers.email`". The session's judge model turns
-it into a plan: what it understood, and the steps it would take, as the
-same calls the buttons make. Nothing happens until you press **Do it**.
-The page then sends each step as you and stops at the first one the
-session refuses. The model reads the survey's names, decisions and facts
-to plan, never a value.
-
-## 8. Preview the rows {#preview}
-
-Deciding a table's rules is easier with whole rows in front of you. A
-table's details have a row preview: five rows sampled from the source by
-the session, inside the boundary, with five more on each request. Two
-switches choose what it shows:
-
-- **Rules**: With no masking, As the spec stands, or With proposals
-  accepted, which puts every open proposal on top of the accepted rules.
-- **Values**: Synthetic, the default, or Real.
-
-The rules run as a build runs them, so a preview shows what a copy of the
-table would hold. The one exception is an `expression` rule, which runs in
-the source's engine: its cells stay empty, and Try on sample shows what it
-makes. In Synthetic, every value that would be real is a made-up value in
-the same shape, in italic: an email is a fake email, a date a valid date,
-and other text the same characters with each letter and digit replaced. A
-value a rule makes, such as a fake, a hash or a null, shows as the rule
-makes it.
-
-<figure markdown="span">
-  ![The row preview of customers with Values Synthetic and Rules With proposals accepted: a grid whose headers show each column's rule, stand-in values in italic and faked values in plain text](../assets/refine/preview-synthetic.png)
-  <figcaption>Italic cells are stand-ins for values a build would copy as they are, such as <code>notes</code>, which has no rule. Plain cells are what a rule makes. Each header names its column's rule, and "(proposal)" marks a rule that is only proposed.</figcaption>
-</figure>
-
-The grid scrolls both ways with its header fixed, and a header's edge drags
-to widen its column. **Only columns that change** hides the columns the
-rules leave alone, and **Full width** gives the grid the whole page.
-Clicking a cell, or pressing Enter on it, opens the inspector beside the
-grid with the whole value: a JSON document as a tree, and a cell a rule
-changes with its value before and after. The arrow keys move between cells
-and Escape closes the inspector.
-
-<figure markdown="span">
-  ![The row preview of events with the inspector open on a payload cell: the JSON document as a tree before and after the proposed paths rule on $.user.email and $.user.ip](../assets/refine/preview-inspector.png)
-  <figcaption>The inspector on one <code>payload</code> document. Compare the two trees: the proposed rule fakes <code>$.user.email</code> and leaves <code>action</code> as it was.</figcaption>
+  ![The preview of events with the whole value of a payload cell open: the JSON document as a tree before and after the suggested rule on $.user.email](../assets/refine/preview-inspector.png)
+  <figcaption>One <code>payload</code> document. Compare the two trees: the suggested rule fakes <code>$.user.email</code> and leaves <code>action</code> as it was.</figcaption>
 </figure>
 
 ### Real values {#real-values}
@@ -681,16 +624,16 @@ to the rule that people outside the boundary never see real data. So the
 Real switch works only when all of these hold:
 
 - the session was started with `--allow-real-preview`, or else the page
-  shows no Real switch and the session refuses a real preview;
+  shows no switch and the session refuses a real preview;
 - you are the session's owner, never a contributor or an agent;
-- you have affirmed, the first time each time the page loads, that your
-  browser and its machine count as inside the privacy boundary for this
-  data, and that you answer for leaks through screen sharing, screenshots,
-  caches, browser extensions or an unlocked machine.
+- you have ticked both statements in the dialog, once each time the page
+  loads: that your browser and its computer may show personal data from this
+  source, and that you will keep it from leaking, through a shared screen, a
+  screenshot, an extension or an unlocked computer.
 
 <figure markdown="span">
-  ![An animation of switching the customers preview to Real: a dialog asks the owner to affirm that the browser is inside the privacy boundary, and after they do, the real rows appear under a red bar](../assets/refine/preview-real-consent.gif)
-  <figcaption>Switching to Real asks for your affirmation first. While real values show, the red bar above the grid says so. The rows here are the demo's invented data.</figcaption>
+  ![An animation of switching the customers preview to Real: a dialog asks the owner to tick two statements, and after they do, the real rows appear under a red bar](../assets/refine/preview-real-consent.gif)
+  <figcaption>Switching to Real asks you first. While real values show, the red bar above the grid says so. The rows here are the demo's invented data.</figcaption>
 </figure>
 
 The session tells the browser and any proxy not to keep a real response,
@@ -699,95 +642,90 @@ goes back to Synthetic. Each real preview writes a `preview.viewed` event
 to the survey: the table, the rules and how many rows, never a value. So
 the committed survey records who saw which table's real rows, and when.
 
-## 9. Choose the sizes {#sizes}
+## 8. Choose the sizes {#sizes}
 
 The survey wrote one size, `all`, which copies every table whole. A copy
 people build every day is usually smaller: the recent rows of one table
 that most others hang off, the **core table**, and every row that belongs to
 them. The survey ranked the tables by how many rows descend from each
 through their references, found `customers` as the shop's core table, and
-proposed sizes seeded from it. It accepted none, and asked you which to
-keep. [Sizes](survey.md#sizes) explains how it ranks and what each proposal
+suggested sizes that start from it. It accepted none, and asked you which to
+keep. [Sizes](survey.md#sizes) explains how it ranks and what each suggestion
 copies.
 
 <figure markdown="span">
-  ![The Sizes tab's Core tables card: customers ranked as the core table, the way that seeds it on its own time column with the edges it follows down, and one row per window with its estimate, the 30-day size proposed with an Accept button](../assets/refine/sizes-tab.png)
-  <figcaption>The core table and the first way to seed from it, with an estimate per window. The survey proposed <code>customers-30d</code>; the other windows are one click away.</figcaption>
+  ![The Sizes area: the survey's question at the top, the sizes all, customers-30d and customers-by-orders-30d, the last two with estimates, the ranked tables below, and one size's settings open on the right](../assets/refine/sizes.png)
+  <figcaption>The survey suggested two sizes that hold the last 30 days, each with its estimate. The tables below are where another size can start.</figcaption>
 </figure>
 
-The Core tables card at the top of the Sizes tab lists each ranked table:
-the core tables first, then other candidates, then lookups, small tables
-many others refer to, which every size copies whole. Under each core table are its
-two ways to seed a size:
+**Accept** takes a size the survey suggested. It shows while no size's settings
+are open. **Change** opens its settings:
+the size it is built on, its time window, and the tables it starts from, each
+with a condition. The window box rewrites every condition's window at once, so
+`customers-30d` can become a 14-day copy in one step. The name stays the same.
+To keep both, press **Duplicate** first.
 
-- Seed the core table on its own time column, such as `customers` by
+**Tables that set the size** lists each ranked table: the core tables first,
+then other candidates, then lookups, small tables many others refer to, which
+every size copies whole. **Start a size here** offers the ways to start from
+that table, with the rows each copies for each window that profiling counted.
+There are two ways:
+
+- Start from the core table on its own time column, such as `customers` by
   `created_at`.
-- Seed its busiest child by time, such as `orders` by `created_at`, and
-  follow the core table's edges down from the customers those orders
+- Start from its busiest child by time, such as `orders` by `created_at`, and
+  follow the core table's references down from the customers those orders
   belong to.
 
-Each way shows the `subset.follow.down` edges it follows, and one row per
-window that profiling counted, with the rows of the core table it selects
-and the rows and bytes of the whole copy. **Accept** accepts the size the
-survey proposed. **Add** adds the size at another window as it stands, and
-a number of days with **days instead** adds it at a window the survey
-didn't count. A candidate that isn't a core table has the same buttons, so
-picking another core table is one click too.
+The estimates use each table's time column, which the survey picked. When the
+pick is wrong, change it under **Time column** in the table's settings. The ways
+to start a size use the new column from then on. Their estimates drop until a
+new survey counts them, since profiling counted the old column.
 
-The estimates use each table's time column. The survey picked it, and the
-table's detail pane shows which column and why: indexed, named like a time,
-and its newest value. When the pick is wrong, change it in the pane's Time
-column card. The ways to seed and their conditions use the new column from
-then on. Its estimates drop until a new survey counts them, since profiling
-counted the old column.
-
-The table below the card lists every size with what it extends, its window
-and its seed tables. Editing a size changes its seeds' conditions, and the
-window box rewrites every seed's window at once, so `customers-30d` can
-become a 14-day copy in one step. The edges a size follows show under its
-seeds and are kept as they are. A size another size extends can't be
-removed until that one changes. **Estimate this size** counts each seed
-table's rows under its condition, and **Find large tables with no seed**
-lists the kept tables a size copies whole, largest first. Both read the
-seeds as the size's spec file merges them, its own over those of the sizes
-it extends.
+The references a size follows show under its conditions and are kept as they
+are. A size another size is built on can't be removed until that one changes.
+**Estimate this size** counts each starting table's rows under its condition,
+and **Find large tables with no seed** lists the tables a size copies whole,
+largest first. Both read the conditions as the size's spec file merges them,
+its own over those of the sizes it is built on.
 
 Keep the sizes people will use, such as `customers-30d` for developers and
-`all` for QA, and answer the survey's question.
+`all` for QA. The survey's question stands at the top of the page. Answer it
+once you have decided.
 [Subsetting](../subsetting.md) explains seeds and edges in full. Edges
 written by hand under `subset.follow` stay in the spec file as they are.
 
-## 10. Sources and hooks {#sources-and-hooks}
+## 9. Sources and hooks {#sources-and-hooks}
 
-The Sources tab lists each source with the names of its connection
-variables, such as `SHOP_DSN`, and whether each is set on the session's
-server, never a value. When one isn't, the tab says how to restart the
-session with it set: your deployment's own steps from `--restart-help`, or
-the general ones.
+Sources lists each source with the names of its connection variables, such as
+`SHOP_DSN`, and whether each is set on the session's server, never a value.
+When one isn't, the page says how to restart the session with it set: your
+deployment's own steps from `--restart-help`, or the general ones.
 
 <figure markdown="span">
-  ![The Sources tab: the source app with its connection variable SHOP_DSN marked set, and a note that sources come from the spec the session started with](../assets/refine/sources-tab.png)
+  ![Sources: the source app with its connection variable SHOP_DSN marked set](../assets/refine/sources.png)
   <figcaption><code>SHOP_DSN</code> appears by name and is marked set. Its value never reaches the page.</figcaption>
 </figure>
 
-The Hooks tab lists the specs' hooks in the order a build runs them,
-read-only: each one's SQL, the columns it says it rewrites under
-`rewrites`, and whether a SQL parser found it writes exactly those. A
-survey written from scratch has none, but hand-written specs often do. A
-column a hook rewrites shows as handled by the hook in Schema. Edit hooks
-in the spec.
+Hooks lists the specs' hooks in the order a build runs them, read-only: each
+one's SQL, the columns it says it rewrites under `rewrites`, and whether a SQL
+parser found it writes exactly those. A survey written from scratch has none,
+but hand-written specs often do. A column a hook rewrites names the hook in
+Rules. Edit hooks in the spec.
 
 A hook statement that sets one column to a constant, such as `UPDATE
-events SET ip_address = '0.0.0.0'`, is really a rule. The session proposes
-the rule, and accepting it adds the rule and takes the statement out of the
-hook, in one change you can undo.
+events SET ip_address = '0.0.0.0'`, is really a rule. The session suggests
+the rule on the column. Accepting it there adds the rule and takes the statement
+out of the hook, in one change you can undo. If somebody rejects the
+suggestion, the statement stays in the hook, and **Replace with a rule** beside
+it does the same later.
 
 <figure markdown="span">
-  ![The Hooks tab with one after_transform hook: its SQL, its check naming the undeclared column ip_address, and the proposal to turn its constant update into a fixed rule](../assets/refine/hooks-tab.png)
-  <figcaption>The check in red names <code>events.ip_address</code>, which the hook writes but doesn't declare in <code>rewrites</code>. Each constant <code>UPDATE</code> is marked "could be a rule", ready to become a <code>fixed</code> rule.</figcaption>
+  ![Hooks with one after_transform hook: a warning that it writes the undeclared column ip_address, and two statements suggested as rules](../assets/refine/hooks.png)
+  <figcaption>The warning names <code>events.ip_address</code>, which the hook writes but doesn't declare in <code>rewrites</code>. Each constant <code>UPDATE</code> is suggested as a rule.</figcaption>
 </figure>
 
-## 11. Bring in an agent {#agents}
+## 10. Bring in an agent {#agents}
 
 You don't have to work alone. A coding agent can read the survey, ask the
 source questions, and propose decisions with its reasons, while you accept
@@ -800,7 +738,7 @@ view shows its claim, so you know a proposal may be coming.
 `datadouble-refine` [agent skill](agent-skills.md) teaches an agent the
 loop.
 
-## 12. Pull the survey and the specs {#pull}
+## 11. Pull the survey and the specs {#pull}
 
 The survey's state directory sits on the machine inside the boundary. Its
 home is your repository, beside the specs. `datadouble refine pull` fetches
@@ -844,7 +782,7 @@ $ datadouble refine open --survey specs/shop.survey --state surveys/shop \
     --spec specs/shop-all.yml
 ```
 
-## 13. Build the image {#build}
+## 12. Build the image {#build}
 
 The specs are now ordinary specs, and the build reads them, never the
 survey. On a machine inside the boundary, record each size's catalog lock,

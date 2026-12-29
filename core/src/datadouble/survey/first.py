@@ -816,7 +816,7 @@ class Recorder:
         self._ask(
             None,
             f"{self._roots()} The survey proposes sizes seeded from it and accepts none. {ways}"
-            " Accept one, change its window, or pick another core table, in the Sizes tab."
+            " Accept one, change its window, or pick another core table, in the Sizes area."
             + rendered,
             "which table a copy starts from, and how far back, is for the people who use it",
             about=(*(seq for _, _, _, seq in offered), *core),

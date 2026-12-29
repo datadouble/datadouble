@@ -1292,6 +1292,9 @@ class _Api:
                     "unreviewed": unresolved.unreviewed,
                     "adopted": unresolved.adopted,
                 },
+                "questions": [
+                    _question(record) for record in state.open_questions() if record.subject is None
+                ],
                 "subjects": len(state.subjects),
                 "code": dict(sorted(state.code.items())),
                 "rendered": {

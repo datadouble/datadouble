@@ -110,6 +110,7 @@ The survey as a whole:
 | `session` | The open session: `opened` (its event), `owner`, `mode` and `at`; null when none is open. |
 | `closed` | Whether a person has closed this process's session. |
 | `unresolved` | How many decisions are `proposed`, `stale`, `unreviewed` and `adopted`, and how many `questions` are open. |
+| `questions` | The open questions about the survey as a whole, such as which sizes to keep, each as `GET /subjects/{key}` gives a subject's. |
 | `subjects` | How many subjects have history. |
 | `code` | Each code base's current revision. |
 | `rendered` | Each spec's last `spec.rendered` event and digest. |
@@ -259,7 +260,7 @@ withheld.
 
 The values say what a person may see. With `synthetic`, no real value
 leaves the session. A value no rule replaces whole is swapped for a
-stand-in: a made-up value in the same shape, chosen from the value's class
+stand-in: an invented value in the same shape, chosen from the value's class
 as the survey's profiling classes it. An email gets a fake email from the
 locale pack, a date a valid date, short text a fake the column's name
 suggests when it suggests one, and other text the same characters with each
@@ -521,8 +522,8 @@ Accepts what waits inside a table, schema or database at once, as one
 | Field | Holds |
 | --- | --- |
 | `scope` | A database (`crm`), schema (`crm.public`) or table key, or a glob of keys such as `crm.public.order*`. It holds every subject it names and everything inside them. |
-| `filter` | Optional: the web view's name filter, which narrows the batch to the keys it matches, as the tree matches them. |
-| `show` | Optional: the statuses the Schema tree shows, such as `["proposed", "unreviewed"]`. The batch takes only subjects whose status is one of them. Default: every status. |
+| `filter` | Optional: the web view's search, which narrows the batch to the keys it matches, as the tree matches them. |
+| `show` | Optional: the statuses the web view's tree shows, such as `["proposed", "unreviewed"]`. The batch takes only subjects whose status is one of them. Default: every status. |
 | `changed` | Optional: the tree's "changed since" filter, `all` (the default), `session` (since the session opened) or `pull` (since the last pull). The batch takes only subjects that changed since then. |
 | `proposals` | Accept each open proposal. Default false. |
 | `unreviewed` | Confirm each decision the session or an agent accepted, and keep each undecided table, and each column the judge found nothing personal in, as a build would. Default false. |
@@ -673,14 +674,14 @@ each spec is rendered into its file. It takes no `reasoning` or
 ### `POST /assistant` {#post-assistant}
 
 A person can ask for something in plain words, such as "show me an example of
-what this column holds" or "fake these the same way as
-`crm.contacts.email`". The session asks its judge model, which runs inside
-the privacy boundary, to turn the request into a plan: the writes above that
-would carry it out. The endpoint only plans, and the web view doesn't use it. It writes nothing and runs
-nothing, so like `POST /render` it takes no `reasoning` or `if_version`. A
-client shows the plan, and once the person confirms it, sends each step
-itself with the person's own sign-in. Their role, locks, grants
-and budget then apply to every step, as if they had clicked the buttons.
+what this column holds" or "fake these the same way as `crm.contacts.email`".
+The session asks its judge model, which runs inside the privacy boundary, to
+turn the request into a plan: the writes above that would carry it out. The
+endpoint only plans, and the web view doesn't use it. It writes nothing and
+runs nothing, so like `POST /render` it takes no `reasoning` or `if_version`. A
+client shows the plan, and once the person confirms it, sends each step itself
+with the person's own sign-in. Their role, locks, grants and budget then apply
+to every step, as if they had clicked the buttons.
 
 The body holds the `request`, up to 2,000 characters, and optionally the
 `subject` the person has in view:
