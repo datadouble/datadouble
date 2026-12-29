@@ -9,7 +9,7 @@ import { type ReactElement, useCallback, useEffect, useState } from "react";
 import { get } from "../api/client.ts";
 import type { Disposition, PatternMatch } from "../api/types.ts";
 import { nameMatches } from "../model/keys.ts";
-import { type DeadGroup, deadPatterns, type Pattern, patternsOf } from "../model/patterns.ts";
+import { type DeadGroup, deadPatterns, latest, type Pattern, patternsOf } from "../model/patterns.ts";
 import { statusOf, tableOf } from "../model/tree.ts";
 import { describeChoice, DISPOSITION_WORDS, plural } from "../model/words.ts";
 import { Banner, Field, Status, WithReason } from "../parts/common.tsx";
@@ -41,7 +41,7 @@ function useMatches(glob: string, turn: number, wait = 0): Found | null | undefi
 }
 
 function newest(match: PatternMatch): string {
-  return match.tables.map((table) => table.written).filter((written) => written !== null).sort().at(-1)?.slice(0, 10) ?? "Not known";
+  return latest(match.tables.map((table) => table.written))?.slice(0, 10) ?? "Not known";
 }
 
 function PatternRow({ pattern, turn }: { pattern: Pattern; turn: number }): ReactElement {

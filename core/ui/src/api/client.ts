@@ -35,6 +35,19 @@ export function refusedAs(error: unknown, code: string): error is ApiError {
   return error instanceof ApiError && error.code === code;
 }
 
+/**
+ * A path of the session's API, relative to the page, or an error for anything
+ * else. The page's address can name a subject, so a link somebody crafted must
+ * not turn a read of one endpoint into a request to another place: a `..` step
+ * survives `encodeURIComponent`.
+ */
+function endpoint(path: string): string {
+  if (!/^[a-z][a-z-]*(\/[^/?#\\]+)*(\?[^#]*)?$/.test(path) || /\/(\.|%2e){1,2}(\/|\?|$)/i.test(path)) {
+    throw new TypeError("that isn't a path of the session's API");
+  }
+  return path;
+}
+
 export type Get = <T>(path: string) => Promise<T>;
 
 async function failure(response: Response): Promise<ApiError> {
@@ -56,12 +69,12 @@ async function answered<T>(response: Response): Promise<T> {
 
 /** GET a path relative to the page, as JSON. */
 export async function get<T>(path: string): Promise<T> {
-  return answered<T>(await fetch(path, { credentials: "same-origin", headers: { Accept: "application/json" }, cache: "no-store" }));
+  return answered<T>(await fetch(endpoint(path), { credentials: "same-origin", headers: { Accept: "application/json" }, cache: "no-store" }));
 }
 
 /** GET a path relative to the page as text, such as the restart help's Markdown. */
 export async function getText(path: string): Promise<string> {
-  const response = await fetch(path, { credentials: "same-origin", headers: { Accept: "text/markdown, text/plain" }, cache: "no-store" });
+  const response = await fetch(endpoint(path), { credentials: "same-origin", headers: { Accept: "text/markdown, text/plain" }, cache: "no-store" });
   if (!response.ok) {
     throw await failure(response);
   }
@@ -71,7 +84,7 @@ export async function getText(path: string): Promise<string> {
 /** POST a JSON body; the session refuses a POST of any other type. */
 export async function post<T>(path: string, body: object): Promise<T> {
   return answered<T>(
-    await fetch(path, {
+    await fetch(endpoint(path), {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json", Accept: "application/json" },

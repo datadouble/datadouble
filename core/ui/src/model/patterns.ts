@@ -17,6 +17,17 @@ export interface Pattern {
   proposal: Brief | null;
 }
 
+/** The latest of some ISO times, which compare as text; null when there is none. */
+export function latest(times: (string | null)[]): string | null {
+  let found: string | null = null;
+  for (const time of times) {
+    if (time !== null && (found === null || time > found)) {
+      found = time;
+    }
+  }
+  return found;
+}
+
 export interface DeadGroup {
   glob: string;
   tables: string[];
@@ -72,7 +83,7 @@ export function deadPatterns(tables: MatchedTable[], used: Set<string>, cutoff: 
     const regex = globRegex(glob);
     const all = tables.filter((table) => regex.test(lastPart(table.table)));
     if (all.every((table) => deadNames.has(table.table))) {
-      const newest = members.map((table) => table.written).sort().at(-1) ?? null;
+      const newest = latest(members.map((table) => table.written));
       offered.push({ glob, tables: members.map((table) => table.table).sort((a, b) => a.localeCompare(b)), newest });
     }
   }

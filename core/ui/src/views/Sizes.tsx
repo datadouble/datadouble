@@ -8,7 +8,7 @@ import { Button, Dropdown, Input, InputNumber, Select } from "antd";
 import { type ReactElement, useEffect, useState } from "react";
 import { get } from "../api/client.ts";
 import type { Core, CoreWindow, RankedTable, SizesChoice, Way } from "../api/types.ts";
-import { coreTables, describeWay, rewindow, seedsWithBase, type Size, type SizedTable, sizeChoice, sizesOf, startsFrom, unseeded, windowOf, withWindow } from "../model/sizes.ts";
+import { coreTables, describeWay, rewindow, sameSeeds, seedsWithBase, type Size, type SizedTable, sizeChoice, sizesOf, startsFrom, unseeded, windowOf, withWindow } from "../model/sizes.ts";
 import { dispositionOf, statusOf } from "../model/tree.ts";
 import { bytesWords, capital, coreRole, describeChoice, describeFact, listed, plural } from "../model/words.ts";
 import { Field, Status, WithReason } from "../parts/common.tsx";
@@ -50,7 +50,7 @@ export function windowWords(seeds: Record<string, string>): string {
 
 /** The survey's count for a size, when it counted exactly these seeds. */
 function counted(core: Core | null, name: string, seeds: Record<string, string>): CoreWindow | null {
-  const same = (window: CoreWindow): boolean => window.name === name && JSON.stringify(Object.entries(window.choice.seeds ?? {}).sort()) === JSON.stringify(Object.entries(seeds).sort());
+  const same = (window: CoreWindow): boolean => window.name === name && sameSeeds(window.choice.seeds ?? {}, seeds);
   return core?.ways.flatMap((way) => way.windows).find(same) ?? null;
 }
 

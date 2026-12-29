@@ -47,7 +47,7 @@ export function briefKey(brief: Brief | null): string {
  */
 export function standing(summary: Summary | null | undefined, channels: readonly string[]): string {
   const live = (summary?.live ?? []).filter((brief) => channels.includes(brief.choice.channel));
-  return JSON.stringify(live.map((brief) => [brief.id, brief.status, brief.stale, brief.choice]).sort());
+  return JSON.stringify(live.sort((a, b) => a.id - b.id).map((brief) => [brief.id, brief.status, brief.stale, brief.choice]));
 }
 
 /** What the copy holds for a node, and what is suggested instead. `whole` adds each rule's detail. */

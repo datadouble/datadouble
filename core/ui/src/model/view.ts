@@ -49,10 +49,11 @@ function oneOf<T extends string>(values: readonly T[], value: string | null): T 
 export function parseHash(hash: string): View {
   const params = new URLSearchParams(hash.replace(/^#/, ""));
   const show = params.get("show");
+  const subject = params.get("s"); // Never `.` or `..`, which a path would take as a step.
   const chip = CHIPS.find((each) => each.id === show);
   return {
     area: oneOf(AREAS, params.get("area")) ?? "schemas",
-    subject: params.get("s"),
+    subject: subject === null || /^\.{0,2}$/.test(subject) ? null : subject,
     tab: oneOf(TABS, params.get("tab")) ?? "rules",
     panel: oneOf(PANELS, params.get("panel")),
     q: params.get("q") ?? "",

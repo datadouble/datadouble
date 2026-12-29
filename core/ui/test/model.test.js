@@ -583,6 +583,8 @@ test("a hash with unknown values falls back to the defaults", () => {
   assert.deepEqual(view.show, ["stale"]);
   assert.equal(view.subject, null);
   assert.deepEqual(model.parseHash("area=code").area, "code");
+  assert.equal(model.parseHash("#s=..").subject, null);
+  assert.equal(model.parseHash("#s=crm.contacts").subject, "crm.contacts");
 });
 
 // Rows and their actions
@@ -1666,4 +1668,13 @@ test("a column whose paths have rules takes only a choice that keeps real values
   assert.match(no("hash"), /rules of their own/);
   assert.equal(no("keep_real"), null);
   assert.equal(no("public_data"), null);
+});
+
+test("two sizes start alike whatever order their tables are in, and the latest time is found among gaps", () => {
+  assert.equal(model.sameSeeds({ a: "1", b: "2" }, { b: "2", a: "1" }), true);
+  assert.equal(model.sameSeeds({ a: "1" }, { a: "2" }), false);
+  assert.equal(model.sameSeeds({ a: "1" }, { a: "1", b: "2" }), false);
+  assert.equal(model.latest([null, "2026-02-01", "2026-10-01", null]), "2026-10-01");
+  assert.equal(model.latest([null]), null);
+  assert.deepEqual(model.startsFrom({ a: " TRUE ", b: "1 = 0", c: "x > 1", d: "" }), ["c"]);
 });

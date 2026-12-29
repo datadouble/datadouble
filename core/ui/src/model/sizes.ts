@@ -84,7 +84,13 @@ export function seedsWithBase(seeds: Record<string, string>, extendsName: string
 
 /** The tables a size starts from: those whose condition picks some rows, not all or none. */
 export function startsFrom(seeds: Record<string, string>): string[] {
-  return Object.keys(seeds).filter((table) => !/^\s*(true|false|1\s*=\s*[01])?\s*$/i.test(seeds[table] ?? ""));
+  return Object.keys(seeds).filter((table) => !/^(true|false|1\s*=\s*[01])?$/i.test((seeds[table] ?? "").trim()));
+}
+
+/** Whether two sizes start from the same tables on the same conditions, in any order. */
+export function sameSeeds(one: Record<string, string>, other: Record<string, string>): boolean {
+  const tables = Object.keys(one);
+  return tables.length === Object.keys(other).length && tables.every((table) => Object.hasOwn(other, table) && one[table] === other[table]);
 }
 
 /** The number of days each seed's condition looks back, when they all agree, or null. */

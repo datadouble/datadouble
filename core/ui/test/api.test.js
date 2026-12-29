@@ -91,3 +91,19 @@ test("a refusal carries the API's error code and body", async () => {
 test("a subject's key is encoded whole into its path", () => {
   assert.equal(subjectPath('crm."a/b".c:$.x[*]'), "subjects/crm.%22a%2Fb%22.c%3A%24.x%5B*%5D");
 });
+
+test("only the session's own endpoints are asked, whatever a link names", async () => {
+  const asked = [];
+  globalThis.fetch = async (path) => {
+    asked.push(path);
+    return { ok: true, json: async () => ({}) };
+  };
+  for (const path of [subjectPath(".."), subjectPath("."), "subjects/%2E%2e", "../other", "/other", "//other.example/x", "https://other.example/x", "subjects/a/../../b", "subjects/", ""]) {
+    await assert.rejects(get(path), TypeError, path);
+  }
+  assert.deepEqual(asked, []);
+  for (const path of ["survey", "events?since=3", subjectPath("crm.a...b"), "changes/4/undo", "restart-help", "preview/crm.a?rules=none&sample=a%2Fb"]) {
+    await get(path);
+  }
+  assert.equal(asked.length, 6);
+});

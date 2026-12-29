@@ -151,7 +151,7 @@ export function currentLive(summary: Summary | null | undefined, channel: string
 /** A summary's newest open proposal on a channel, or on any when `channel` is null. */
 export function newestProposal(summary: Summary | null | undefined, channel: string | null): Brief | null {
   const proposals = (summary?.live ?? []).filter((brief) => brief.status === "proposed" && (channel === null || brief.choice.channel === channel));
-  return proposals.length === 0 ? null : proposals.reduce((a, b) => (b.id > a.id ? b : a));
+  return proposals.reduce<Brief | null>((newest, brief) => (newest === null || brief.id > newest.id ? brief : newest), null);
 }
 
 export function tableOf(node: TreeNode): TreeNode | null {
