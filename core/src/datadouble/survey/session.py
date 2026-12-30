@@ -54,9 +54,17 @@ from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import IO, TYPE_CHECKING, Annotated, Literal, Protocol, Self
+from typing import IO, TYPE_CHECKING, Annotated, Final, Literal, Protocol, Self
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    ValidationError,
+    model_validator,
+)
 
 from datadouble.catalog import Catalog
 from datadouble.classify import ClassifyError, HookReader, Judged
@@ -65,7 +73,7 @@ from datadouble.survey import batch as batching
 from datadouble.survey import patterns, rights, seeding, sql
 from datadouble.survey import policy as policing
 from datadouble.survey.adopt import Start, adopt, catalog_facts, table_keys
-from datadouble.survey.authority import LockRecord
+from datadouble.survey.authority import ROWS_LAST, LockRecord
 from datadouble.survey.budgets import Ledger, Spend, charging, metered
 from datadouble.survey.changes import (
     Change,
@@ -100,6 +108,7 @@ from datadouble.survey.model import (
     BudgetSet,
     Channel,
     Choice,
+    ClientReport,
     ColumnRef,
     Condition,
     CoreFact,
@@ -146,6 +155,7 @@ from datadouble.survey.model import (
     ReferenceFact,
     Role,
     RoleGranted,
+    RowsRead,
     RuleTrialFact,
     Scope,
     SeedFact,
@@ -166,7 +176,9 @@ from datadouble.survey.model import (
     public_reason,
     when,
 )
+from datadouble.survey.quotes import Sent, key_words
 from datadouble.survey.render import render, spec_file
+from datadouble.survey.rows import Answered
 from datadouble.survey.state import (
     DecisionRecord,
     FactRecord,
@@ -807,12 +819,23 @@ class GrantRole(Note):
     within: tuple[Scope, ...] = ()
 
 
+NO_AGENT_ROWS: Final = (
+    "this session sends agents no real rows; its operator starts it with --allow-agent-rows"
+)
+"""Why a session started without the option refuses."""
+
+
+class ForbiddenRowsError(SurveyError):
+    """An agent asked for real rows nobody lets it read."""
+
+
 class GrantAgent(Note):
-    """Kinds of decision an agent may accept, and whether it may lock, within some subjects."""
+    """What an agent may accept, whether it may lock, and until when it may read real rows."""
 
     agent: ActorId
     accept: tuple[KindRef, ...] = ()
     lock: bool = False
+    rows_until: AwareDatetime | None = None
     within: tuple[Scope, ...] = ()
 
 
@@ -925,6 +948,10 @@ class Refine:
 
     table_sources: Mapping[TableKey, str] = MappingProxyType({})
     """The source that holds each table, once the session has read its sources' catalogs."""
+    background: Background | None = None
+    """The session's own work in the background, such as its judge pass, if it has any."""
+    agent_rows: bool = False
+    """Whether an owner may let an agent read real rows (``--allow-agent-rows``)."""
 
     def __init__(
         self,
@@ -960,14 +987,14 @@ class Refine:
         self._catalog = options.catalog
         self.case_sensitive = options.case_sensitive
         """Whether the spec matches names case-sensitively, as its table patterns do."""
-        self.background: Background | None = None
-        """The session's own work in the background, such as its judge pass, if it has any."""
         self.ledger = Ledger()
         """What each actor's inquiries used in the last hour, in memory only."""
         self.claims = Claims()
         """Who is working on which subject, in memory only."""
         self.real_preview = False
         """Whether the owner may preview a table's real rows (``--allow-real-preview``)."""
+        self.sent = Sent()
+        """The values sent to agents, which no agent may write into the survey."""
         self.variables: Mapping[str, tuple[str, ...]] = {}
         """Each source's connection variables, by the source's name, never their values."""
         self.restart_help: str | None = None
@@ -2100,6 +2127,7 @@ class Refine:
         """Claim a subject for the caller, or renew their claim; see :mod:`.claims`."""
         with self._mutex:
             self._writable()
+            self._check_quotes(caller.actor, request.subject, request.note)
             key = self.state.resolve(request.subject)
             claim = self.claims.claim(caller.actor, key, request.note)
             self._notify()
@@ -2134,15 +2162,73 @@ class Refine:
         """Let an agent accept some kinds of decision, or lock, in some subjects; owners only."""
         with self._mutex:
             rights.require(self.state, caller, None, Role.OWNER, "grant agents rights")
+            self._check_rows_until(request.rows_until)
             event = AgentGranted(
                 actor=caller.actor,
                 agent=request.agent,
                 accept=request.accept,
                 lock=request.lock,
+                rows_until=request.rows_until,
                 within=request.within,
                 reasoning=request.reasoning,
             )
             return self._write(None, request.if_version, event)
+
+    def _check_rows_until(self, until: dt.datetime | None) -> None:
+        """Refuse a grant of real rows this session can't honour, or one that lasts too long."""
+        if until is None:
+            return
+        if not self.agent_rows:
+            raise RefusedError(NO_AGENT_ROWS)
+        now = dt.datetime.now(dt.UTC)
+        if not now < until <= now + ROWS_LAST:
+            message = f"an agent may read real rows for {ROWS_LAST.days} days at most, from now"
+            raise RefusedError(message)
+
+    def _may_read(self, caller: Caller, table: TableKey) -> int:
+        """The grant that lets ``caller`` read real rows of ``table`` now."""
+        now = dt.datetime.now(dt.UTC)
+        grant = self.state.authority.reading(caller.actor.id, table, now)
+        if caller.actor.kind is not ActorKind.AGENT or grant is None:
+            message = (
+                f"no owner lets {caller.actor.id} read real rows of {table} now; only an"
+                " owner can, in the Access area"
+            )
+            raise ForbiddenRowsError(message)
+        return grant.id
+
+    def reading_rows(self, caller: Caller, table: TableKey) -> TableKey:
+        """``table`` by its current name, if ``caller`` may read real rows of it, charged now."""
+        if not self.agent_rows:
+            raise ForbiddenRowsError(NO_AGENT_ROWS)
+        with self._mutex:
+            self._writable()
+            current = self.state.resolve(table)
+            found = current if isinstance(current, TableKey) else table
+            self._may_read(caller, found)
+            refused = self.ledger.over(caller.actor.id, self.budget_of(caller.actor.id))
+            if refused is not None:
+                raise refused
+            self.ledger.charge(caller.actor.id, Spend.INQUIRIES)
+            return found
+
+    def read_rows(
+        self, caller: Caller, table: TableKey, read: Answered, reported: ClientReport
+    ) -> Event:
+        """Record that ``caller`` is about to be sent real rows, if a grant still lets it."""
+        with self._mutex:
+            self._writable()
+            event = RowsRead(
+                actor=caller.actor,
+                subject=table,
+                columns=read.columns,
+                rows=read.rows,
+                grant=self._may_read(caller, table),
+                client_reported=reported,
+            )
+            written = self._append(event)
+            self.sent.add(read.quotes)
+            return written
 
     def revoke_grant(self, caller: Caller, grant: int, request: Note) -> Written:
         """Revoke a role or an agent's grant; owners only."""
@@ -2304,10 +2390,20 @@ class Refine:
             None if subject is None else self.state.resolve(subject), current, given, missed
         )
 
-    def _write(self, subject: SubjectKey | None, if_version: int, event: Event) -> Written:
+    def _write(
+        self,
+        subject: SubjectKey | None,
+        if_version: int,
+        event: Event,
+        submitted: BaseModel | None = None,
+    ) -> Written:
+        """Write what a caller asked for: ``event``, or ``submitted`` if that holds more."""
         with self._mutex:
             self._writable()
             self._check_version(subject, if_version)
+            if event.actor.kind is ActorKind.AGENT:
+                said = event if submitted is None else submitted
+                self._check_quotes(event.actor, event.subject, said.model_dump(mode="json"))
             before = len(self.survey.events)
             written = self._append(event)
             match written:
@@ -2335,6 +2431,33 @@ class Refine:
         if self.mode is not SessionMode.SURVEY and self._ranks(written):
             self._rank(written)
         return written
+
+    def _check_quotes(self, actor: Actor, subject: SubjectKey | None, said: JsonValue) -> None:
+        """Refuse what an agent asks to write when it quotes a value the session sent an agent.
+
+        A subject with no history yet is part of what it writes. What the
+        session writes itself isn't checked, such as an inquiry's answer.
+        """
+        if actor.kind is not ActorKind.AGENT:
+            return
+        new = subject is not None and self.state.subject(subject) is None
+        column = self.sent.quoted([said, str(subject)] if new else said, self._known_names)
+        if column is not None:
+            message = (
+                f"this quotes a value read from {column}; say what kind of value it is instead,"
+                " since the survey is shared"
+            )
+            raise RefusedError(message)
+
+    def _known_names(self) -> frozenset[str]:
+        """The names the survey holds: its tables, columns and actors, as texts spell them."""
+        found: set[str] = {event.actor.id for event in self.survey.events}
+        for key in self.state.subjects:
+            if isinstance(key, TableKey):
+                found |= {*key.parts, ".".join(key.parts)}
+            elif isinstance(key, ColumnKey):
+                found.add(key.column)
+        return frozenset(key_words(name) for name in found)
 
     def _ranks(self, event: Event) -> bool:
         """Whether ``event`` changes what the ranking of core tables reads."""
@@ -2459,7 +2582,8 @@ class Refine:
             reasoning=request.reasoning,
             evidence=request.evidence,
         )
-        return self._write(request.subject, request.if_version, event)
+        # The question quotes the lock's reasoning too, which isn't the caller's to answer for.
+        return self._write(request.subject, request.if_version, event, request)
 
     # Stale flags
 

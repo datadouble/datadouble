@@ -676,14 +676,15 @@ class Previews:
                     raise NotFoundError(message)
                 self._samples.move_to_end(found.id)
                 return found
-        taken = self._take(request.table)
+        taken = self.take(request.table)
         with self._lock:
             self._samples[taken.id] = taken
             while len(self._samples) > KEPT:
                 self._samples.popitem(last=False)
         return taken
 
-    def _take(self, table: TableKey) -> _Sample:
+    def take(self, table: TableKey) -> _Sample:
+        """A new sample of a table's rows, which nothing keeps."""
         inquirer = self.refine.inquirer
         if inquirer is None:
             message = (

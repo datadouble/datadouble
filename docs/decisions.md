@@ -2598,7 +2598,7 @@ Amends [decisions 177](#decision-177) and [179](#decision-179).
 
 *Built in [#248](https://github.com/datadouble/datadouble/issues/248), except `verify`'s use of a model ([decision 183](#decision-183)).*
 
-*Amended by [decisions 185](#decision-185) and [188](#decision-188).*
+*Amended by [decisions 185](#decision-185), [188](#decision-188) and [428](#decision-428).*
 
 **Decided:** Finding personal data with a model happens in two lanes, and Datadouble enforces the line between them.
 
@@ -2991,6 +2991,8 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 
 ### 240. A row preview shows stand-ins by default, and real values only to a consenting owner, on record {#decision-240}
 
+*Amended by [decision 428](#decision-428): an agent may read real rows through an endpoint of its own.*
+
 **Decided:** A refine session previews a table's rows, sampled inside the boundary, under no rules, the spec's rules, or the spec's rules with open proposals on top. By default every value that would be real is a stand-in. Real values are an exception to "drivers never see real values", off unless the session is started with `--allow-real-preview`. The [refine session](using/refine.md#web-preview) page documents it, and the [API](using/refine-api.md#get-preview) the endpoint.
 
 - **Stand-ins, not masking.** A synthetic preview replaces each value no rule replaces whole with a made-up value of the same shape, chosen from its class as the survey's profiling classes it: a locale pack's fake where one fits, a valid date for a date, and otherwise the same characters with each letter and digit replaced, in any script. Rules that leave part of what they read, `scrub` and `paths`, run on the stand-in. `faker`, `hash` and `null` read the real value, as a build does, since nothing of it survives. A stand-in keeps what `format_preserving` keeps, a value's length and where its letters, digits and punctuation fall, and a value has one stand-in throughout a sample: that much shape is what makes the rows worth looking at.
@@ -3369,6 +3371,21 @@ Amends [decision 181](#decision-181), and [decision 307](#decision-307): an `ant
 **Why:** Every kind of prose became `free_text`, so a published disclaimer got the same rule as a support note, and so did a column with no values. People had to check every suggestion, which is the work the judge should save.
 
 Amends [decision 185](#decision-185).
+
+### 428. An agent may read real rows, where the operator and an owner allow it {#decision-428}
+
+**Decided:** A refine session can send real rows to an agent, for an organization that counts the agent's model as inside its boundary. It is off by default. The session enforces two controls: whoever runs it starts it with `--allow-agent-rows`, and an owner grants one agent some tables until a time. The agent's client is also meant to ask the person using it. The [refine session](using/refine.md#agent-rows) page documents it.
+
+- **The client's approval is a report, not a control.** `refine mcp` asks the person through MCP's elicitation, one question at a time, and a yes holds until they answer no or the server stops. A client that can't ask needs `--allow-rows`, which the person sets when starting the server. The question holds none of the model's words. This binds only an agent that can't use the session's token itself. An agent that can read the token, or start programs, can call `POST /rows` directly and report whatever it likes. So the log's field is `client_reported`, and nothing says that a person approved.
+- **A grant ends within 7 days, or when the session is closed.** It is an `agent.granted` event with `rows_until`, listed and revoked like any other. Replaying a log caps the time at 7 days from the grant and ends it at the next `session.closed`. A restart without a close keeps it. A session without the option refuses it.
+- **A separate endpoint and tool,** `POST /rows` and `read_rows`. Inquiries and synthetic previews still never return a value, so an agent can't get one by mistake.
+- **Some values are withheld whatever anyone grants:** binary columns, columns whose name, or a key inside whose values, is on a [list](using/refine.md#agent-rows-withheld) of names for credentials, payment details and national IDs, columns with such a verdict, and single values that look like a card or social security number. This is a backstop, not a guarantee: a secret under a name the list doesn't know is sent.
+- **Every read is recorded before it is answered,** as `rows.read`, with columns and counts and no value.
+- **The session refuses an agent's text that quotes a value directly.** It remembers in memory what it sent: emails, long numbers and codes, full names, runs of five words, and whole values of personal columns. It checks what the agent submits, the name of a new subject included, and not what the session writes itself, such as an inquiry's answer. Common words, dates, short categories and names from the catalog pass, since refusing them would stop ordinary work. It doesn't catch a paraphrase, and the page lists its other gaps.
+
+**Why:** Judging what a column is for sometimes takes its values and the application's code together, and only the agent has the code. Pointing it at production directly would give it everything, with no record. Datadouble can't tell where a client's model runs, or who answered for it, so the rule rests on the two people the session can hold to their word: one who runs it and one who owns the survey. Asking an owner to confirm each read would add no information the grant lacks. The survey is committed and shared, which is why the check on quotes is worth having although it catches only direct ones.
+
+Amends [decision 181](#decision-181) and [decision 240](#decision-240).
 
 ## Open
 
