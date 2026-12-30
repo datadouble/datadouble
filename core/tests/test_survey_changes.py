@@ -26,14 +26,14 @@ from datadouble.names import ColumnName
 from datadouble.spec import parse_spec
 from datadouble.survey import session as sessions
 from datadouble.survey.access import Grant
-from datadouble.survey.assistant import Assist, brief
-from datadouble.survey.changes import changes as listed_changes
 from datadouble.survey.keys import CodeKey, ColumnKey, PathKey, TableKey
 from datadouble.survey.log import replay
 from datadouble.survey.model import (
     Actor,
     Channel,
     CodeAdded,
+    CodeUse,
+    CodeUseFact,
     DecisionAccepted,
     DecisionConfirmed,
     DecisionProposed,
@@ -731,33 +731,19 @@ def test_a_change_with_no_reason_renders_saying_so(client: httpx.Client) -> None
     assert f"no reason given (decision {made})" in rendered[0]["text"]
 
 
-def test_a_code_base_change_is_listed_and_undone_through_the_api(
+def test_an_older_surveys_code_scans_still_open_and_arent_changes(
     client: httpx.Client, refine: Refine
 ) -> None:
     key = CodeKey("jobs", "1a2b")
-    added = refine.survey.append(CodeAdded(actor=refine.owner, subject=key, reasoning="r"))
-    (listed,) = changes(client)
-    assert v(listed["kind"], listed["subject"], listed["channel"]) == ("add_code", str(key), None)
-    assert v(listed["decision"], listed["choice"], listed["before"]) == (None, None, "absent")
-    assert v(listed["events"], listed["can_undo"]) == ([added.seq], True)
-    with refine.reading() as state:
-        found = listed_changes(state, refine.survey.events)
-        read = json.loads(
-            brief(state, Caller(refine.owner), Role.OWNER, Assist(request="hi"), found)
+    refine.survey.append(CodeAdded(actor=refine.owner, subject=key, reasoning="r"))
+    refine.survey.append(
+        FactObserved(
+            actor=refine.owner,
+            subject=ColumnKey(TableKey(("crm", "contacts")), ColumnName("email")),
+            fact=CodeUseFact(code=key, path="a.rb", use=CodeUse.READ),
         )
-    assert read["your_changes"] == [
-        {
-            "id": added.seq,
-            "kind": "add_code",
-            "subject": str(key),
-            "channel": None,
-            "choice": None,
-            "undone": False,
-        }
-    ]
-    undone = undo(client, added.seq, str(key))
-    assert types(undone) == ["code.removed"]
-    assert refine.state.code == {}
+    )
+    assert changes(client) == []
     same_on_replay(refine)
 
 

@@ -32,6 +32,7 @@ from pydantic import (
     PlainSerializer,
     PlainValidator,
     ValidationInfo,
+    field_validator,
     model_validator,
 )
 
@@ -331,7 +332,10 @@ class EventEvidence(_Model):
 
 
 class CodeEvidence(_Model):
-    """A place in a code base."""
+    """A place in a repository at a commit, which whoever cites it read.
+
+    The survey needn't have recorded the repository, and can't check the place.
+    """
 
     code: CodeRef
     path: CodePath
@@ -800,14 +804,60 @@ def _explained(choice: object, reasoning: str | None) -> None:
         raise ValueError(PUBLIC_DATA_NEEDS_REASONING)
 
 
+class RelationParent(_Model):
+    """One of the columns a polymorphic column references, and the child rows that do."""
+
+    parent: ColumnRef
+    when: Condition
+    """The reference holds only for child rows that match this condition."""
+
+
 class RelationsChoice(_Model):
-    """The column the subject column references, or none."""
+    """The column the subject column references, several for a polymorphic one, or none.
+
+    Several are given as ``parents``, each with the condition that picks its
+    child rows, and then ``parent`` and ``when`` are left out.
+    """
 
     channel: Literal["relations"] = "relations"
     parent: ColumnRef | None = None
-    """The referenced column; none decides that the subject references nothing."""
+    """The referenced column; none, without ``parents``, decides that the subject references
+    nothing."""
     when: Condition | None = None
     """The reference holds only for child rows that match this condition."""
+    parents: Annotated[tuple[RelationParent, ...], Field(exclude_if=lambda value: not value)] = ()
+    """The columns a polymorphic column references: two or more, kept in the order of their keys.
+
+    Written only when there are some, so a choice with one parent or none reads as it always has.
+    """
+
+    @field_validator("parents")
+    @classmethod
+    def _ordered(cls, value: tuple[RelationParent, ...]) -> tuple[RelationParent, ...]:
+        """One order, so two choices that name the same parents are equal."""
+        return tuple(sorted(value, key=lambda each: str(each.parent)))
+
+    @model_validator(mode="after")
+    def _one_way(self) -> Self:
+        if not self.parents:
+            return self
+        if self.parent is not None or self.when is not None:
+            message = "a relations decision gives parent and when, or parents, not both"
+            raise ValueError(message)
+        if len(self.parents) == 1:
+            message = "parents holds two or more: give a single one as parent and when"
+            raise ValueError(message)
+        if len({each.parent for each in self.parents}) < len(self.parents):
+            message = "parents names a column twice: join its conditions with OR"
+            raise ValueError(message)
+        return self
+
+    @property
+    def references(self) -> tuple[tuple[ColumnKey, str | None], ...]:
+        """Every column the subject references, each with its condition, if it has one."""
+        if self.parents:
+            return tuple((each.parent, each.when) for each in self.parents)
+        return () if self.parent is None else ((self.parent, self.when),)
 
 
 class TimeChoice(_Model):
@@ -1226,10 +1276,10 @@ class Pinning(StrEnum):
 
 
 class CodeAdded(_About):
-    """A code base that uses the source joins the survey, at the subject's revision.
+    """A code base that uses the source joined the survey, at the subject's revision.
 
-    A code base the session scans names where it lives and how to read it
-    again; one an agent read on its own may name only its revision.
+    Sessions up to version 0.4 scanned code bases. Newer ones read these
+    events in an older survey and write none (decision 426).
     """
 
     type: Literal["code.added"] = "code.added"
@@ -1248,7 +1298,7 @@ class CodeAdded(_About):
 
 
 class CodeUpdated(_About):
-    """A code base moves to a new revision, the subject's."""
+    """A code base moved to a new revision, the subject's, in an older survey."""
 
     type: Literal["code.updated"] = "code.updated"
     previous: Revision
@@ -1256,7 +1306,7 @@ class CodeUpdated(_About):
 
 
 class CodeRemoved(_About):
-    """A code base leaves the survey; the subject is its current revision."""
+    """A code base left an older survey; the subject is its last revision."""
 
     type: Literal["code.removed"] = "code.removed"
     undoes: Seq | None = None

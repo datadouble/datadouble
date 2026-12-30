@@ -10,7 +10,7 @@ import { get } from "../api/client.ts";
 import type { Disposition, PatternMatch } from "../api/types.ts";
 import { nameMatches } from "../model/keys.ts";
 import { type DeadGroup, deadPatterns, latest, type Pattern, patternsOf } from "../model/patterns.ts";
-import { statusOf, tableOf } from "../model/tree.ts";
+import { statusOf } from "../model/tree.ts";
 import { describeChoice, DISPOSITION_WORDS, plural } from "../model/words.ts";
 import { Banner, Field, Status, WithReason } from "../parts/common.tsx";
 import { Empty, Page, Sheet } from "../parts/layout.tsx";
@@ -155,17 +155,9 @@ function DeadTables(): ReactElement {
     setBusy(true);
     try {
       const all = await get<PatternMatch>("patterns/preview?glob=*");
-      const used = new Set<string>();
-      for (const use of (store.code?.code ?? []).flatMap((base) => base.uses)) {
-        const node = store.tree?.nodes.get(use.subject);
-        const key = node === undefined ? null : tableOf(node)?.key ?? null;
-        if (key !== null) {
-          used.add(key);
-        }
-      }
       const wanted = days ?? 365;
       const cutoff = new Date(Date.now() - wanted * 86_400_000);
-      setFound({ groups: deadPatterns(all.tables, used, cutoff), days: wanted, since: cutoff.toISOString().slice(0, 10) });
+      setFound({ groups: deadPatterns(all.tables, cutoff), days: wanted, since: cutoff.toISOString().slice(0, 10) });
     } catch (error) {
       store.failed(error, "Couldn't look for unused tables");
     }
@@ -174,7 +166,7 @@ function DeadTables(): ReactElement {
   const suggest = async (groups: DeadGroup[], since: string): Promise<void> => {
     let count = 0;
     for (const group of groups) {
-      const reasoning = `${group.tables.length} tables matching ${group.glob} have had no write since ${since}${store.code === null ? "" : ", and no code base uses them"}.`;
+      const reasoning = `${group.tables.length} tables matching ${group.glob} have had no write since ${since}.`;
       if (await store.write("decisions", { subject: `pattern/${group.glob}`, choice: { channel: "disposition", disposition: "exclude" }, reasoning }, `pattern/${group.glob}`, null)) {
         count += 1;
       }
@@ -185,7 +177,7 @@ function DeadTables(): ReactElement {
     }
   };
   return (
-    <Sheet title="Unused tables" about="Groups of tables with no recent write and no use in code.">
+    <Sheet title="Unused tables" about="Groups of tables with no recent write. Check that the application no longer uses them.">
       <div className="pad stack">
         <div className="row">
           No write in
@@ -196,7 +188,6 @@ function DeadTables(): ReactElement {
         </div>
         {found === null ? null : (
           <div className="stack tight" role="status">
-            {store.code === null ? <span className="muted">The session has no code bases, so the page didn't check whether code uses the tables.</span> : null}
             {found.groups.length === 0 ? <span>No group of two or more tables has gone {found.days} days without a write.</span> : null}
             {found.groups.map((group) => (
               <span key={group.glob}>

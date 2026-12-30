@@ -174,13 +174,6 @@ SHOTS: list[Shot] = [
         "marks": [],
     },
     {
-        "name": "code.png",
-        "steps": [("open", "area=code"), ("wait", "text=shop-web")],
-        "crop": ["main.main"],
-        "height": 480,
-        "marks": [],
-    },
-    {
         "name": "column-settings.png",
         "steps": [("open", f"s={EMAIL}&panel=settings"), ("wait", option("Fake"))],
         "viewport": 1100,

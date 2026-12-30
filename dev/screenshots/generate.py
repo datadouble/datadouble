@@ -17,7 +17,6 @@ import io
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -40,9 +39,6 @@ IMAGE = "postgres:18-trixie@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd
 OWNER = "ana"
 WIDTH = 1440
 HEIGHT = 900
-CODE_HOME = Path("/tmp/datadouble-demo")
-"""Where the demo's code base is, a short path the Code area shows; emptied before and after."""
-
 SPEC = """\
 name: shop
 sources:
@@ -61,28 +57,6 @@ hooks:
         UPDATE events SET ip_address = '0.0.0.0';
       rewrites: [shop.public.events.user_agent]
 """
-
-CODE = {
-    "app/store.py": '''\
-"""The shop's queries."""
-
-CUSTOMER = "SELECT id, name, email FROM customers WHERE id = %s"
-ORDERS = """
-    SELECT o.id, o.status, o.created_at, i.quantity
-    FROM orders o JOIN order_items i ON i.order_id = o.id
-    WHERE o.customer_id = %s
-"""
-CATALOG = """
-    SELECT p.name, p.description, c.name
-    FROM products p JOIN categories c ON c.id = p.category_id
-"""
-REVIEW = "INSERT INTO reviews (product_id, customer_id, body) VALUES (%s, %s, %s)"
-''',
-    "jobs/import.sql": """\
-INSERT INTO orders (id, customer_id, status, created_at)
-SELECT line, line, 'placed', now() FROM tmp_import_0412;
-""",
-}
 
 # Colors of annotations: one strong accent, with white behind label text.
 ACCENT = (217, 70, 239)
@@ -157,19 +131,6 @@ def database() -> Iterator[str]:
         yield f"postgresql://postgres:demo@127.0.0.1:{port}/shop"
     finally:
         subprocess.run(["docker", "rm", "-f", name], check=False, capture_output=True)
-
-
-def code_base(path: Path) -> None:
-    """A small git repository of the shop's application, committed at a fixed time."""
-    for name, text in CODE.items():
-        (path / name).parent.mkdir(parents=True, exist_ok=True)
-        (path / name).write_text(text)
-    when = "2026-01-01T00:00:00+00:00"
-    env = {**os.environ, "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when}
-    git = ("git", "-C", str(path), "-c", "user.name=Demo", "-c", "user.email=demo@example.com")
-    run(*git, "init", "-q", "-b", "main")
-    run(*git, "add", ".")
-    run(*git, "commit", "-q", "-m", "The shop's queries", env=env)
 
 
 @dataclass
@@ -257,19 +218,8 @@ def datadouble() -> str:
 # What happened since the survey
 
 
-def seed(s: Session, code: str) -> None:
-    """Add a code base, an agent's proposals, and some changes by the owner."""
-    s.call(
-        "POST",
-        "/code",
-        {
-            "name": "shop-web",
-            "location": code,
-            "paths": ["app/", "jobs/"],
-            "if_version": 0,
-            "reasoning": "the shop's web application and its import job",
-        },
-    )
+def seed(s: Session) -> None:
+    """Add an agent's proposals, and some changes by the owner."""
     agent = s.call("POST", "/tokens", {"holder": "helper", "kind": "agent", "model": model.MODEL})[
         "token"
     ]
@@ -601,9 +551,6 @@ def demo() -> Iterator[Session]:
         (work / "models.yml").write_text(
             f"- name: demo-judge\n  kind: openai\n  url: {url}\n  model: {model.MODEL}\n"
         )
-        shutil.rmtree(CODE_HOME, ignore_errors=True)
-        (CODE_HOME / "shop-web").mkdir(parents=True)
-        code_base(CODE_HOME / "shop-web")
         # A clean environment, as the nightly run gives its own runner: datadouble refuses
         # to survey on a CI vendor's machine, to keep production data off it, and the only
         # source this reads is the invented shop in the container started above.
@@ -630,10 +577,9 @@ def demo() -> Iterator[Session]:
             env=env,
         )
         with session(work, env) as s:
-            seed(s, str(CODE_HOME / "shop-web"))
+            seed(s)
             yield s
     judge.shutdown()
-    shutil.rmtree(CODE_HOME, ignore_errors=True)
 
 
 def main() -> None:

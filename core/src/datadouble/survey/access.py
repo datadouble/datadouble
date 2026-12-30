@@ -12,7 +12,7 @@ so tokens survive a restart and a copy of the directory gives none away.
 A token carries a role (:class:`~datadouble.survey.model.Role`): an
 **owner** may do everything, a **decider** may also accept, reject and
 supersede decisions and place locks, and a **contributor** may read, propose,
-ask, answer, run inquiries and add code. The survey's role grants add to a
+ask, answer and run inquiries. The survey's role grants add to a
 person's role within the subjects they name. An agent's token is always a
 contributor's, and works only while the person it acts for, its sponsor,
 holds a live token.

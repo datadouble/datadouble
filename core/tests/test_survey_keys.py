@@ -310,6 +310,7 @@ TEXT_FIELDS = {
     "ExpressionRule.expression": "an expression a driver wrote",
     "ExpressionRule.where": "a condition a driver wrote",
     "ScrubRule.model": "a model name",
+    "RelationParent.when": "a condition a driver wrote",
     "RelationsChoice.when": "a condition a driver wrote",
     "PolicyChoice.statement": "a rule in an actor's own words",
     "Selector.subjects": "globs over subject keys a driver wrote",

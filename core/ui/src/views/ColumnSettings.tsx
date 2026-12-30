@@ -9,7 +9,7 @@ import type { Detail, HandlingChoice, Method, Question } from "../api/types.ts";
 import { choiceFromForm, FAKERS, formFromChoice, type HandlingForm, LOCALES, METHOD_GROUPS, RULED, ruleFromForm, sameChoice, SCRUB_KINDS, suggestHandling, whyNot } from "../model/handling.ts";
 import { mayDecide } from "../model/rows.ts";
 import { currentLive, newestProposal, subjectsOf, type TreeNode, waitingSubjects } from "../model/tree.ts";
-import { actionsFor, codeUses, describeChoice, describeTrial, exampleOf, fakerWords, keeping, latestVerdict, mayAnswer, plural, shortActor, whySuggested } from "../model/words.ts";
+import { actionsFor, describeChoice, describeTrial, exampleOf, fakerWords, keeping, latestVerdict, mayAnswer, shortActor, whySuggested } from "../model/words.ts";
 import { Banner, Field, HeldWords } from "../parts/common.tsx";
 import { SidePanel } from "../parts/layout.tsx";
 import { answer, choose, lock as placeLock, nameOf, settle } from "../session/actions.ts";
@@ -124,30 +124,6 @@ function TryIt({ node, form }: { node: TreeNode; form: HandlingForm }): ReactEle
       </div>
       {said === null ? null : <span className="small">{said}</span>}
     </div>
-  );
-}
-
-export function UsedByCode({ detail }: { detail: Detail }): ReactElement | null {
-  const uses = codeUses(detail.facts);
-  if (uses.length === 0) {
-    return null;
-  }
-  return (
-    <section className="stack tight" aria-label="Used by code">
-      <h3>Used by code</h3>
-      {uses.map((base) => (
-        <details key={base.code}>
-          <summary>
-            {base.code}, {plural(base.files.length, "file")}
-          </summary>
-          {base.files.map((file) => (
-            <div key={file.path} className="code">
-              {file.path}: {file.uses.map((use) => `${use.use}${use.line === null ? "" : ` line ${use.line}`}`).join(", ")}
-            </div>
-          ))}
-        </details>
-      ))}
-    </section>
   );
 }
 
@@ -402,7 +378,6 @@ function ColumnForm({ node, table, picked, frame, onRestart }: ColumnProps & { o
       {problem === null ? null : <Banner tone="danger">{problem}</Banner>}
       {detail ? <Why decision={decision} detail={detail} /> : null}
       {node.summary?.judged == null && !readOnly ? <AskJudge node={node} onSuggested={onRestart} /> : null}
-      {detail ? <UsedByCode detail={detail} /> : null}
       {readOnly ? null : (
         <>
           {form.method === "public_data" ? null : (

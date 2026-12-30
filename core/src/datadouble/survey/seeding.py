@@ -157,8 +157,7 @@ def _links(state: State, keys: Mapping[str, TableKey]) -> tuple[list[roots.Link]
         declared = [fact for _, fact in _live(state, subject, ReferenceFact) if fact.declared]
         parents: list[TableKey]
         if decision is not None and isinstance(decision.choice, RelationsChoice):
-            parent = decision.choice.parent
-            parents = [] if parent is None else [table_of(parent)]
+            parents = [table_of(parent) for parent, _ in decision.choice.references]
         else:
             parents = [table_of(fact.parent) for fact in declared if not fact.composite]
         unfollowed = {table_of(fact.parent) for fact in declared} - set(parents)

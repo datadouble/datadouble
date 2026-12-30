@@ -112,15 +112,14 @@ although the mockups do. Then come the items:
 | Data | Table patterns | Patterns that wait |
 | Data | Sizes | Sizes that wait |
 | Setup | Sources | Sources with a connection variable that isn't set |
-| Setup | Code | Code bases that wait, and excluded tables some code uses |
 | Setup | Hooks | Hooks that write columns they don't declare, or could be rules |
 | Manage | Access | none |
 | At the bottom | My changes | Your changes that can still be undone |
 | At the bottom | Your name and role | none, and it opens **Sign out** |
 
 A badge ignores the search box and the filters, so it is the stable count of
-work left (B2). An item with nothing waiting has no badge. Code and Hooks
-appear only when the session has them. There is no inbox: the badges carry
+work left (B2). An item with nothing waiting has no badge. Hooks
+appears only when the specs have some. There is no inbox: the badges carry
 the counts, and each area lists its own work (B6, E8).
 
 ### Status bar {#status-bar}
@@ -451,8 +450,7 @@ A reason sits under the choice when the choice needs one, which only Public
 data does. Any other choice has one optional **Reason** box at the foot of
 the panel (C6).
 
-The panel also has **Lock this decision**, the **Why** section, **Used by
-code**, which lists where each code base reads or writes the column, and
+The panel also has **Lock this decision**, the **Why** section, and
 **Ask the judge** on a column the judge has not read (E13). The footer has
 **Cancel**, **Save** and **Save and next**, which goes to the next waiting
 column. A lock placed here holds the decision and nothing else.
@@ -472,7 +470,7 @@ keep real values stand beside either.
   False alarm (C1).
 - **Time column.** The column that says when a row was written, for smaller
   copies.
-- **About this table.** Used by code, and the source.
+- **About this table.** The source.
 
 Public data or False alarm for a whole table is a
 [policy](using/refine.md#policies): one rule that decides every column in the
@@ -603,11 +601,11 @@ of Sizes and add to its count, since that is what the survey asks about.
 
 ## The other pages {#other-pages}
 
-Table patterns, Sources, Code, Hooks, Access and My changes move into the new
+Table patterns, Sources, Hooks, Access and My changes move into the new
 layout, with the same tables, forms and colours as the rest. Their content and
 behaviour stay as the reference describes them (A3):
 [Sources and Table patterns](using/refine.md#web-tabs),
-[Code and Hooks](using/refine.md#web-code),
+[Hooks](using/refine.md#web-hooks),
 [Access](using/refine.md#web-access) and
 [changes](using/refine.md#web-decide).
 
@@ -812,7 +810,7 @@ badges are round.
 Icons are 14 px, in one colour. They come from Ant Design's icon set through
 the `@ant-design/icons` package (E6). These are the names in use:
 
-- areas: `table`, `filter`, `database`, `code`, `console-sql`, `team`, `undo`;
+- areas: `table`, `filter`, `database`, `console-sql`, `team`, `undo`;
 - the tree: `folder`, `key`, `link`, `number`, `font-size`, `calendar` for
   dates and times, `down`, `right`;
 - statuses: `message` for a question, `sync` for outdated, `info-circle` for
@@ -904,9 +902,12 @@ Extracting only the components the page uses makes the stylesheet smaller.
 ## What 0.5.0 leaves out {#left-out}
 
 - **The assistant panel.** After a judge pass, every column already has a
-  verdict and a suggestion, and Preview shows synthetic values. Its two useful
-  actions, Try on sample and Used by code, move to Settings (D11, E13). `POST
-  /assistant` stays in the API.
+  verdict and a suggestion, and Preview shows synthetic values. Its useful
+  action, Try on sample, moves to Settings (D11, E13). `POST /assistant` stays
+  in the API.
+- **The Code area and Used by code.** The design had both. Coding agents read
+  the application's code instead, and a suggestion's Why shows the file, line
+  and commit it cites ([decision 426](decisions.md#decision-426)).
 - **A control for a reference's fallback.** Only the settings file holds one.
   Setting it from the page needs a decision about where the survey keeps it
   (C2).

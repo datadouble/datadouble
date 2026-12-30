@@ -332,7 +332,7 @@ person.
 
 The **web view** is the page a session serves for people. It has an area
 for each kind of thing a survey decides: schemas, table patterns, sizes,
-sources, code bases and hooks. Each table and column has one status, such
+sources and hooks. Each table and column has one status, such
 as Question, Suggested or Not reviewed, and the page says what a copy will
 hold and who decided it. A person who decides there accepts, rejects,
 changes or confirms a decision, and can undo their own changes. A table's

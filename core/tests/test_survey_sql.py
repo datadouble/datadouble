@@ -6,8 +6,7 @@
 import pytest
 
 from datadouble.survey import sql
-from datadouble.survey.model import CodeUse
-from datadouble.survey.sql import Constant, Reference, Written
+from datadouble.survey.sql import Constant, Written
 
 
 def one(text: str, dialect: str | None = "postgres") -> sql.Statement:
@@ -50,6 +49,10 @@ def test_what_cant_be_read_says_so() -> None:
                 " WHERE a.id = o.address_id"
             ),
             (Written(("crm", "orders"), "shipping"), Written(("crm", "orders"), "notes")),
+        ),
+        (
+            "WITH m AS (SELECT 1 AS id) UPDATE contacts SET email = '' FROM m WHERE m.id = 2",
+            (Written(("contacts",), "email"),),
         ),
         ("INSERT INTO accounts (login) VALUES ('test')", ()),
         ("DELETE FROM sessions", ()),
@@ -99,53 +102,3 @@ def test_an_update_of_one_table_through_a_join_names_each_table_it_writes() -> N
 )
 def test_a_constant_update_is_a_rule_written_as_sql(text: str, constant: Constant | None) -> None:
     assert sql.constant(one(text).tree, "postgres") == constant
-
-
-def test_what_a_query_uses_and_how() -> None:
-    statement = one(
-        "WITH recent AS (SELECT note FROM orders) SELECT c.name, o.total, r.note"
-        " FROM crm.contacts c JOIN orders o ON o.contact_id = c.id JOIN recent r ON TRUE"
-        " WHERE c.email = ? AND unknown.x = 1 ORDER BY o.at"
-    )
-    assert statement.tree is not None
-    contacts, orders = ("crm", "contacts"), ("orders",)
-    assert sql.uses(statement.tree) == [
-        Reference((contacts,), None, CodeUse.READ),
-        Reference((orders,), None, CodeUse.READ),
-        Reference((contacts,), "name", CodeUse.READ),
-        Reference((orders,), "total", CodeUse.READ),
-        Reference((orders,), "contact_id", CodeUse.JOIN),
-        Reference((contacts,), "id", CodeUse.JOIN),
-        Reference((orders,), "at", CodeUse.READ),
-        Reference((contacts,), "email", CodeUse.FILTER),
-        # A column the statement doesn't qualify may be in any table it reads.
-        Reference((contacts, orders), "note", CodeUse.READ),
-    ]
-
-
-def test_what_writes_use() -> None:
-    contacts = ("contacts",)
-    inserted = one("INSERT INTO contacts (name, email) SELECT n, e FROM staging", None)
-    assert inserted.tree is not None
-    assert sql.uses(inserted.tree) == [
-        Reference((contacts,), None, CodeUse.WRITE),
-        Reference((("staging",),), None, CodeUse.READ),
-        Reference((contacts, ("staging",)), "n", CodeUse.READ),
-        Reference((contacts, ("staging",)), "e", CodeUse.READ),
-        Reference((contacts,), "name", CodeUse.WRITE),
-        Reference((contacts,), "email", CodeUse.WRITE),
-    ]
-    updated = one("UPDATE contacts SET email = lower(email) WHERE id = 3", None)
-    assert updated.tree is not None
-    assert sql.uses(updated.tree) == [
-        Reference((contacts,), None, CodeUse.WRITE),
-        Reference((contacts,), "email", CodeUse.WRITE),
-        Reference((contacts,), "email", CodeUse.READ),
-        Reference((contacts,), "id", CodeUse.FILTER),
-    ]
-    deleted = one("DELETE FROM sessions USING contacts WHERE sessions.owner = contacts.id", None)
-    assert deleted.tree is not None
-    assert Reference((("sessions",),), None, CodeUse.WRITE) in sql.uses(deleted.tree)
-    star = one("SELECT *, c.* FROM contacts c", None)
-    assert star.tree is not None
-    assert sql.uses(star.tree) == [Reference((contacts,), None, CodeUse.READ)]

@@ -45,7 +45,6 @@ from datadouble.survey.model import (
     Channel,
     Choice,
     CodeAdded,
-    CodeEvidence,
     CodeRemoved,
     CodeUpdated,
     CodeUseFact,
@@ -112,18 +111,6 @@ class QuestionStatus(StrEnum):
     OPEN = "open"
     ANSWERED = "answered"
     WITHDRAWN = "withdrawn"
-
-
-@dataclass(slots=True)
-class CodeRecord:
-    """A code base in the survey: where it lives, how it is read, and its current revision."""
-
-    added: CodeAdded
-    """The event that added it, which says where it lives and how to scan it."""
-    key: CodeKey
-    """Its current revision."""
-    scanned: dt.datetime
-    """When it moved to that revision: when it was added, or last moved."""
 
 
 @dataclass(slots=True)
@@ -495,8 +482,6 @@ class State:
         """Each code base's current revision."""
         self.revisions: set[CodeKey] = set()
         """Every code base revision the survey has known."""
-        self.bases: dict[str, CodeRecord] = {}
-        """Each code base in the survey, by name."""
         self.session: SessionRecord | None = None
         self.rendered: dict[SpecName, SpecRendered] = {}
         """The last rendering of each spec."""
@@ -576,10 +561,6 @@ class State:
         return [
             record for record in self.questions.values() if record.status is QuestionStatus.OPEN
         ]
-
-    def takes_fact(self, subject: SubjectKey, kind: str) -> bool:
-        """Whether a fact of ``kind``, such as ``code_use``, can be about ``subject``."""
-        return isinstance(self.resolve(subject), _FACT_SUBJECTS[kind])
 
     def running(self) -> list[InquiryRecord]:
         """Inquiries asked and not yet ended, oldest first."""
@@ -811,8 +792,6 @@ class State:
             if isinstance(item, EventEvidence) and item.event > self.seq:
                 message = "the evidence cites an event that isn't in the log yet"
                 raise RefusedError(message)
-            if isinstance(item, CodeEvidence):
-                self._check_code(item.code)
 
     def _check_code(self, code: CodeKey) -> None:
         if code not in self.revisions:
@@ -1326,7 +1305,7 @@ class State:
 
         return ended
 
-    # Code
+    # Code bases, which sessions up to version 0.4 scanned (decision 426)
 
     def _code(self, event: CodeAdded | CodeUpdated | CodeRemoved) -> _Change:
         key = event.subject
@@ -1351,19 +1330,12 @@ class State:
 
             def removed() -> None:
                 del self.code[key.name]
-                del self.bases[key.name]
 
             return removed
-        added = event
 
         def change() -> None:
             self.code[key.name] = key.revision
             self.revisions.add(key)
-            if isinstance(added, CodeAdded):
-                self.bases[key.name] = CodeRecord(added, key, added.at)
-            else:
-                record = self.bases[key.name]
-                record.key, record.scanned = key, added.at
 
         return change
 
