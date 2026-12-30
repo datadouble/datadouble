@@ -95,7 +95,7 @@ async function answer(body: Asked): Promise<Answered> {
 const estimateOf = (answer: Answered | undefined): SizeEstimate | null => (answer !== undefined && "estimate" in answer ? answer.estimate : null);
 
 /** A number, and what it was before the change on screen. */
-function Number({ said }: { said: Changed }): ReactElement {
+function Figure({ said }: { said: Changed }): ReactElement {
   return (
     <>
       <span style={{ whiteSpace: "nowrap" }}>{said.now}</span>
@@ -120,7 +120,7 @@ function Doubt({ table }: { table: TableInSize }): ReactElement | null {
 function Bytes({ table, was }: { table: TableInSize; was: number | null | undefined }): ReactElement {
   return (
     <>
-      <Number said={changedBytes(table.bytes, was)} />
+      <Figure said={changedBytes(table.bytes, was)} />
       <div className="row" style={{ justifyContent: "flex-end" }}><Doubt table={table} /></div>
     </>
   );
@@ -260,7 +260,7 @@ function OneSize({ estimate, was, onCondition }: { estimate: SizeEstimate; was: 
                   <td className="strong"><TableName table={table.table} /></td>
                   <td className="num"><Bytes table={table} was={old?.bytes} /></td>
                   <td className="num" style={{ whiteSpace: "nowrap" }}>{shareWords(table.share)}</td>
-                  <td className="num"><Number said={changedRows(table.rows, old?.rows)} /></td>
+                  <td className="num"><Figure said={changedRows(table.rows, old?.rows)} /></td>
                   <td className="num">
                     {changedBytes(table.full_bytes, null).now}
                     <div className="second">{table.full_rows === null ? "Rows not known" : plural(table.full_rows, "row")}</div>
@@ -300,7 +300,7 @@ function Compare({ sizes }: { sizes: { name: string; estimate: SizeEstimate | nu
               <th scope="row">All tables</th>
               {sizes.map((size) => (
                 <td key={size.name} className="num strong">
-                  {size.estimate === null ? <span className="muted" title={size.problem ?? ""}>Not known</span> : <Number said={changedBytes(size.estimate.bytes, size.was?.bytes)} />}
+                  {size.estimate === null ? <span className="muted" title={size.problem ?? ""}>Not known</span> : <Figure said={changedBytes(size.estimate.bytes, size.was?.bytes)} />}
                 </td>
               ))}
               <td className="num strong">{changedBytes(full?.full_bytes ?? null, null).now}</td>

@@ -23,7 +23,6 @@ decision names no edges. A session that read none takes no reference to have a
 fallback, and ``unselected`` to be ``fail``.
 """
 
-import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
@@ -70,7 +69,6 @@ type Subsets = Mapping[str, Written]
 """What each size's spec file says under ``subset``, by the size's name."""
 
 _NOTHING = Written(own={}, base={})
-_ARROW = re.compile(r"\s*->\s*")
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,7 +260,7 @@ class _Names:
 
         Raises :class:`_UnclearError` for one a plan would refuse.
         """
-        match _ARROW.split(text.strip()):
+        match [part.strip() for part in text.split("->")]:
             case [left, right]:
                 above, below = (left, right) if down else (right, left)
             case _:
