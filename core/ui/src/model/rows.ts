@@ -113,7 +113,8 @@ export function tableWords(node: TreeNode, whole: TableWide | null = null): stri
  * outdated decision again, confirm one nobody reviewed, or confirm what a
  * build does with a subject nobody decided. `open` is anything a person has
  * to look at first: a question, an unresolved subject, or a column the judge
- * read as personal or never read.
+ * read as personal or never read. Shortened text is still real, so a
+ * suggestion to shorten such a column opens its settings too.
  */
 export type Agree =
   | { act: "accept"; verb: "Accept"; decision: Brief }
@@ -134,7 +135,8 @@ export function agreeWith(node: TreeNode): Agree | null {
     }
     case "proposed": {
       const proposal = suggestionFor(node);
-      return proposal === null ? { act: "open", panel: "settings" } : { act: "accept", verb: "Accept", decision: proposal };
+      const unsafe = proposal?.choice.channel === "handling" && proposal.choice.method === "shorten" && !cleared(summary?.judged ?? null);
+      return proposal === null || unsafe ? { act: "open", panel: "settings" } : { act: "accept", verb: "Accept", decision: proposal };
     }
     case "unreviewed": {
       const live = (summary?.live ?? []).find((brief) => brief.status === "accepted" && brief.review === "unreviewed");

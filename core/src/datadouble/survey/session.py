@@ -61,6 +61,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, m
 from datadouble.catalog import Catalog
 from datadouble.classify import ClassifyError, HookReader, Judged
 from datadouble.names import ColumnName, SpecName
+from datadouble.spec import anonymizes
 from datadouble.survey import batch as batching
 from datadouble.survey import patterns, rights, seeding, sql
 from datadouble.survey import policy as policing
@@ -135,6 +136,7 @@ from datadouble.survey.model import (
     LabelFact,
     LockLifted,
     LockPlaced,
+    LogFact,
     Method,
     PolicyRef,
     PreviewRules,
@@ -499,7 +501,7 @@ def _question_of(fact: Fact) -> _Question | None:
     match fact:
         case CountFact():
             asks = (fact.condition, None)
-        case ShapeFact() | DistinctFact() | TimeFact() | CoreFact():
+        case ShapeFact() | DistinctFact() | TimeFact() | CoreFact() | LogFact():
             asks = (None, None)
         case VerdictFact() | LabelFact():
             asks = (fact.model, None)
@@ -2611,7 +2613,13 @@ class Refine:
             return
         what = f"{_in_words(choice)} ({record.named})"
         settles = [(subject, f"{event.actor.id} decided its {channel}: {what}")]
-        if isinstance(subject, ColumnKey) and isinstance(choice, HandlingChoice) and choice.rule:
+        # A shortened column's paths keep their personal data, so their questions stay open.
+        if (
+            isinstance(subject, ColumnKey)
+            and isinstance(choice, HandlingChoice)
+            and choice.rule is not None
+            and anonymizes(choice.rule)
+        ):
             whole = f"{event.actor.id} decided all of {subject}: {what}"
             settles += [
                 (key, whole)

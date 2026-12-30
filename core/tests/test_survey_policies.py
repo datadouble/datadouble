@@ -16,7 +16,7 @@ from test_survey_session import ANA, MAPPER, NEW, Rows, accept, note, version
 from datadouble.catalog import ColumnKind
 from datadouble.classify import Judged
 from datadouble.names import ColumnName
-from datadouble.spec import ExpressionRule, FakerKind, FakerRule
+from datadouble.spec import ExpressionRule, FakerKind, FakerRule, ShortenOptions, ShortenRule
 from datadouble.survey.drift import UNKNOWN
 from datadouble.survey.keys import (
     ColumnKey,
@@ -278,7 +278,14 @@ def test_a_policy_leaves_json_paths_its_rule_cant_decide(refine: Refine) -> None
         ),
     )
     state = refine.state
-    for each in (choice, unique):
+    shorter = PolicyChoice(
+        statement="Payloads keep their start.",
+        selector=Selector(columns=("payload",)),
+        decides=HandlingChoice(
+            method=Method.SHORTEN, rule=ShortenRule(shorten=ShortenOptions(characters=80))
+        ),
+    )
+    for each in (choice, unique, shorter):
         assert selects(state, each, PAYLOAD, case_sensitive=False) is not None
         assert selects(state, each, PAYLOAD_NAME, case_sensitive=False) is None
     kept = keep_staff_names(columns=("PAYLOAD",))

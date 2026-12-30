@@ -1434,8 +1434,8 @@ def _column(
     if record is not None and whole is not None:
         if rules:
             message = (
-                f"{record.named} anonymizes all of {column}, and {rules[0][1].named}"
-                " a JSON path inside it; supersede one of them"
+                f"{record.named} gives all of {column} a rule, and {rules[0][1].named}"
+                " one to a JSON path inside it; supersede one of them"
             )
             raise RenderError(message)
         return [*notes, Item(column.column, whole, (_line(record),), told=_told(record))]

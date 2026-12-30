@@ -53,7 +53,13 @@ from datadouble_oracle.source import (
     from_text,
     schema_for,
 )
-from datadouble_oracle.working import DatabaseInfo, OracleWorking, placeholder, read_rows
+from datadouble_oracle.working import (
+    DatabaseInfo,
+    OracleWorking,
+    placeholder,
+    read_rows,
+    shortened,
+)
 
 AS_OF = dt.datetime(2026, 1, 1, 12, 30, tzinfo=dt.timezone(dt.timedelta(hours=2)))
 UTC_AS_OF = dt.datetime(2026, 1, 1, 10, 30, tzinfo=dt.UTC).replace(tzinfo=None)
@@ -172,6 +178,16 @@ def test_quoting_and_errors() -> None:
     assert redact(raised) == "ORA-20001: unknown user '…' for file '…' (also ORA-06512)"
     assert redact("ORA-01756: quoted string not properly terminated: q'[x]'") == (
         "ORA-01756: quoted string not properly terminated: q'…'"
+    )
+
+
+def test_a_cut_keeps_whole_characters() -> None:
+    assert shortened('"BODY"', "VARCHAR2", 5) == 'SUBSTR4("BODY", 1, 5)'
+    # A LOB counts an emoji as two, so the cut stops before one it would split.
+    assert shortened('"BODY"', "CLOB", 5) == (
+        'CASE WHEN LENGTH(SUBSTR("BODY", 5, 2)) = 2'
+        ' AND LENGTH4(TO_CHAR(SUBSTR("BODY", 5, 2))) = 1'
+        ' THEN SUBSTR("BODY", 1, 4) ELSE SUBSTR("BODY", 1, 5) END'
     )
 
 

@@ -48,6 +48,7 @@ from datadouble.spec import (
     HashRule,
     NullRule,
     ScrubRule,
+    ShortenRule,
 )
 from datadouble.survey.keys import (
     CodeKey,
@@ -573,6 +574,46 @@ class SeedFact(_Model):
     """Whether ``selected`` was estimated rather than counted."""
 
 
+class LongColumn(_Model):
+    """A column of long text in a table that looks like a log."""
+
+    column: ColumnName
+    characters: Count
+    """The average length of the sampled values, rounded to two digits: no one row's length."""
+    saving: Count = 0
+    """Roughly the bytes a copy saves when it keeps only the first characters."""
+    documents: bool = False
+    """Whether it holds JSON documents, which can't be cut short and stay JSON."""
+
+
+class LogFact(_Model):
+    """Why a table looks like a log whose long text fills it, and what shortening saves.
+
+    Every field is a name from the catalog, a count or an estimate from the
+    sampled lengths, never a value. No sign is enough by itself: long text
+    fills the table, and at least two of the others hold.
+    """
+
+    fact: Literal["log"] = "log"
+    rows: Count
+    bytes: Count
+    """The table's size: the engine's figure, or an estimate from the sample."""
+    sampled: Count
+    share: Share
+    """The long columns' share of the table's bytes."""
+    kept: Annotated[int, Field(ge=1)]
+    """The characters each shortened value would keep."""
+    columns: tuple[LongColumn, ...]
+    named: bool = False
+    """Whether its name says it is a log, such as ``request_log`` or ``page_versions``."""
+    time: ColumnName | None = None
+    """Its time column, when that leads an index."""
+    referenced_by: tuple[TableRef, ...] = ()
+    """Other tables that refer to it."""
+    judged: bool | None = None
+    """Whether the judge read it as a log; None when no judge said."""
+
+
 class CodeUseFact(_Model):
     """A place where code uses the subject."""
 
@@ -608,7 +649,14 @@ class RuleError(StrEnum):
 
 
 type TriedRule = Annotated[
-    FakerRule | HashRule | NullRule | FormatPreservingRule | FixedRule | ExpressionRule | ScrubRule,
+    FakerRule
+    | HashRule
+    | NullRule
+    | FormatPreservingRule
+    | FixedRule
+    | ExpressionRule
+    | ScrubRule
+    | ShortenRule,
     Field(union_mode="left_to_right"),
 ]
 """A rule as a handling decision gives it."""
@@ -661,7 +709,8 @@ type Fact = Annotated[
     | RuleTrialFact
     | TimeFact
     | CoreFact
-    | SeedFact,
+    | SeedFact
+    | LogFact,
     Field(discriminator="fact"),
 ]
 
@@ -695,7 +744,9 @@ class Method(StrEnum):
     for it. ``keep_real`` keeps real values on purpose; ``public_data`` keeps
     real values that are public, such as the names a product lists, and its
     decision's reasoning says why; ``false_alarm`` says a finding was wrong and there
-    is nothing to anonymize.
+    is nothing to anonymize. ``shorten`` has a rule too, but only makes the copy
+    smaller: the start of the real text stays, so it handles no personal data. Text
+    that needs both is ``scrub``, whose rule can hold a ``shorten``.
     """
 
     FAKE = "fake"
@@ -708,7 +759,12 @@ class Method(StrEnum):
     KEEP_REAL = "keep_real"
     PUBLIC_DATA = "public_data"
     FALSE_ALARM = "false_alarm"
+    SHORTEN = "shorten"
 
+
+KEEPS_REAL = frozenset({Method.KEEP_REAL, Method.PUBLIC_DATA, Method.FALSE_ALARM, Method.SHORTEN})
+"""The methods that copy real values, or part of them. Ask this, not whether a handling has
+a rule, wherever a rule counts as the column's privacy."""
 
 _RULES: dict[Method, type[BaseModel]] = {
     Method.FAKE: FakerRule,
@@ -718,6 +774,7 @@ _RULES: dict[Method, type[BaseModel]] = {
     Method.FORMAT_PRESERVING: FormatPreservingRule,
     Method.FIXED: FixedRule,
     Method.EXPRESSION: ExpressionRule,
+    Method.SHORTEN: ShortenRule,
 }
 
 
@@ -740,7 +797,7 @@ class DispositionChoice(_Model):
 
 
 class HandlingChoice(_Model):
-    """How a column or JSON path is anonymized, or why it is not."""
+    """How a column or JSON path is anonymized or shortened, or why its real values stay."""
 
     channel: Literal["handling"] = "handling"
     method: Method
@@ -752,10 +809,11 @@ class HandlingChoice(_Model):
         | FixedRule
         | ExpressionRule
         | ScrubRule
+        | ShortenRule
         | None,
         Field(union_mode="left_to_right"),
     ] = None
-    """The spec's rule for the strategy; none for the methods that keep real values."""
+    """The spec's rule for the strategy; none for the methods that keep whole real values."""
     where: Condition | None = None
     """Only rows that match this condition are handled so; for ``expression`` only."""
 

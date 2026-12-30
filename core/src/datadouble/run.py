@@ -103,8 +103,10 @@ from datadouble.spec import (
     ImageFormat,
     PathsRule,
     ScrubRule,
+    ShortenRule,
     Spec,
     Strict,
+    anonymizes,
 )
 from datadouble.storage import Store
 from datadouble.subset import (
@@ -231,7 +233,15 @@ _MANIFEST = "manifest.json"
 _PATHS = "paths.json"
 """The extract's file of the values of ``files.paths_from`` for the chosen rows."""
 _PATH_LIST: TypeAdapter[list[str]] = TypeAdapter(list[str])
-_VALUE_RULES = (FakerRule, HashRule, FormatPreservingRule, FixedRule, ScrubRule, PathsRule)
+_VALUE_RULES = (
+    FakerRule,
+    HashRule,
+    FormatPreservingRule,
+    FixedRule,
+    ScrubRule,
+    PathsRule,
+    ShortenRule,
+)
 
 
 def fingerprint(value: object) -> str:
@@ -866,7 +876,13 @@ class Run:
             )
             return {
                 "counts": _counts(counts),
-                "rules": {str(r.column): fingerprint(r.rule) for r in rules},
+                "rules": {str(r.column): fingerprint(r.rule) for r in rules if anonymizes(r.rule)},
+                # Apart from the rules, so nobody takes a shortened column for an anonymized one.
+                "shortened": {
+                    str(r.column): r.rule.shorten.characters
+                    for r in rules
+                    if isinstance(r.rule, ShortenRule)
+                },
                 "rewrites": [str(c) for c in planned.rewrites if c.table in members],
                 "cut": {str(column): count for column, count in cut.items()},
             }

@@ -22,7 +22,9 @@ export function Why({ decision, detail }: { decision: Decision | undefined; deta
   const verdict = latestVerdict(detail.facts);
   const context = contextOf(detail);
   // The survey's own reasoning is the judge's verdict with its numbers, which the line below says in words.
-  const numbered = decision?.proposed_by.kind === "session" && verdict !== null ? decision.reasoning : null;
+  // What shortening saves is in neither, so a suggestion to shorten keeps its reasoning.
+  const shortens = decision?.choice.channel === "handling" && Boolean(decision.choice.rule?.shorten);
+  const numbered = decision?.proposed_by.kind === "session" && verdict !== null && !shortens ? decision.reasoning : null;
   const reasoning = numbered === null ? decision?.reasoning ?? null : null;
   const evidence = (decision?.evidence ?? []).map((item) => describeEvidence(item, context));
   const supporters = describeSupporters(decision?.supporters);

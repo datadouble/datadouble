@@ -3370,6 +3370,24 @@ Amends [decision 181](#decision-181), and [decision 307](#decision-307): an `ant
 
 Amends [decision 185](#decision-185).
 
+### 430. Long text can be shortened, and shortening is never anonymization {#decision-430}
+
+**Decided:** A `shorten` rule keeps the first `characters` characters of a text column. The survey suggests it for tables that look like logs. [Shortening long text](anonymization.md#shorten) and [logs and long text](using/survey.md#logs) document both.
+
+- **It isn't privacy.** The text it keeps is real. Strict mode, verify's scan, the survey's findings, **Accept all**, the page's counts and a build's manifest treat a shortened column as one with no rule. Code asks whether a rule anonymizes, never whether a column has one.
+- **Text that needs both** takes `scrub` with `shorten` beside it, in one rule. The whole text is scrubbed first: cutting first could leave half an email, which no pattern finds. No other strategy takes a cut, since what they write is short already.
+- **It runs in `transform`, in the engine.** Fetching every distinct value of a huge column into the Datadouble process, only to cut it, would cost more than anything else in the stage. Each SQL engine and MongoDB cuts in the update it already runs. Elasticsearch and OpenSearch cut documents as they stream, Redis cuts values it has read already, and Salesforce's working copy cuts in SQLite. Files take no column rules.
+- **`extract` still reads the whole text.** Cutting in its `SELECT` would save that, but `scrub`, `expression` rules, hooks and references to the text need the whole value, and a changed rule would mean extracting again. Fewer rows save more: a size that seeds recent rows, or `structure_only`.
+- **Characters, not bytes,** and never part of one, on every engine.
+- **Refused** on JSON columns and paths, on columns in a unique index, on keys and on generated columns.
+- **The survey needs several signs.** Long text fills the table and is worth at least 100 MB, and two of these agree: the name, an indexed time column, no table that refers to it, and the judge. The judge answers in the call it already makes, and its "no" stops the suggestion.
+- **The survey proposes 500 characters and never accepts it.** That is an error and its first frames, and as much as a judge reads of a value. Losing text is a choice for the people who use the copy.
+- **A `log` fact holds the evidence:** names, counts, and lengths rounded to two digits.
+
+**Why:** Logs often take most of a copy's space for text few people read. An `expression` could cut it, in each engine's own SQL, but an `expression` counts as anonymization, so a column cut that way looked safe while it held real text.
+
+Amends [decision 181](#decision-181) and [decision 185](#decision-185).
+
 ## Open
 
 No questions are open at present.

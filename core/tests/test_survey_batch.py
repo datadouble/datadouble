@@ -32,6 +32,7 @@ from test_survey_session import ANA, BEN, FAKE_EMAIL, MAPPER, NEW, NULLED, Rows
 
 from datadouble.classify import Judged
 from datadouble.names import ColumnName
+from datadouble.spec import ShortenOptions, ShortenRule
 from datadouble.survey import batch as batching
 from datadouble.survey.access import Grant
 from datadouble.survey.keys import ColumnKey, PathKey, PolicyKey, SubjectKey, TableKey
@@ -83,6 +84,7 @@ NOTES = ColumnKey(CONTACTS, ColumnName("notes"))
 SOURCE = ColumnKey(LEADS, ColumnName("source"))
 KEEP_REAL = HandlingChoice(method=Method.KEEP_REAL)
 PUBLIC = HandlingChoice(method=Method.PUBLIC_DATA)
+CUT = HandlingChoice(method=Method.SHORTEN, rule=ShortenRule(shorten=ShortenOptions(characters=80)))
 KEEP = DispositionChoice(disposition=Disposition.KEEP)
 REVIEWER = Caller(
     Actor(id="reviewer", kind=ActorKind.AGENT, model="claude-opus", sponsor="ana@example.com")
@@ -672,6 +674,39 @@ def test_a_batch_gives_a_column_or_its_paths_a_rule_never_both(
         str(each["reason"].value) for each in plan["skipped"] if each["subject"] == str(city)
     ]
     assert reasons[0].startswith(f"the batch also gives {profile} a rule")
+
+
+def test_a_batch_leaves_a_cut_alone_unless_the_judge_cleared_its_column(
+    client: httpx.Client, refine: Refine
+) -> None:
+    """Shortened text is real text, so accepting everything at once must not wave it through."""
+    phone = ColumnKey(CONTACTS, ColumnName("phone"))
+    for key in (NAME, phone, NOTES):
+        proposes(refine, MAPPER, key, CUT)
+    verdict(refine, phone, Judged.FREE_TEXT)
+    verdict(refine, NOTES, Judged.NONE)
+    plan = accept(client, scope="crm.contacts", dry_run=True)["plan"]
+    assert subjects(plan["proposals"]) == [(str(NOTES), "accept")]
+    reasons = {str(each["subject"].value): each["reason"].value for each in plan["skipped"]}
+    assert reasons[str(NAME)] == (
+        "shortening it keeps real text, and nobody has judged it; decide it on its own"
+    )
+    assert reasons[str(phone)] == (
+        "shortening it keeps real text, and the judge read it as free text; decide it on its own"
+    )
+    assert all(each["why"].value == "needs_handling" for each in plan["skipped"])
+    # What it does accept, it counts among the columns that keep real values.
+    assert plan["proposals"]["keeps_real"].value == 1
+
+
+def test_a_path_in_a_shortened_column_still_waits(client: httpx.Client, refine: Refine) -> None:
+    profile = ColumnKey(CONTACTS, ColumnName("profile"))
+    city = PathKey(profile, "$.city")
+    verdict(refine, city, Judged.PERSON)
+    cut = CUT.model_dump(mode="json", exclude_none=True)
+    call(client, "/changes", str(profile), subject=str(profile), choice=cut)
+    plan = accept(client, scope="crm.contacts", dry_run=True)["plan"]
+    assert (str(city), "needs_handling") in skipped(plan)
 
 
 def test_a_table_left_out_needs_no_handling_for_its_columns(

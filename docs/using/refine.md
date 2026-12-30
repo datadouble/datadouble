@@ -889,7 +889,9 @@ and each proposal it can't simply accept: one of several that compete for
 a channel, one that would replace an accepted decision, a `public_data`
 proposal with no reason given, and a keep a table pattern overrides. A
 column the judge read as personal, or that nobody judged, needs a handling
-chosen, so the batch skips it too. Decisions a person already made stay as
+chosen, so the batch skips it too. It also skips a proposal only to
+[shorten](survey.md#logs) a column the judge didn't clear, since the text it
+keeps is real. Decisions a person already made stay as
 they are.
 
 Before anything is written, the preview counts what each action would do
@@ -1245,6 +1247,7 @@ log:
 | Copy with rows, Copy empty, Don't copy | `keep`, `structure_only`, `exclude` |
 | Fake, Hash, Keep the format, Clean text, Same value, SQL expression, Empty | `fake`, `hash`, `format_preserving`, `scrub`, `fixed`, `expression`, `null` |
 | Keep real, Public data, False alarm | `keep_real`, `public_data`, `false_alarm` |
+| Keep real, shortened | `shorten`, which keeps the start of the real text |
 | A suggestion | A proposal |
 | Outdated | Stale |
 | The settings file | The spec |

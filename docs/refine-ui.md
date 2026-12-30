@@ -72,12 +72,15 @@ table's disposition, a column's handling method and a policy.
 | Real, or Keep real as a choice | method `keep_real`, or no decision |
 | Public data | method `public_data` |
 | False alarm | method `false_alarm` |
+| Real, shortened, or Keep real, shortened as a choice | method `shorten` |
 | Suggest | propose |
 | Synthetic | a stand-in for a value that would be real |
 
 Rules shows **Real**, **Public data** and **False alarm** as three different
 words, although all three keep the real values. A reader needs to know which
-one somebody chose (C7, E10). Stand-in values are always called synthetic.
+one somebody chose (C7, E10). **Real, shortened** starts with **Real** because
+the text it keeps is real, and nobody should take it for protection (decision
+430). Stand-in values are always called synthetic.
 
 ## Layout {#layout}
 
@@ -424,7 +427,8 @@ The methods are a list of choices in three groups:
 - **Replace the values**: Fake, Hash, Keep the format, Clean text, Same
   value, SQL expression;
 - **Remove the values**: Empty;
-- **Keep the real values**: Keep real, Public data, False alarm.
+- **Keep the real values**: Keep real, Public data, False alarm, Keep real,
+  shortened.
 
 Each choice has a hint or an example at its right. The chosen one opens its
 settings under itself. **Try on sample** sits under them and reports how many
@@ -437,7 +441,8 @@ disabled and says why, such as Empty on a required column.
 | Fake | The kind (`faker`), the language (`locale`: the settings file's first, `us` or `gb`), and **Every value is different** (`unique`, columns only) |
 | Hash | The length, 8 to 64, 16 by default |
 | Keep the format | **Keep card numbers valid** (`luhn`) |
-| Clean text | What to remove: email, phone number, credit card, national ID, person, address. At least one |
+| Clean text | What to remove: email, phone number, credit card, national ID, person, address. At least one. On a column, **Shorten it too, to save space** with the characters to keep |
+| Keep real, shortened | A warning that this only saves space and protects no personal data, and the characters to keep, 500 by default. Text columns only |
 | Same value | The type (text, number, true or false) and the value |
 | SQL expression | The expression in the source's own SQL, and an optional condition (`where`). Columns only |
 | Empty, Keep real, False alarm | none |
@@ -457,7 +462,12 @@ column. A lock placed here holds the decision and nothing else.
 
 A JSON column takes a rule only while no path inside it has one, since the
 settings file gives a column one rule or rules for its paths. The choices that
-keep real values stand beside either.
+keep whole real values stand beside either. Keep real, shortened is a rule, so
+it doesn't.
+
+A suggestion to shorten a column that the judge didn't clear has no one-press
+Accept. Its button opens these settings, where the
+warning is (decision 430).
 
 ### Table settings {#table-settings}
 
@@ -466,6 +476,11 @@ keep real values stand beside either.
 - **What should end up in the copy?** Copy with rows, Copy empty or Don't
   copy. The choice is what stands now. A suggestion is named beside its
   choice and never picked, so changing something else here doesn't accept it.
+- **Long text.** Only for a table that looks like a log its long text fills:
+  why, how much of the table is long text, what keeping the first characters
+  saves, and a link to each long column's settings. Under them are the other
+  ways to save space: **Copy empty** above, or recent rows only, in Sizes. If
+  other tables refer to this one, it names them in the warning colour.
 - **Personal data in this table.** Decide column by column, Public data or
   False alarm (C1).
 - **Time column.** The column that says when a row was written, for smaller

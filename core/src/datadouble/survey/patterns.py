@@ -19,6 +19,7 @@ import fnmatch
 from dataclasses import dataclass
 
 from datadouble.resolve import ends_with
+from datadouble.spec import anonymizes
 from datadouble.survey.keys import PatternKey, SubjectKey, TableKey, parent
 from datadouble.survey.model import (
     Channel,
@@ -87,14 +88,16 @@ def _named(state: State, table: TableKey, *, case_sensitive: bool) -> tuple[str,
         ):
             found.append(f"{record.subject} seeds it")
     ruled = sorted(
-        str(record.subject)
+        (str(record.subject), anonymizes(record.choice.rule))
         for record in state.accepted(Channel.HANDLING)
         if isinstance(record.choice, HandlingChoice)
         and record.choice.rule is not None
         and _table_of(record.subject) == table
     )
-    if ruled:
-        found.append(f"a rule anonymizes {', '.join(ruled)}")
+    for private, does in ((True, "anonymizes"), (False, "shortens")):
+        named = ", ".join(subject for subject, protects in ruled if protects is private)
+        if named:
+            found.append(f"a rule {does} {named}")
     own = state.decision(table, Channel.DISPOSITION)
     if (
         own is not None

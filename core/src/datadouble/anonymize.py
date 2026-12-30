@@ -83,6 +83,7 @@ from datadouble.spec import (
     PathsRule,
     ScrubKind,
     ScrubRule,
+    ShortenRule,
 )
 
 if TYPE_CHECKING:
@@ -129,8 +130,14 @@ def _fixed(rule: FixedRule, kind: ColumnKind) -> str:
         raise AnonymizeError(message) from None
 
 
-type ValueRule = FakerRule | HashRule | FormatPreservingRule | FixedRule | ScrubRule | PathsRule
-"""Rules whose replacements are computed here, value by value."""
+type ValueRule = (
+    FakerRule | HashRule | FormatPreservingRule | FixedRule | ScrubRule | PathsRule | ShortenRule
+)
+"""Rules whose replacements can be computed here, value by value.
+
+An engine that can cut text itself applies a ``shorten`` rule without asking for
+replacements. The rest, and a refine session trying the rule, ask here.
+"""
 
 type Models = Callable[[str], Classifier]
 """The span model a scrub rule names, started on first use and kept for the run."""
@@ -277,24 +284,41 @@ class Anonymizer:
         """The replacement ``rule`` gives ``value`` on a given attempt."""
         match rule:
             case FakerRule():
-                return self.fake(rule.faker, value, attempt, rule.locale)
+                made = self.fake(rule.faker, value, attempt, rule.locale)
             case HashRule():
-                return self.hash(value, rule.hash.length, kind, attempt)
+                made = self.hash(value, rule.hash.length, kind, attempt)
             case FormatPreservingRule():
                 luhn = rule.format_preserving.luhn
-                return self.preserve_format(value, luhn=luhn, attempt=attempt)
+                made = self.preserve_format(value, luhn=luhn, attempt=attempt)
             case FixedRule():
-                return _fixed(rule, kind)
+                made = _fixed(rule, kind)
             case ScrubRule():
-                return self.scrub(rule.scrub, value, rule.model)
+                made = self._scrubbed(rule, value)[0]
             case PathsRule():
-                return self.rewrite_json(rule, value)
+                made = self.rewrite_json(rule, value)
+            case ShortenRule():
+                made = value[: rule.shorten.characters]
             case _:
                 assert_never(rule)
+        return made
 
     def scrub(self, kinds: Iterable[ScrubKind], value: str, model: str | None = None) -> str:
         """``value`` with each piece of personal data of ``kinds`` replaced."""
         return self.scrubbed(kinds, value, model)[0]
+
+    def _scrubbed(self, rule: ScrubRule, value: str) -> tuple[str, tuple[Span, ...]]:
+        """What a scrub rule makes of ``value``, with where each fake sits in it.
+
+        The whole text is scrubbed before ``shorten`` cuts it: a cut made first
+        could leave half an email, which no pattern finds. The cut comes before
+        a fake it would split, as :meth:`_fitted`'s does.
+        """
+        text, fakes = self.scrubbed(rule.scrub, value, rule.model)
+        if rule.shorten is None or len(text) <= rule.shorten.characters:
+            return text, fakes
+        end = rule.shorten.characters
+        end = next((start for start, stop in fakes if start < end < stop), end)
+        return text[:end], tuple(span for span in fakes if span[1] <= end)
 
     def scrubbed(
         self, kinds: Iterable[ScrubKind], value: str, model: str | None = None
@@ -580,7 +604,7 @@ class Anonymizer:
                 for attempt in range(_MAX_ATTEMPTS):
                     fakes: tuple[Span, ...] = ()
                     if isinstance(rule, ScrubRule):
-                        replacement, fakes = self.scrubbed(rule.scrub, value, rule.model)
+                        replacement, fakes = self._scrubbed(rule, value)
                     else:
                         replacement = self.replacement(rule, kind, value, attempt)
                     fitted = self._fitted(rule, value, replacement, fakes, limit)

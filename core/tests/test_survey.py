@@ -21,6 +21,10 @@ from datadouble.spec import (
     FakerRule,
     HashOptions,
     HashRule,
+    ScrubKind,
+    ScrubRule,
+    ShortenOptions,
+    ShortenRule,
 )
 from datadouble.survey.keys import CodeKey, ColumnKey, PathKey, SizeKey, SubjectKey, TableKey
 from datadouble.survey.log import (
@@ -941,6 +945,21 @@ def test_an_unknown_actor_only_proposes(survey: Survey) -> None:
             PHONE,
             HandlingChoice(method=Method.FAKE, rule=FakerRule(faker=FakerKind.EMAIL, unique=True)),
             "unique applies to whole columns",
+        ),
+        (
+            PHONE,
+            HandlingChoice(
+                method=Method.SHORTEN, rule=ShortenRule(shorten=ShortenOptions(characters=9))
+            ),
+            "shorten applies to whole columns",
+        ),
+        (
+            PHONE,
+            HandlingChoice(
+                method=Method.SCRUB,
+                rule=ScrubRule(scrub=(ScrubKind.EMAIL,), shorten=ShortenOptions(characters=9)),
+            ),
+            "shorten applies to whole columns",
         ),
     ],
 )

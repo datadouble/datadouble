@@ -684,6 +684,8 @@ test("choices read as a few words", () => {
     [{ channel: "handling", method: "fixed", rule: { fixed: null } }, "Same value (null)"],
     [{ channel: "handling", method: "fixed", rule: { fixed: 0 } }, "Same value (0)"],
     [{ channel: "handling", method: "scrub", rule: { scrub: ["email", "person"] } }, "Clean text (email, person)"],
+    [{ channel: "handling", method: "scrub", rule: { scrub: ["email"], shorten: { characters: 500 } } }, "Clean text (email, then first 500 characters)"],
+    [{ channel: "handling", method: "shorten", rule: { shorten: { characters: 1 } } }, "Real, shortened (first 1 character)"],
     [{ channel: "handling", method: "expression", rule: { expression: "upper(name)" } }, "SQL expression (upper(name))"],
     [{ channel: "handling", method: "expression", rule: { expression: "'x'" }, where: "id > 3" }, "SQL expression ('x' where id > 3)"],
     [{ channel: "handling", method: "hash", rule: { hash: {} } }, "Hash"],
@@ -935,6 +937,8 @@ test("every handling choice survives the form and comes back the same", () => {
     { channel: "handling", method: "hash", rule: { hash: {} } },
     { channel: "handling", method: "hash", rule: { hash: { length: 32 } } },
     { channel: "handling", method: "scrub", rule: { scrub: ["email", "person"] } },
+    { channel: "handling", method: "scrub", rule: { scrub: ["email"], shorten: { characters: 200 } } },
+    { channel: "handling", method: "shorten", rule: { shorten: { characters: 200 } } },
     { channel: "handling", method: "null", rule: { null: {} } },
     { channel: "handling", method: "fixed", rule: { fixed: "n/a" } },
     { channel: "handling", method: "fixed", rule: { fixed: "" } },
@@ -981,6 +985,13 @@ test("a form that is missing something says what", () => {
   }
   assert.deepEqual(blank("hash", { length: "8" }), { choice: { channel: "handling", method: "hash", rule: { hash: { length: 8 } } } });
   assert.match(blank("scrub", { scrub: [] }).error, /at least one kind/);
+  for (const characters of [0, 1.5, "", "x"]) {
+    assert.match(blank("shorten", { characters }).error, /whole number, at least 1/, String(characters));
+    assert.match(blank("scrub", { cut: true, characters }).error, /whole number, at least 1/, String(characters));
+  }
+  assert.deepEqual(blank("shorten"), { choice: { channel: "handling", method: "shorten", rule: { shorten: { characters: 500 } } } });
+  // Unticked, the length says nothing.
+  assert.deepEqual(blank("scrub", { characters: "" }).choice.rule, { scrub: ["email", "phone_number"] });
   assert.match(blank("fixed", { fixedType: "number", fixed: "" }).error, /isn't a number/);
   assert.match(blank("fixed", { fixedType: "number", fixed: "ten" }).error, /isn't a number/);
   assert.match(blank("expression", { expression: "  " }).error, /Write the expression/);
@@ -1666,6 +1677,95 @@ test("a column whose paths have rules takes only a choice that keeps real values
   assert.match(no("hash"), /rules of their own/);
   assert.equal(no("keep_real"), null);
   assert.equal(no("public_data"), null);
+  // Shortening keeps real text, but it is a rule for the whole column all the same.
+  assert.match(no("shorten"), /rules of their own/);
+});
+
+test("only a whole text column can be shortened", () => {
+  const no = (subject) => model.whyNot("shorten", { path: false, nullable: true, ...subject });
+  assert.equal(no({ kind: "text" }), null);
+  assert.equal(no({}), null);
+  assert.match(no({ kind: "json" }), /isn't JSON any more/);
+  assert.match(no({ kind: "integer" }), /Only text/);
+  assert.match(no({ kind: "text", path: true }), /whole column/);
+});
+
+// Long text
+
+const CUT = { channel: "handling", method: "shorten", rule: { shorten: { characters: 500 } } };
+const LOG = {
+  fact: "log",
+  rows: 2000000,
+  bytes: 50000000000,
+  sampled: 1000,
+  share: 0.92,
+  kept: 500,
+  columns: [
+    { column: "trace", characters: 12000, saving: 40000000000 },
+    { column: "payload", characters: 9000, saving: 5000000000, documents: true },
+  ],
+  named: true,
+  time: "happened",
+  referenced_by: [],
+  judged: null,
+};
+
+test("a shortened column counts as real, and its paths still wait", () => {
+  const nodesWith = (handling) =>
+    model.buildTree(
+      [
+        summary("crm.t", "table", null, { decided: { disposition: HUMAN } }),
+        summary("crm.t.body", "column", "crm.t", { decided: { handling: HUMAN }, choices: { handling } }),
+        summary("crm.t.body:$.name", "path", "crm.t.body", { judged: "person" }),
+      ],
+      2,
+    ).nodes;
+  const nodes = nodesWith(CUT);
+  const held = model.held(nodes.get("crm.t.body"));
+  assert.equal(held.real, true);
+  assert.equal(held.text, "Real, shortened (first 500 characters)");
+  assert.deepEqual(nodes.get("crm.t.body:$.name").kept, { judged: "person" });
+  const hashed = nodesWith({ channel: "handling", method: "hash", rule: { hash: {} } });
+  assert.equal(hashed.get("crm.t.body:$.name").kept, null);
+});
+
+test("one press accepts a suggestion to shorten only where the judge found nothing personal", () => {
+  const way = (judged, choice) => {
+    const list = [
+      summary("crm.t", "table", null, { decided: { disposition: HUMAN } }),
+      summary("crm.t.body", "column", "crm.t", { proposals: [choice], ...(judged === null ? {} : { judged }) }),
+    ];
+    return model.agreeWith(model.buildTree(list, 2).nodes.get("crm.t.body"));
+  };
+  const both = { channel: "handling", method: "scrub", rule: { scrub: ["email"], shorten: { characters: 500 } } };
+  assert.deepEqual(way(null, CUT), { act: "open", panel: "settings" });
+  assert.deepEqual(way("free_text", CUT), { act: "open", panel: "settings" });
+  assert.equal(way("none", CUT).act, "accept");
+  assert.equal(way("free_text", both).act, "accept");
+});
+
+test("a log's fact says why, what shortening saves, and who refers to it", () => {
+  assert.equal(
+    model.describeFact(LOG),
+    "named like a log, happened leads an index, no table is known to refer to it, long text is 92% of 50 GB, and keeping the first 500 characters saves about 40 GB",
+  );
+  const referred = { ...LOG, named: false, time: null, referenced_by: ["crm.notes"], judged: true };
+  assert.equal(model.logReasons(referred), "the judge read it as a log");
+  assert.equal(model.logReasons({ ...referred, judged: false }), "the judge read it as something else");
+  // A JSON column can't be cut, so it saves nothing.
+  assert.equal(model.logSaving({ ...LOG, columns: [LOG.columns[1], { column: "x", characters: 1 }] }), 0);
+  const record = (id, fact, contradicted) => ({ id, fact, contradicted });
+  assert.equal(model.logFact([]), null);
+  assert.equal(model.logFact([record(1, LOG), record(3, referred, 4), record(2, { ...LOG, rows: 5 })]).rows, 5);
+  assert.equal(model.logFact([record(1, LOG), record(2, { ...LOG, judged: false })]), null);
+});
+
+test("the preview says which columns were only shortened, and shows them as changed", () => {
+  const words = (method, rule) => model.ruleWords({ name: "x", method, rule });
+  assert.equal(words("shorten", "shorten to 500 characters, not anonymized"), "Real, shortened (first 500 characters)");
+  assert.equal(words("scrub", "scrub `email`, then keep the first 80 characters"), "Clean text (email, then first 80 characters)");
+  const columns = [{ name: "a", method: "shorten", proposed: false }, { name: "b", method: "keep_real", proposed: false }];
+  assert.deepEqual(model.previewColumns(columns, true, "spec").map(({ column }) => column.name), ["a"]);
 });
 
 test("two sizes start alike whatever order their tables are in, and the latest time is found among gaps", () => {

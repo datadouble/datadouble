@@ -61,6 +61,7 @@ from datadouble.spec import (
     NullRule,
     PathRule,
     PathsRule,
+    ShortenRule,
 )
 from datadouble.survey.inquiries import (
     InquiryError,
@@ -407,7 +408,7 @@ them on the real value, as a build does, since nothing of it is left."""
 
 _MADE = (*_WHOLE, FixedRule, FormatPreservingRule)
 """Rules whose output holds nothing of what they read. Others leave some of a stand-in in
-place (``scrub``, ``paths``), or all of it (no rule), so their cells are marked."""
+place (``scrub``, ``paths``, ``shorten``), or all of it (no rule), so their cells are marked."""
 
 
 def _handling(choices: Mapping[SubjectKey, HandlingChoice], column: ColumnKey) -> Handling:
@@ -425,7 +426,7 @@ def _handling(choices: Mapping[SubjectKey, HandlingChoice], column: ColumnKey) -
         if isinstance(subject, PathKey)
         and subject.column == column
         and choice.rule is not None
-        and not isinstance(choice.rule, ExpressionRule)
+        and not isinstance(choice.rule, ExpressionRule | ShortenRule)
     }
     if paths:
         return Handling("paths", PathsRule(paths=paths))

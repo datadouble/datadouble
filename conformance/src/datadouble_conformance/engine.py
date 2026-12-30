@@ -52,6 +52,8 @@ from datadouble.spec import (
     FixedValue,
     ImageFormat,
     NullRule,
+    ShortenOptions,
+    ShortenRule,
     Spec,
     Strategy,
     StrictLevel,
@@ -708,6 +710,38 @@ class EngineConformance:
         for typed, kind in kinds.items():
             held = {_normal(kind, text) for text in restored[str(typed)]}
             assert held == {_normal(kind, _TEXTS[kind])}, f"{typed} holds {held}"
+
+    def test_shortened_text_keeps_its_start(self, harness: EngineHarness, tmp_path: Path) -> None:
+        """A ``shorten`` rule keeps the first characters of each value, as written.
+
+        One build keeps more characters than any value has, so it shows what
+        the other cut. The column is the sample's, in no unique index.
+        """
+        builds = _Builds(harness, tmp_path)
+        sample = builds.sample()
+        column = harness.sample_column
+        lock = builds.lock(sample.working.connection)
+        options = PlanOptions(formats=(_compared_format(harness),))
+        restored: dict[int, set[str]] = {}
+        for characters in (3, 100_000):
+            rule = ShortenRule(shorten=ShortenOptions(characters=characters))
+            anonymize = {
+                table: {
+                    name: rule if _names(table, name, column) else other
+                    for name, other in columns.items()
+                }
+                for table, columns in sample.anonymize.items()
+            }
+            spec = sample.model_copy(update={"anonymize": anonymize})
+            work = f"shorten-{characters}"
+            result = builds.run(spec, lock, work, stages=_BUILD, options=options)
+            if characters == 3:
+                assert not result.failed(), result.verification
+            # The whole addresses are real, so verification may fail; the image is built anyway.
+            found = builds.restored_values(result, result.images[0], [column], work)
+            restored[characters] = found[str(column)]
+        assert max(map(len, restored[100_000])) > 3
+        assert restored[3] == {value[:3] for value in restored[100_000]}
 
     def test_physical_images_carry_accounts(self, harness: EngineHarness, tmp_path: Path) -> None:
         """An engine offering ``accounts`` builds and verifies an image with two of them."""

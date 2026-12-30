@@ -75,6 +75,8 @@ from datadouble.spec import (
     NullRule,
     PathsRule,
     ScrubRule,
+    ShortenRule,
+    shortens,
 )
 from datadouble.survey.examples import too_close
 from datadouble.survey.keys import (
@@ -727,7 +729,14 @@ def _originals(
 
 
 type TriedValueRule = (
-    FakerRule | HashRule | NullRule | FormatPreservingRule | FixedRule | ScrubRule | PathsRule
+    FakerRule
+    | HashRule
+    | NullRule
+    | FormatPreservingRule
+    | FixedRule
+    | ScrubRule
+    | PathsRule
+    | ShortenRule
 )
 """A rule the anonymizer applies value by value, or ``null``."""
 
@@ -746,7 +755,7 @@ def replaced(
     if value is None:
         return None
     applied: ValueRule
-    if path is not None:
+    if path is not None and not isinstance(rule, ShortenRule):
         applied = PathsRule(paths={path: rule})
     elif isinstance(rule, NullRule) or (isinstance(rule, FixedRule) and rule.fixed is None):
         return None
@@ -845,6 +854,9 @@ def try_rule(
         raise InquiryError(message)
     if isinstance(rule, FakerRule) and rule.unique and path is not None:
         message = "unique applies to whole columns, not to values in JSON"
+        raise InquiryError(message)
+    if shortens(rule) and path is not None:
+        message = "shorten applies to whole columns, not to values in JSON"
         raise InquiryError(message)
     outputs = _apply(inside, (table, column, path), rule, where)
     scan = ColumnScan(Detectors(packs(inside.locales)), str(table.name), column.name, {})

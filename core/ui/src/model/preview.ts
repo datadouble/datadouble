@@ -5,7 +5,7 @@
 
 import type { Cell, PreviewColumn } from "../api/types.ts";
 import { KEEPS_REAL } from "./handling.ts";
-import { fakeOf, methodWords } from "./words.ts";
+import { fakeOf, methodWords, plural } from "./words.ts";
 
 // The row preview's grid.
 
@@ -39,10 +39,12 @@ export function ruleWords(column: PreviewColumn): string {
     return `Rules for ${detail?.replaceAll("`", "") ?? "its paths"}`;
   }
   if (detail === undefined) {
-    return methodWords(method);
+    const kept = method === "shorten" ? /\d+/.exec(column.rule)?.[0] : undefined;
+    return kept === undefined ? methodWords(method) : `${methodWords(method)} (first ${plural(Number(kept), "character")})`;
   }
   const said = { fake: fakeOf(detail), scrub: detail.replaceAll("_", " ") }[method] ?? detail;
-  return `${methodWords(method)} (${said})`;
+  const cut = method === "scrub" ? /then keep the first (\d+)/.exec(column.rule)?.[1] : undefined;
+  return `${methodWords(method)} (${said}${cut === undefined ? "" : `, then first ${plural(Number(cut), "character")}`})`;
 }
 
 /** What the preview's note says about the two switches as they stand. */
@@ -117,7 +119,7 @@ export function previewColumns(columns: PreviewColumn[], onlyChanging: boolean, 
   }
   return columns
     .map((column, index) => ({ column, index }))
-    .filter(({ column }) => (rules === "proposals" && column.proposed) || (column.method !== null && column.method !== undefined && !KEEPS_REAL.has(column.method)));
+    .filter(({ column }) => (rules === "proposals" && column.proposed) || (column.method !== null && column.method !== undefined && (!KEEPS_REAL.has(column.method) || column.method === "shorten")));
 }
 
 /** The grid cell an arrow key moves to from `at`, staying inside `rows` × `columns`. */

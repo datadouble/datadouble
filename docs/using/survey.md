@@ -198,6 +198,7 @@ and closes itself. Each finding becomes survey events this way:
 | A rule that fits a column that looks personal | A `handling` decision on the column, or on each JSON path of a `paths` rule |
 | A column that looks personal with no rule that fits | A question about the column |
 | A table nothing is known to have written to for a year | A question about the table |
+| A table that [looks like a log](#logs) its long text fills | A `log` fact on the table, and a proposal to shorten each long column, or a question about its rows |
 | The core-table ranking | A `core` fact on each ranked table and each lookup |
 | A seeded size's estimate at each window | A `seed` fact on the core table |
 | The sizes | An accepted `sizes` decision for `all`, a proposed one for each way to seed from each core table, and a question about them |
@@ -211,7 +212,8 @@ column's facts too. So when an [inquiry](../inquiries.md) later finds something
 different, the decision is flagged stale and its decider asked about it.
 
 The session accepts each decision it proposes, so the specs render with
-them. Every one stays **unreviewed** until a person accepts it again, and a
+them. Two kinds wait for a person instead: the seeded sizes, and proposals to
+shorten text. Every accepted one stays **unreviewed** until a person accepts it again, and a
 refine session lists them that way. The survey's own decisions are a first
 pass, not a review.
 
@@ -450,6 +452,59 @@ the details.
 Either way, the model gets values only inside the boundary and returns only
 kinds and scores. If it can't start, or fails partway, the survey warns,
 lists it among the skipped queries, and carries on with the detectors.
+
+### Logs and long text {#logs}
+
+A few tables often take most of a copy's space: request logs, audit trails,
+message bodies, old versions of a page. Their size is in a few columns of long
+text. The survey looks for them and suggests keeping only the start of that
+text, with a [`shorten` rule](../anonymization.md#shorten).
+
+It measures the lengths of the values it sampled anyway, so nothing extra is
+read. No single sign is enough. Long text has to fill the table:
+
+- columns of long text hold at least half of the table's bytes;
+- keeping the first 500 characters of each value would save at least 100 MB.
+
+And at least two of these have to hold:
+
+- the table's name says so, such as `request_log`, `billing_events`,
+  `page_versions`, `audits` or `order_history`;
+- its [time column](#windows) leads an index;
+- no table is known to refer to it;
+- the judge read it as a log.
+
+A judge that read the table as something else has the last word, and the survey
+then suggests nothing.
+
+What it found becomes a `log` fact on the table, which holds sizes, counts and
+names, and never a value. Then each long column gets a proposal to keep its
+first 500 characters. Its reason gives the signs, the estimated saving, and any
+tables that refer to this one, since people may look a row up from there. It
+also names what would save more: keeping only recent rows, with a
+[size](#sizes), or copying the table empty.
+
+**The survey never accepts these proposals itself.** It accepts its other
+decisions, unreviewed, because they protect people. This one loses text, and
+only the people who use the copy know whether they need it.
+
+**Shortening protects nothing,** and the survey keeps the two questions apart:
+
+- A column that looks personal gets no proposal to shorten it alone. When its
+  rule is a `scrub`, the proposal is that rule with a `shorten` in it, which
+  cleans the whole text before cutting it.
+- A column a spec already shortens is still judged, still counts as one that
+  keeps real values, and still gets a suggestion if it holds personal data.
+- **Accept all** skips a proposal to shorten a column unless the judge cleared
+  it, as `none`, `public_text` or `generated`.
+
+A JSON column can't be cut short and stay JSON. When a log's long text is all in
+columns that can't be cut, the survey asks a question about the table's rows
+instead.
+
+The 500 characters hold an error's message and the first frames of its trace, or
+the start of a request. They are also what a judge reads of a value. A person can
+choose another number.
 
 ### Time columns and windows {#windows}
 

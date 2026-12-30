@@ -175,7 +175,8 @@ def _defaults(
 ) -> frozenset[ColumnName]:
     """The columns of a kept table that keep real values, or have no handling yet.
 
-    A column keeps real values when the spec says nothing of it. A column a
+    A column keeps real values when the spec says nothing of it, and keeps the
+    start of them when the spec only shortens it. A column a
     hook declares it rewrites is handled by the hook, so it isn't one.
     """
     found: set[ColumnName] = set()
@@ -186,7 +187,7 @@ def _defaults(
             current is None
             or (
                 isinstance(current.choice, HandlingChoice)
-                and current.choice.method is Method.KEEP_REAL
+                and current.choice.method in {Method.KEEP_REAL, Method.SHORTEN}
             )
         ):
             found.add(column.name)
@@ -636,6 +637,7 @@ class JudgePass:
         recorder = Recorder(self.refine, profiler.catalog, self.refine.owner.id, model, answering)
         with self.refine.batched():
             recorder.table(profiled, {}, only=target.columns)
+            recorder.long_text(profiled, only=target.columns)
             recorder.handling(gaps, suggestions)
             self.refine.record(
                 InquiryEnded(

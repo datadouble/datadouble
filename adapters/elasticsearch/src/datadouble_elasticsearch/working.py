@@ -31,7 +31,7 @@ from datadouble.files import copy_tree
 from datadouble.fixed import stored
 from datadouble.names import ColumnName, ColumnRef, TableName
 from datadouble.planner import Fixup, Plan, PlannedGroup, PlannedRule
-from datadouble.spec import ExpressionRule, FixedRule, Hook, ImageFormat, NullRule
+from datadouble.spec import ExpressionRule, FixedRule, Hook, ImageFormat, NullRule, ShortenRule
 from datadouble.subset import Edge, EdgeMode
 from datadouble_elasticsearch.client import Client, Document, as_document, as_list, document
 from datadouble_elasticsearch.client import path as request_path
@@ -243,7 +243,7 @@ def typed_fixed(rule: PlannedRule) -> JsonValue:
 
 
 def changer(rule: PlannedRule, mapping: Mapping[str, str]) -> Callable[[object], object]:
-    """What a value rule does to a field: null it, or swap each value for its replacement.
+    """What a value rule does to a field: null it, cut it, or swap each value for its replacement.
 
     A fixed value in a boolean, number or date field replaces every value
     there, whatever its JSON type.
@@ -251,8 +251,11 @@ def changer(rule: PlannedRule, mapping: Mapping[str, str]) -> Callable[[object],
     if isinstance(rule.rule, NullRule):
         return lambda _: None
     fixed = typed_fixed(rule)
+    kept = rule.rule.shorten.characters if isinstance(rule.rule, ShortenRule) else None
 
     def swap(value: object) -> object:
+        if kept is not None:
+            return value[:kept] if isinstance(value, str) else value
         if fixed is not None and as_document(value) is None and value is not None:
             return fixed
         if _replaceable(value) and str(value) in mapping:
@@ -284,7 +287,8 @@ def anonymize(
     """Apply an index's rules: value rules in one rewrite, then each expression."""
     plain = [rule for rule in rules if not isinstance(rule.rule, ExpressionRule)]
     with PointInTime.opened(client, [index]) as pit:
-        mapped = [rule for rule in plain if not isinstance(rule.rule, NullRule)]
+        # The rest need no replacements, so their values are never gathered.
+        mapped = [rule for rule in plain if not isinstance(rule.rule, NullRule | ShortenRule)]
         originals = _originals(pit, index, mapped)
         changers = [
             (
@@ -292,7 +296,7 @@ def anonymize(
                 changer(
                     rule,
                     {}
-                    if isinstance(rule.rule, NullRule)
+                    if rule not in mapped
                     else transformation.mapper(rule, sorted(originals[rule.column.column])),
                 ),
             )

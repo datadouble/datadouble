@@ -19,7 +19,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from datadouble.resolve import ends_with
-from datadouble.spec import ExpressionRule, FakerRule
+from datadouble.spec import ExpressionRule, FakerRule, shortens
 from datadouble.survey.authority import Authority, AuthorityError
 from datadouble.survey.keys import (
     CodeKey,
@@ -361,6 +361,7 @@ _FACT_SUBJECTS: dict[str, tuple[type, ...]] = {
     "time": (TableKey,),
     "core": (TableKey,),
     "seed": (TableKey,),
+    "log": (TableKey,),
 }
 
 _INQUIRY_SUBJECTS: dict[InquiryKind, tuple[type, ...]] = {
@@ -937,6 +938,9 @@ class State:
                 raise RefusedError(message)
             if isinstance(choice.rule, FakerRule) and choice.rule.unique:
                 message = "unique applies to whole columns, not JSON paths"
+                raise RefusedError(message)
+            if shortens(choice.rule):
+                message = "shorten applies to whole columns, not JSON paths"
                 raise RefusedError(message)
 
     def _check_rests_on(self, rests_on: tuple[int, ...]) -> None:

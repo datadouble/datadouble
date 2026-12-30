@@ -26,7 +26,7 @@ import fnmatch
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from datadouble.spec import ExpressionRule, FakerRule
+from datadouble.spec import ExpressionRule, FakerRule, shortens
 from datadouble.survey.keys import ColumnKey, PathKey, PolicyKey, SubjectKey, TableKey
 from datadouble.survey.model import (
     Channel,
@@ -81,7 +81,9 @@ def _takes(choice: PolicyChoice, key: SubjectKey) -> bool:
         return True
     rule = decides.rule
     return isinstance(key, PathKey) and not (
-        isinstance(rule, ExpressionRule) or (isinstance(rule, FakerRule) and rule.unique)
+        isinstance(rule, ExpressionRule)
+        or (isinstance(rule, FakerRule) and rule.unique)
+        or shortens(rule)
     )
 
 
