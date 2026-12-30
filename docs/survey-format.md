@@ -223,8 +223,9 @@ decisions, and only the ones its policy makes.
 | `spec.adopted` | `file`, `digest` | A spec file a new survey started from, by its name, and its hash. Only a person adopts a spec. |
 | `budget.set` | `holder`, `budget` | An actor's [inquiry budget](using/refine.md#budgets), or with no `holder` the default; with no `budget`, the budget goes. Only a person sets one, and it has no subject. |
 | `preview.viewed` | `rules`, `rows` | A person saw `rows` real rows of the subject table in a [row preview](using/refine.md#web-preview), with the rules `none`, `spec` or `proposals`. |
+| `rows.read` | `columns`, `rows`, `grant`, `client_reported` | An agent was sent `rows` [real rows](using/refine.md#agent-rows) of the subject table, in those columns, under that grant. `client_reported` is how the agent's client says its user approved, `asked` or `option`, which the session can't check. |
 | `role.granted` | `holder`, `role`, `within` | A person given a role, in the whole survey or within some subjects. |
-| `agent.granted` | `agent`, `accept`, `lock`, `within` | An agent allowed to accept some kinds of decision, or to place locks, within some subjects. |
+| `agent.granted` | `agent`, `accept`, `lock`, `rows_until`, `within` | An agent allowed to accept some kinds of decision, to place locks, or to read real rows until a time, within some subjects. |
 | `grant.revoked` | `grant` | A role or an agent's grant that no longer holds. |
 | `lock.placed` | `decision`, `policy` | A decision, a subject and all inside it, or a policy, settled. |
 | `lock.lifted` | `lock` | A lock that no longer holds. |
@@ -265,7 +266,8 @@ A `preview.viewed` event records that real values left the session, for a
 person who agreed to see them. It names the table, the rule mode and how
 many rows were shown, and never a value. Only a person writes one, and only
 about a table. It doesn't change the table's version, so a preview never
-makes anyone's write about the table stale.
+makes anyone's write about the table stale. A `rows.read` event does the same
+for rows sent to an agent. Only an agent writes one.
 
 A survey started from hand-written specs begins with a `spec.adopted` event
 for each spec file, written by the session's owner. The owner's
@@ -516,7 +518,10 @@ the columns only. Scopes match a subject's current key.
 An `agent.granted` event names an agent and what it may do there: `accept`
 lists **decision kinds**, each a channel such as `relations`, or a channel
 and a method or disposition, such as `handling/false_alarm` or
-`disposition/exclude`; `lock` lets it place locks. An agent's acceptance
+`disposition/exclude`; `lock` lets it place locks; `rows_until` lets it read
+real rows until that time, or until 7 days after the grant if that is sooner.
+A `session.closed` event ends the reading of real rows for every grant before
+it, and leaves the rest of the grant. An agent's acceptance
 names the agent as `decided_by`, so it stays unreviewed until a person
 accepts the decision again. `grant.revoked` ends either kind of grant.
 

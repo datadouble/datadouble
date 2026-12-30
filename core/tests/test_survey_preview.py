@@ -404,7 +404,7 @@ def test_a_real_view_replays_and_is_refused_from_anyone_but_a_person(
                     rows=1,
                 )
             )
-        with pytest.raises(RefusedError, match="only a table is previewed"):
+        with pytest.raises(RefusedError, match="only a table has rows"):
             reopened.state.check(
                 PreviewViewed(
                     seq=reopened.state.seq + 1,

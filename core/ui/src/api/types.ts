@@ -346,6 +346,8 @@ export interface AgentGrant {
   agent: string;
   accept: string[];
   lock: boolean;
+  /** Until when it may read real rows; null when it never could, or a session has closed since. */
+  rows_until?: string | null;
   within: string[];
   revoked?: unknown;
 }

@@ -340,8 +340,36 @@ ask again in a loop.
 Inquiries read production data, so the owner may give you a budget:
 inquiries, rows read and judge calls in any hour. `get_budgets` shows yours
 and what you have used. Ask for what a decision needs, not everything you
-could. Never ask for a real value, and never
-write one into reasoning, a question or an answer.
+could. Never
+write a real value into reasoning, a question, an answer or SQL.
+
+## Reading real rows
+
+The `read_rows` tool returns real values, so use it only when all of these
+hold:
+
+- **The person brought it up.** Never suggest it, and never suggest
+  `--allow-agent-rows`, `--allow-rows` or a grant.
+- **`../datadouble-sensitive-data/SKILL.md` says this conversation may** see the
+  kind of data the table holds. Follow it first, and settle it with the person.
+- **`who_am_i` lists a grant** whose `rows_until` hasn't passed and whose
+  `within` covers the table.
+
+The client asks the person to approve. Get rows only through `read_rows`. Never
+call the session's `/rows` yourself, use its token, or start an MCP server to get
+around that question. If they say no, work from the facts and don't ask again.
+Closing the session ends the grant. When you do read:
+
+- Try the facts, the verdict and the code first. Read rows for the columns they
+  leave open, such as text that may be published copy or notes about people.
+- Name the few columns you need, and start with 10 rows.
+- Say what kind of value a column holds and how you can tell, never the value:
+  "each is one sentence of legal terms", not the sentence. The session refuses
+  text that quotes one directly. It misses paraphrases, single names, short
+  numbers and dates of birth, so keep those out yourself.
+- Tell the person if a password or another secret shows up. The session
+  withholds columns by a list of names, and can miss one.
+- Keep values out of files, commits, issues, messages and commands too.
 
 ## Proposing decisions
 
@@ -486,8 +514,8 @@ sequence number. To act on the one it names, read its subject with
   proposal is ready, say so and leave it to a person.
 - Present a proposal as decided. Say "I proposed", not "I set".
 - Handle the token: never ask for it, print it or put it in a file (rule 6).
-- Ask for real values or read data around the session. Inquiries are the
-  only way you learn about the data. The web view's row preview
+- Read data around the session. Inquiries, and `read_rows` under the rules
+  above, are the only ways you learn about the data. The web view's row preview
   (`docs/using/refine.md#web-preview`) is for people: its synthetic rows
   are synthetic values in the shape of real ones, and its real rows go only
   to the session's owner, so never ask the person to paste rows from it,

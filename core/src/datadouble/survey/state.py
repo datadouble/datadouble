@@ -91,6 +91,7 @@ from datadouble.survey.model import (
     QuestionAsked,
     QuestionWithdrawn,
     RoleGranted,
+    RowsRead,
     SessionClosed,
     SessionMode,
     SessionOpened,
@@ -688,7 +689,9 @@ class State:
         def applied() -> None:
             change()
             self.seq = event.seq
-            if subject is not None and not isinstance(event, SubjectRenamed | PreviewViewed):
+            if subject is not None and not isinstance(
+                event, SubjectRenamed | PreviewViewed | RowsRead
+            ):
                 self._touch(self.resolve(subject), event.seq)
 
         return applied
@@ -716,6 +719,7 @@ class State:
                 | SpecAdopted()
                 | BudgetSet()
                 | PreviewViewed()
+                | RowsRead()
                 | RoleGranted()
                 | AgentGranted()
                 | GrantRevoked()
@@ -747,6 +751,7 @@ class State:
         | SpecAdopted
         | BudgetSet
         | PreviewViewed
+        | RowsRead
         | RoleGranted
         | AgentGranted
         | GrantRevoked
@@ -758,16 +763,20 @@ class State:
             return self._kept(event)
         if isinstance(event, BudgetSet):
             return self._budget(event)
-        if isinstance(event, PreviewViewed):
+        if isinstance(event, PreviewViewed | RowsRead):
             return self._viewed(event)
         return self._spec(event)
 
     @staticmethod
-    def _viewed(event: PreviewViewed) -> _Change:
+    def _viewed(event: PreviewViewed | RowsRead) -> _Change:
         if not isinstance(event.subject, TableKey):
-            message = f"only a table is previewed, not {event.subject}"
+            message = f"only a table has rows to read, not {event.subject}"
             raise RefusedError(message)
-        if event.actor.kind is not ActorKind.HUMAN:
+        if isinstance(event, RowsRead):
+            if event.actor.kind is not ActorKind.AGENT:
+                message = f"only an agent reads rows on a grant, not {event.actor.id}"
+                raise RefusedError(message)
+        elif event.actor.kind is not ActorKind.HUMAN:
             message = f"only a person views real rows, not {event.actor.id}"
             raise RefusedError(message)
         return _unchanged
@@ -1438,7 +1447,12 @@ class State:
                 f"{running[0].named} is still running; end every inquiry before the session closes"
             )
             raise RefusedError(message)
-        return lambda: setattr(self, "session", None)
+
+        def closed() -> None:
+            self.session = None
+            self.authority.end_rows()
+
+        return closed
 
     def walk(self) -> Iterator[SubjectRecord]:
         """Every subject with history, in key order."""

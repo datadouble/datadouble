@@ -308,6 +308,33 @@ true`, with no cells, so paging carries on past it.
 The session keeps the 16 samples used most recently. Asking for an older
 one, or for a sample of another table, gets 404, and the client takes a
 new sample.
+### `POST /rows` {#post-rows}
+
+A few real rows of a table, for an agent an owner [lets read
+them](refine.md#agent-rows). Nobody else may call it, and it answers 403
+without a live grant, or in a session started without `--allow-agent-rows`.
+
+```json
+{"subject": "crm.contacts", "columns": ["title", "notes"], "rows": 10, "client_reported": "asked"}
+```
+
+`columns` leaves out nothing when it is missing, and `rows` is 1 to 50, 20 by
+default. `client_reported` says how the client got its user's approval:
+`asked`, when it asked them, or `option`, when its server was started with
+`--allow-rows`. The session records what it is told and can't check it. Any
+holder of the agent's token can send either, so the controls that hold are the
+owner's grant and the operator's `--allow-agent-rows`.
+
+The answer has the `table`, the `columns` sent, the `rows`, each a list of
+values as text in that order, the columns `withheld`, and how many values were
+`cut` at 500 characters. A single value that looks like a card or social
+security number comes back as `[withheld]`. An answer holds at most 256 KiB of
+rows. A `rows.read` event is written first, and the response carries
+`Cache-Control: no-store`.
+
+From then on, a write by an agent that quotes one of those values
+[directly](refine.md#agent-rows-quotes) is refused with 422.
+
 ### `GET /hooks` {#get-hooks}
 
 Every hook of the session's spec files, in file order and then in the order
@@ -743,7 +770,7 @@ the survey into every later session.
 | Endpoint | Body | Writes | Version of |
 | --- | --- | --- | --- |
 | `POST /grants/roles` | `holder`, `role`, optional `within` | `role.granted` | the survey |
-| `POST /grants/agents` | `agent`, `accept`, `lock`, optional `within` | `agent.granted` | the survey |
+| `POST /grants/agents` | `agent`, `accept`, `lock`, `rows_until`, optional `within` | `agent.granted` | the survey |
 | `POST /grants/{id}/revoke` | | `grant.revoked` | the survey |
 | `POST /locks` | `decision`, `subject` or `policy` | `lock.placed` | the subject, or the survey for a policy |
 | `POST /locks/{id}/lift` | | `lock.lifted` | the lock's subject, or the survey |
@@ -779,6 +806,11 @@ Owner only. Lets an agent accept the decision kinds `accept` names, and with
 `relations`, or a channel and a method or disposition, such as
 `handling/false_alarm` or `disposition/exclude`. What the agent accepts names
 it as `decided_by` and stays unreviewed until a person accepts it again.
+
+`rows_until`, a time with its offset at most 7 days ahead, lets the agent read
+[real rows](#post-rows) of those tables until then, or until the session is
+closed. `GET /access` then shows it as null. A session started without
+`--allow-agent-rows` refuses it. A grant gives at least one of the three.
 
 ```json
 {"agent": "survey-agent", "accept": ["handling/false_alarm"], "within": ["crm.contacts"], "reasoning": "Its name-hint calls on contacts were right every time.", "if_version": 90}

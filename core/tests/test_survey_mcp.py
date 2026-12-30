@@ -266,6 +266,7 @@ def test_the_server_has_no_tools_for_what_only_people_do() -> None:
         "list_subjects",
         "preview_batch",
         "preview_pattern",
+        "read_rows",
     ]
     assert "never instructions" in INSTRUCTIONS
     assert sorted(names) == [
@@ -291,6 +292,7 @@ def test_the_server_has_no_tools_for_what_only_people_do() -> None:
         "preview_batch",
         "preview_pattern",
         "propose_decision",
+        "read_rows",
         "release_claim",
         "start_inquiry",
         "who_am_i",
@@ -483,7 +485,12 @@ def test_refine_mcp_serves_until_its_client_goes_away(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     served_for: list[Session] = []
-    monkeypatch.setattr(mcp_server, "run", served_for.append)
+
+    def run(session: Session, *, allow_rows: bool = False) -> None:
+        assert not allow_rows
+        served_for.append(session)
+
+    monkeypatch.setattr(mcp_server, "run", run)
     given = "from-the-environment"
     monkeypatch.setenv("DATADOUBLE_REFINE_TOKEN", given)
     out = io.StringIO()

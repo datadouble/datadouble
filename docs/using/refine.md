@@ -1481,8 +1481,9 @@ it on:
 
 - The session must be started with `--allow-real-preview`. Without it, the
   page shows no Real switch, and the session refuses a real preview.
-- Only the session's owner sees real values, never a contributor or an
-  agent.
+- Only the session's owner sees real values in the page, never a contributor
+  or an agent. An agent has [its own way to real rows](#agent-rows), with its
+  own rules.
 - The first time each time the page loads, it asks the owner to tick two
   statements: that the browser and its computer may show personal data from
   this source, and that they will keep it from leaking, through a shared
@@ -1592,6 +1593,125 @@ acceptances do. A person who accepts it again reviews it. The grant is an
 event, `agent.granted`, so it travels with the survey, and the owner revokes
 it with `POST /grants/{id}/revoke`.
 
+### Letting an agent read real rows {#agent-rows}
+
+An agent usually works from counts, shapes and verdicts. Some questions need
+the values themselves, such as whether a text column holds published copy or
+notes about people. If your organization allows the agent's model to see this
+data, you can treat its client as inside the boundary and let it read a few
+real rows. The session enforces two controls:
+
+1. **Whoever runs the session** starts it with `--allow-agent-rows`.
+2. **An owner of the survey** lets one named agent read rows, in the **Access**
+   area or with [`POST /grants/agents`](refine-api.md#post-grants-agents): of
+   which tables, and until when, at most 7 days ahead.
+
+The agent then has the `read_rows` tool. It returns up to 50 sampled rows of
+one table, in the columns it names, with long values cut at 500 characters.
+Each read counts as an inquiry in the agent's [budget](#budgets). It is recorded
+before the rows are sent, as a `rows.read` event: which agent, table and
+columns, and how many rows, never a value.
+
+An owner ends the grant at any moment by revoking it. Closing the session ends
+it too. Restarting the session without closing it doesn't.
+
+#### What the agent's client asks {#agent-rows-client}
+
+The MCP server also asks the person using the client, the first time the agent
+wants rows. A yes holds until the server stops, and a no stops the reading. A
+client that can't ask needs `datadouble refine mcp --allow-rows`, which that
+person starts themselves.
+
+!!! warning
+    This question binds only an agent that can't use its token itself. An agent
+    that can read the client's configuration or run commands can call the
+    session directly and say that a person approved. The log records what the
+    client reported, as `client_reported`, and not that anyone agreed. Rely on
+    the grant and on `--allow-agent-rows`.
+
+Datadouble can't check which model a client uses, or where that model runs. The
+rows also go into the client's own transcripts and logs. Before you grant
+anything, find out both. A client can be set to answer such questions by itself,
+so set it to ask.
+
+#### What is withheld {#agent-rows-withheld}
+
+Some columns stay out whatever anyone grants. The answer names them under
+`withheld`:
+
+- **Binary columns.**
+- **Columns with a verdict** of credential, national ID or payment card, on the
+  column or on a JSON path inside it.
+- **Columns whose name is on the list below,** in any case and with or without
+  a separator, so `apiKey` and `API key` count as `api_key`.
+- **Columns with a value that names something on the list just before giving
+  it,** in the first 500 characters. That covers JSON keys, YAML, hashes and
+  arrays written as text, query strings and XML tags.
+
+These names count anywhere in a longer one, so `password_hash` is withheld:
+
+- **Credentials:** `password`, `passwd`, `passphrase`, `passcode`, `secret`,
+  `token`, `credential`, `cookie`, `session_id`, `two_factor`
+- **Keys:** `api_key`, `access_key`, `private_key`, `signing_key`,
+  `encryption_key`, `session_key`, `ssh_key`, `license_key`
+- **Ways back into an account:** `security_question`, `security_answer`,
+  `secret_question`, `secret_answer`, `recovery_code`, `backup_code`,
+  `verification_code`
+- **Payment cards:** `credit_card`, `debit_card`, `payment_card`; `card` with
+  `number`, `num`, `no`, `code`, `holder`, `expiry` or `exp` after it; `cc` with
+  `number`, `num`, `no` or `exp`
+- **Bank accounts:** `bank_account`, `iban`, `sort_code`; `account` or `routing`
+  with `number`, `num` or `no`
+- **National IDs:** `ssn`, `social_security`, `social_insurance`, `national_id`,
+  `national_insurance`, `national_identity`, `tax_id`, `taxpayer`, `passport`,
+  `driver_license` and `drivers_license`, also spelled `licence`, `aadhaar` and
+  `aadhar`; `identity_card`, and `identity` or `nhs` with `number` or `no`;
+  `nhs_num`
+
+These count only as a word of their own, so `user_pin` is withheld and
+`spinning` isn't: `auth`, `bsn`, `cid`, `cnpj`, `cpf`, `curp`, `cvc`, `cvc2`,
+`cvv`, `cvv2`, `dni`, `ein`, `itin`, `jwt`, `mfa`, `nie`, `nif`, `nin`, `nino`,
+`otp`, `pan`, `pass`, `pesel`, `pin`, `pwd`, `salt`, `sin`, `tin`, `totp`.
+
+A single value that looks like a card or social security number comes back as
+`[withheld]` in any column.
+
+This is a backstop, not a guarantee. A secret in a column with an unusual name,
+or a password in the middle of a sentence, is sent. Grant tables with such text
+with care.
+
+#### Keeping values out of the survey {#agent-rows-quotes}
+
+The survey is committed and shared, so a value in it would leave the boundary
+for good. The session remembers what it sent while it runs, and refuses an
+agent's reasoning, question, answer, note, SQL or new subject name that quotes
+it directly. These count as quotes:
+
+- an email address
+- a number of six or more digits, however it is grouped, and a code with five or
+  more digits, such as `INV-20391`
+- two to four capitalized words in a row, such as a person's full name, or two
+  of them
+- five words in a row, unless nearly all of them are common
+- the whole value of a column or JSON key that holds a first name, last name,
+  user name or address, by its name or the judge's verdict
+
+Ordinary text has to pass, so the check lets these through:
+
+- common words, dates and shorter numbers
+- names of tables, columns and people the survey already holds
+- a value that repeats in a column with few different values, such as a status
+
+The check is for slips. It doesn't catch:
+
+- a paraphrase or a translation
+- a single name from a column that nothing marks as holding names, or a full
+  name written in lower case there
+- a date of birth, a five-digit postcode or another short number
+- a name that repeats, such as an account manager's, in a column with few
+  different values
+- values sent before the session last restarted
+
 ### The MCP server {#mcp-server}
 
 `datadouble refine mcp` is an [MCP](https://modelcontextprotocol.io) server
@@ -1656,6 +1776,7 @@ The server has one tool per thing a contributor may do:
 | `preview_pattern` | `GET /patterns/preview?glob=GLOB` |
 | `list_hooks` | `GET /hooks` |
 | `list_core_tables` | `GET /core` |
+| `read_rows` | `POST /rows`, where the session and an owner [allow it](#agent-rows) |
 
 Each tool returns the API's JSON as it is, and each write takes
 `reasoning` and `if_version` as the API does. A few things about it aren't
