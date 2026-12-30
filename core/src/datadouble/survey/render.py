@@ -1373,18 +1373,18 @@ def _listed_name(subject: TableKey | PatternKey) -> str:
 
 
 def _relations(state: State) -> tuple[Item, ...]:
-    items: list[Item] = []
-    for record in state.accepted(Channel.RELATIONS):
-        subject, choice = record.subject, record.choice
-        if (
-            not isinstance(subject, ColumnKey)
-            or not isinstance(choice, RelationsChoice)
-            or choice.parent is None
-        ):
-            continue
-        value: dict[str, JsonValue] = {} if choice.when is None else {"when": choice.when}
-        name = virtual_name(subject, choice.parent)
-        items.append(Item(name, value, (_line(record),), subject, told=_told(record)))
+    items = [
+        Item(
+            virtual_name(record.subject, target),
+            {} if when is None else {"when": when},
+            (_line(record),),
+            record.subject,
+            told=_told(record),
+        )
+        for record in state.accepted(Channel.RELATIONS)
+        if isinstance(record.subject, ColumnKey) and isinstance(record.choice, RelationsChoice)
+        for target, when in record.choice.references
+    ]
     return tuple(sorted(items, key=lambda item: str(item.key)))
 
 

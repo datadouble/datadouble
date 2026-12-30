@@ -9,7 +9,7 @@ import { ATTENTION, type Changed, type Filters, ORDER, type StatusId } from "./t
 // and the filters, so a link opens the same view. It never holds a token, and
 // never turns on real values.
 
-export const AREAS = ["schemas", "patterns", "sizes", "sources", "code", "hooks", "access", "changes"] as const;
+export const AREAS = ["schemas", "patterns", "sizes", "sources", "hooks", "access", "changes"] as const;
 export type Area = (typeof AREAS)[number];
 export const TABS = ["rules", "preview", "connections"] as const;
 export type Tab = (typeof TABS)[number];

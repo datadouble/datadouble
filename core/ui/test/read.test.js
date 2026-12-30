@@ -59,13 +59,13 @@ test("open details are read again, following a rename and dropping what has gone
 test("an endpoint the session doesn't serve reads as null", async () => {
   const { get } = server({
     hooks: [{ hook: "hooks/mask.sql" }],
-    code: new ApiError(404, { error: "not_found" }),
+    policies: new ApiError(404, { error: "not_found" }),
     assistant: new ApiError(405, { error: "method_not_allowed" }),
     budget: new ApiError(500, { error: "internal" }),
     access: new ApiError(401, { error: "unauthorized" }),
   });
   assert.deepEqual(await optional(get, "hooks"), [{ hook: "hooks/mask.sql" }]);
-  assert.equal(await optional(get, "code"), null);
+  assert.equal(await optional(get, "policies"), null);
   assert.equal(await optional(get, "assistant"), null);
   await assert.rejects(optional(get, "budget"), (error) => error.status === 500);
   await assert.rejects(optional(get, "access"), (error) => error.status === 401);

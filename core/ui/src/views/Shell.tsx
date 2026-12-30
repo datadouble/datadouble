@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: MIT
  */
 
-import { CloseOutlined, CodeOutlined, ConsoleSqlOutlined, DatabaseOutlined, FilterOutlined, LogoutOutlined, TableOutlined, TeamOutlined, UndoOutlined } from "@ant-design/icons";
+import { CloseOutlined, ConsoleSqlOutlined, DatabaseOutlined, FilterOutlined, LogoutOutlined, TableOutlined, TeamOutlined, UndoOutlined } from "@ant-design/icons";
 import { Button, Dropdown, Tooltip } from "antd";
 import { type ReactElement, useEffect, useRef, useState } from "react";
 import { waiting, ATTENTION } from "../model/tree.ts";
@@ -26,9 +26,6 @@ function groups(store: Store): { title: string; items: Item[] }[] {
   const tally = store.tree?.root.tally ?? {};
   const hooks = store.hooks?.filter((hook) => hook.check === "writes_undeclared" || hook.proposals?.some((proposal) => proposal.state === "open")).length ?? 0;
   const setup: Item[] = [{ area: "sources", label: "Sources", icon: <DatabaseOutlined />, count: (store.survey?.sources ?? []).filter((source) => source.variables.some((each) => !each.set)).length, help: "with a connection variable that isn't set" }];
-  if (store.code !== null || Object.keys(store.survey?.code ?? {}).length > 0) {
-    setup.push({ area: "code", label: "Code", icon: <CodeOutlined />, count: others("code") + (store.code?.coverage.excluded_used.length ?? 0), help: "code bases that wait, and tables left out that some code uses" });
-  }
   if (store.hooks !== null && store.hooks.length > 0) {
     setup.push({ area: "hooks", label: "Hooks", icon: <ConsoleSqlOutlined />, count: hooks, help: "that write columns they don't declare, or could be rules" });
   }

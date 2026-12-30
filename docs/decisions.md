@@ -2945,6 +2945,8 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 
 ### 220. A refine session reads hooks with sqlglot, and proposes constant updates as rules {#decision-220}
 
+*Amended by [decision 426](#decision-426): the parser reads only hooks.*
+
 **Decided:** A refine session parses the spec files' hooks with [sqlglot](https://github.com/tobymao/sqlglot) in the source engine's dialect, checks each `after_transform` hook against its `rewrites`, and proposes a column rule for each statement that sets one column of one table to one constant. The [refine session](using/refine.md#hooks) page documents it.
 
 - **sqlglot, a pure Python parser.** It reads the dialects Datadouble's SQL engines speak (PostgreSQL, MySQL, SQL Server and Oracle), has no native code and no dependencies of its own, and gives a syntax tree to walk for the tables and columns a statement writes and uses. Each engine names its dialect as a capability, `sql_dialect`.
@@ -2958,6 +2960,8 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 **Why:** A hook is SQL Datadouble runs without seeing into, and its `rewrites` list is taken on trust. A parser that knows the dialects can check that list cheaply and point people at what it can't read, instead of at every hook. A constant update in a hook is a column rule written where `verify` and the survey can't see it; proposing the rule moves it into the open without anyone rewriting the spec by hand. Writing the parser ourselves would mean a grammar per dialect; sqlglot is maintained, pure Python and covers them.
 
 ### 221. A code base is added by location, and the session scans it {#decision-221}
+
+*Superseded by [decision 426](#decision-426).*
 
 **Decided:** An owner adds a code base to a refine session by git URL or by a directory on the session's server, with an optional ref, paths and the name of an environment variable holding a token. The session clones or reads it, finds the SQL in it, and records each table and column use as a `code_use` fact. The [refine session](using/refine.md#code) page documents it.
 
@@ -3315,6 +3319,21 @@ Hand-written components with the new look were the alternative. They would have 
 After a judge pass, every column has a verdict and a suggestion, so the assistant panel had little left to do.
 
 Amends [decision 307](#decision-307).
+
+### 426. Agents read the application's code, and sessions don't {#decision-426}
+
+**Decided:** A refine session no longer adds, scans or lists code bases. A coding agent reads the application's code where it is checked out, and proposes what it finds through the MCP server or the API. [What the application's code says](using/refine.md#code) documents it.
+
+- **A citation needs no registration.** Evidence names a repository, a commit, a path and a line. The session records it and can't check it, and a reviewer can open it.
+- **A `relations` choice can hold several parents.** Each has the `when` condition that picks its rows, so one decision holds a whole polymorphic reference. Two proposals on one column would compete, since a subject has one decision a channel. A single parent keeps its old form.
+- **Older surveys still open.** `code.*` events and `code_use` facts stay valid in a log and replay as before. A session writes no new ones, and they aren't changes anyone can undo.
+- **The skill carries the method.** `datadouble-refine` tells an agent how to find references in code, check them with an inquiry, and say which code it read.
+
+**Why:** The scan read only plain SQL, so it missed what an ORM does, which is most of what an application does. No model read the code. A polymorphic reference is declared in a model class, and the scan could never find one. A coding agent already has the repository, its history and the tools to search it, and the person's leave to read it. The session would need its own clone, its own credentials and a model able to read code, all inside the privacy boundary.
+
+What is lost is a repeatable scan. An agent may miss things, so it says which code it covered, and a person still decides.
+
+Supersedes [decision 221](#decision-221). Amends [decision 220](#decision-220), whose parser now reads only hooks, and the roles of [decision 199](#decision-199).
 
 ## Open
 

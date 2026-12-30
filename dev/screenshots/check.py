@@ -102,7 +102,6 @@ WALK: list[tuple[str, list[Step]]] = [
     ),
     ("patterns", [("open", "area=patterns"), ("wait", ".area")]),
     ("sources", [("open", "area=sources"), ("wait", "text=SHOP_DSN")]),
-    ("code", [("open", "area=code"), ("wait", "text=shop-web")]),
     ("hooks", [("open", "area=hooks"), ("wait", "text=tidy events")]),
     ("access", [("open", "area=access"), ("wait", "text=Budgets")]),
     ("changes", [("open", "area=changes"), ("wait", button("Undo"))]),

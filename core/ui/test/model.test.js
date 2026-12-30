@@ -582,7 +582,8 @@ test("a hash with unknown values falls back to the defaults", () => {
   assert.equal(view.changed, "all");
   assert.deepEqual(view.show, ["stale"]);
   assert.equal(view.subject, null);
-  assert.deepEqual(model.parseHash("area=code").area, "code");
+  // A link to an area that is gone opens the tables.
+  assert.equal(model.parseHash("area=code").area, "schemas");
   assert.equal(model.parseHash("#s=..").subject, null);
   assert.equal(model.parseHash("#s=crm.contacts").subject, "crm.contacts");
 });
@@ -753,7 +754,7 @@ test("an example's check says how many values it was checked against and how man
   assert.equal(model.describeCheck({ checked: 7, rejected: 1 }), "(checked against 7 sampled values, 1 earlier example dropped as too close)");
 });
 
-test("the newest live verdict is found, and the code that uses the subject", () => {
+test("the newest live verdict is found", () => {
   const records = [
     { id: 1, contradicted: false, fact: { fact: "structure", kind: "text", type: "text", nullable: true } },
     { id: 2, contradicted: false, fact: { fact: "shape", sampled: 10, nulls: 1, signals: { email: 9 } } },
@@ -771,15 +772,6 @@ test("the newest live verdict is found, and the code that uses the subject", () 
   assert.equal(model.latestVerdict(records).id, 7);
   assert.equal(model.latestVerdict(records.filter((record) => record.id !== 7 && record.id !== 3)), null);
   assert.equal(model.latestVerdict([]), null);
-  assert.deepEqual(model.codeUses(records), [
-    {
-      code: "code/web@abc",
-      files: [
-        { path: "app.rb", uses: [{ line: 3, use: "read" }, { line: 9, use: "write" }] },
-        { path: "lib.rb", uses: [{ line: null, use: "read" }] },
-      ],
-    },
-  ]);
 });
 
 test("every event reads as who did what, never as a number", () => {
@@ -814,8 +806,8 @@ test("evidence, actors and times read as words", () => {
   assert.deepEqual(model.describeEvidence({ event: 4 }, context), { text: "ana@example.com accepted Fake (email address)", title: "event 4" });
   assert.deepEqual(model.describeEvidence({ event: 2 }, context), { text: "the judge read free text", title: "fact 2" });
   assert.deepEqual(model.describeEvidence({ event: 9 }), { text: "something recorded elsewhere in the survey", title: "event 9" });
-  assert.equal(model.describeEvidence({ code: "code/web@abc", path: "a.rb", line: 2 }).text, "code/web@abc a.rb:2");
-  assert.equal(model.describeEvidence({ code: "code/web@abc", path: "a.rb" }).text, "code/web@abc a.rb");
+  assert.equal(model.describeEvidence({ code: "code/web@abc", path: "a.rb", line: 2 }).text, "a.rb:2 in web at abc");
+  assert.equal(model.describeEvidence({ code: "code/web@abc", path: "a.rb" }).text, "a.rb in web at abc");
   assert.equal(model.describeEvidence({ scan: "email", found: 3 }).text, "scan email, 3 found");
   assert.equal(model.describeEvidence({ scan: "email" }).text, "scan email");
   assert.equal(model.describeEvidence({ hook: "UPDATE t SET a = 1" }).text, "the hook statement UPDATE t SET a = 1");
@@ -895,10 +887,6 @@ test("a change says what it did, what it replaced and what undo does", () => {
     text: 'Made the policy "Vendors are companies", which decides False alarm on crm.vendors.*',
     note: "Undo leaves what it decided Outdated",
   });
-  // A code base's change has no choice to describe.
-  const code = (kind) => model.describeChange({ kind, subject: "code/app@abc123", channel: null, choice: null, before: "absent", replaced: null });
-  assert.deepEqual(code("add_code"), { text: "Added the code base code/app@abc123", note: "Undo takes it out again, with its uses" });
-  assert.deepEqual(code("remove_code"), { text: "Removed the code base code/app@abc123", note: "Undo puts it back, with its uses" });
 });
 
 // Following the session
@@ -1181,24 +1169,21 @@ test("dead tables are offered as patterns only when the glob matches nothing ali
     table("temp_a", "2024-01-01T00:00:00Z"),
     table("temp_b", "2024-01-01T00:00:00Z"),
     table("temp_c", "2026-11-01T00:00:00Z"),
-    table("log_one", "2024-01-01T00:00:00Z"),
-    table("log_two", "2024-01-01T00:00:00Z"),
     table("orders", "2026-12-01T00:00:00Z"),
     table("never", null),
   ];
-  const used = new Set(["crm.log_two"]);
-  assert.deepEqual(model.deadPatterns(tables, used, cutoff), [
+  assert.deepEqual(model.deadPatterns(tables, cutoff), [
     { glob: "*_bak", tables: ["crm.contacts_bak", "crm.orders_bak"], newest: "2024-02-01T00:00:00Z" },
     { glob: "audit_*", tables: ["crm.audit_2019", "crm.audit_2020"], newest: "2025-03-01T00:00:00Z" },
   ]);
   // A table goes in one pattern only: the larger group takes it.
   const overlapping = [...tables, table("audit_bak", "2024-03-01T00:00:00Z")];
   assert.deepEqual(
-    model.deadPatterns(overlapping, used, cutoff).map((group) => [group.glob, group.tables.length]),
+    model.deadPatterns(overlapping, cutoff).map((group) => [group.glob, group.tables.length]),
     [["*_bak", 3]],
   );
   // A table a pattern already covers is not offered again.
-  assert.deepEqual(model.deadPatterns([table("x_1", "2024-01-01", { covered: { glob: "x_*" } }), table("x_2", "2024-01-01")], new Set(), cutoff), []);
+  assert.deepEqual(model.deadPatterns([table("x_1", "2024-01-01", { covered: { glob: "x_*" } }), table("x_2", "2024-01-01")], cutoff), []);
 });
 
 test("a size copies its own seeds over those of the sizes it extends", () => {

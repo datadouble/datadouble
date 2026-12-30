@@ -79,7 +79,8 @@ names that thing in a form a person can read and type.
 
 A size is one of the specs the survey renders, such as the `qa` size of the
 `crm` pipeline. A code base is a repository whose code uses the source, at
-one revision. A table pattern is a glob a spec's `exclude.tables` or
+one revision. A decision's evidence cites it, and it needn't be recorded
+anywhere first. A table pattern is a glob a spec's `exclude.tables` or
 `structure_only` lists, such as `"tmp_*"` or `"TABLE *"`, written after the
 prefix exactly as the spec writes it, spaces and all. It matches tables as a
 build matches them, part by part from the right, and with the spec's
@@ -125,8 +126,7 @@ use it again: after `crm.contacts` becomes `crm.people`, `crm.people` can
 become `crm.contacts` once more. Renaming to a key ends every alias at that
 key or inside it. So if the column `crm.people.x` became `crm.users.z`, and
 then the table `crm.old` becomes `crm.people`, the key `crm.people.x` names
-the column that came from `crm.old.x`, not `crm.users.z`. A code base doesn't take renames; it moves to a new revision with
-`code.updated`.
+the column that came from `crm.old.x`, not `crm.users.z`. A code base doesn't take renames.
 
 ## Events {#events}
 
@@ -150,7 +150,7 @@ The envelope has these fields:
   to the choice itself; the API still asks a proposal made on its own for
   one.
 - `evidence`, a list of what supports it: another event (`{"event": 40}`), a
-  place in a code base (`{"code": "code/web-app@4f2a1c", "path":
+  place in a repository at a commit (`{"code": "code/web-app@4f2a1c", "path":
   "app/models/contact.rb", "line": 12}`), a PII scan finding (`{"scan":
   "email", "found": 3}`), which names the detector and how many values it
   matched, never the values, or a statement of a hook in the spec files
@@ -212,9 +212,9 @@ decisions, and only the ones its policy makes.
 | `question.asked` | `question`, `to`, `about` | A question, perhaps for one actor, perhaps about facts and decisions. |
 | `question.answered` | `question`, `answer` | An open question's answer. |
 | `question.withdrawn` | `question` | An open question no longer needed. |
-| `code.added` | `location`, `ref`, `paths`, `credentials`, `pinned` | A code base at the subject's revision, and where it lives. |
-| `code.updated` | `previous` | A code base moved from revision `previous` to the subject's. |
-| `code.removed` | | A code base taken out of the survey, at the subject's revision. |
+| `code.added` | `location`, `ref`, `paths`, `credentials`, `pinned` | Earlier versions only: a code base a session scanned, at the subject's revision, and where it lives. |
+| `code.updated` | `previous` | Earlier versions only: a code base moved from revision `previous` to the subject's. |
+| `code.removed` | | Earlier versions only: a code base taken out of the survey, at the subject's revision. |
 | `inquiry.asked` | `inquiry` and its parameters | An [inquiry](inquiries.md) about the subject, started. |
 | `inquiry.ended` | `inquiry`, `outcome`, `facts`, `error` | An inquiry `answered` with `facts`, `failed` with an `error`, or `interrupted`. |
 | `session.opened` | `mode`, `owner` | A session of mode `survey` or `refine`, and the person who started it. |
@@ -229,16 +229,14 @@ decisions, and only the ones its policy makes.
 | `lock.placed` | `decision`, `policy` | A decision, a subject and all inside it, or a policy, settled. |
 | `lock.lifted` | `lock` | A lock that no longer holds. |
 
-A code base's `location` is a git URL or a directory on the session's server.
-`ref` is the branch, tag or commit a scan reads, and `paths` the
-directories it reads, with a leading `!` to leave one out, as in
-`["app/", "lib/", "!spec/"]`. `credentials` is the *name* of an environment
-variable on the server that holds a token for the URL, never the token.
-`pinned` says what the revision is: `commit`, a git commit, or `files`, a
-hash of the files of a directory that isn't a git checkout. All five are
-missing from a code base an agent recorded by revision alone, which a
-session can't scan. Only the current revision of a code base can be
-removed, and once removed, the name can be added again.
+Sessions up to version 0.4 scanned the application's code and wrote the
+`code.*` events and `code_use` facts. Newer sessions read them in older surveys
+and write none ([decision 426](decisions.md#decision-426)). In those events,
+`location` is a git URL or a directory on the session's server, `ref` the
+branch, tag or commit a scan read, and `paths` the directories it read.
+`credentials` is the *name* of an environment variable that held a token, never
+the token. `pinned` says what the revision is: `commit`, a git commit, or
+`files`, a hash of the files.
 
 Facts, decisions and questions are named by the sequence number of the event
 that created them. So `rests_on: [40, 51]` points at whatever events 40 and 51
@@ -299,7 +297,7 @@ which kind it is:
 | `time` | table | The table's time column: whether it is `indexed`, whether it is `named` like a time, and its `newest` value. |
 | `core` | table | The table's `role` in the core-table ranking (`root`, `candidate`, `lookup` or `none`), its `rank`, the `tables` and `rows` that descend from it and their `share` of all rows, how many tables refer to a lookup (`referenced_by`), the child edges it follows `down`, its `busiest` child with a time column, and the tables `attached` to its tree through references a copy can't follow down. |
 | `seed` | table | An estimate of a size seeded from the subject, a core table: how it is seeded (`own` or `child`), the seeded `table`, its time `column`, the window in `days` and its `condition`, the core-table rows it `selected`, the `rows` and `bytes` of the whole copy, and whether the numbers are `estimated`. |
-| `code_use` | table, column, JSON path | A place in a code base that reads, writes, filters on or joins on the subject. |
+| `code_use` | table, column, JSON path | Earlier versions only: a place in a code base that reads, writes, filters on or joins on the subject. |
 | `rule_trial` | column, JSON path | A rule tried on sampled values without a build, and the problems it would hit, as counts: errors by kind, PII scan findings left, outputs too long, of the wrong type or with characters the column's character set can't store. |
 
 The value classes, detectors and verdict kinds are the ones
@@ -324,7 +322,7 @@ current decision.
 | `sizes` | size | The size's `seeds`, the size it `extends`, if it only narrows another, and the edges it `follow`s down, if any. |
 | `disposition` | table, table pattern | `keep`, `structure_only` or `exclude`. A pattern's `keep` means no spec lists it. |
 | `handling` | column, JSON path | A `method`, its `rule`, and an optional `where` condition. |
-| `relations` | column | The column it references, and an optional `when` condition; or none. |
+| `relations` | column | The column it references as `parent`, and an optional `when` condition; or `parents`, two or more of them for a polymorphic column, each with its `when`; or none. |
 | `time` | table | The table's time `column`, which seeded sizes select rows by; or none. |
 | `policy` | policy | A `statement` in plain words, a `selector`, and the handling or disposition it `decides`. |
 
@@ -543,7 +541,7 @@ written. The state holds:
 - the open questions, the stale decisions, and counts of what is unresolved:
   proposed decisions, stale decisions, open questions, unreviewed decisions
   and adopted decisions nobody has confirmed;
-- each code base's current revision, the open session, and the last
+- each code base's last revision, in an older survey, the open session, and the last
   rendering of each spec;
 - the role grants, agents' grants and locks, with those revoked or lifted.
 

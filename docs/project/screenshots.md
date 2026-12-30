@@ -50,12 +50,10 @@ spec for the pipeline `shop` with the source `app` and the connection
 variable `SHOP_DSN`, and runs `datadouble survey` on it with the stand-in
 judge, as the owner `ana`. The spec has one `after_transform` hook that
 rewrites a column it doesn't declare, `UPDATE events SET ip_address =
-'0.0.0.0'`, for the Hooks area. A small git repository of the shop's
-queries, at `/tmp/datadouble-demo/shop-web` while the generator runs, is
-the code base the Code area shows.
+'0.0.0.0'`, for the Hooks area.
 
 Then it serves a refine session with `--allow-real-preview`, and adds what
-people and an agent would have done since the survey: the code base; an
+people and an agent would have done since the survey: an
 agent's proposals to keep `customers` and `vendors`, to keep `customers.id`
 and `customers.created_at` real, and to fake `$.user.email` in
 `events.payload`; and a few changes by the owner, the last of which changes
@@ -81,7 +79,6 @@ of 1440 pixels, in the light color scheme.
 | `table-settings.png` | Settings of the table `vendors` | The three dispositions, and Public data for the whole table with its reason |
 | `connections.png` | The Connections tab of `orders` | The tables it refers to on the left and those that refer to it on the right |
 | `table-patterns.png` | Table patterns, after typing `tmp_*` with **Don't copy** | The tables the glob would match, listed under the field |
-| `code.png` | Code, with one code base scanned | Its location, pinned commit, paths and uses, and the two lists of tables under it |
 | `column-settings.png` | Settings of `customers.email` | The ten methods in three groups, with Fake chosen and its settings under it |
 | `column-change.gif` | Settings of `customers.notes`, choosing a method | **Clean text** picked, its settings, and what **Try on sample** reports |
 | `column-public-data.png` | Settings of `vendors.contact_phone` | **Public data** chosen, and the reason it requires |

@@ -236,7 +236,9 @@ A choice is one of:
 - {{"channel": "disposition", "disposition": one of
   {_names([d.value for d in Disposition])}}} for a table.
 - {{"channel": "relations", "parent": COLUMN_KEY or null}} for a column that
-  references another.
+  references another. When it references one of several tables, give
+  {{"channel": "relations", "parents": [{{"parent": COLUMN_KEY, "when": SQL}}, ...]}}
+  instead, each with the condition its rows match.
 - {{"channel": "time", "column": COLUMN or null}} for a table: the column
   that says when its rows were written, which seeds by time use.
 
@@ -407,7 +409,7 @@ def _change(state: State, change: Change) -> JsonValue:
         "id": change.id,
         "kind": str(change.kind),
         "subject": str(subject),
-        "channel": None if channel is None else str(channel),
+        "channel": str(channel),
         "choice": None if decision is None else _json(decision.choice),
         "undone": change.undone is not None,
     }

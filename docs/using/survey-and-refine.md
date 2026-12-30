@@ -222,13 +222,11 @@ The page uses plainer words than the spec does. It says **Don't copy** for
 | Table patterns | Globs such as `tmp_*` that leave tables out or copy them empty | Patterns that wait |
 | Sizes | Each size of copy, what it is built on, its window and where it starts | Sizes that wait, plus open questions about the whole survey |
 | Sources | Each source and the names of its connection variables, never their values | Sources with a variable that isn't set |
-| Code | The code bases that use the source, and what their code reads | Code bases that wait, plus tables that aren't copied but some code uses |
 | Hooks | The scripts the specs run during a build. Read-only | Hooks that write undeclared columns, or whose statements could be rules |
 | Access | Claims, budgets, roles, agents' grants, locks and policies | None |
 | My changes | Every change you made in this session | Those you can still undo |
 
-**Code** and **Hooks** appear when the session has code bases or the specs
-have hooks. **Sign out** is behind your name at the bottom. The rest of this
+**Hooks** appears when the specs have hooks. **Sign out** is behind your name at the bottom. The rest of this
 section describes Schemas. Sections 5 to 9 cover the other areas.
 
 ### Tree and statuses {#tree}
@@ -390,30 +388,22 @@ change those decisions first. Removing a pattern asks a question on each table
 it covered that has no disposition of its own, so none is left undecided.
 
 Under **Unused tables**, **Look for them** finds groups of tables with no write
-in a number of days and no use in any code base, and **Suggest** suggests a
-pattern for each.
+in a number of days, and **Suggest** suggests a pattern for each. Check first
+that the application no longer uses them.
 
 ### What the code uses {#code}
 
-The best evidence that a table is needed is code that reads it. In Code, an
-owner adds the application's code base by its git URL or by a directory on
-the session's server, with a branch, tag or commit, and the paths to scan. A
-private repository needs a token: give the name of the server variable that
-holds it, never the token. The session scans the code, pins the code base to
-the commit it scanned, and records each place the code uses a table or column
-as a fact on it.
-
-<figure markdown="span">
-  ![The Code area with one code base: its location, pinned commit, paths and uses, and below it the tables that are not copied but used, and copied but not used](../assets/refine/code.png)
-  <figcaption>Read the two lists under the code base: tables some code uses that the copy leaves out, and tables the copy holds that no code reads.</figcaption>
-</figure>
+The best evidence that a table is needed is code that reads it, and some
+references between tables are written only in code. Give a coding agent the
+application's repository and [connect it to the session](refine.md#mcp). Ask it
+to look for the tables the code uses and for references the database doesn't
+declare. It suggests decisions that cite the file, line and commit it read, and
+you review them like any other suggestion.
+[What the application's code says](refine.md#code) has the details.
 
 Code can prove a table is used. It can't prove a table is unused, since
-another program may read the same database, so treat the second list as
-candidates and check them with the people who own the tables. A table's name in
-either list opens it. **Rescan** reads
-the code base again at its ref's newest commit. Adding or removing a code base
-is a change the owner can undo like any other. A rescan isn't.
+another program may read the same database. Check those with the people who own
+the tables.
 
 ## 6. Decide the columns {#columns}
 

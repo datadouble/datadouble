@@ -10,7 +10,7 @@ import { Access } from "./views/Access.tsx";
 import { Changes } from "./views/Changes.tsx";
 import { Patterns } from "./views/Patterns.tsx";
 import { Schemas } from "./views/Schemas.tsx";
-import { Code, Hooks, Sources } from "./views/Setup.tsx";
+import { Hooks, Sources } from "./views/Setup.tsx";
 import { Sidebar, SignIn, StatusBar, Toast } from "./views/Shell.tsx";
 import { Sizes } from "./views/Sizes.tsx";
 import type { Room } from "./parts/layout.tsx";
@@ -26,8 +26,6 @@ function areaView(area: Area, room: Room): ReactElement {
       return <Sizes room={room} />;
     case "sources":
       return <Sources />;
-    case "code":
-      return <Code />;
     case "hooks":
       return <Hooks />;
     case "access":

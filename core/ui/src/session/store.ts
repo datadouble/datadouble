@@ -6,7 +6,7 @@
 import { createContext, useContext, useState, useSyncExternalStore } from "react";
 import { ApiError, get, post, refusedAs, subjectPath } from "../api/client.ts";
 import { optional, readAll, readDetails, readLog, summaryOf } from "../api/read.ts";
-import type { Access, Budgets, Change, Code, Coverage, Detail, FactRecord, Hook, Inquiry, Me, Policy, Role, Summary, Survey, SurveyEvent } from "../api/types.ts";
+import type { Access, Budgets, Change, Coverage, Detail, FactRecord, Hook, Inquiry, Me, Policy, Role, Summary, Survey, SurveyEvent } from "../api/types.ts";
 import { ACCESS_EVENTS, afterStreamError, EVENT_TYPES, type Probe, renamedTo, retryDelay, touched } from "../model/events.ts";
 import { decidesAt, roleAt } from "../model/keys.ts";
 import { referencesIn, type ReferenceLog } from "../model/references.ts";
@@ -67,7 +67,6 @@ export class Store {
   changes: Change[] = [];
   everyone = false;
   hooks: Hook[] | null = null;
-  code: Code | null = null;
   policies: Policy[] | null = null;
   notice: Notice | null = null;
   /** Whether the last read of a source failed because it didn't answer. */
@@ -382,13 +381,11 @@ export class Store {
   }
 
   async loadFeatures(): Promise<void> {
-    const [hooks, code, policies] = await Promise.all([
+    const [hooks, policies] = await Promise.all([
       optional<{ hooks: Hook[] }>(get, "hooks"),
-      optional<Code>(get, "code"),
       optional<{ policies: Policy[] }>(get, "policies"),
     ]);
     this.hooks = hooks?.hooks ?? null;
-    this.code = code;
     this.policies = policies?.policies ?? null;
   }
 
@@ -650,7 +647,6 @@ export class Store {
       this.notify("done", done);
     }
     await this.after(async () => {
-      // A new code base's key has its revision, which only the answer knows.
       await this.refresh(key === null ? [] : [answer.event?.subject ?? key]);
       await this.loadChanges();
       const seq = answer.event?.seq;
