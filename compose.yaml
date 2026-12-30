@@ -342,7 +342,7 @@ services:
       - -c
       - >-
         sed 's/127.0.0.1/k3s/' /k3s/kubeconfig.yaml > /tmp/kubeconfig
-        && KUBECONFIG=/tmp/kubeconfig uv run pytest -m k8s adapters/kubernetes
+        && KUBECONFIG=/tmp/kubeconfig /src/.venv/bin/pytest -m k8s adapters/kubernetes
 
   # A loop-mounted btrfs filesystem, for the btrfs replicate adapter:
   # `make test-btrfs`. Mounting needs root; the tests run as the test user.
@@ -364,7 +364,7 @@ services:
         && mount -o loop,user_subvol_rm_allowed /tmp/btrfs.img /mnt/btrfs
         && chown tester:tester /mnt/btrfs
         && su -s /bin/sh tester -c
-        'DATADOUBLE_TEST_BTRFS=/mnt/btrfs uv run pytest -m btrfs adapters/btrfs'
+        'DATADOUBLE_TEST_BTRFS=/mnt/btrfs /src/.venv/bin/pytest -m btrfs adapters/btrfs'
 
 volumes:
   jailer:
