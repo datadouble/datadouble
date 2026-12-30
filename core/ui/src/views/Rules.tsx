@@ -11,7 +11,7 @@ import { METHOD_GROUPS, RULED, whyNot } from "../model/handling.ts";
 import { nameMatches } from "../model/keys.ts";
 import { agreeWith, briefKey, decidedBy, held, mayDecide } from "../model/rows.ts";
 import { ATTENTION, currentLive, newestProposal, PAGE, type TreeNode, waitingIn } from "../model/tree.ts";
-import { describeChoice, describeJudged, exampleOf } from "../model/words.ts";
+import { cleared, describeChoice, describeJudged, exampleOf } from "../model/words.ts";
 import { HeldWords, Status, typing, WithReason } from "../parts/common.tsx";
 import { NodeIcon } from "../parts/icons.tsx";
 import { agree, nameOf, reject } from "../session/actions.ts";
@@ -159,7 +159,7 @@ function ColumnRow({ node, brief, onPick, onMethod, twist }: { node: TreeNode; b
         </div>
       </td>
       <td className="muted" title={structure?.type}><div className="cut" style={{ maxWidth: brief ? 140 : 90 }}>{structure?.type ?? ""}</div></td>
-      {brief ? null : <td className={node.summary?.judged && node.summary.judged !== "none" ? "" : "muted"}>{node.level === "column" && node.children.length > 0 && node.summary?.judged == null ? "In its paths" : describeJudged(node.summary?.judged ?? null)}</td>}
+      {brief ? null : <td className={node.summary?.judged && !cleared(node.summary.judged) ? "" : "muted"}>{node.level === "column" && node.children.length > 0 && node.summary?.judged == null ? "In its paths" : describeJudged(node.summary?.judged ?? null, node.summary?.empty)}</td>}
       <td style={{ minWidth: brief ? 130 : 140 }}>
         <CopyMenu node={node} onMethod={onMethod} detail={detail} />
       </td>

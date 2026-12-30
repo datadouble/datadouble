@@ -315,7 +315,7 @@ place of **Save**, and what they choose waits for someone who decides.
 </figure>
 
 <figure markdown="span">
-  ![The History panel for customers.email with scans and suggestions shown: the code that reads it, the survey's decision, what the judge read and what profiling counted](../assets/refine/column-history.png)
+  ![The History panel for customers.email with scans and suggestions shown: the survey's decision, what the judge read and what profiling counted](../assets/refine/column-history.png)
   <figcaption>The history of <code>customers.email</code>, newest first. <b>Show scans and suggestions</b> adds what the survey and the judge did.</figcaption>
 </figure>
 

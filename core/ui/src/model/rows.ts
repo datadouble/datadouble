@@ -8,7 +8,7 @@ import type { Brief, Role, Summary } from "../api/types.ts";
 import { KEEPS_REAL } from "./handling.ts";
 import { RANK } from "./keys.ts";
 import { confirmable, currentLive, newestProposal, tableOf, waitingIn, type TreeNode } from "./tree.ts";
-import { atStart, methodWords, describeChoice, DISPOSITION_WORDS, judgedNoun, shortActor } from "./words.ts";
+import { atStart, cleared, methodWords, describeChoice, DISPOSITION_WORDS, judgedNoun, shortActor } from "./words.ts";
 
 // What a table, column or JSON path says about itself in the tree and in
 // Rules: what the copy will hold, who decided it, and what a person can do
@@ -70,7 +70,7 @@ export function held(node: TreeNode, whole = true): Held {
   } else if (node.kept !== null) {
     text = "Real";
     real = true;
-    warning = node.kept.judged !== null && node.kept.judged !== "none" ? `judge read ${judgedNoun(node.kept.judged)}` : null;
+    warning = node.kept.judged !== null && !cleared(node.kept.judged) ? `judge read ${judgedNoun(node.kept.judged)}` : null;
   }
   const offered = proposal === null ? null : describeChoice(proposal.choice, whole);
   return { text, suggested: offered === text ? null : offered, real, warning: offered === null ? warning : null };

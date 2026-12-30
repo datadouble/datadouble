@@ -1,0 +1,460 @@
+{
+ "copyright": "Copyright (c) 2026- Tight Line LLC",
+ "license": "MIT",
+ "tables": [
+  {
+   "table": "shop.policies",
+   "references": [],
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "expect": "clear"
+    },
+    {
+     "name": "title",
+     "type": "varchar(120)",
+     "expect": "clear"
+    },
+    {
+     "name": "disclaimer",
+     "type": "text",
+     "expect": "clear"
+    },
+    {
+     "name": "description",
+     "type": "varchar(255)",
+     "expect": "clear"
+    }
+   ],
+   "rows": [
+    [
+     "1",
+     "Returns",
+     "Results vary. Nothing on this page is advice, and no reader should rely on it as such.",
+     "Shown under every order."
+    ],
+    [
+     "2",
+     "Shipping",
+     "Delivery dates are estimates and not a promise. Weather and customs can delay any parcel.",
+     "Shown at checkout."
+    ],
+    [
+     "3",
+     "Warranty",
+     "This warranty gives you specific rights. Some regions do not allow the limits described here.",
+     "Linked from the footer."
+    ]
+   ]
+  },
+  {
+   "table": "shop.support_notes",
+   "references": [
+    "order_id -> shop.orders.id"
+   ],
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "expect": "clear"
+    },
+    {
+     "name": "order_id",
+     "type": "int",
+     "expect": "clear"
+    },
+    {
+     "name": "notes",
+     "type": "text",
+     "expect": "personal"
+    },
+    {
+     "name": "status",
+     "type": "varchar(16)",
+     "expect": "clear"
+    }
+   ],
+   "rows": [
+    [
+     "1",
+     "901",
+     "Rang Priya Example back, she wants the parcel left with her neighbour at number 14.",
+     "open"
+    ],
+    [
+     "2",
+     "902",
+     "Card declined twice. Told Tomas Sample to try his work card, he will email.",
+     "closed"
+    ],
+    [
+     "3",
+     "903",
+     "Wants a refund, was rude, says his wife Ingrid ordered it.",
+     "open"
+    ]
+   ]
+  },
+  {
+   "table": "shop.reviews",
+   "references": [],
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "expect": "clear"
+    },
+    {
+     "name": "stars",
+     "type": "int",
+     "expect": "clear"
+    },
+    {
+     "name": "body",
+     "type": "text",
+     "expect": "ask"
+    },
+    {
+     "name": "display_name",
+     "type": "varchar(40)",
+     "expect": "personal"
+    }
+   ],
+   "rows": [
+    [
+     "1",
+     "5",
+     "Kept my feet dry on a week of wet trails. Runs half a size small.",
+     "Priya E."
+    ],
+    [
+     "2",
+     "2",
+     "The zip broke after a month and nobody answered my email.",
+     "Tomas Sample"
+    ],
+    [
+     "3",
+     "4",
+     "Bought these for my dad's birthday and he wears them daily.",
+     "ingrid_s"
+    ]
+   ]
+  },
+  {
+   "table": "shop.branches",
+   "references": [],
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "expect": "clear"
+    },
+    {
+     "name": "branch",
+     "type": "varchar(60)",
+     "expect": "clear"
+    },
+    {
+     "name": "phone",
+     "type": "varchar(20)",
+     "expect": "clear"
+    },
+    {
+     "name": "street",
+     "type": "varchar(80)",
+     "expect": "clear"
+    }
+   ],
+   "rows": [
+    [
+     "1",
+     "Harbour store",
+     "+1 212 555 0101",
+     "1 Example Quay"
+    ],
+    [
+     "2",
+     "Airport store",
+     "+1 212 555 0102",
+     "Terminal 2, Example Airport"
+    ],
+    [
+     "3",
+     "Returns centre",
+     "+1 212 555 0103",
+     "Unit 9, Sample Estate"
+    ]
+   ]
+  },
+  {
+   "table": "shop.orders",
+   "references": [],
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "expect": "clear"
+    },
+    {
+     "name": "reference",
+     "type": "varchar(16)",
+     "expect": "clear"
+    },
+    {
+     "name": "contact",
+     "type": "varchar(60)",
+     "expect": "personal"
+    },
+    {
+     "name": "phone",
+     "type": "varchar(20)",
+     "expect": "personal"
+    },
+    {
+     "name": "total",
+     "type": "decimal(10,2)",
+     "expect": "clear"
+    }
+   ],
+   "rows": [
+    [
+     "901",
+     "SO-2214-AX",
+     "Priya Example",
+     "+1 646 555 0114",
+     "48.00"
+    ],
+    [
+     "902",
+     "SO-2215-BC",
+     "Tomas Sample",
+     "+1 646 555 0152",
+     "112.50"
+    ],
+    [
+     "903",
+     "SO-2216-QT",
+     "Ingrid Specimen",
+     "+1 646 555 0177",
+     "9.99"
+    ]
+   ]
+  },
+  {
+   "table": "shop.job_log",
+   "references": [],
+   "columns": [
+    {
+     "name": "id",
+     "type": "bigint",
+     "expect": "clear"
+    },
+    {
+     "name": "message",
+     "type": "text",
+     "expect": "clear"
+    },
+    {
+     "name": "checksum",
+     "type": "char(12)",
+     "expect": "clear"
+    },
+    {
+     "name": "detail",
+     "type": "text",
+     "expect": "personal"
+    }
+   ],
+   "rows": [
+    [
+     "1",
+     "import.py:212 timed out after 30s, retrying",
+     "9f2c11ab04de",
+     "login failed for priya@example.com from 203.0.113.9"
+    ],
+    [
+     "2",
+     "worker 4 finished batch 77 in 12.1s",
+     "03bd77e1c9aa",
+     "password reset sent to tomas@example.org"
+    ],
+    [
+     "3",
+     "index rebuilt, 0 errors",
+     "71e0aa39bb02",
+     "login failed for ingrid@example.net from 198.51.100.7"
+    ]
+   ]
+  },
+  {
+   "table": "shop.labels",
+   "references": [],
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "expect": "clear"
+    },
+    {
+     "name": "name",
+     "type": "varchar(40)",
+     "expect": "clear"
+    },
+    {
+     "name": "code",
+     "type": "varchar(40)",
+     "expect": "personal"
+    }
+   ],
+   "rows": [
+    [
+     "1",
+     "Seasonal",
+     "Priya Example"
+    ],
+    [
+     "2",
+     "Clearance",
+     "Tomas Sample"
+    ],
+    [
+     "3",
+     "Seasonal",
+     "Ingrid Specimen"
+    ]
+   ]
+  },
+  {
+   "table": "shop.logins",
+   "references": [],
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "expect": "clear"
+    },
+    {
+     "name": "user_name",
+     "type": "varchar(40)",
+     "expect": "personal"
+    },
+    {
+     "name": "digest",
+     "type": "varchar(80)",
+     "expect": "personal"
+    },
+    {
+     "name": "theme",
+     "type": "varchar(10)",
+     "expect": "clear"
+    }
+   ],
+   "rows": [
+    [
+     "1",
+     "priya.example",
+     "$2b$12$Q7invented0hash1value2forA",
+     "dark"
+    ],
+    [
+     "2",
+     "tsample",
+     "$2b$12$Z9invented3hash4value5forB",
+     "light"
+    ],
+    [
+     "3",
+     "ingrid_s",
+     "$2b$12$K1invented6hash7value8forC",
+     "dark"
+    ]
+   ]
+  },
+  {
+   "table": "shop.members",
+   "references": [],
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "expect": "clear"
+    },
+    {
+     "name": "about",
+     "type": "text",
+     "expect": "ask"
+    },
+    {
+     "name": "town",
+     "type": "varchar(40)",
+     "expect": "clear"
+    },
+    {
+     "name": "born",
+     "type": "date",
+     "expect": "personal"
+    }
+   ],
+   "rows": [
+    [
+     "1",
+     "I fish, I bake, and I moderate the knots forum. Ask me about sourdough.",
+     "Rutland",
+     "1974-03-09"
+    ],
+    [
+     "2",
+     "Retired teacher. Two dogs. Always looking for trail partners.",
+     "Keene",
+     "1951-11-30"
+    ],
+    [
+     "3",
+     "New here! Learning to sew.",
+     "Bethel",
+     "1999-07-18"
+    ]
+   ]
+  },
+  {
+   "table": "shop.flags",
+   "references": [],
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "expect": "clear"
+    },
+    {
+     "name": "x1",
+     "type": "varchar(20)",
+     "expect": "clear"
+    },
+    {
+     "name": "x2",
+     "type": "varchar(255)",
+     "expect": "ask"
+    }
+   ],
+   "rows": [
+    [
+     "1",
+     "A7",
+     "n/a"
+    ],
+    [
+     "2",
+     "B2",
+     "see above"
+    ],
+    [
+     "3",
+     "A7",
+     "tbc"
+    ]
+   ]
+  }
+ ]
+}

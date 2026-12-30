@@ -3350,6 +3350,23 @@ Supersedes [decision 221](#decision-221). Amends [decision 220](#decision-220), 
 
 Amends [decision 181](#decision-181), and [decision 307](#decision-307): an `anthropic` judge plans too.
 
+### 427. The judge says what a column is for before it names its kind {#decision-427}
+
+**Decided:** A generative judge describes the table, then says of each column what it holds, who writes it and who can read it, and only then gives a kind. [The kinds](using/ai-assisted-survey.md#kinds) tell prose apart by those answers.
+
+- **New kinds.** `public_text` and `generated` clear a column as `none` does. `user_text` and `unclear` ask a person and suggest no rule. `free_text` now means private prose with personal data in it.
+- **`public_text` must be earned.** It counts only when the same answer says the organization writes the text and everyone reads it, and becomes `unclear` otherwise.
+- **Calls that disagree settle on the costliest kind to miss:** personal, then `unclear`, `user_text`, `location`, and the kinds that clear a column.
+- **An empty column isn't judged,** and gets no rule. One whose name suggests personal data is asked about, since it may be filled in later.
+- **A detector that disagrees with a sure judge raises a question,** not a rule.
+- **The judge sees counts:** rows read, empty values, different values and a typical length.
+- **A driver can say how the application uses a column** (`usage` on a `verdict` inquiry). It is recorded, and the judge is told it can't make personal data in the rows harmless.
+- **`dev/judging/measure.py` measures a judge** on invented tables: personal columns it missed, and rules it would propose for nothing. Run it before and after changing the prompt.
+
+**Why:** Every kind of prose became `free_text`, so a published disclaimer got the same rule as a support note, and so did a column with no values. People had to check every suggestion, which is the work the judge should save.
+
+Amends [decision 185](#decision-185).
+
 ## Open
 
 No questions are open at present.

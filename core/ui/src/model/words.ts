@@ -188,11 +188,29 @@ export function plural(n: number, noun: string, many = `${noun}s`): string {
 }
 
 /** What the judge read in a column, as Rules says it. */
-export function describeJudged(kind: string | null): string {
+export function describeJudged(kind: string | null, empty = false): string {
   if (kind === null) {
-    return "Not read yet";
+    return empty ? "Empty" : "Not read yet";
   }
-  return kind === "none" ? "No signs" : `Likely ${JUDGED_WORDS[kind] ?? kind.replaceAll("_", " ")}`;
+  return CLEARED_WORDS[kind] ?? OPEN_WORDS[kind] ?? `Likely ${JUDGED_WORDS[kind] ?? kind.replaceAll("_", " ")}`;
+}
+
+/** The kinds that say real values can stay, as Rules says them. */
+const CLEARED_WORDS: Record<string, string> = {
+  none: "No signs",
+  public_text: "Published text",
+  generated: "Made by software",
+};
+
+/** The kinds that leave a column to a person, as Rules says them. */
+const OPEN_WORDS: Record<string, string> = {
+  user_text: "Text users published",
+  unclear: "Can't tell",
+};
+
+/** Whether the judge's reading says real values can stay. */
+export function cleared(kind: string | null): boolean {
+  return kind !== null && kind in CLEARED_WORDS;
 }
 
 const JUDGED_WORDS: Record<string, string> = {
@@ -200,12 +218,20 @@ const JUDGED_WORDS: Record<string, string> = {
   payment_card: "card number",
   national_id: "national ID",
   ip_address: "IP address",
+  public_text: "published text",
+  user_text: "text users published",
 };
 
 /** The same, inside a sentence: "judge read a name". */
 export function judgedNoun(kind: string): string {
+  if (kind === "unclear") {
+    return "something it can't tell";
+  }
+  if (kind === "generated") {
+    return "values software makes";
+  }
   const word = JUDGED_WORDS[kind] ?? kind.replaceAll("_", " ");
-  return /^(free text)$/.test(word) ? word : `${/^[aeiouAEI]/.test(word) ? "an" : "a"} ${word}`;
+  return / text$|^text /.test(word) ? word : `${/^[aeiouAEI]/.test(word) ? "an" : "a"} ${word}`;
 }
 
 /** A number of bytes as a person reads it. */
@@ -231,7 +257,7 @@ export function describeFact(fact: Fact): string {
       return `${fact.type}, ${fact.nullable ? "can be empty" : "required"}`;
     case "shape": {
       const signals = Object.keys(fact.signals ?? {}).length > 0 ? `; the scan found ${counted(fact.signals)}` : "";
-      return `${plural(fact.sampled, "value")} sampled, ${fact.nulls} empty${signals}`;
+      return `${plural(fact.sampled, "value")} sampled, ${fact.nulls + (fact.blank ?? 0)} empty${signals}`;
     }
     case "distinct":
       return `${fact.distinct} different of ${fact.sampled} sampled`;
@@ -386,12 +412,15 @@ const BECAUSE: Record<string, string> = {
   ip_address: "An IP address can locate a person, so a synthetic one takes its place.",
   credential: "A credential must never be copied, so a hash replaces it. It keeps values distinct and can't be reversed.",
   free_text: "Free text can mention anyone, so the emails, phone numbers, names and addresses found in it are replaced.",
+  public_text: "Anyone can already read it, so its real values can stay.",
+  user_text: "Copies may show who said what, so a person decides whether it stays.",
+  unclear: "A person decides, once they know how the application uses it.",
 };
 
 /** Why a handling is suggested: the judge's reading, and why that kind gets that handling. The numbers are in `title`. */
 export function whySuggested(verdict: FactRecord<VerdictFact>): Traced {
   const fact = verdict.fact;
-  const read = fact.kind === "none" ? "The judge found nothing personal" : `The judge read this as ${judgedNoun(fact.kind)}`;
+  const read = fact.kind === "unclear" ? "The judge couldn't tell what this holds" : fact.kind === "none" ? "The judge found nothing personal" : `The judge read this as ${judgedNoun(fact.kind)}`;
   const reason = fact.reason ? `: ${fact.reason.replace(/[.!?]?$/, ".")}` : ".";
   return {
     text: `${read}${reason} ${BECAUSE[fact.kind] ?? "It holds nothing personal, so its real values can stay."}`,

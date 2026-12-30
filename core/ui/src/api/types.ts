@@ -108,6 +108,8 @@ export interface Summary {
   inquiries: number[];
   unresolved: boolean;
   judged: string | null;
+  /** Whether every value the session read of it was empty. */
+  empty?: boolean;
   rewritten_by?: HookLabel[];
   source?: string | null;
   live: Brief[];
@@ -118,7 +120,7 @@ export type Fact =
   | { fact: "count"; rows: number; condition?: string | null; estimated?: boolean }
   | { fact: "volume"; rows?: number | null; bytes?: number | null; written?: string | null }
   | StructureFact
-  | { fact: "shape"; sampled: number; nulls: number; classes?: Record<string, number>; signals?: Record<string, number>; prose?: number }
+  | { fact: "shape"; sampled: number; nulls: number; classes?: Record<string, number>; signals?: Record<string, number>; prose?: number; blank?: number }
   | { fact: "distinct"; sampled: number; distinct: number }
   | VerdictFact
   | { fact: "label"; kind: string; checked: number; hits: number; max_score: number; model: string }

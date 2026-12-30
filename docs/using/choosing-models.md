@@ -301,10 +301,11 @@ come from across the table and not only its newest rows.
 **What comes back.** The model must answer in a JSON schema whose columns
 and kinds are enums: for each column, and each JSON path, a kind (`person`,
 `email`, `phone_number`, `address`, `location`, `national_id`,
-`payment_card`, `date_of_birth`, `ip_address`, `credential`, `free_text` or
-`none`) and a confidence from 0 to 1. The only free field is the JSON
-path, and the survey drops any verdict whose path it didn't find in that
-column, so no value can come back out. It also drops, and counts, any
+`payment_card`, `date_of_birth`, `ip_address`, `credential`, `free_text`,
+`public_text`, `user_text`, `generated`, `unclear` or `none`; [what each
+means](ai-assisted-survey.md#kinds)), a confidence from 0 to 1, and a reason.
+The survey drops any verdict whose path it didn't find in that column, and any
+reason that quotes a value it sent. It also drops, and counts, any
 verdict for a column the table doesn't have, a kind outside the list or a
 confidence outside 0 to 1. The server must support `response_format` of
 type `json_schema`, as vLLM and most proxies in front of it do.

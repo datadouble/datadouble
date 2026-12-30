@@ -121,6 +121,10 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "scripts/*.py" = ["INP001"]  # standalone scripts, not a package
+"dev/judging/*.py" = [
+    "INP001",  # a standalone tool, not a package
+    "T201",    # it prints its report
+]
 "dev/screenshots/*.py" = [
     "INP001",  # a standalone generator, not a package
     "T201",    # it prints its progress

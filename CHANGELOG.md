@@ -30,6 +30,12 @@ entry here says how to move to it.
 
 ### Added
 
+- **The judge says what a column is for before it names its kind**
+  ([#427](https://github.com/datadouble/datadouble/issues/427), decision 427).
+  Published text, text users publish and values the software makes have kinds
+  of their own, and the judge can answer that it can't tell. Empty columns get
+  no verdict and no rule. A `verdict` inquiry takes `usage`, what the
+  application's code says about the column.
 - **A Claude model can judge a survey** through the Claude API, with a
   `kind: anthropic` entry in the models file
   ([#432](https://github.com/datadouble/datadouble/issues/432), decision 432).

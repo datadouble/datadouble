@@ -699,6 +699,19 @@ def test_verdicts_cover_a_column_and_its_paths() -> None:
     assert set(rows[0]) >= {"name", "email", "profile"}
 
 
+def test_the_judge_reads_how_the_application_uses_a_column() -> None:
+    judge = FakeJudge()
+    asked = InquiryAsked(
+        actor=REFINE,
+        subject=EMAIL,
+        inquiry=InquiryKind.VERDICT,
+        usage="Shown on every page.",
+        reasoning="the code shows it",
+    )
+    ask(inside(judge=judge), asked)
+    assert [brief.usage for brief in judge.briefs] == ["Shown on every page."]
+
+
 def test_a_verdict_on_a_path_keeps_only_that_path() -> None:
     found = verdict(inside(), CONTACT_EMAIL)
     assert [str(v.subject) for v in found.verdicts] == ["crm.contacts.profile:$.contact.email"]

@@ -404,8 +404,9 @@ value cut to 500 characters, and more values of its sparse columns (see
 [Load on the source](#load)). The model answers for each column, and each
 JSON path in one, with a kind (`person`, `email`, `phone_number`, `address`,
 `location`, `national_id`, `payment_card`, `date_of_birth`, `ip_address`,
-`credential`, `free_text` or `none`), a confidence and a reason, one
-sentence in its own words that quotes no value (the survey drops one that
+`credential`, `free_text`, `public_text`, `user_text`, `generated`,
+`unclear` or `none`; [what each means](ai-assisted-survey.md#kinds)), a
+confidence and a reason, a sentence or two in its own words that quotes no value (the survey drops one that
 does; see [verdict](../inquiries.md#verdict)). A table whose rows
 run past about 100,000 characters is judged in up to three calls, each with
 different rows, and the answers are merged: if any call says a column is
@@ -419,9 +420,15 @@ personal, it is, and `agreed` says how many calls gave that kind.
   `person` and `address` when the span model found names or addresses in
   it. When neither found anything, the survey asks whether to scrub names
   and addresses, or to null or rewrite the column.
-- A `none` verdict with confidence of at least 0.8 that every call agreed on
-  clears a column flagged only by its name. Values the detectors matched
-  still make a column a finding, whatever the model says.
+- A `none`, `public_text` or `generated` verdict with confidence of at least
+  0.8 that every call agreed on clears a column flagged only by its name.
+  Values the detectors matched still make the column a finding, whatever the
+  model says, but the survey then asks about it and suggests no rule.
+- `user_text` and `unclear` make a column a `review` finding, and the survey
+  asks a person what to do. It suggests a rule only when the detectors matched
+  values too.
+- A column whose values were all empty isn't sent to the model. If its name
+  suggests personal data, the survey asks about it and suggests no rule.
 - `location` never makes a finding on its own.
 
 **Without one**, the findings are best effort. If the machine has the span

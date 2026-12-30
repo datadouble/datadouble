@@ -222,7 +222,7 @@ Rules has a row for each column.
 | --- | --- |
 | Column | An icon for the kind of type, and the name |
 | Type | The column's type |
-| Personal data | What the judge read, such as **Likely name** or **No signs** |
+| Personal data | What the judge read, such as **Likely name**, **Published text**, **Can't tell** or **No signs**, or **Empty** when every value read was empty |
 | In the copy | What the copy holds, with a menu to change it |
 | Example | One value the rule makes, in italic when it is synthetic |
 | Decided by | A person, the survey, the settings file, or a policy by name |

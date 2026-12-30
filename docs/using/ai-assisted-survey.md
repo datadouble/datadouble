@@ -124,6 +124,34 @@ gave: 2 of 3, or the only call when there is one. A kind fewer calls gave
 still makes the column a finding, so a person looks at it, but the survey
 suggests no rule from it.
 
+### The kinds a judge can give {#kinds}
+
+The judge says what each column holds, who writes it and who can read it, and
+only then names its kind. That order matters: a disclaimer and a support note
+are both prose, and only the second is private.
+
+| Kind | Holds | What the survey does |
+|---|---|---|
+| `person`, `email`, `phone_number`, `address`, `national_id`, `payment_card`, `date_of_birth`, `ip_address`, `credential` | That kind of personal data or secret | Suggests a rule for it |
+| `free_text` | Private prose with personal data in it | Suggests `scrub` where something was found, or asks |
+| `user_text` | Prose users write for anyone to read, such as reviews | Asks a person |
+| `unclear` | The judge can't tell | Asks a person |
+| `public_text` | Prose the organization writes for anyone to read, such as disclaimers and help text | Nothing: real values can stay |
+| `generated` | Values the software makes, such as slugs and checksums | Nothing |
+| `location`, `none` | A place on its own, or nothing personal | Nothing |
+
+`public_text` counts only when the judge also said that the organization
+writes the text and everyone can read it. Otherwise the survey records
+`unclear`. When calls with different rows disagree, a personal kind wins, then
+`unclear`, then `user_text`.
+
+A column whose values were all empty gets no verdict, since there is nothing to
+judge. The judge never sees it.
+
+An agent that has read the application's code can ask for a new verdict and say
+how the application uses the column
+([`usage`](../inquiries.md#verdict)). The judge weighs that with the rows.
+
 The model never decides. The survey's decisions stay unreviewed until a
 person accepts each one in a [refine session](refine.md).
 

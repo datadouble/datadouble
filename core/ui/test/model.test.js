@@ -219,7 +219,9 @@ test("what a build does with a subject nobody decided is said in words", () => {
   const column = (options) =>
     model.buildTree([summary("crm.t", "table", null, { decided: { disposition: HUMAN } }), summary("crm.t.c", "column", "crm.t", options)], 2).nodes.get("crm.t.c");
   assert.equal(model.held(column({ judged: "none" })).warning, null);
+  assert.equal(model.held(column({ judged: "public_text" })).warning, null);
   assert.equal(model.held(column({ judged: "phone_number" })).warning, "judge read a phone number");
+  assert.equal(model.held(column({ judged: "user_text" })).warning, "judge read text users published");
   assert.equal(model.confirmable(column({ judged: "none" })), true);
   assert.equal(model.confirmable(column({ judged: "email" })), false);
   assert.equal(model.confirmable(column({})), false);
@@ -1080,6 +1082,15 @@ test("a verdict suggests a handling, narrowed by the column's name", () => {
   assert.deepEqual(model.suggestHandling("free_text"), { channel: "handling", method: "scrub", rule: { scrub: ["email", "phone_number", "person", "address"] } });
   assert.equal(model.suggestHandling("none"), null);
   assert.equal(model.suggestHandling("location"), null);
+  for (const [kind, said] of [["none", "No signs"], ["public_text", "Published text"], ["generated", "Made by software"], ["user_text", "Text users published"], ["unclear", "Can't tell"]]) {
+    assert.equal(model.suggestHandling(kind), null);
+    assert.equal(model.describeJudged(kind), said);
+  }
+  assert.equal(model.describeJudged("free_text"), "Likely free text");
+  assert.equal(model.describeJudged(null), "Not read yet");
+  assert.equal(model.describeJudged(null, true), "Empty");
+  assert.equal(model.judgedNoun("generated"), "values software makes");
+  assert.match(model.whySuggested({ fact: { fact: "verdict", kind: "unclear", confidence: 0.4, agreed: 1, calls: 1, model: "m" } }).text, /couldn't tell what this holds\. A person decides/);
   // Every suggestion is one the form can show and send back unchanged.
   for (const kind of ["person", "email", "address", "credential", "free_text"]) {
     const choice = model.suggestHandling(kind);

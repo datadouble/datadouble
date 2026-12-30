@@ -38,6 +38,8 @@ from datadouble import progress
 from datadouble.boundary import require_inside
 from datadouble.catalog import Catalog, Column, ColumnKind, Table
 from datadouble.classify import (
+    ASKED,
+    CLEARED,
     PERSONAL,
     Brief,
     BriefColumn,
@@ -50,6 +52,7 @@ from datadouble.classify import (
     ModelEntry,
     ModelSettingsError,
     Row,
+    Seen,
     Verdict,
     load_models,
     select,
@@ -400,6 +403,8 @@ class Shape(_Model):
     """Values the detectors matched."""
     prose: int = 0
     """Values that read as free text: longer than 32 characters, with spaces."""
+    blank: int = 0
+    """Values that aren't null and are empty or only spaces."""
 
 
 class ColumnShape(_Model):
@@ -433,6 +438,8 @@ class ColumnProfile(_Model):
     """Sampled values of 32 characters or fewer."""
     distinct: int = 0
     """Distinct sampled values."""
+    blank: int = 0
+    """Of the values sampled, those that are empty or only spaces."""
     topped_up: int = 0
     """Of the values sampled, those read by a second sample of the column's own non-empty
     values, because the first found too few (decision 185)."""
@@ -681,6 +688,7 @@ def shape(leaves: Sequence[Scalar]) -> Shape:
         classes=dict(sorted(classes.items())),
         signals=dict(sorted(found.items())),
         prose=sum(1 for t in texts if len(t) > _SHORT_TEXT and " " in t.strip()),
+        blank=sum(1 for t in texts if not t.strip()),
     )
 
 
@@ -1006,13 +1014,24 @@ def parts(brief: Brief, cap: int) -> list[Brief]:
     return found
 
 
+_WEIGHED: tuple[frozenset[Judged], ...] = (
+    PERSONAL,
+    frozenset({Judged.UNCLEAR}),
+    frozenset({Judged.USER_TEXT}),
+    frozenset({Judged.LOCATION}),
+    CLEARED,
+)
+"""Kinds by how much a wrong ``none`` would cost, the costliest first: calls that disagree
+settle on the first group any of them gave."""
+
+
 def merged(judgements: Sequence[Judgement]) -> dict[tuple[str, str | None], ColumnVerdict]:
     """One verdict per column or path from several calls' (decision 185).
 
     Any call saying personal makes it personal, with the kind most calls gave;
-    ``agreed`` counts them, so calls that disagree show. ``location`` counts
-    only where no call said personal, and ``none`` only where no call said
-    either.
+    ``agreed`` counts them, so calls that disagree show. Where no call did, one
+    that couldn't tell comes next, then text people wrote for the public, then
+    ``location``. A kind that clears a column counts only when every call gave one.
     """
     calls = len(judgements)
     seen: dict[tuple[str, str | None], list[Verdict]] = {}
@@ -1026,9 +1045,8 @@ def merged(judgements: Sequence[Judgement]) -> dict[tuple[str, str | None], Colu
             seen.setdefault(key, []).append(verdict)
     found: dict[tuple[str, str | None], ColumnVerdict] = {}
     for key, verdicts in seen.items():
-        personal = [v for v in verdicts if v.kind in PERSONAL]
-        places = [v for v in verdicts if v.kind is Judged.LOCATION]
-        pool = personal or places or verdicts
+        weighed = [[v for v in verdicts if v.kind in kinds] for kinds in _WEIGHED]
+        pool = next(group for group in weighed if group)
         counts = Counter(v.kind for v in pool)
         top = {k: max(v.confidence for v in pool if v.kind is k) for k in counts}
         kind = max(counts, key=lambda k: (counts[k], top[k]))
@@ -1240,6 +1258,7 @@ class _Run:
                 prose=sum(1 for t in texts if len(t) > _SHORT_TEXT and " " in t.strip()),
                 short=sum(1 for t in texts if len(t) <= _SHORT_TEXT),
                 distinct=len(set(texts)),
+                blank=sum(1 for t in texts if not t.strip()),
                 signals=dict(sorted(counted.items())),
                 hints=named,
                 json_paths=paths,
@@ -1251,8 +1270,10 @@ class _Run:
             else:
                 unlisted[column.name] = profiled
         if self.judge is not None and sampled:
-            self.unlisted[str(table.name)] = unlisted
-            self.kept[str(table.name)] = self._kept(table, columns, sampled, more, found)
+            kept = self._kept(table, columns, sampled, more, found)
+            if kept[0].columns:
+                self.unlisted[str(table.name)] = unlisted
+                self.kept[str(table.name)] = kept
         return tuple(found)
 
     def _kept(
@@ -1263,9 +1284,19 @@ class _Run:
         more: Mapping[ColumnName, Sequence[str]],
         profiled: Sequence[ColumnProfile],
     ) -> "_Kept":
-        """What the judge will read of a table: its schema, rows and top-ups, values cut short."""
+        """What the judge will read of a table: its schema, rows and top-ups, values cut short.
+
+        A column with no value in it gives the judge nothing to judge, so it is left out
+        (decision 427).
+        """
         size = self.options.judge_characters
         paths = {c.column: tuple(p.path for p in c.json_paths) for c in profiled}
+        place = {c.name: index for index, c in enumerate(columns)}
+        held = [
+            c
+            for c in columns
+            if c.name in more or any((row[place[c.name]] or "").strip() for row in sampled)
+        ]
         notes = self.notes.get(table.name, {})
         brief = Brief(
             table=str(table.name),
@@ -1278,8 +1309,9 @@ class _Run:
                     label=notes[c.name].label if c.name in notes else None,
                     description=notes[c.name].description if c.name in notes else None,
                     values=notes[c.name].values if c.name in notes else (),
+                    seen=Seen.of([row[place[c.name]] for row in sampled]),
                 )
-                for c in columns
+                for c in held
             ),
             primary_key=tuple(str(k) for k in table.primary_key),
             references=tuple(
@@ -1288,10 +1320,7 @@ class _Run:
             ),
         )
         rows: list[Row] = [
-            {
-                str(c.name): None if v is None else v[:size]
-                for c, v in zip(columns, row, strict=True)
-            }
+            {str(c.name): None if (v := row[place[c.name]]) is None else v[:size] for c in held}
             for row in sampled
         ]
         extra = {str(name): [v[:size] for v in values] for name, values in more.items()}
@@ -1535,13 +1564,14 @@ class _Run:
             by_column.setdefault(named, []).append(verdict)
         listed = {str(c.column): c for c in table.columns}
         unlisted = {str(n): c for n, c in self.unlisted.get(table.table, {}).items()}
-        order = [c.name for c in self.kept[table.table][0].columns]
+        read = [c.name for c in self.kept[table.table][0].columns]
+        order = [*read, *(name for name in listed if name not in read)]
         columns: list[ColumnProfile] = []
         for name in order:
             found = tuple(by_column.get(name, ()))
             column = listed.get(name)
-            if column is None and any(v.kind is not Judged.NONE for v in found):
-                # A column only the model noticed; ``none`` alone doesn't list one.
+            if column is None and any(v.kind not in CLEARED for v in found):
+                # A column only the model noticed; one it cleared isn't listed.
                 column = unlisted.get(name)
             if column is not None:
                 columns.append(column.model_copy(update={"verdicts": found}))
@@ -1905,20 +1935,54 @@ def _free_text(column: ColumnProfile) -> bool:
     return column.sampled > 0 and column.prose >= _PROSE_SHARE * column.sampled
 
 
+_ASK: Mapping[Judged, str] = {
+    Judged.USER_TEXT: (
+        "its users wrote it for anyone to read: keep it if the copies may show who said what,"
+        " or scrub or replace it"
+    ),
+    Judged.UNCLEAR: (
+        "the judge model couldn't tell: see how the application uses it, then keep it or give"
+        " it a rule"
+    ),
+}
+"""What a person is asked about a column whose kind suggests no rule."""
+
+
+def _asked(column: ColumnProfile, *, key: bool) -> str | None:
+    """What to ask a person when no rule fits, or the evidence supports none; None otherwise."""
+    if key:
+        return (
+            "a key column takes no rule: exclude the table, keep it"
+            " structure-only, or rewrite the key in an after_transform hook"
+        )
+    if _empty(column):
+        return (
+            "every value read was empty, so only its name suggests personal data: keep it if"
+            " it is never filled in, or give it a rule for what it will hold"
+        )
+    if column.signals:
+        cleared = None if _judged(column) else _clear(column)
+        if cleared is None:
+            return None
+        return (
+            f"the judge model read it as {cleared.kind}"
+            + (f" ({cleared.reason})" if cleared.reason else "")
+            + ", so the patterns may have matched something else: look at it, then keep it or"
+            " give it a rule"
+        )
+    return next((_ASK[v.kind] for v in _agreed(column) if v.kind in ASKED and v.path is None), None)
+
+
 def advise(table: Table, column: ColumnProfile, *, json_text: bool) -> Advice:
     """The rule a personal-looking column should get, and the reason, in words."""
     found = next(c for c in table.columns if c.name == column.column)
     keys = set(table.primary_key) | {c for fk in table.foreign_keys for c in fk.columns}
     if found.generated_from is not None:
         return _generated(table, found, column, json_text=json_text)
-    if column.column in keys:
-        return Advice(
-            column.column,
-            None,
-            "a key column takes no rule: exclude the table, keep it"
-            " structure-only, or rewrite the key in an after_transform hook",
-        )
-    if _agreed(column):
+    asked = _asked(column, key=column.column in keys)
+    if asked is not None:
+        return Advice(column.column, None, asked)
+    if any(v.kind in PERSONAL for v in _agreed(column)):
         return _verdict_advice(found, column, json_text=json_text)
     if _personal(column):
         return _json_advice(found, column, json_text=json_text)
@@ -1997,7 +2061,7 @@ def _refined(kind: Judged, found: Iterable[Hint]) -> list[Hint]:
 def findings(verdicts: Mapping[tuple[str, str | None], ColumnVerdict], order: Sequence[str]) -> str:
     """What the model found in a table, for its progress line: names, kinds and confidences.
 
-    Never a value, since the line goes to CI logs. Columns judged ``none`` are counted.
+    Never a value, since the line goes to CI logs. Columns the judge cleared are counted.
     """
     rank = {name: index for index, name in enumerate(order)}
     found: list[str] = []
@@ -2005,7 +2069,7 @@ def findings(verdicts: Mapping[tuple[str, str | None], ColumnVerdict], order: Se
     for (name, path), verdict in sorted(
         verdicts.items(), key=lambda i: (rank.get(i[0][0], len(rank)), i[0][0], i[0][1] or "")
     ):
-        if verdict.kind is Judged.NONE:
+        if verdict.kind in CLEARED:
             continue
         personal.add(name)
         where = name if path is None else f"{name} {path}"
@@ -2014,7 +2078,8 @@ def findings(verdicts: Mapping[tuple[str, str | None], ColumnVerdict], order: Se
             if verdict.agreed == verdict.calls
             else f", {verdict.agreed} of {verdict.calls} calls"
         )
-        found.append(f"{where} looks like {verdict.kind.value} ({verdict.confidence:.2f}{calls})")
+        said = "is" if verdict.kind is Judged.UNCLEAR else "looks like"
+        found.append(f"{where} {said} {verdict.kind.value} ({verdict.confidence:.2f}{calls})")
     judged = {name for name, _ in verdicts}
     rest = len([name for name in order if name in judged and name not in personal])
     missed = len([name for name in order if name not in judged])
@@ -2026,8 +2091,8 @@ def findings(verdicts: Mapping[tuple[str, str | None], ColumnVerdict], order: Se
 
 
 def _judged(column: ColumnProfile) -> tuple[ColumnVerdict, ...]:
-    """Verdicts that the column, or a JSON path in it, holds personal data."""
-    return tuple(v for v in column.verdicts if v.kind in PERSONAL)
+    """Verdicts that the column, or a JSON path in it, holds personal data, or may."""
+    return tuple(v for v in column.verdicts if v.kind in PERSONAL | ASKED)
 
 
 DOCUMENT_SHARE = 0.5
@@ -2065,9 +2130,19 @@ def _cleared(column: ColumnProfile) -> bool:
     Values the detectors or the span model matched still make a column a gap.
     """
     flagged = column.signals or _personal(column) or _notable(column) or _judged(column)
-    return not flagged and any(
-        v.kind is Judged.NONE and v.path is None and _sure(v) for v in column.verdicts
+    return not flagged and _clear(column) is not None
+
+
+def _clear(column: ColumnProfile) -> ColumnVerdict | None:
+    """The verdict that a whole column holds nothing personal, when every call is sure of it."""
+    return next(
+        (v for v in column.verdicts if v.kind in CLEARED and v.path is None and _sure(v)), None
     )
+
+
+def _empty(column: ColumnProfile) -> bool:
+    """Whether values were read and every one was blank, so nothing says what it holds."""
+    return column.sampled > 0 and column.blank == column.sampled
 
 
 def _sure(verdict: ColumnVerdict) -> bool:
@@ -2083,7 +2158,7 @@ def _verdict_advice(found: Column, column: ColumnProfile, *, json_text: bool) ->
     of it: a verdict on the whole document would replace every document with
     one fake value.
     """
-    whole = [v for v in _agreed(column) if v.path is None]
+    whole = [v for v in _agreed(column) if v.path is None and v.kind in PERSONAL]
     if whole and not _holds_documents(column):
         best = max(whole, key=lambda v: v.confidence)
         if best.kind is Judged.FREE_TEXT:
@@ -2267,7 +2342,7 @@ def _gap(profiled: TableProfile, column: ColumnProfile, advice: Advice) -> Gap:
         or hits >= _HIGH_SHARE * max(column.sampled, 1)
     )
     high = high or (not _short_and_repeated(column) and any(map(_strong, column.labels)))
-    high = high or any(map(_sure, _judged(column)))
+    high = high or any(v.kind in PERSONAL and _sure(v) for v in _judged(column))
     return Gap(
         table=profiled.table,
         column=column.column,

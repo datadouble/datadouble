@@ -720,6 +720,7 @@ class Inquire(Note):
     rule: TriedRule | None = None
     where: Condition | None = None
     parents: tuple[ColumnRef, ...] = ()
+    usage: Text | None = None
 
 
 class SetBudget(Note):
@@ -2055,6 +2056,7 @@ class Refine:
             rule=request.rule,
             where=request.where,
             parents=request.parents,
+            usage=request.usage,
         )
         with self._mutex:
             # Checked and charged under the session's lock, so two asks can't both slip under.

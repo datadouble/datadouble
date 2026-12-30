@@ -141,7 +141,7 @@ function AskJudge({ node, onSuggested }: { node: TreeNode; onSuggested: () => vo
       if (verdict === null) {
         store.notify("warn", "The judge gave no answer for it.");
       } else if (choice === null) {
-        store.notify("done", "The judge found nothing personal.");
+        store.notify("done", whySuggested(verdict).text);
       } else {
         if (await store.write("decisions", { subject: key, choice, rests_on: [verdict.id], reasoning: whySuggested(verdict).text }, key, `The judge read it, and ${describeChoice(choice)} is now suggested`)) {
           onSuggested();
@@ -154,7 +154,7 @@ function AskJudge({ node, onSuggested }: { node: TreeNode; onSuggested: () => vo
   };
   return (
     <div className="row">
-      <span className="grow muted">The judge has not read this column.</span>
+      <span className="grow muted">{node.summary?.empty ? "Every value read was empty, so there was nothing to judge." : "The judge has not read this column."}</span>
       <Button size="small" loading={busy} onClick={() => void run()}>
         Ask the judge
       </Button>

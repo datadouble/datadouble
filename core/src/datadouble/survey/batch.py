@@ -34,6 +34,7 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from datadouble.classify import CLEARED
 from datadouble.survey import rights
 from datadouble.survey.keys import GLOB, ColumnKey, DataKey, PathKey, SubjectKey, TableKey, parent
 from datadouble.survey.model import (
@@ -503,7 +504,7 @@ def _kept(
     if not _needs_handling(state, asked, key, paths) or Channel.HANDLING in proposed:
         return None
     judged = _judged(state, key)
-    if judged is not None and judged[0] == "none":
+    if judged is not None and judged[0] in CLEARED:
         return Item(key, Action.KEEP, HandlingChoice(method=Method.KEEP_REAL), None, (judged[1],))
     reason = (
         "nobody has judged it; choose a handling"

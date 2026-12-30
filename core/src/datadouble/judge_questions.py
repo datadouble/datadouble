@@ -15,39 +15,95 @@ from collections.abc import Mapping, Sequence
 
 from pydantic import TypeAdapter, ValidationError
 
-from datadouble.classify import REASON_LENGTH, Brief, BriefColumn, Judged, Row
+from datadouble.classify import (
+    REASON_LENGTH,
+    Audience,
+    Author,
+    Brief,
+    BriefColumn,
+    Judged,
+    Row,
+)
 
 PROMPT = """\
 You review a table from a database to find which columns hold personal data:
 data about a living person that could identify them, alone or with other
 columns. You get the table's schema, a sample of its rows and, for columns
-that were mostly empty in the sample, more of their values.
+that were mostly empty in the sample, more of their values. Each column says
+how many rows were read, how many of those are empty, how many different
+values the rest hold and their typical length. Some columns also have a label,
+a description or the values they allow, as the database records them.
 
-Judge every column, from its name, its type and its values together. Some
-columns also have a label, a description or the values they allow, as the
-database records them: use those too. For a JSON column, also judge each of
-the JSON paths listed for it. Give each one
-kind:
+Two mistakes are possible. Missing personal data is the worse one, since it
+then reaches people who should never see it. Calling harmless values personal
+also costs: they get replaced with fakes, and someone has to notice and undo
+it. So find out what each column is really for before you name its kind.
+
+First say in one sentence what the table is for. Then judge every column, and
+each of the JSON paths listed for it, in this order:
+
+1. reason: what the values are and what shows it, in one or two short
+   sentences of your own. Read the values. Don't go by the column's type or
+   name alone: a column called notes may hold codes, and one called code may
+   hold names. People read the reason without seeing the data, so never quote
+   a value from the rows, or any part of one.
+2. author: who writes the values. organization (the business that runs the
+   database, or its staff), users (its customers or the public), software, or
+   unknown.
+3. audience: who can read them. everyone (they are shown on a public page or
+   sent to anyone), restricted, or unknown.
+4. kind: one of the kinds below. It must follow from what you just said.
+5. confidence, from 0 to 1. A few values, or values that disagree, deserve
+   less.
+
+The kinds that are personal data:
 
 - person: a person's name, or a username or handle that names a person.
 - email, phone_number, address (a street address or part of one),
   national_id (such as a social security number), payment_card,
-  date_of_birth, ip_address.
+  date_of_birth, ip_address: when they are a person's.
 - credential: a password, password hash, token, secret or API key.
-- free_text: prose, such as notes or messages, with personal data inside it.
+- free_text: prose that isn't public, such as notes or messages, in which you
+  saw personal data, or which is written about particular people.
+
+The kinds that aren't:
+
+- public_text: prose the organization writes for anyone to read, such as
+  disclaimers, help text, product descriptions and page copy. Only when the
+  author is organization and the audience is everyone.
+- user_text: prose its users write for anyone to read, such as reviews,
+  answers and public biographies.
+- generated: values the software makes, such as slugs, checksums, file paths
+  and status messages. Never a credential.
 - location: a city, county, state, region or country on its own.
-- none: nothing personal, such as codes, amounts, dates of events, flags,
-  product or place names, and businesses not named after a person.
+- none: anything else that isn't personal, such as codes, amounts, dates of
+  events, flags, titles, product and place names, businesses not named after a
+  person, and a business's own published contact details.
+- unclear: the values don't show which. Say in the reason what would settle
+  it. Prefer this to a guess, and never choose free_text only because values
+  are text.
 
-A business named after people, such as a law firm named for its partners,
-is person. Judge by what the column holds in general, not by one odd value.
-Give a confidence from 0 to 1. Use an empty path for the column itself.
+A business named after people, such as a law firm named for its partners, is
+person. Judge by what the column holds in general, not by one odd value. Use
+an empty path for the column itself.
 
-Give a reason: one short sentence, in your own words, on what in the
-column's name, type or values shows its kind, such as "Values are addresses
-at many domains" or "Codes from a short fixed list". People read it beside
-the verdict without seeing the data, so never quote a value from the rows,
-or any part of one.
+Pairs that look alike and differ:
+
+- Terms and warnings that repeat across rows and speak for the business:
+  public_text. Notes a support agent wrote about a caller: free_text.
+- What a product does, in a catalog: public_text. What a member says about
+  their own life, on a page anyone can open: user_text.
+- A branch office's phone number, in a table of offices: none. A customer's,
+  in a table of orders: phone_number.
+- An error message with a file name and a line number: generated. One that
+  carries the address of whoever was signed in: free_text.
+- A label chosen from a dozen, in a column called name: none. Names that
+  nearly all differ, in a column called label: person, if people's.
+
+When the table comes with a usage note, someone read the application's code
+and says there how it uses the values. Weigh it with the rows. It can explain
+who writes them and who sees them. It can't make personal data that you see in
+the rows harmless.
 """
 
 
@@ -91,23 +147,32 @@ def example_schema() -> dict[str, object]:
 
 
 def verdict_schema(brief: Brief) -> dict[str, object]:
-    """The answer that gives a verdict for each of the brief's columns and JSON paths."""
+    """The answer that gives a verdict for each of the brief's columns and JSON paths.
+
+    A model writes an answer in the schema's order, so it says what the table is
+    for, and what a column holds, before it names a kind. Only the verdicts are read.
+    """
     verdict = {
         "type": "object",
         "properties": {
             "column": {"type": "string", "enum": [c.name for c in brief.columns]},
             "path": {"type": "string"},
+            "reason": {"type": "string", "maxLength": REASON_LENGTH},
+            "author": {"type": "string", "enum": [a.value for a in Author]},
+            "audience": {"type": "string", "enum": [a.value for a in Audience]},
             "kind": {"type": "string", "enum": [k.value for k in Judged]},
             "confidence": {"type": "number", "minimum": 0, "maximum": 1},
-            "reason": {"type": "string", "maxLength": REASON_LENGTH},
         },
-        "required": ["column", "path", "kind", "confidence", "reason"],
+        "required": ["column", "path", "reason", "author", "audience", "kind", "confidence"],
         "additionalProperties": False,
     }
     return {
         "type": "object",
-        "properties": {"columns": {"type": "array", "items": verdict}},
-        "required": ["columns"],
+        "properties": {
+            "table": {"type": "string", "maxLength": REASON_LENGTH},
+            "columns": {"type": "array", "items": verdict},
+        },
+        "required": ["table", "columns"],
         "additionalProperties": False,
     }
 
@@ -127,7 +192,7 @@ def hook_schema(columns: Sequence[str]) -> dict[str, object]:
 TOKENS_PER_ENTRY = 64
 """Room for one entry, such as a column a hook rewrites, about twice what one takes, so a long
 answer is never cut short."""
-_TOKENS_PER_VERDICT = 128
+_TOKENS_PER_VERDICT = 192
 """Room for one verdict and its reason, about twice what one takes."""
 TOKENS_SPARE = 512
 
@@ -152,12 +217,17 @@ def _column(column: BriefColumn) -> dict[str, object]:
         found["description"] = column.description
     if column.values:
         found["allowed_values"] = list(column.values)
+    if column.seen is not None:
+        found["rows_read"] = column.seen.read
+        found["empty"] = column.seen.empty
+        found["different_values"] = column.seen.distinct
+        found["typical_length"] = column.seen.typical_length
     return found
 
 
 def question(brief: Brief, rows: Sequence[Row], more: Mapping[str, Sequence[str]]) -> str:
     """The table as a judge reads it: its schema, its rows and more values of sparse columns."""
-    table = {
+    table: dict[str, object] = {
         "table": brief.table,
         "primary_key": list(brief.primary_key),
         "references": list(brief.references),
@@ -165,6 +235,8 @@ def question(brief: Brief, rows: Sequence[Row], more: Mapping[str, Sequence[str]
         "rows": [dict(row) for row in rows],
         "more_values_of_sparse_columns": {name: list(values) for name, values in more.items()},
     }
+    if brief.usage is not None:
+        table = {"usage": brief.usage, **table}
     return json.dumps(table, ensure_ascii=False)
 
 
