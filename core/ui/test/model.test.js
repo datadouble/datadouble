@@ -1744,6 +1744,43 @@ test("one press accepts a suggestion to shorten only where the judge found nothi
   assert.equal(way("free_text", both).act, "accept");
 });
 
+test("one press never cuts a column over a rule for a path inside it, or a path that may need one", () => {
+  const scrub = { channel: "handling", method: "scrub", rule: { scrub: ["email"] } };
+  const real = { channel: "handling", method: "keep_real" };
+  const settings = { act: "open", panel: "settings" };
+  const by = (actor, choice) => ({ decided: { handling: actor }, choices: { handling: choice } });
+  const way = (path) => {
+    const list = [
+      summary("crm.t", "table", null, { decided: { disposition: HUMAN } }),
+      summary("crm.t.body", "column", "crm.t", { proposals: [CUT], judged: "none" }),
+      summary("crm.t.body:$.who", "path", "crm.t.body", path),
+    ];
+    return model.agreeWith(model.buildTree(list, 2).nodes.get("crm.t.body"));
+  };
+  assert.deepEqual(way({ judged: "personal" }), settings);
+  assert.deepEqual(way({ judged: "unclear" }), settings);
+  assert.deepEqual(way({ judged: "none", proposals: [scrub] }), settings);
+  assert.deepEqual(way({ judged: "none", ...by(HUMAN, scrub) }), settings);
+  assert.equal(way({ judged: "none" }).act, "accept");
+  assert.equal(way({}).act, "accept");
+  // A person who looked at the path and kept it real has settled it.
+  assert.equal(way({ judged: "personal", ...by(HUMAN, real) }).act, "accept");
+  assert.deepEqual(way({ judged: "personal", ...by(SESSION, real) }), settings);
+});
+
+test("one press neither confirms nor accepts again a cut on a column nobody cleared", () => {
+  const way = (judged, by, stale = false) => {
+    const body = summary("crm.t.body", "column", "crm.t", { judged, decided: { handling: by }, choices: { handling: CUT }, stale: stale ? [101] : [] });
+    body.live[0].stale = stale;
+    return model.agreeWith(model.buildTree([summary("crm.t", "table", null, { decided: { disposition: HUMAN } }), body], 2).nodes.get("crm.t.body"));
+  };
+  const settings = { act: "open", panel: "settings" };
+  assert.deepEqual(way("personal", SESSION), settings);
+  assert.equal(way("none", SESSION).verb, "Confirm");
+  assert.deepEqual(way("personal", HUMAN, true), settings);
+  assert.equal(way("none", HUMAN, true).verb, "Accept again");
+});
+
 test("a log's fact says why, what shortening saves, and who refers to it", () => {
   assert.equal(
     model.describeFact(LOG),

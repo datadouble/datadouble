@@ -178,6 +178,8 @@ from datadouble.survey.state import (
     SurveyError,
     matches,
     policy_actor,
+    protects,
+    shortening,
 )
 
 if TYPE_CHECKING:
@@ -2716,20 +2718,38 @@ class Refine:
         """
         rule, choice = policing.rule_of(policy)
         key, channel = found.subject, policing.channel_of(choice)
-        if policing.held(self.state, key, channel, rule) is not None:
-            return
-        try:
-            # A spec gives a column a rule or rules for its paths, never both.
-            self._check_nesting(key, choice.decides)
-        except RefusedError:
+        if policing.held(self.state, key, choice, rule) is not None:
             return
         actor = policy_actor(rule)
+        over = self._shortened_over(key, choice.decides)
+        if over is None:
+            try:
+                # A spec gives a column a rule or rules for its paths, never both.
+                self._check_nesting(key, choice.decides)
+            except RefusedError:
+                return
+        else:
+            # A cut keeps real text, so it never holds off a rule for a path inside it.
+            self._append(
+                DecisionSuperseded(
+                    actor=actor,
+                    subject=over.subject,
+                    decision=over.id,
+                    reasoning=(
+                        f"{rule} gives {key} a rule, and a column can't have both a rule for"
+                        " its paths and one that shortens it"
+                    ),
+                )
+            )
+            self._flag(over.id)
         rests_on = (policy.id, *found.grounds)
         current_id = self.state.current.get((key, channel))
         current = None if current_id is None else self.state.decisions[current_id]
+        decides = policing.decided(self.state, choice, current)
+        kept = "" if decides == choice.decides else "; it keeps the length the text was cut to"
         if (
             current is not None
-            and current.choice == choice.decides
+            and current.choice == decides
             and current.rests_on[:1] == (policy.id,)
             and not current.stale
         ):
@@ -2752,10 +2772,10 @@ class Refine:
                 DecisionProposed(
                     actor=actor,
                     subject=key,
-                    choice=choice.decides,
+                    choice=decides,
                     rests_on=rests_on,
                     evidence=(EventEvidence(event=policy.id),),
-                    reasoning=choice.statement,
+                    reasoning=choice.statement + kept,
                 )
             ).seq
         )
@@ -2781,6 +2801,15 @@ class Refine:
                 ),
             )
         )
+
+    def _shortened_over(self, key: SubjectKey, choice: Choice) -> DecisionRecord | None:
+        """The cut on a JSON path's whole column that a policy's rule for the path replaces."""
+        if not isinstance(key, PathKey) or not protects(choice):
+            return None
+        whole = self.state.decision(key.column, Channel.HANDLING)
+        if whole is None or not shortening(whole.choice) or whole.binds(choice):
+            return None
+        return whole
 
     # Inquiries
 

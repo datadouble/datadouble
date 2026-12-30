@@ -115,7 +115,7 @@ from datadouble.survey.model import (
     when,
 )
 from datadouble.survey.roots import CoreRole, Seeding
-from datadouble.survey.state import DecisionRecord, SurveyError
+from datadouble.survey.state import DecisionRecord, SurveyError, protects, shortening
 
 ALL = seeding.ALL
 """The size that copies every table whole, which a size seeded from a core table extends."""
@@ -204,6 +204,7 @@ def survey(path: Path, registry: Registry, options: Options) -> Surveyed:
         raise SurveyRunError(str(error)) from None
     try:
         recorder = Recorder(refine, profiled.catalog, options.owner, _model(profiled.bundle))
+        recorder.set_types = registry.engine(spec.engine).capabilities().set_types
         recorder.run(profiled.bundle)
         written = _render(refine, files, text, options.specs)
         refine.finish(
@@ -387,6 +388,8 @@ class Recorder:
         self.decisions = 0
         self.questions = 0
         self.model = model
+        self.set_types: tuple[str, ...] = ()
+        """The engine's column types that take no cut (``Capabilities.set_types``)."""
         self.cuts: dict[ColumnKey, _Cut] = {}
         """Long columns of tables that look like logs, which :meth:`handling` suggests cutting."""
 
@@ -497,13 +500,20 @@ class Recorder:
     def _suggest(self, subject: SubjectKey, finding: "_Finding") -> None:
         """Propose ``finding`` without accepting it, unless something live makes its choice.
 
-        Nor against a policy's decision: a person stated that rule for such a subject.
+        Nor against a policy's decision: a person stated that rule for such a
+        subject. A policy that only shortens the column says nothing about the
+        personal data in it, so a rule that anonymizes is proposed all the same.
         """
         choice, reasoning, rests_on = finding
         with self.refine.reading() as state:
             resolved = state.resolve(subject)
             ruled = state.decision(resolved, Channel(choice.channel))
-            known = (ruled is not None and ruled.policy is not None) or any(
+            stated = (
+                ruled is not None
+                and ruled.policy is not None
+                and not (shortening(ruled.choice) and protects(choice))
+            )
+            known = stated or any(
                 record.subject == resolved and record.choice == choice
                 for record in state.decisions.values()
                 if record.status in _LIVE
@@ -841,7 +851,7 @@ class Recorder:
                 _why_shorten(key, fact, each), seq, plain=only is None or each.column in only
             )
             for each in fact.columns
-            if not each.documents and _takes_a_cut(table, each.column)
+            if not each.documents and _takes_a_cut(table, each.column, self.set_types)
         }
         self.cuts.update(cuts)
         if not cuts:
@@ -901,8 +911,9 @@ class Recorder:
 
         A column that looks personal gets no suggestion by itself, since
         shortening hides nothing: only one that is scrubbed gets a cut, inside
-        its ``scrub`` rule. A column with any other rule is short already, and
-        one a person called public keeps the reason they gave.
+        its ``scrub`` rule. Nor does one that a question is open about, or a
+        path in it, since the answer may be a rule. A column with any other rule
+        is short already, and one a person called public keeps the reason they gave.
         """
         for key, cut in self.cuts.items():
             with self.refine.reading() as state:
@@ -910,15 +921,9 @@ class Recorder:
                 about = [
                     record
                     for record in state.decisions.values()
-                    if record.channel is Channel.HANDLING
-                    and (
-                        record.subject == resolved
-                        or (
-                            isinstance(record.subject, PathKey)
-                            and record.subject.column == resolved
-                        )
-                    )
+                    if record.channel is Channel.HANDLING and _in(record.subject, resolved)
                 ]
+                asked = any(_in(record.subject, resolved) for record in state.open_questions())
             live = [record.choice for record in about if record.status in _LIVE]
             rules = [c.rule for c in live if isinstance(c, HandlingChoice) and c.rule is not None]
             why = cut.why
@@ -928,7 +933,7 @@ class Recorder:
                     continue
                 rule = rules[0].model_copy(update={"shorten": ShortenOptions(characters=KEPT)})
                 why = f"{why} {_SCRUBBED_FIRST}"
-            elif not cut.plain or key in personal or any(c != _REAL for c in live):
+            elif not cut.plain or key in personal or asked or any(c != _REAL for c in live):
                 continue
             else:
                 why = f"{why} {_STILL_REAL}"
@@ -1129,8 +1134,13 @@ _STILL_REAL = (
 _SCRUBBED_FIRST = "The whole text is scrubbed before it is cut."
 
 
-def _takes_a_cut(table: Table, name: ColumnName) -> bool:
-    """Whether a build could shorten the column: not a key, unique or generated one."""
+def _in(subject: SubjectKey | None, column: SubjectKey) -> bool:
+    """Whether ``subject`` is ``column``, or a JSON path in it."""
+    return subject == column or (isinstance(subject, PathKey) and subject.column == column)
+
+
+def _takes_a_cut(table: Table, name: ColumnName, set_types: tuple[str, ...]) -> bool:
+    """Whether a build could shorten the column: not a key, unique, set or generated one."""
     column = table.column(name)
     keys = {*table.primary_key, *(c for fk in table.foreign_keys for c in fk.columns)}
     return (
@@ -1138,6 +1148,7 @@ def _takes_a_cut(table: Table, name: ColumnName) -> bool:
         and column.kind is ColumnKind.TEXT
         and column.generated_from is None
         and not column.unique
+        and column.type not in set_types
         and name not in keys
     )
 

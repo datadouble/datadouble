@@ -98,13 +98,13 @@ def _fictional(national: str) -> bool:
     return national.startswith(_FICTIONAL)
 
 
-def _in_text(value: str) -> list[str]:
-    """The formatted UK numbers in text outside the drama ranges.
+def _in_text(value: str) -> list[Span]:
+    """Where text holds formatted UK numbers outside the drama ranges.
 
     Like the ``us`` pack, an unformatted run of digits in text is not counted:
     it is as often an identifier.
     """
-    real: list[str] = []
+    real: list[Span] = []
     for found in _NUMBER.finditer(value):
         text = found[0]
         international = text.startswith(("+", "00"))
@@ -118,7 +118,7 @@ def _in_text(value: str) -> list[str]:
         else:
             national = digits.removeprefix(PHONES.trunk)
         if PHONES.real(national):
-            real.append(text)
+            real.append(found.span())
     return real
 
 

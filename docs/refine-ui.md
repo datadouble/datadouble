@@ -466,8 +466,10 @@ keep whole real values stand beside either. Keep real, shortened is a rule, so
 it doesn't.
 
 A suggestion to shorten a column that the judge didn't clear has no one-press
-Accept. Its button opens these settings, where the
-warning is (decision 430).
+Accept. Neither has one for a column with a path inside it that has a rule, a
+suggestion of one, or a verdict that may need one, since the cut would take the
+rule's place. The same goes for **Confirm** and **Accept again** on such a cut.
+The button opens these settings, where the warning is (decision 430).
 
 ### Table settings {#table-settings}
 

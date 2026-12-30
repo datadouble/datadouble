@@ -493,12 +493,16 @@ only the people who use the copy know whether they need it.
 - A column that looks personal gets no proposal to shorten it alone. When its
   rule is a `scrub`, the proposal is that rule with a `shorten` in it, which
   cleans the whole text before cutting it.
-- A column a spec already shortens is still judged, still counts as one that
+- A column with an open question, on it or on a path inside it, gets no
+  proposal to shorten it alone until somebody answers.
+- A column a spec or a policy already shortens is still judged, still counts as one that
   keeps real values, and still gets a suggestion if it holds personal data.
 - **Accept all** skips a proposal to shorten a column unless the judge cleared
-  it, as `none`, `public_text` or `generated`.
+  it, as `none`, `public_text` or `generated`. It skips one too if a path inside
+  the column has a rule, a proposal of one, or a verdict that may need one.
 
-A JSON column can't be cut short and stay JSON. When a log's long text is all in
+A JSON column can't be cut short and stay JSON, and the members of a Redis set
+can't be cut without losing some. When a log's long text is all in
 columns that can't be cut, the survey asks a question about the table's rows
 instead.
 

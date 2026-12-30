@@ -785,7 +785,8 @@ differ:
   `SET label = 'done', changed = changed`.
 - MySQL applies a table's assignments in order. So an expression that reads
   another rule's column sees that column's new value. On PostgreSQL, it sees
-  the original.
+  the original. A [`shorten`](#shorten) is made in an `UPDATE` of its own, after
+  the others, so an expression never sees shortened text.
 
 The plan refuses rules on generated columns (see
 [strategies](#strategies)), but a hook is SQL as written. A hook that assigns a
@@ -941,9 +942,17 @@ anonymize:
         characters: 500
 ```
 
-`characters` counts characters, not bytes, on every engine. A cut never splits
-one, so an emoji or an accented letter at the end is whole or gone. Shorter
-values and nulls stay as they are.
+`characters` counts characters, not bytes, on every engine, and a cut never
+splits one. A character here is a Unicode code point, which is not always what
+a reader sees as one. An accented letter written as a letter and a combining
+mark is two, so a cut can drop the accent. An emoji made of several joined
+together, such as a family, can lose some of them. Shorter values and nulls
+stay as they are.
+
+The cut comes after every other rule on the table. So an `expression`, and its
+`where`, read the text from before the cut, wherever the `shorten` rule stands
+in the spec. An `after_transform` hook runs later still, and reads the
+shortened text.
 
 ### It doesn't anonymize {#shorten-privacy}
 
@@ -979,9 +988,19 @@ anonymize:
 ```
 
 `scrub` cleans the whole text first, and the cut comes after. So no personal
-data hides from `scrub` by being cut in half. The cut also ends before a fake
-it would split, so the text can be a little shorter than `characters`. This
-rule anonymizes, and counts as a `scrub` rule everywhere.
+data hides from `scrub` by being cut in half. This rule anonymizes, and counts
+as a `scrub` rule everywhere.
+
+The cut never splits a fake, or anything the
+[personal data scan](#values-kept-on-purpose) finds in the whole text of a kind
+the rule doesn't list. It ends before one, so the text can be shorter than
+`characters`. Say the rule above meets a card number that starts before
+character 500 and ends after it: the text ends where the card number starts.
+Twelve of its digits would still be personal, and the scan wouldn't know them.
+
+A finding the cut removes whole is gone, and doesn't fail the build. One that
+stays whole is still there for `verify` to find, and fails it. Add its kind to
+`scrub`.
 
 `shorten` stands beside no other strategy. The others replace the whole value,
 and what they write is short already.
@@ -995,6 +1014,9 @@ The plan refuses a cut, alone or beside `scrub`, on these columns:
 - **A column in a unique index**, where the catalog records them (PostgreSQL and
   MySQL). Two values can start the same.
 - **A key or a generated column**, as for every rule.
+- **The members of a Redis `set` or `zset`.** Each holds a member once, so two
+  members cut to the same text would become one. The build also stops if it
+  meets a set that the catalog's sample of keys missed.
 
 A text column that holds JSON or XML takes the rule, since the plan sees only
 the column's type. The shortened values won't parse. Leave the column whole if
@@ -1008,9 +1030,9 @@ the engine cuts it itself, so no value travels to the Datadouble process:
 | Engine | How it cuts |
 |---|---|
 | PostgreSQL | `left()`, in the table's `UPDATE` |
-| MySQL | `LEFT()`, in the table's `UPDATE` |
+| MySQL | `LEFT()`, in the table's `UPDATE`, or in a second one when the table also has an `expression` |
 | SQL Server | `LEFT()`, under a collation that counts an emoji as one character |
-| Oracle | `SUBSTR4()`. In a `CLOB` or `NCLOB`, `SUBSTR()`, which counts a character outside the Basic Multilingual Plane, such as an emoji, as two |
+| Oracle | `SUBSTR4()`. In a `CLOB` or `NCLOB`, `SUBSTR()`, which counts a character outside the Basic Multilingual Plane, such as an emoji, as two. One that the cut would split stays whole |
 | MongoDB | `$substrCP`, in an update pipeline, on fields that hold a string |
 | Elasticsearch, OpenSearch | In the Datadouble process, as it writes the documents |
 | Redis | In the Datadouble process, with the values it reads for every rule |

@@ -161,21 +161,42 @@ class Detectors:
 
     def detect(self, value: str) -> tuple[Detector, ...]:
         """Every kind of personal data ``value`` appears to contain."""
-        found: list[Detector] = []
-        if any(not _reserved_domain(m[1]) for m in EMAIL.finditer(value)):
-            found.append(Detector.EMAIL)
-        if any(True for _ in self.card_numbers(value)):
-            found.append(Detector.PAYMENT_CARD)
-        found.extend(
-            kind
-            for kind, finders in self._finders.items()
-            if any(True for f in finders for _ in f(value))
+        return tuple(kind for kind, places in self._places(value) if any(True for _ in places))
+
+    def _places(self, value: str) -> Iterator[tuple[Detector, Iterator[Span]]]:
+        """Each kind, with where ``value`` appears to hold it."""
+        yield (
+            Detector.EMAIL,
+            (m.span() for m in EMAIL.finditer(value) if not _reserved_domain(m[1])),
         )
-        if self._e164(value) or self._formatted_phone(value):
-            found.append(Detector.PHONE)
-        if any(_public_ip(m[0]) for m in (*_IPV4.finditer(value), *_IPV6.finditer(value))):
-            found.append(Detector.IP_ADDRESS)
-        return tuple(found)
+        yield Detector.PAYMENT_CARD, self.card_numbers(value)
+        for kind, finders in self._finders.items():
+            yield kind, (span for finder in finders for span in finder(value))
+        yield Detector.PHONE, self._phones(value)
+        yield (
+            Detector.IP_ADDRESS,
+            (
+                m.span()
+                for m in (*_IPV4.finditer(value), *_IPV6.finditer(value))
+                if _public_ip(m[0])
+            ),
+        )
+
+    def cut(self, value: str, end: int, whole: Iterable[Span] = ()) -> int:
+        """Where to end ``value``, at ``end`` or before, so that no finding is split.
+
+        Part of a card number or an email is still personal, and no detector
+        would find it. A finding that ends before the cut stays, for the scan
+        to report, and one that starts after it goes. ``whole`` holds other
+        places that a cut must not split.
+        """
+        spans = [*whole, *(span for _, places in self._places(value) for span in places)]
+        if self.bare_phone(value):
+            spans.append((0, len(value)))
+        # Findings can overlap, so ending before one may split another that starts earlier.
+        while split := [start for start, stop in spans if start < end < stop]:
+            end = min(split)
+        return end
 
     def card_numbers(self, value: str) -> Iterator[Span]:
         """Where ``value`` holds card numbers with an issued prefix, length and check digit."""
@@ -204,22 +225,26 @@ class Detectors:
             return True
         return plan.real(plan.after_code(digits[len(plan.country_code) :]))
 
-    def _formatted_phone(self, value: str) -> bool:
-        """Whether text holds a formatted phone number that some pack finds real.
+    def _phones(self, value: str) -> Iterator[Span]:
+        """Where text holds a phone number: all of it, or formatted ones some pack finds real.
 
-        A number written with a country code, such as ``+44 207 946 0958``,
+        A formatted number written with a country code, such as ``+44 207 946 0958``,
         is judged by the pack for that country when the spec names one, even
         if another pack's format matched it.
         """
+        if self._e164(value):
+            yield 0, len(value)
         for phones in self.phones:
-            for found in phones.in_text(value):
+            for start, end in phones.in_text(value):
+                found = value[start:end]
                 digits = "".join(c for c in found if c.isdigit())
                 plan = self._plan(digits) if found.startswith("+") else None
-                if plan is None or plan is phones:
-                    return True
-                if plan.real(plan.after_code(digits[len(plan.country_code) :])):
-                    return True
-        return False
+                if (
+                    plan is None
+                    or plan is phones
+                    or plan.real(plan.after_code(digits[len(plan.country_code) :]))
+                ):
+                    yield start, end
 
     def bare_phone(self, value: str) -> bool:
         """Whether the whole of ``value`` is an unformatted phone number, not fictional."""

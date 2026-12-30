@@ -183,12 +183,14 @@ def test_quoting_and_errors() -> None:
 
 def test_a_cut_keeps_whole_characters() -> None:
     assert shortened('"BODY"', "VARCHAR2", 5) == 'SUBSTR4("BODY", 1, 5)'
-    # A LOB counts an emoji as two, so the cut stops before one it would split.
+    # A LOB counts an emoji as two, so the cut keeps all of one it would split.
     assert shortened('"BODY"', "CLOB", 5) == (
         'CASE WHEN LENGTH(SUBSTR("BODY", 5, 2)) = 2'
         ' AND LENGTH4(TO_CHAR(SUBSTR("BODY", 5, 2))) = 1'
-        ' THEN SUBSTR("BODY", 1, 4) ELSE SUBSTR("BODY", 1, 5) END'
+        ' THEN SUBSTR("BODY", 1, 6) ELSE SUBSTR("BODY", 1, 5) END'
     )
+    # So a value that starts with one never becomes empty, which Oracle reads as null.
+    assert 'THEN SUBSTR("BODY", 1, 2) ELSE' in shortened('"BODY"', "NCLOB", 1)
 
 
 def test_types() -> None:

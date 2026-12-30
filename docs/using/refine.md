@@ -891,7 +891,9 @@ proposal with no reason given, and a keep a table pattern overrides. A
 column the judge read as personal, or that nobody judged, needs a handling
 chosen, so the batch skips it too. It also skips a proposal only to
 [shorten](survey.md#logs) a column the judge didn't clear, since the text it
-keeps is real. Decisions a person already made stay as
+keeps is real, and one on a column with a path inside it that has a rule, a
+proposal of one, or a verdict that may need one. Accepting the cut would leave
+no room for the path's rule. Decisions a person already made stay as
 they are.
 
 Before anything is written, the preview counts what each action would do
@@ -1019,10 +1021,18 @@ A few things about policies aren't obvious:
   [batch](#batch) that keeps or confirms a `keep` or `keep_real` is silence
   too: the person agreed with what a build would do, not with a rule for
   the subject, so a policy still decides it. Any other choice a batch
-  accepts or confirms is the person's word.
+  accepts or confirms is the person's word, except a `shorten`.
+- **A `shorten` from a spec or a batch doesn't hold off privacy.** It says how
+  much text to keep, and nothing about the personal data in it. So a policy
+  that anonymizes decides over it. A policy that decides `scrub` keeps the cut,
+  in the same rule, and any other rule replaces it. A policy that gives a path
+  inside the column a rule supersedes the column's cut. A policy that keeps
+  real values leaves the cut alone. A `shorten` a person proposed, or accepted
+  on that one column, is their word, and it stays.
 - **The first policy keeps a subject.** When two current policies select
   the same subject, the one that decided it first keeps it, so they don't
-  undo each other. When that policy is superseded, the next fact about the
+  undo each other. A policy that only shortens gives way to one that
+  anonymizes. When that policy is superseded, the next fact about the
   subject lets the other one decide it.
 - **A policy changes by replacement.** An accepted policy can't be
   amended. Propose its replacement, supersede the old one with

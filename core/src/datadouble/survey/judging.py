@@ -635,6 +635,7 @@ class JudgePass:
         model = None if self.model is None else self.model[1].model
         answering = Answering(asked, lambda table: self._keys[table.name])
         recorder = Recorder(self.refine, profiler.catalog, self.refine.owner.id, model, answering)
+        recorder.set_types = self.registry.engine(self.spec.engine).capabilities().set_types
         with self.refine.batched():
             recorder.table(profiled, {}, only=target.columns)
             recorder.long_text(profiled, only=target.columns)

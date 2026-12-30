@@ -4,7 +4,7 @@
 """The Redis adapter's parts that need no server."""
 
 import io
-from collections.abc import MutableMapping
+from collections.abc import Iterator, MutableMapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,11 +12,14 @@ from pathlib import Path
 import pytest
 from redis.exceptions import ResponseError
 
-from datadouble.engine import EngineError
-from datadouble.names import ColumnName, TableName
+from datadouble.catalog import ColumnKind
+from datadouble.engine import EngineError, Transformation
+from datadouble.names import ColumnName, ColumnRef, TableName
+from datadouble.planner import PlannedRule
 from datadouble.programs import Completed
 from datadouble.runtime import Container, Server
 from datadouble.settings import parse_settings, remote_keys
+from datadouble.spec import ScrubKind, ScrubRule, ShortenOptions, ShortenRule
 from datadouble.subset import (
     AllOf,
     AllRows,
@@ -29,6 +32,7 @@ from datadouble.subset import (
 )
 from datadouble_redis import RedisConnection, RedisEngine, engine
 from datadouble_redis.driver import (
+    Call,
     Client,
     binary,
     failure,
@@ -43,6 +47,7 @@ from datadouble_redis.keys import (
     KEY,
     Literals,
     Pattern,
+    Row,
     glob,
     matches,
     needed,
@@ -51,6 +56,7 @@ from datadouble_redis.keys import (
 )
 from datadouble_redis.server import RedisServer, Tools, default_image, start_command
 from datadouble_redis.source import (
+    Layout,
     database_of,
     key_row,
     namespace,
@@ -58,7 +64,7 @@ from datadouble_redis.source import (
     server_version,
     write_record,
 )
-from datadouble_redis.working import fill, server_databases
+from datadouble_redis.working import Keyspace, anonymize, fill, server_databases
 
 USER = ColumnName("user_id")
 
@@ -240,6 +246,64 @@ class _Silent:
 def test_a_server_must_report_its_version() -> None:
     with pytest.raises(EngineError, match="did not report its version"):
         server_version(Client(_Silent({})))
+
+
+class _Scripted(Client):
+    """A client that keeps the commands it is given."""
+
+    def __init__(self) -> None:
+        super().__init__(_Silent({}))
+        self.sent: list[Call] = []
+
+    def commands(self, calls: Sequence[Call]) -> list[object]:
+        self.sent.extend(calls)
+        return []
+
+
+class _Keys(Keyspace):
+    """One table's keys, of one kind."""
+
+    def __init__(self, kind: str, row: Row) -> None:
+        self.held = kind, row
+        self.scripted = _Scripted()
+        self.layout = Layout(databases=(0,), separator=":", patterns=())
+
+    def client(self, table: TableName) -> Client:
+        return self.scripted
+
+    def rows(self, table: TableName) -> Iterator[tuple[bytes, str, Row]]:
+        kind, row = self.held
+        yield b"recent", kind, row
+
+
+@pytest.mark.parametrize("scrubbed", [False, True])
+@pytest.mark.parametrize("kind", ["list", "set", "zset"])
+def test_members_of_a_set_are_never_cut(kind: str, *, scrubbed: bool) -> None:
+    """Two members cut to the same text would become one, and a row would lose data."""
+    errors = ["error: disk full on a", "error: disk full on b"]
+    cut = ShortenOptions(characters=5)
+    rule = PlannedRule(
+        column=ColumnRef(TableName.of("db0", "recent"), ColumnName("members")),
+        kind=ColumnKind.TEXT,
+        type=kind,
+        rule=ScrubRule(scrub=(ScrubKind.EMAIL,), shorten=cut)
+        if scrubbed
+        else ShortenRule(shorten=cut),
+    )
+    keys = _Keys(kind, {ColumnName("members"): errors})
+    transformation = Transformation((rule,), lambda _r, values: {v: v[:5] for v in values}, ())
+    if kind == "list":
+        anonymize(keys, rule, transformation)
+        assert keys.scripted.sent == [
+            ("DEL", b"recent"),
+            ("RPUSH", b"recent", b"error", b"error"),
+        ]
+        return
+    assert kind in RedisEngine().capabilities().set_types
+    with pytest.raises(EngineError, match="a key holds a set") as caught:
+        anonymize(keys, rule, transformation)
+    assert "disk" not in str(caught.value)
+    assert keys.scripted.sent == []
 
 
 def test_keys_gone_since_listing_have_only_their_name() -> None:

@@ -16,7 +16,15 @@ from test_survey_session import ANA, MAPPER, NEW, Rows, accept, note, version
 from datadouble.catalog import ColumnKind
 from datadouble.classify import Judged
 from datadouble.names import ColumnName
-from datadouble.spec import ExpressionRule, FakerKind, FakerRule, ShortenOptions, ShortenRule
+from datadouble.spec import (
+    ExpressionRule,
+    FakerKind,
+    FakerRule,
+    ScrubKind,
+    ScrubRule,
+    ShortenOptions,
+    ShortenRule,
+)
 from datadouble.survey.drift import UNKNOWN
 from datadouble.survey.keys import (
     ColumnKey,
@@ -28,7 +36,7 @@ from datadouble.survey.keys import (
     TableKey,
     parse_key,
 )
-from datadouble.survey.log import EVENTS, Survey
+from datadouble.survey.log import EVENTS, Survey, replay
 from datadouble.survey.model import (
     Actor,
     ActorKind,
@@ -335,6 +343,161 @@ def test_a_policy_decides_over_what_a_specs_silence_kept(refine: Refine) -> None
     assert last.policy is None
 
 
+def cut_to(characters: int) -> HandlingChoice:
+    rule = ShortenRule(shorten=ShortenOptions(characters=characters))
+    return HandlingChoice(method=Method.SHORTEN, rule=rule)
+
+
+def scrub(characters: int | None = None) -> HandlingChoice:
+    cut = None if characters is None else ShortenOptions(characters=characters)
+    rule = ScrubRule(scrub=(ScrubKind.EMAIL,), shorten=cut)
+    return HandlingChoice(method=Method.SCRUB, rule=rule)
+
+
+def from_the_spec(refine: Refine, key: SubjectKey, choice: Choice) -> int:
+    """A decision the owner adopted from a spec file."""
+    survey = refine.survey
+    seq = survey.append(
+        DecisionProposed(actor=UNKNOWN, subject=key, choice=choice, reasoning="the spec")
+    ).seq
+    survey.append(DecisionAccepted(actor=ANA.actor, subject=key, decision=seq, reasoning="ok"))
+    return seq
+
+
+def people(decides: HandlingChoice, *kinds: Judged) -> PolicyChoice:
+    return PolicyChoice(
+        statement="People are protected",
+        selector=Selector(verdicts=kinds or (Judged.PERSON,)),
+        decides=decides,
+    )
+
+
+def handled(refine: Refine, key: SubjectKey) -> tuple[Choice, PolicyKey | None] | None:
+    found = refine.state.decision(key, Channel.HANDLING)
+    return None if found is None else (found.choice, found.policy)
+
+
+@pytest.mark.parametrize(
+    ("decides", "becomes"),
+    [
+        # A scrub keeps the cut the spec asked for; any other rule replaces it.
+        (scrub(), scrub(80)),
+        (scrub(20), scrub(20)),
+        (FAKE_NAME, FAKE_NAME),
+    ],
+)
+def test_a_policy_that_anonymizes_decides_over_a_specs_cut(
+    refine: Refine, decides: HandlingChoice, becomes: HandlingChoice
+) -> None:
+    column(refine, FIRST)
+    judged(refine, FIRST, Judged.PERSON)
+    from_the_spec(refine, FIRST, cut_to(80))
+    adopt(refine, NAMES, people(decides))
+    assert handled(refine, FIRST) == (becomes, NAMES)
+    record = refine.state.decision(FIRST, Channel.HANDLING)
+    assert record is not None
+    said = record.reasoning or ""
+    assert said.endswith("; it keeps the length the text was cut to") is (becomes == scrub(80))
+    # A new verdict has the policy decide again, and the cut stays.
+    judged(refine, FIRST, Judged.PERSON)
+    assert handled(refine, FIRST) == (becomes, NAMES)
+    # The log says enough to come to the same decision again.
+    replayed = replay(refine.survey.path).state.decision(FIRST, Channel.HANDLING)
+    assert replayed is not None
+    assert replayed.choice == becomes
+
+
+def test_a_replaced_policy_keeps_a_cut_it_carried_and_no_cut_of_its_own(refine: Refine) -> None:
+    for key in (FIRST, LAST):
+        column(refine, key)
+        judged(refine, key, Judged.PERSON)
+    from_the_spec(refine, FIRST, cut_to(80))
+    adopt(refine, NAMES, people(scrub()))
+    assert handled(refine, FIRST) == (scrub(80), NAMES)
+    assert handled(refine, LAST) == (scrub(), NAMES)
+    wider = HandlingChoice(
+        method=Method.SCRUB, rule=ScrubRule(scrub=(ScrubKind.EMAIL, ScrubKind.PHONE_NUMBER))
+    )
+    adopt(refine, NAMES, people(wider))
+    kept = refine.state.decision(FIRST, Channel.HANDLING)
+    assert kept is not None
+    assert isinstance(kept.choice, HandlingChoice)
+    assert isinstance(kept.choice.rule, ScrubRule)
+    assert kept.choice.rule.scrub == (ScrubKind.EMAIL, ScrubKind.PHONE_NUMBER)
+    assert kept.choice.rule.shorten == ShortenOptions(characters=80)
+    assert handled(refine, LAST) == (wider, NAMES)
+
+
+def test_a_scrub_policy_carries_only_a_cut(refine: Refine) -> None:
+    column(refine, FIRST)
+    judged(refine, FIRST, Judged.PERSON)
+    from_the_spec(refine, FIRST, KEEP_REAL)
+    adopt(refine, NAMES, people(scrub()))
+    assert handled(refine, FIRST) == (scrub(), NAMES)
+
+
+def test_a_policys_own_cut_goes_with_the_policy(refine: Refine) -> None:
+    column(refine, FIRST)
+    judged(refine, FIRST, Judged.PERSON)
+    adopt(refine, NAMES, people(scrub(20)))
+    adopt(refine, NAMES, people(scrub()))
+    assert handled(refine, FIRST) == (scrub(), NAMES)
+
+
+def test_only_a_rule_that_anonymizes_replaces_a_cut_somebody_agreed_with(refine: Refine) -> None:
+    for key in (FIRST, LAST):
+        column(refine, key)
+        judged(refine, key, Judged.PERSON)
+    from_the_spec(refine, FIRST, cut_to(80))
+    # A person looked at this one column, so it is their word.
+    accept(refine, propose(refine, LAST, cut_to(80), ANA))
+    adopt(refine, SCRATCH, people(KEEP_REAL))
+    assert handled(refine, FIRST) == (cut_to(80), None)
+    adopt(refine, NAMES, people(FAKE_NAME))
+    assert handled(refine, FIRST) == (FAKE_NAME, NAMES)
+    assert handled(refine, LAST) == (cut_to(80), None)
+
+
+def test_a_policy_that_only_shortens_never_holds_off_one_that_anonymizes(refine: Refine) -> None:
+    column(refine, FIRST)
+    judged(refine, FIRST, Judged.PERSON)
+    shortens = PolicyChoice(
+        statement="Names are short", selector=Selector(columns=("*_name",)), decides=cut_to(80)
+    )
+    adopt(refine, SCRATCH, shortens)
+    assert handled(refine, FIRST) == (cut_to(80), SCRATCH)
+    adopt(refine, NAMES, people(FAKE_NAME))
+    assert handled(refine, FIRST) == (FAKE_NAME, NAMES)
+    # The first policy doesn't take it back when it next looks.
+    judged(refine, FIRST, Judged.PERSON)
+    assert handled(refine, FIRST) == (FAKE_NAME, NAMES)
+
+
+@pytest.mark.parametrize("decides", [FAKE_NAME, KEEP_REAL])
+def test_a_policy_for_a_json_path_replaces_a_cut_on_its_column(
+    refine: Refine, decides: HandlingChoice
+) -> None:
+    column(refine, PAYLOAD)
+    judged(refine, PAYLOAD_NAME, Judged.PERSON)
+    cut = from_the_spec(refine, PAYLOAD, cut_to(80))
+    adopt(refine, NAMES, people(decides))
+    assert handled(refine, PAYLOAD_NAME) == (decides, NAMES)
+    if decides == KEEP_REAL:
+        assert handled(refine, PAYLOAD) == (cut_to(80), None)
+    else:
+        assert handled(refine, PAYLOAD) is None
+        assert refine.state.decisions[cut].status is DecisionStatus.SUPERSEDED
+
+
+def test_a_policy_for_a_json_path_leaves_a_persons_own_cut(refine: Refine) -> None:
+    column(refine, PAYLOAD)
+    judged(refine, PAYLOAD_NAME, Judged.PERSON)
+    accept(refine, propose(refine, PAYLOAD, cut_to(80), ANA))
+    adopt(refine, NAMES, people(FAKE_NAME))
+    assert handled(refine, PAYLOAD) == (cut_to(80), None)
+    assert handled(refine, PAYLOAD_NAME) is None
+
+
 # Changing a policy
 
 
@@ -461,8 +624,11 @@ def test_a_policy_actor_writes_only_what_its_policy_decides(refine: Refine) -> N
         survey.append(
             DecisionSuperseded(actor=actor, subject=EMAIL, decision=theirs, reasoning="x")
         )
-    assert held(refine.state, EMAIL, Channel.HANDLING, NAMES) is not None
-    assert held(refine.state, STAFF_NAME, Channel.HANDLING) is None
+    fakes = PolicyChoice(
+        statement="faked", selector=Selector(columns=("email",)), decides=FAKE_NAME
+    )
+    assert held(refine.state, EMAIL, fakes, NAMES) is not None
+    assert held(refine.state, STAFF_NAME, fakes) is None
 
 
 def test_policies_list_what_they_select(refine: Refine) -> None:

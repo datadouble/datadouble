@@ -311,13 +311,14 @@ class Anonymizer:
 
         The whole text is scrubbed before ``shorten`` cuts it: a cut made first
         could leave half an email, which no pattern finds. The cut comes before
-        a fake it would split, as :meth:`_fitted`'s does.
+        a fake it would split, as :meth:`_fitted`'s does, and before anything
+        the PII scan finds in the whole text, of a kind the rule doesn't list:
+        half a card number would stay, and verification would no longer see it.
         """
         text, fakes = self.scrubbed(rule.scrub, value, rule.model)
         if rule.shorten is None or len(text) <= rule.shorten.characters:
             return text, fakes
-        end = rule.shorten.characters
-        end = next((start for start, stop in fakes if start < end < stop), end)
+        end = self._detectors.cut(text, rule.shorten.characters, fakes)
         return text[:end], tuple(span for span in fakes if span[1] <= end)
 
     def scrubbed(
@@ -598,31 +599,32 @@ class Anonymizer:
         taken: set[str] = set()
         cut = 0
         distinct = sorted(set(values))
-        try:
-            self._prefetch(rule, distinct)
-            for value in distinct:
-                for attempt in range(_MAX_ATTEMPTS):
-                    fakes: tuple[Span, ...] = ()
-                    if isinstance(rule, ScrubRule):
-                        replacement, fakes = self._scrubbed(rule, value)
-                    else:
-                        replacement = self.replacement(rule, kind, value, attempt)
-                    fitted = self._fitted(rule, value, replacement, fakes, limit)
-                    if isinstance(rule, HashRule) and self._unsafe_hash(fitted):
-                        continue
-                    if not unique or fitted not in taken:
-                        break
+        # A cut asked for after the whole text (Transformation.steps) reads the same values
+        # again, so what a model found in them is kept until other values come.
+        kept = set(distinct)
+        self._spans = {key: spans for key, spans in self._spans.items() if key[1] in kept}
+        self._prefetch(rule, distinct)
+        for value in distinct:
+            for attempt in range(_MAX_ATTEMPTS):
+                fakes: tuple[Span, ...] = ()
+                if isinstance(rule, ScrubRule):
+                    replacement, fakes = self._scrubbed(rule, value)
                 else:
-                    message = (
-                        f"could not find a unique replacement after {_MAX_ATTEMPTS} attempts; "
-                        "the rule produces too few distinct values for this column"
-                    )
-                    raise AnonymizeError(message)
-                cut += fitted != replacement
-                taken.add(fitted)
-                result[value] = fitted
-        finally:
-            self._spans.clear()
+                    replacement = self.replacement(rule, kind, value, attempt)
+                fitted = self._fitted(rule, value, replacement, fakes, limit)
+                if isinstance(rule, HashRule) and self._unsafe_hash(fitted):
+                    continue
+                if not unique or fitted not in taken:
+                    break
+            else:
+                message = (
+                    f"could not find a unique replacement after {_MAX_ATTEMPTS} attempts; "
+                    "the rule produces too few distinct values for this column"
+                )
+                raise AnonymizeError(message)
+            cut += fitted != replacement
+            taken.add(fitted)
+            result[value] = fitted
         return Replacements(result, cut)
 
     def _fitted(

@@ -302,7 +302,10 @@ strategy. Points people miss:
   it keeps is real, so strict mode, the PII scan and the survey treat the
   column as one with no rule. If the text can hold personal data, write
   `shorten` beside `scrub` in the same rule: the whole text is scrubbed, then
-  cut. The plan refuses it on JSON, unique, key and generated columns. A text
+  cut. The cut ends before personal data of a kind `scrub` doesn't list, and
+  whatever stays whole still fails `verify`, so list every kind the text holds.
+  The plan refuses it on JSON, unique, key and generated columns, and on the
+  members of a Redis `set` or `zset`. A text
   column that holds JSON or XML takes it, but the values won't parse, so ask
   first. It makes the image smaller, not `extract` faster: for that, seed the
   table by its recent rows or list it in `structure_only`.

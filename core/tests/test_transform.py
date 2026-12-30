@@ -3,6 +3,7 @@
 
 """How ``transform`` splits tables into chunks."""
 
+from collections.abc import Iterable, Mapping
 from decimal import Decimal
 
 import pytest
@@ -18,7 +19,16 @@ from datadouble.engine import (
 from datadouble.names import ColumnName, ColumnRef, TableName
 from datadouble.planner import PlannedRule
 from datadouble.run import chunk_keys
-from datadouble.spec import NullOptions, NullRule
+from datadouble.spec import (
+    ExpressionRule,
+    NullOptions,
+    NullRule,
+    Rule,
+    ScrubKind,
+    ScrubRule,
+    ShortenOptions,
+    ShortenRule,
+)
 from fakes import catalog, table
 
 T = TableName.of
@@ -71,6 +81,52 @@ def test_rules_are_grouped_by_table_in_order() -> None:
     grouped = Transformation(rules, lambda _rule, _values: {}, ()).tables()
     assert [str(t) for t in grouped] == ["public.b", "public.a"]
     assert [str(r.column.column) for r in grouped[T("public", "b")]] == ["x", "z"]
+
+
+def _on(column: str, rule: Rule) -> PlannedRule:
+    return _rule("log", column).model_copy(update={"rule": rule})
+
+
+MARK = _on("label", ExpressionRule(expression="'x'", where="body LIKE '%end%'"))
+CUT = ShortenOptions(characters=3)
+SHORT = _on("body", ShortenRule(shorten=CUT))
+SCRUBBED = _on("note", ScrubRule(scrub=(ScrubKind.EMAIL,), shorten=CUT))
+WHOLE = _on("note", ScrubRule(scrub=(ScrubKind.EMAIL,)))
+
+
+def _mapper(rule: PlannedRule, values: Iterable[str]) -> Mapping[str, str]:
+    """Scrubbed text in capitals, cut if the rule cuts."""
+    kept = rule.rule.shorten if isinstance(rule.rule, ScrubRule | ShortenRule) else None
+    end = None if kept is None else kept.characters
+    return {value: value.upper()[:end] for value in values}
+
+
+def test_cuts_run_after_every_expression_on_their_table() -> None:
+    transformation = Transformation((SHORT, SCRUBBED, MARK), _mapper, (), chunk_rows=7)
+    steps = transformation.steps(transformation.rules)
+    first = next(steps)
+    assert first.rules == (WHOLE, MARK)
+    assert first.chunk_rows == 7
+    # An expression reads scrubbed text whole, as it would without the cut.
+    assert first.mapper(WHOLE, ["abcde"]) == {"abcde": "ABCDE"}
+    assert first.mapper(_rule("log", "other"), ["abcde"]) == {"abcde": "ABCDE"}
+    second = next(steps)
+    assert second.rules == (SHORT, SCRUBBED)
+    assert second.mapper(SCRUBBED, ["ABCDE"]) == {"ABCDE": "ABC"}
+    assert second.mapper(SHORT, ["abcde"]) == {"abcde": "ABC"}
+    with pytest.raises(EngineError, match="the text changed after it was scrubbed") as caught:
+        second.mapper(SCRUBBED, ["private"])
+    assert "private" not in str(caught.value)
+    assert list(steps) == []
+
+
+@pytest.mark.parametrize("rules", [(SHORT, SCRUBBED), (WHOLE, MARK), ()])
+def test_a_table_with_no_expression_or_no_cut_takes_one_step(
+    rules: tuple[PlannedRule, ...],
+) -> None:
+    transformation = Transformation(rules, _mapper, ())
+    (step,) = transformation.steps(rules)
+    assert step == transformation
 
 
 def test_chunk_keys_need_one_unchanged_integer_key_column() -> None:

@@ -699,6 +699,89 @@ def test_a_batch_leaves_a_cut_alone_unless_the_judge_cleared_its_column(
     assert plan["proposals"]["keeps_real"].value == 1
 
 
+def shortened_profile(refine: Refine) -> tuple[ColumnKey, PathKey]:
+    """A column the judge cleared, with a suggestion to shorten it, and a path inside it."""
+    profile = ColumnKey(CONTACTS, ColumnName("profile"))
+    verdict(refine, profile, Judged.NONE)
+    proposes(refine, MAPPER, profile, CUT)
+    return profile, PathKey(profile, "$.city")
+
+
+def test_a_rule_for_a_path_goes_before_a_cut_on_its_column(
+    client: httpx.Client, refine: Refine
+) -> None:
+    profile, city = shortened_profile(refine)
+    verdict(refine, city, Judged.PERSON)
+    proposes(refine, MAPPER, city, NULLED)
+    plan = accept(client, scope="crm.contacts", dry_run=True)["plan"]
+    assert subjects(plan["proposals"]) == [(str(city), "accept")]
+    assert skipped(plan) == [(str(profile), "needs_handling")]
+    (reason,) = [each["reason"].value for each in plan["skipped"]]
+    assert reason == (
+        "shortening it would leave no room for a rule at $.city, and it has one, or a"
+        " suggestion of one; decide it on its own"
+    )
+
+
+@pytest.mark.parametrize(
+    ("kind", "goes"),
+    [
+        (Judged.PERSON, False),
+        (Judged.UNCLEAR, False),
+        (Judged.USER_TEXT, False),
+        (Judged.NONE, True),
+    ],
+)
+def test_a_path_that_may_need_a_rule_holds_off_a_cut(
+    client: httpx.Client, refine: Refine, kind: Judged, *, goes: bool
+) -> None:
+    profile, city = shortened_profile(refine)
+    verdict(refine, city, kind)
+    plan = accept(client, scope="crm.contacts", dry_run=True)["plan"]
+    assert ((str(profile), "accept") in subjects(plan["proposals"])) is goes
+    assert ((str(profile), "needs_handling") in skipped(plan)) is not goes
+
+
+def test_a_path_a_person_keeps_real_leaves_room_for_a_cut(
+    client: httpx.Client, refine: Refine
+) -> None:
+    profile, city = shortened_profile(refine)
+    verdict(refine, city, Judged.PERSON)
+    keep = {"channel": "handling", "method": "keep_real"}
+    call(client, "/changes", str(city), subject=str(city), choice=keep)
+    plan = accept(client, scope="crm.contacts", dry_run=True)["plan"]
+    assert (str(profile), "accept") in subjects(plan["proposals"])
+
+
+def test_a_batch_confirms_no_cut_it_would_not_accept(client: httpx.Client, refine: Refine) -> None:
+    for key in (NAME, NOTES):
+        session_accepts(refine, key, CUT)
+    verdict(refine, NAME, Judged.PERSON)
+    verdict(refine, NOTES, Judged.NONE)
+    plan = accept(client, scope="crm.contacts", dry_run=True)["plan"]
+    assert (str(NOTES), "confirm") in subjects(plan["unreviewed"])
+    assert (str(NAME), "needs_handling") in skipped(plan)
+
+
+def test_a_cut_a_batch_accepted_gives_way_to_a_policy_that_anonymizes(
+    client: httpx.Client, refine: Refine
+) -> None:
+    verdict(refine, NOTES, Judged.NONE)
+    proposes(refine, MAPPER, NOTES, CUT)
+    accept(client, scope="crm.contacts", proposals=True)
+    assert not binding(refine.state.decisions[refine.state.current[NOTES, Channel.HANDLING]])
+    verdict(refine, NOTES, Judged.PERSON)
+    nulls = PolicyChoice(
+        statement="Personal text goes.",
+        selector=Selector(verdicts=(Judged.PERSON,)),
+        decides=NULLED,
+    )
+    adopt(refine, PolicyKey("nulled"), nulls)
+    decided = refine.state.decision(NOTES, Channel.HANDLING)
+    assert decided is not None
+    assert decided.choice == NULLED
+
+
 def test_a_path_in_a_shortened_column_still_waits(client: httpx.Client, refine: Refine) -> None:
     profile = ColumnKey(CONTACTS, ColumnName("profile"))
     city = PathKey(profile, "$.city")

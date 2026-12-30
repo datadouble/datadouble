@@ -223,10 +223,12 @@ class MongoWorking:
         server = MongoServer(self.tools, directory / _DBPATH, directory)
         with server.running(), server.client() as client:
             database = client[info.database]
-            for rule in progress.each(
-                "anonymizing field", transformation.rules, lambda r: r.column
-            ):
-                self._anonymize(database, rule, transformation)
+            tables = list(transformation.tables().items())
+            for _, rules in progress.each("anonymizing collection", tables, lambda t: t[0]):
+                # Each rule reads what the ones before it wrote, so cuts come last.
+                for step in transformation.steps(rules):
+                    for rule in step.rules:
+                        self._anonymize(database, rule, step)
             counts = MongoRestored(database).counts(group.tables)
         return tuple(TableCount(table=t, rows=n) for t, n in counts.items())
 

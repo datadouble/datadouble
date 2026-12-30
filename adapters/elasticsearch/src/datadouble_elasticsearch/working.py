@@ -281,10 +281,9 @@ def _originals(pit: PointInTime, index: str, rules: list[PlannedRule]) -> dict[s
     return found
 
 
-def anonymize(
-    client: Client, index: str, rules: list[PlannedRule], transformation: Transformation
-) -> None:
-    """Apply an index's rules: value rules in one rewrite, then each expression."""
+def anonymize(client: Client, index: str, transformation: Transformation) -> None:
+    """Apply one step's rules, all for ``index``: value rules in one rewrite, then expressions."""
+    rules = transformation.rules
     plain = [rule for rule in rules if not isinstance(rule.rule, ExpressionRule)]
     with PointInTime.opened(client, [index]) as pit:
         # The rest need no replacements, so their values are never gathered.
@@ -427,7 +426,9 @@ class ElasticWorking:
         with server.running() as client:
             indices = list(by_index.items())
             for index, rules in progress.each("anonymizing index", indices, lambda i: i[0]):
-                anonymize(client, index, rules, transformation)
+                # Expressions run after the value rules, and cuts after both.
+                for step in transformation.steps(rules):
+                    anonymize(client, index, step)
             counts = ElasticRestored(client).counts(group.tables)
         return tuple(TableCount(table=t, rows=n) for t, n in counts.items())
 

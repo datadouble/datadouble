@@ -604,7 +604,9 @@ class ShortenOptions(_Model):
 
     characters: int = Field(ge=1)
     """How many characters to keep from the start of each value, such as
-    ``500``. They are characters, not bytes, so a cut never splits one."""
+    ``500``. They are characters, not bytes, so a cut never splits one. Each
+    is a Unicode code point, so a cut can part a letter from its combining
+    accent, or the emoji joined to make one."""
 
 
 class ShortenRule(_Model):
@@ -616,8 +618,10 @@ class ShortenRule(_Model):
     ``scrub`` with ``shorten`` beside it instead.
 
     It applies to text columns. A ``json`` column can't take it, since a
-    document cut short is not JSON, and neither can a column in a unique
-    index, since two values can start the same.
+    document cut short is not JSON. Neither can a column in a unique index, or
+    the members of a Redis set, since two values can start the same. The cut
+    comes after every other rule on the table, so an ``expression`` reads the
+    whole text.
     """
 
     shorten: ShortenOptions
@@ -657,7 +661,8 @@ class ScrubRule(_Model):
     shorten: ShortenOptions | None = None
     """How many characters of the scrubbed text to keep, as ``characters``.
     The whole text is scrubbed before it is cut, so a cut never hides
-    personal data from ``scrub``, and it ends before any fake it would split.
+    personal data from ``scrub``. It ends before any fake it would split, and
+    before personal data of a kind ``scrub`` doesn't list.
     Without it, the whole text stays."""
 
     @model_validator(mode="after")

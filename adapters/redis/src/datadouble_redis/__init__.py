@@ -36,7 +36,7 @@ from datadouble.spec import ImageFormat, SecretRef
 from datadouble_redis.driver import Client, Error, failure
 from datadouble_redis.keys import Pattern
 from datadouble_redis.server import PORT, Tools, default_image, ready_command, start_command
-from datadouble_redis.source import ENGINE, Layout, RedisSource
+from datadouble_redis.source import ENGINE, SETS, Layout, RedisSource
 from datadouble_redis.working import DatabaseInfo, RedisWorking, server_databases
 
 MOUNT = "/var/lib/datadouble"
@@ -87,6 +87,7 @@ class RedisEngine:
             nested=False,
             hooks=False,
             version_line=2,
+            set_types=SETS,
         )
 
     @contextmanager

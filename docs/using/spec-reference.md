@@ -564,7 +564,7 @@ Patterns find emails, phone numbers, card numbers and national IDs. A span model
 |---|---|---|---|
 | `scrub` (required) | list of [ScrubKind](#scrubkind) |  | What to find and replace: any of `email`, `phone_number`, `credit_card`, `national_id`, `person` and `address`. Phone numbers are found in the formats of every pack in `verify.pii_scan.locales`. Card numbers and national IDs are found with the PII scan's own detectors for those packs. Each of those gets a fake from the pack whose format it has. `person` and `address` are found by a span model and get fictional names and street addresses from the first pack. The model reads about 6,000 characters a second on a CPU, so list them only for columns that hold names or addresses. |
 | `model` | string |  | The name of the model, in the machine's model list, that finds `person` and `address`. By default the one `survey.model` names, or else the list's first entry. It must be a span model, such as one of kind `builtin`. A name the machine doesn't list fails the plan; Datadouble never falls back to another model. Only a rule that lists `person` or `address` can name one. |
-| `shorten` | [ShortenOptions](#shortenoptions) |  | How many characters of the scrubbed text to keep, as `characters`. The whole text is scrubbed before it is cut, so a cut never hides personal data from `scrub`, and it ends before any fake it would split. Without it, the whole text stays. |
+| `shorten` | [ShortenOptions](#shortenoptions) |  | How many characters of the scrubbed text to keep, as `characters`. The whole text is scrubbed before it is cut, so a cut never hides personal data from `scrub`. It ends before any fake it would split, and before personal data of a kind `scrub` doesn't list. Without it, the whole text stays. |
 
 ### SecretRef
 
@@ -601,7 +601,7 @@ How much of a text to keep.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `characters` (required) | integer |  | How many characters to keep from the start of each value, such as `500`. They are characters, not bytes, so a cut never splits one. |
+| `characters` (required) | integer |  | How many characters to keep from the start of each value, such as `500`. They are characters, not bytes, so a cut never splits one. Each is a Unicode code point, so a cut can part a letter from its combining accent, or the emoji joined to make one. |
 
 ### ShortenRule
 
@@ -609,7 +609,7 @@ Keep the start of long text and drop the rest.
 
 It makes a copy smaller, and **it doesn't anonymize**: the text it keeps is real. Strict mode, the PII scan and the survey treat the column as one with no anonymization rule. If the text can hold personal data, use `scrub` with `shorten` beside it instead.
 
-It applies to text columns. A `json` column can't take it, since a document cut short is not JSON, and neither can a column in a unique index, since two values can start the same.
+It applies to text columns. A `json` column can't take it, since a document cut short is not JSON. Neither can a column in a unique index, or the members of a Redis set, since two values can start the same. The cut comes after every other rule on the table, so an `expression` reads the whole text.
 
 | Field | Type | Default | Description |
 |---|---|---|---|

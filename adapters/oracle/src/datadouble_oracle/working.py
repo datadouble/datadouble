@@ -818,8 +818,8 @@ def shortened(column: str, family: str, characters: int) -> str:
     """An expression for the first ``characters`` characters of ``column``.
 
     ``SUBSTR4`` counts whole characters but takes no LOB. In a LOB, ``SUBSTR``
-    counts a character outside the basic plane, such as an emoji, as two, so a
-    cut that would split one stops before it: the two units around the cut are
+    counts a character outside the basic plane, such as an emoji, as two. A
+    cut that would split one keeps all of it: the two units around the cut are
     one character once they are ``VARCHAR2``.
     """
     end = str(characters)
@@ -832,7 +832,7 @@ def shortened(column: str, family: str, characters: int) -> str:
         around,
         around,
         column,
-        str(characters - 1),
+        str(characters + 1),
         column,
         end,
     )

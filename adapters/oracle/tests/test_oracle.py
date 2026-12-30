@@ -527,6 +527,9 @@ anonymize:
     label:
       shorten:
         characters: 3
+    face:
+      shorten:
+        characters: 1
 """
 
 CANARY_SCHEMA = [
@@ -536,6 +539,7 @@ CANARY_SCHEMA = [
         note CLOB,
         trail CLOB,
         label VARCHAR2(200),
+        face CLOB,
         position NUMBER,
         doubled AS (position * 2) VIRTUAL
     )""",
@@ -556,8 +560,8 @@ def test_physical_images_hold_no_replaced_value_and_keep_the_schema(tmp_path: Pa
             made.execute(statement)
         for number in range(50):
             made.execute(
-                "INSERT INTO people (email, note, position, trail, label)"
-                " VALUES (:1, :2, :3, :4, :5)",
+                "INSERT INTO people (email, note, position, trail, label, face)"
+                " VALUES (:1, :2, :3, :4, :5, :6)",
                 [
                     f"{canary}-{number}@example.com",
                     f"{canary} {uuid.uuid4().hex * 200}",
@@ -565,6 +569,7 @@ def test_physical_images_hold_no_replaced_value_and_keep_the_schema(tmp_path: Pa
                     # The third character takes two of a CLOB's units, and a cut never splits it.
                     f"xx\N{GRINNING FACE} {canary} {uuid.uuid4().hex * 200}",
                     f"xx\N{GRINNING FACE} {canary}",
+                    f"\N{GRINNING FACE} {canary}",
                 ],
             )
         result = build(made, tmp_path, spec=CANARY_SPEC, stages=tuple(Stage)[:6])
@@ -585,7 +590,8 @@ def test_physical_images_hold_no_replaced_value_and_keep_the_schema(tmp_path: Pa
             for query, rows in (
                 ("SELECT 1 FROM people_ids", 50),
                 ("SELECT 1 FROM people WHERE note IS NULL AND doubled = position * 2", 50),
-                ("SELECT 1 FROM people WHERE TO_CHAR(trail) = 'xx'", 50),
+                ("SELECT 1 FROM people WHERE LENGTH4(TO_CHAR(trail)) = 3", 50),
+                ("SELECT 1 FROM people WHERE LENGTH4(TO_CHAR(face)) = 1", 50),
                 ("SELECT 1 FROM people WHERE LENGTH4(label) = 3 AND label LIKE 'xx_'", 50),
                 ("SELECT 1 FROM people_log", 50),
                 ("SELECT 1 FROM dual WHERE twice(2) = 4", 1),

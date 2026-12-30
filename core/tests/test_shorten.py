@@ -13,12 +13,15 @@ from test_run import SPEC, T, dataset, run, stored_rows
 
 from datadouble.anonymize import Anonymizer
 from datadouble.catalog import Catalog, ColumnKind, Limit, LimitUnit
+from datadouble.locales import Detector, packs
 from datadouble.names import ColumnName
+from datadouble.pii import Detectors
 from datadouble.planner import PlanError
 from datadouble.registry import Registry
 from datadouble.spec import (
     HashOptions,
     HashRule,
+    Locale,
     Rule,
     ScrubKind,
     ScrubRule,
@@ -31,7 +34,7 @@ from datadouble.spec import (
 )
 from datadouble.storage import filesystem_store
 from fake_engine import FakeEngine, FakeRuntime
-from fakes import shop
+from fakes import FakeSource, shop
 
 KEY = b"k" * 32
 FACE = "\N{GRINNING FACE}"
@@ -124,6 +127,57 @@ def test_text_is_scrubbed_before_it_is_cut() -> None:
     assert a.replacement(scrub_and_cut(len(whole)), ColumnKind.TEXT, text, 0) == whole
 
 
+CARD = "4111 1111 1111 1111"
+CHARGE = f"please charge card {CARD} for the order"
+
+
+def test_a_cut_ends_before_personal_data_of_a_kind_the_rule_does_not_list() -> None:
+    """Twelve digits of a card number look like nothing, so verification would miss them."""
+    a = Anonymizer(KEY)
+    detectors = Detectors(packs((Locale.US,)))
+    start, stop = CHARGE.index(CARD), CHARGE.index(CARD) + len(CARD)
+    for characters in range(1, len(CHARGE) + 1):
+        kept = a.replacement(scrub_and_cut(characters), ColumnKind.TEXT, CHARGE, 0)
+        split = start < characters < stop
+        assert kept == CHARGE[: start if split else characters]
+        # One that stays whole isn't hidden: the scan still finds it, and the build fails.
+        whole = characters >= stop
+        assert detectors.detect(kept) == ((Detector.PAYMENT_CARD,) if whole else ())
+
+
+@pytest.mark.parametrize(
+    ("text", "characters", "kept"),
+    [
+        ("call 617-222-3344 now", 12, "call "),
+        ("from 8.8.4.4 today", 9, "from "),
+        ("her number is 123-45-6789 here", 20, "her number is "),
+        # A whole value that is a phone number, with or without a country code.
+        ("+16172223344", 8, ""),
+        ("6172223344", 8, ""),
+        # Findings that overlap: ending before one may split another.
+        ("x 617-222-3344@corp.net y", 14, "x "),
+    ],
+)
+def test_a_cut_splits_no_finding_of_any_kind(text: str, characters: int, kept: str) -> None:
+    rule = ScrubRule(scrub=(ScrubKind.CREDIT_CARD,), shorten=ShortenOptions(characters=characters))
+    assert Anonymizer(KEY).replacement(rule, ColumnKind.TEXT, text, 0) == kept
+
+
+def test_a_uk_number_is_found_where_it_is() -> None:
+    text = "ring 020 7183 8750 today"
+    rule = ScrubRule(scrub=(ScrubKind.EMAIL,), shorten=ShortenOptions(characters=12))
+    a = Anonymizer(KEY, (Locale.GB,))
+    assert a.replacement(rule, ColumnKind.TEXT, text, 0) == "ring "
+
+
+def test_a_cut_counts_code_points() -> None:
+    """A combining mark, or the parts of a joined emoji, are characters of their own."""
+    a = Anonymizer(KEY)
+    family = "\N{MAN}\N{ZERO WIDTH JOINER}\N{WOMAN}"
+    for text, characters, kept in (("cafe\u0301", 4, "cafe"), (family, 1, "\N{MAN}")):
+        assert a.replacement(cut(characters), ColumnKind.TEXT, text, 0) == kept
+
+
 def test_a_column_shorter_than_the_cut_still_fits() -> None:
     a = Anonymizer(KEY)
     limit = Limit(size=6, unit=LimitUnit.CHARACTERS)
@@ -170,6 +224,18 @@ def test_a_json_column_refuses_it(rule: str) -> None:
 def test_a_unique_column_refuses_it(rule: str) -> None:
     (problem,) = refused("note", rule, shop_with("note", unique=True))
     assert problem.startswith("public.users.note is in a unique index, and two values cut short")
+
+
+@pytest.mark.parametrize("rule", [ALONE, AFTER_SCRUB])
+def test_a_set_refuses_it(rule: str) -> None:
+    """Members cut to the same text would become one."""
+    live = shop_with("note", type="set")
+    sets = CAPABILITIES.model_copy(update={"set_types": ("set", "zset")})
+    body = f"anonymize:\n  users:\n    note:\n{rule}"
+    with pytest.raises(PlanError) as caught:
+        planned(body, live=live, lock=live, capabilities=sets)
+    (problem,) = caught.value.problems
+    assert problem.startswith("public.users.note is a set, which holds each value once")
 
 
 def test_a_number_a_key_and_a_generated_column_refuse_it() -> None:
@@ -243,6 +309,10 @@ def registry() -> Registry:
     source = dataset()
     comments = source.rows[T("public", "comments")]
     comments[:] = [{**c, "body": LONG} for c in comments]
+    return registry_of(source)
+
+
+def registry_of(source: FakeSource) -> Registry:
     engine = FakeEngine(catalog=shop(), source=source)
     return Registry(
         engines={"fake": lambda: engine},
@@ -279,6 +349,20 @@ def test_a_build_says_which_columns_were_only_shortened(tmp_path: Path, registry
     both = manifest(scrubbed, tmp_path / "both")
     assert both["shortened"] == {}
     assert "public.comments.body" in both["rules"]
+
+
+@pytest.mark.parametrize("rule", [ALONE, AFTER_SCRUB])
+def test_a_condition_reads_text_from_before_the_cut(tmp_path: Path, rule: str) -> None:
+    """The cut is listed first, and the condition looks for something past it."""
+    text = "a long story whose end says who it is about"
+    source = dataset()
+    users = source.rows[T("public", "users")]
+    users[:] = [{**user, "note": text} for user in users]
+    marked = f"    name:\n      expression: \"'gone'\"\n      where: \"note = '{text}'\"\n"
+    spec = SPEC.replace("    name:\n      faker: name\n", f"    note:\n{rule}{marked}")
+    result = run(tmp_path, registry_of(source), spec=spec)
+    rows = stored_rows(tmp_path, result)["public.users"]
+    assert {(row["note"], row["name"]) for row in rows} == {(text[:20], "gone")}
 
 
 def test_scrubbed_and_shortened_text_passes_verification(

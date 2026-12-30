@@ -217,6 +217,9 @@ class Capabilities(BaseModel):
     """Whether value rules read a JSON column's values as JSON text, as SQL
     engines do, so ``paths`` rules can apply to it. A document store's object
     fields are not text; rules address their nested fields by field path."""
+    set_types: tuple[str, ...] = ()
+    """The column types that hold each value once in a row, as a Redis set does,
+    so two values cut to the same text would become one."""
     limits: tuple[TypeLimit, ...] = ()
     """The text column types whose values have a most they can hold; the
     first that matches a type gives its limit. A type none matches holds any
@@ -1140,7 +1143,10 @@ class _Planner:
                 if isinstance(modelled, FixedRule):
                     found = unfixable(column, modelled.fixed, limit)
                     self.problems.extend(f"{ref} {problem}" for problem in found)
-                self.problems.extend(f"{ref} {problem}" for problem in unshortenable(column, rule))
+                self.problems.extend(
+                    f"{ref} {problem}"
+                    for problem in unshortenable(column, rule, self.capabilities.set_types)
+                )
                 planned.append(
                     PlannedRule(
                         column=ref, kind=column.kind, type=column.type, rule=modelled, limit=limit
@@ -1714,13 +1720,24 @@ def unfixable(column: Column, value: FixedValue, limit: Limit | None) -> list[st
     return problems
 
 
-def unshortenable(column: Column, rule: Rule) -> list[str]:
+def unshortenable(column: Column, rule: Rule, set_types: tuple[str, ...]) -> list[str]:
     """Why ``column`` can't take the cut ``rule`` makes, beyond its kind.
 
     Two values can start the same, so a column in a unique index can't hold
-    their cut text. The rule's own kind is :func:`misfit`'s to check.
+    their cut text, and one of ``set_types`` would lose one of them. The
+    rule's own kind is :func:`misfit`'s to check.
     """
-    if not (shortens(rule) and column.unique):
+    if not shortens(rule):
+        return []
+    if column.type in set_types:
+        return [
+            (
+                f"is a {column.type}, which holds each value once, and two values cut short can"
+                " be the same, so shortening would lose some; remove shorten, or keep fewer of"
+                " the table's rows"
+            )
+        ]
+    if not column.unique:
         return []
     return [
         (

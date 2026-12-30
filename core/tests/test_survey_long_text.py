@@ -32,7 +32,7 @@ from datadouble.spec import (
     load_spec,
 )
 from datadouble.survey import profiling
-from datadouble.survey.keys import ColumnKey, TableKey
+from datadouble.survey.keys import ColumnKey, PathKey, PolicyKey, TableKey
 from datadouble.survey.long_text import (
     KEPT,
     LongText,
@@ -52,7 +52,9 @@ from datadouble.survey.model import (
     HandlingChoice,
     LogFact,
     Method,
+    PolicyChoice,
     QuestionAsked,
+    Selector,
 )
 from datadouble.survey.session import SURVEY_ACTOR, Caller, Note, Propose
 from datadouble.survey.state import DecisionRecord, State
@@ -420,6 +422,18 @@ def test_a_shortened_column_is_one_without_a_privacy_rule(tmp_path: Path) -> Non
     assert not any(gap.column == "body" for gap in bundle.gaps)
 
 
+def test_a_set_gets_no_suggestion_to_shorten_it(tmp_path: Path) -> None:
+    log = request_log()
+    columns = tuple(
+        c.model_copy(update={"type": "set"}) if c.name == "trace" else c for c in log.columns
+    )
+    engine = engine_of(log.model_copy(update={"columns": columns}))
+    engine.capabilities_ = engine.capabilities_.model_copy(update={"set_types": ("set",)})
+    found = survey(tmp_path, engine)
+    assert found.proposed(TRACE) == []
+    assert found.proposed(BODY)
+
+
 def test_rules_are_described_as_what_they_do() -> None:
     cut = ShortenRule(shorten=ShortenOptions(characters=80))
     assert profiling.describe_rule(cut) == "shorten to 80 characters, not anonymized"
@@ -572,6 +586,45 @@ def test_a_scrub_a_person_accepted_is_offered_the_cut(
     (choice,) = found.proposals(BODY)
     assert isinstance(choice.rule, ScrubRule)
     assert choice.rule.shorten == ShortenOptions(characters=KEPT)
+
+
+def test_a_policy_that_shortens_does_not_hide_the_personal_data(
+    tmp_path: Path, open_session: list[Setup]
+) -> None:
+    """A person who said how long the text is said nothing about what is in it."""
+    found = session(open_session, tmp_path, engine_of(None, log_rows(body=WRITTEN)))
+    refine = found.setup.refine
+    cut = HandlingChoice(
+        method=Method.SHORTEN, rule=ShortenRule(shorten=ShortenOptions(characters=80))
+    )
+    policy = PolicyChoice(
+        statement="Bodies keep their start", selector=Selector(columns=("body",)), decides=cut
+    )
+    key = PolicyKey("bodies")
+    asked = Propose(subject=key, choice=policy, reasoning="ok", if_version=refine.version(key))
+    seq = refine.propose(ANA, asked).event.seq
+    refine.accept(ANA, seq, Note(reasoning="ok", if_version=refine.version(key)))
+    decided = refine.state.decision(BODY, Channel.HANDLING)
+    assert decided is not None
+    assert (decided.choice, decided.policy) == (cut, key)
+    found.passed(LogJudge(answers=PERSONAL, logs={"crm.request_log": [True]}))
+    (choice,) = found.proposals(BODY)
+    assert isinstance(choice.rule, ScrubRule)
+    assert choice.rule.shorten == ShortenOptions(characters=80)
+
+
+@pytest.mark.parametrize("subject", [TRACE, PathKey(TRACE, "$.user")])
+def test_a_column_with_an_open_question_gets_no_plain_cut(
+    tmp_path: Path, open_session: list[Setup], subject: ColumnKey | PathKey
+) -> None:
+    found = session(open_session, tmp_path, engine_of())
+    question = QuestionAsked(
+        actor=SURVEY_ACTOR, subject=subject, question="It looks personal. How to handle it?"
+    )
+    found.setup.refine.record(question)
+    found.passed(LogJudge(logs={"crm.request_log": [True]}))
+    assert found.proposals(TRACE) == []
+    assert found.proposals(BODY) == [CUT]
 
 
 def test_nobody_is_asked_twice(tmp_path: Path, open_session: list[Setup]) -> None:

@@ -467,10 +467,13 @@ A policy leaves some subjects alone:
   accepted, so a person's word always wins over a rule. The exception is a
   `keep_real` handling or a `keep` disposition that the `unknown` actor
   proposed: drift and adoption write those for what a spec's silence says,
-  and a policy may decide what nobody wrote a rule for;
+  and a policy may decide what nobody wrote a rule for. A `shorten` handling
+  that the `unknown` actor proposed, or a batch accepted, is a second
+  exception, for a policy whose rule anonymizes. If that rule is a `scrub`, the
+  policy's decision holds the `scrub` with the column's `shorten` in it;
 - one another policy decided while that policy is still current, so two
   policies that overlap don't take a subject from each other. The first to
-  decide keeps it.
+  decide keeps it, unless it only shortens and the other anonymizes.
 
 A policy keeps working after it is accepted. When a new fact arrives about
 a subject, such as the catalog's structure of a new column or a verdict from

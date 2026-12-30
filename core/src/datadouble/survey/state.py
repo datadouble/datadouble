@@ -19,7 +19,14 @@ from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from datadouble.resolve import ends_with
-from datadouble.spec import ExpressionRule, FakerRule, shortens
+from datadouble.spec import (
+    ExpressionRule,
+    FakerRule,
+    ScrubRule,
+    ShortenOptions,
+    anonymizes,
+    shortens,
+)
 from datadouble.survey.authority import Authority, AuthorityError
 from datadouble.survey.keys import (
     CodeKey,
@@ -232,13 +239,33 @@ class DecisionRecord:
         silence says, ``keep_real`` or ``keep``, is not binding when drift or
         adoption proposed it, or a batch made it a person's, even though a
         person accepted it: a policy may decide what nobody wrote a rule for.
+        Neither is such a ``shorten``: it says how much text to keep, and
+        nothing about the personal data in it.
         """
-        personal = self.confirmed or ActorKind.HUMAN in {
+        return self._personal and not (
+            self._silent and (self.choice in _SILENCE or shortening(self.choice))
+        )
+
+    @property
+    def _personal(self) -> bool:
+        """Whether a person proposed, decided or confirmed it."""
+        return self.confirmed or ActorKind.HUMAN in {
             self.proposed_by.kind,
             None if self.decided_by is None else self.decided_by.kind,
         }
-        silent = self.proposed_by.kind is ActorKind.UNKNOWN or self.batched
-        return personal and not (silent and self.choice in _SILENCE)
+
+    @property
+    def _silent(self) -> bool:
+        """Whether a spec file or a batch gave it, rather than somebody looking at the subject."""
+        return self.proposed_by.kind is ActorKind.UNKNOWN or self.batched
+
+    def binds(self, choice: Choice) -> bool:
+        """Whether a policy that decides ``choice`` must leave it alone.
+
+        A ``shorten`` that a person agreed with gives way only to a rule that
+        anonymizes: a policy that keeps real values has no reason to undo it.
+        """
+        return self.binding or (self._personal and shortening(self.choice) and not protects(choice))
 
 
 @dataclass(slots=True)
@@ -384,6 +411,38 @@ _SILENCE: tuple[Choice, ...] = (
     DispositionChoice(disposition=Disposition.KEEP),
 )
 """What a spec says about a column or table it doesn't name."""
+
+
+def shortening(choice: Choice) -> bool:
+    """Whether a choice only shortens a column, and so keeps real text."""
+    return isinstance(choice, HandlingChoice) and choice.method is Method.SHORTEN
+
+
+def protects(choice: Choice) -> bool:
+    """Whether a choice gives its subject a rule that anonymizes."""
+    return (
+        isinstance(choice, HandlingChoice) and choice.rule is not None and anonymizes(choice.rule)
+    )
+
+
+def carries(decides: Choice, choice: Choice) -> bool:
+    """Whether ``choice`` is what a policy decides: its own choice, or its scrub with a cut kept."""
+    if choice == decides:
+        return True
+    return (
+        isinstance(decides, HandlingChoice)
+        and isinstance(choice, HandlingChoice)
+        and isinstance(decides.rule, ScrubRule)
+        and isinstance(choice.rule, ScrubRule)
+        and decides.rule.shorten is None
+        and with_cut(decides, decides.rule, choice.rule.shorten) == choice
+    )
+
+
+def with_cut(choice: HandlingChoice, rule: ScrubRule, cut: ShortenOptions | None) -> HandlingChoice:
+    """``choice``, whose rule is ``rule``, also making ``cut``."""
+    return choice.model_copy(update={"rule": rule.model_copy(update={"shorten": cut})})
+
 
 type _Change = Callable[[], None]
 
@@ -1029,12 +1088,17 @@ class State:
         return change
 
     def _check_policy(self, event: Event, choice: Choice, rests_on: tuple[int, ...]) -> None:
-        """A policy's decision rests on the policy's current decision, and makes its choice."""
+        """A policy's decision rests on the policy's current decision, and makes its choice.
+
+        A ``scrub`` it decides can keep the cut its column already had.
+        """
         key = policy_of(event.actor)
         current = None if key is None else self.current.get((key, Channel.POLICY))
         policy = None if current is None else self.decisions[current].choice
         if not (
-            current in rests_on and isinstance(policy, PolicyChoice) and policy.decides == choice
+            current in rests_on
+            and isinstance(policy, PolicyChoice)
+            and carries(policy.decides, choice)
         ):
             message = (
                 f"{event.actor.id} decides only what its accepted policy"
