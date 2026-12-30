@@ -32,7 +32,7 @@ shapes too, so a name in a column without a rule reaches the copies.
 In an **AI-assisted survey**, the survey shows each copied table (schema
 and a sample spread across it) to a generative model inside the privacy
 boundary (one the organization runs, or a hosted platform its data
-agreements cover), listed with kind `openai` in the machine's
+agreements cover), listed with kind `openai` or `anthropic` in the machine's
 `DATADOUBLE_MODELS` file. The model returns a kind and a confidence per
 column and JSON path, never text, and the survey records them as `verdict`
 facts. Read `docs/using/ai-assisted-survey.md` for the whole picture. Its

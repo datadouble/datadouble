@@ -2015,9 +2015,14 @@ def findings(verdicts: Mapping[tuple[str, str | None], ColumnVerdict], order: Se
             else f", {verdict.agreed} of {verdict.calls} calls"
         )
         found.append(f"{where} looks like {verdict.kind.value} ({verdict.confidence:.2f}{calls})")
-    rest = len([name for name in order if name not in personal])
-    plain = f"{rest} column{'' if rest == 1 else 's'} nothing personal"
-    return "; ".join([*found, plain]) if rest or not found else "; ".join(found)
+    judged = {name for name, _ in verdicts}
+    rest = len([name for name in order if name in judged and name not in personal])
+    missed = len([name for name in order if name not in judged])
+    if rest or not (found or missed):
+        found.append(f"{rest} column{'' if rest == 1 else 's'} nothing personal")
+    if missed:
+        found.append(f"{missed} column{'' if missed == 1 else 's'} the model left out")
+    return "; ".join(found)
 
 
 def _judged(column: ColumnProfile) -> tuple[ColumnVerdict, ...]:

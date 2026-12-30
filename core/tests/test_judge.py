@@ -251,7 +251,9 @@ class FakeJudge:
         self.briefs.append(brief)
         if brief.table in self.unreadable:
             return judged(brief, None)
-        return judged(brief, self.answers.get(brief.table, []))
+        # A table it has no answer for holds nothing personal, column by column.
+        nothing = [verdict(column.name, "none", 0.5) for column in brief.columns]
+        return judged(brief, self.answers.get(brief.table, nothing))
 
 
 @dataclass
@@ -371,7 +373,8 @@ def test_profiling_judges_each_table_and_keeps_only_kinds(tmp_path: Path) -> Non
 
 def test_a_judge_that_finds_nothing_judges_nothing_personal(tmp_path: Path) -> None:
     found, _ = run(tmp_path, FakeJudge())
-    assert not any(c.verdicts for t in found.bundle.tables for c in t.columns)
+    kinds = {v.kind for t in found.bundle.tables for c in t.columns for v in c.verdicts}
+    assert kinds == {Judged.NONE}
     assert found.bundle.classifier is not None
 
 
@@ -674,9 +677,12 @@ def test_findings_name_kinds_and_count_the_rest() -> None:
     order = ["id", "email_address", "county", "profile", "status"]
     assert findings(verdicts, order) == (
         "email_address looks like email (0.95); county looks like location (0.90, 2 of 3"
-        " calls); profile $.phone looks like phone_number (0.88); 2 columns nothing personal"
+        " calls); profile $.phone looks like phone_number (0.88); 1 column nothing personal;"
+        " 1 column the model left out"
     )
-    assert findings({}, ["id"]) == "1 column nothing personal"
+    assert findings({}, []) == "0 columns nothing personal"
+    assert findings({}, ["id"]) == "1 column the model left out"
+    assert findings({}, ["id", "x"]) == "2 columns the model left out"
     assert findings({("id", None): _verdict(Judged.PERSON, 0.8)}, ["id"]) == (
         "id looks like person (0.80)"
     )
@@ -690,7 +696,7 @@ def test_profiling_says_what_it_found_in_each_table(tmp_path: Path, concurrency:
     lines = [line for line in stream.getvalue().splitlines() if "judged crm.contacts" in line]
     assert len(lines) == 1
     assert "first_name looks like person (0.90)" in lines[0]
-    assert "nothing personal" in lines[0]
+    assert "the model left out" in lines[0]
 
 
 def _judged_part(bundle: profiling.Bundle) -> tuple[object, ...]:

@@ -9,8 +9,9 @@ have a shape. Names and street addresses don't. A `notes` column can say
 a column called `name` may hold companies, not people. So `datadouble
 survey` also uses a model, of one of two kinds:
 
-- **A generative model your organization hosts** (kind `openai`), such as a
-  Llama or Qwen instruct model. The survey sends it each table's schema and
+- **A generative model.** Your organization hosts one (kind `openai`), such as a
+  Llama or Qwen instruct model, or its data agreements cover the Claude API
+  (kind `anthropic`). The survey sends it each table's schema and
   sampled rows, and it judges what every column holds. It reads names,
   neighbouring columns and values together, so it can tell a law firm from
   a person and a county from a surname. This is
@@ -130,13 +131,13 @@ Each entry has:
 | Field | Holds |
 |---|---|
 | `name` | What specs and reports call the model. Names are unique in a list |
-| `kind` | The adapter that talks to it. `builtin` is the span-model server, and `openai` is a general-purpose model behind an OpenAI-compatible API ([below](#openai)). Other adapters can be installed as plugins |
-| `model` | The model it runs. For `builtin`, a Hugging Face model id, by default `knowledgator/gliner-pii-base-v1.0`. For `openai`, the id the server lists at `GET /models`, which you must give |
+| `kind` | The adapter that talks to it. `builtin` is the span-model server, `openai` is a general-purpose model behind an OpenAI-compatible API ([below](#openai)), and `anthropic` is a Claude model behind the Claude API ([below](#anthropic)). Other adapters can be installed as plugins |
+| `model` | The model it runs. For `builtin`, a Hugging Face model id, by default `knowledgator/gliner-pii-base-v1.0`. For `openai` and `anthropic`, the id the server lists at `GET /models`, which you must give |
 | `languages` | The languages it reads, as two-letter codes. Reports show them; the survey doesn't check them |
 | `url` | Where its server is already running, such as a sidecar. Without it, the survey starts `image`. Real values go to this address, so it must be `https://`, unless the server is on the same machine or pod (`localhost`, `127.0.0.1` or `::1`) |
 | `image` | The span-model image to start when there is no `url`. Defaults to `ghcr.io/datadouble/span-model:latest` |
-| `key` | For `openai`: the server's API key, as `{env: NAME}` or `{file: PATH}`. The list names where the key is, never the key itself |
-| `concurrency` | For `openai`: how many calls its server takes at once, from 1 (the default) to 32. The survey judges that many tables together ([below](#openai)) |
+| `key` | For `openai` and `anthropic`: the server's API key, as `{env: NAME}` or `{file: PATH}`. The list names where the key is, never the key itself |
+| `concurrency` | For `openai` and `anthropic`: how many calls its server takes at once, from 1 (the default) to 32. The survey judges that many tables together ([below](#openai)) |
 | `retries` | How many more times a call that fails on the way is tried, from 0 to 20; the default is 5 ([retries](#retries)) |
 | `retry_wait` | Seconds before the first retry, 5 by default; each later wait is twice the one before |
 | `retry_wait_max` | The longest wait between tries, 120 seconds by default |
@@ -336,8 +337,8 @@ Before you list a hosted model, check two things with whoever runs it:
 
 A long run meets the odd
 dropped connection, a proxy that times out, or a server that's busy (status
-429) or briefly broken (5xx). The survey tries such a call again, for an
-`openai` judge and for a span-model server alike. With the defaults it waits
+429) or briefly broken (5xx). The survey tries such a call again, whichever
+kind of model it is. With the defaults it waits
 5 seconds, then 10, 20, 40 and 80, so a call gets six tries over about two
 and a half minutes: long enough to ride out a proxy restart. When a busy
 server says how long to wait, with a `Retry-After` header in seconds,
@@ -361,6 +362,40 @@ runs unattended for hours, so it waits for the model to come back instead.
 
 Raise `retries` or `retry_wait_max` for a server that restarts slowly. Set
 `retries: 0` to try each call once.
+
+### A Claude model {#anthropic}
+
+If your organization's data agreements let real values go to the Claude API,
+list a Claude model with kind `anthropic`:
+
+```yaml
+- name: claude
+  kind: anthropic
+  model: claude-opus-5-5
+  key:
+    env: ANTHROPIC_API_KEY
+  concurrency: 4
+```
+
+This entry sends sampled production rows to Anthropic. Datadouble can't check
+that your agreements allow it, so list the entry only once your privacy and
+security people have said so, with a key from the account they approved. The
+machine also needs to reach `api.anthropic.com` over HTTPS.
+
+The survey sends the same questions as it sends an `openai` model, and checks
+the answers the same way. A few things differ:
+
+- `key` is required.
+- `url` is optional. Give it when a gateway of your own speaks the Claude API,
+  as the part before `/messages`.
+- `cap_answers` does nothing. Each call leaves the model room to think before it
+  answers.
+- A model that declines to answer about a table, or runs out of room, gives no
+  verdict on it. A progress line names the table. The survey never takes that
+  to mean the table holds nothing personal.
+- A call waits up to two minutes for the next piece of an answer, which
+  arrives as the model writes it. Failed calls are
+  [tried again](#retries) as any other model's are.
 
 ### A CI runner or a Kubernetes namespace {#ci}
 
@@ -476,7 +511,7 @@ read so far, and a last line says how long it took. Values never appear in
 any of these lines.
 
 The entry must be a span model, such as one of kind `builtin`. A
-generative model (kind `openai`) judges whole tables and can't say where a
+generative model (kind `openai` or `anthropic`) judges whole tables and can't say where a
 name sits in a value, so the plan refuses it. Unlike a survey, a build
 never goes on without the model: if its server can't start, or it fails
 partway, the build fails, because the copy would keep the names the rule
@@ -497,6 +532,9 @@ list `person` and `address` only on columns that hold names or addresses.
 | `model '<name>' names <model>, but its server runs <other>` | The image or url runs another model. The survey stops |
 | `model '<name>' names <model>, but the server at <url> serves ...` | An `openai` server doesn't list the entry's `model` at `GET /models`. Copy the id it lists. The survey stops |
 | `model '<name>' is kind openai, which needs the url of the server that runs it` | An `openai` entry has no `url`. The survey stops |
+| `model '<name>' is kind anthropic, which needs a key, ...` | An `anthropic` entry has no `key`. The survey stops |
+| `<url> refused the key` | The Claude API doesn't accept the entry's key, or its account can't list models. The survey stops |
+| `<url> doesn't serve the model <model> to this key` | The Claude API doesn't know the entry's `model`, or the key's account can't use it. The survey stops |
 | `model '<name>': its key can't be read: ...` | The variable or file `key` names is missing or empty. The survey stops |
 | `url sends real values, so it must use https:// unless the server is on this machine` | The list gives a plain `http://` address on another host. Use `https://`, or run the server as a sidecar and list it on `127.0.0.1` |
 | `labelling with model '<name>' skipped, so free text wasn't labelled and only the detectors ran: ...` | The model's server didn't start or didn't answer. The survey warns and carries on |

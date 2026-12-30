@@ -252,10 +252,11 @@ builds that follow.
 
 ## Turning it on {#turning-it-on}
 
-You need a generative model inside your privacy boundary, behind an
-OpenAI-compatible API, such as a Llama or Qwen instruct model served by vLLM
-or behind LiteLLM. A hosted model platform your data agreements cover counts
-too, through a proxy such as LiteLLM when its own API is different. The
+You need a generative model inside your privacy boundary. It can be one you
+host behind an OpenAI-compatible API, such as a Llama or Qwen instruct model
+served by vLLM or behind LiteLLM. A hosted model platform your data agreements
+cover counts too: [the Claude API](choosing-models.md#anthropic) directly, or
+another through a proxy such as LiteLLM when its own API is different. The
 machine that runs the survey lists it in its model list:
 
 ```yaml

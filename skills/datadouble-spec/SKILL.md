@@ -292,7 +292,7 @@ strategy. Points people miss:
   `address` may. Never invent a name or add an entry to the list; if the
   text isn't English, or the plan fails with `this machine's model list
   doesn't hold` or `has no entries`, point the person to
-  `docs/using/choosing-models.md`. The plan also refuses an `openai` entry,
+  `docs/using/choosing-models.md`. The plan also refuses an `openai` or `anthropic` entry,
   which can't mark spans. A model that won't start fails the build, never
   skips the column. The model misses some addresses, so it lowers the risk
   rather than removing it.

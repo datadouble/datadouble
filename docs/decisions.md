@@ -3316,6 +3316,21 @@ After a judge pass, every column has a verdict and a suggestion, so the assistan
 
 Amends [decision 307](#decision-307).
 
+### 432. A Claude model can judge through the Claude API {#decision-432}
+
+**Decided:** The models file takes `kind: anthropic`, a judge that calls the Claude API's `POST /v1/messages`. [Choosing the models](using/choosing-models.md#anthropic) documents it.
+
+- **One set of questions.** The prompts, schemas and reading of answers are in one module that both generative judges use, so a verdict means the same from either.
+- **Refused or cut off is unreadable.** Neither counts as a verdict of `none`. The survey doesn't fall back to another model by itself, since a verdict records which model gave it.
+- **An answer with no verdict in it is unreadable too**, whichever judge gave it, and a progress line counts the columns an answer left out.
+- **Checked before any row leaves.** The judge asks the API for the model first, so a wrong key or model id fails with nothing sent.
+- **Streamed.** A long answer keeps the connection busy, so no network drops it as idle, and a lost call is noticed in two minutes.
+- **The same HTTP client as every model.** It uses the retries, waits and value-free errors the other clients have. Anthropic's SDK would add a dependency, and a second set of retries, to the process that reads production.
+
+**Why:** An organization whose agreements cover the Claude API had to run a translating proxy to use it. The `openai` client can't call it directly, since current Claude models refuse the `temperature` it sends.
+
+Amends [decision 181](#decision-181), and [decision 307](#decision-307): an `anthropic` judge plans too.
+
 ## Open
 
 No questions are open at present.
