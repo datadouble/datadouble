@@ -329,6 +329,10 @@ rows a copy brings along. A solid line is a reference the database declares or
 a person decided. A dashed line is one the survey worked out from the values.
 Click a table to put it in the middle.
 
+A session started from spec files knows the references the database declares
+and those the specs add. An application often makes more, such as a Rails `belongs_to` with no
+foreign key. The tab says when nobody has searched for those.
+
 <figure markdown="span">
   ![Connections for orders: customers on the left, orders in the middle and order_items on the right, joined by lines between the columns](../assets/refine/connections.png)
   <figcaption><code>orders</code> refers to <code>customers</code>, and <code>order_items</code> refers to <code>orders</code>.</figcaption>

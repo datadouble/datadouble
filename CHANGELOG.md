@@ -48,6 +48,10 @@ entry here says how to move to it.
 - A preview no longer marks a `fixed` value as synthetic.
 - **Adding a code base no longer says it failed** when it worked.
 - A batch's plan counts False alarm among the choices that keep real values.
+- **A session started from spec files shows the tables' connections.** It records
+  the foreign keys the source declares, in a survey it started earlier too. The
+  Connections tab used to be empty in such a session, with a message that
+  didn't say why. It now says that nobody searched for undeclared ones.
 
 ### Removed
 

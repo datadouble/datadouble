@@ -252,8 +252,6 @@ function TableForm({ table, frame, onOpen, onRestart }: TableProps & { onRestart
       {chosen === "exclude" && !covered ? (
         log === null ? (
           <p className="muted small">Reading which tables refer to it…</p>
-        ) : !log.looked ? (
-          <Banner tone="warning">This survey has not looked for references, so the page can't tell whether other tables refer to this one. If one does, the copy fails unless the settings file gives that reference a fallback.</Banner>
         ) : referring.length > 0 ? (
           <Banner tone="warning">
             <div className="stack tight">
@@ -265,7 +263,11 @@ function TableForm({ table, frame, onOpen, onRestart }: TableProps & { onRestart
               ))}
             </div>
           </Banner>
-        ) : null
+        ) : log.looked ? null : !log.declared ? (
+          <Banner tone="warning">This survey holds no foreign keys yet, so the page can't tell whether other tables refer to this one. If one does, the copy fails unless the settings file gives that reference a fallback.</Banner>
+        ) : (
+          <p className="muted small">The database declares no foreign key to {table.name}. Datadouble hasn't searched every table for references the database doesn't declare.</p>
+        )
       ) : null}
       {chosen === "keep" && !covered ? (
         <section className="stack tight" aria-label="Personal data in this table">

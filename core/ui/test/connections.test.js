@@ -23,8 +23,18 @@ test("a declared reference holds, and an inferred one when enough values match",
   ];
   assert.deepEqual(pairs(events), ["shop.orders.customer_id > shop.customers.id declared", "shop.orders.vendor > shop.vendors.id"]);
   assert.deepEqual(pairs([...events, { seq: 5, type: "fact.contradicted", fact: 2 }]), ["shop.orders.customer_id > shop.customers.id declared"]);
+});
+
+test("only a survey made with datadouble survey has looked for undeclared references", () => {
+  const declared = found(2, "s.a.b_id", { parent: "s.b.id", declared: true, checked: 0, matched: 0 });
+  const opened = (seq, mode) => ({ seq, type: "session.opened", mode });
   assert.equal(referencesIn([]).looked, false);
-  assert.equal(referencesIn([events[3]]).looked, true);
+  assert.equal(referencesIn([opened(1, "refine"), declared]).looked, false);
+  assert.equal(referencesIn([opened(1, "refine"), declared]).declared, true);
+  // A person's decision, from the spec's virtual foreign keys, says nothing about the declared ones.
+  const decided = [opened(1, "refine"), { seq: 2, type: "decision.proposed", subject: "s.a.b_id", choice: { channel: "relations", parent: "s.b.id" } }, { seq: 3, type: "decision.accepted", decision: 2 }];
+  assert.deepEqual([referencesIn(decided).looked, referencesIn(decided).declared, referencesIn(decided).references.length], [false, false, 1]);
+  assert.equal(referencesIn([opened(1, "survey"), declared, opened(3, "refine")]).looked, true);
 });
 
 test("a person's decision about a reference wins over what the survey found", () => {

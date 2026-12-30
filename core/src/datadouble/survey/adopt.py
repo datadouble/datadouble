@@ -50,6 +50,7 @@ from datadouble.survey.model import (
     HandlingChoice,
     Method,
     QuestionAsked,
+    ReferenceFact,
     SizesChoice,
     SpecAdopted,
     StructureFact,
@@ -129,6 +130,32 @@ def catalog_facts(catalog: Catalog, keys: Mapping[TableName, TableKey]) -> list[
         if table.name in keys
         for column in table.columns
         if (structure := structure_of(column)) is not None
+    ]
+
+
+def declared_references(
+    catalog: Catalog, keys: Mapping[TableName, TableKey]
+) -> list[tuple[ColumnKey, ReferenceFact]]:
+    """A ``reference`` fact for each foreign key between two tables the survey can name.
+
+    A key of several columns is on its first column, marked ``composite``: a
+    copy takes parents through it, but can't follow it down.
+    """
+    return [
+        (
+            ColumnKey(keys[table.name], fk.columns[0]),
+            ReferenceFact(
+                parent=ColumnKey(keys[fk.target], fk.target_columns[0]),
+                checked=0,
+                matched=0,
+                declared=True,
+                composite=len(fk.columns) > 1,
+            ),
+        )
+        for table in catalog.tables
+        if table.name in keys
+        for fk in table.foreign_keys
+        if fk.target in keys
     ]
 
 

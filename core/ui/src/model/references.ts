@@ -24,8 +24,17 @@ export interface Reference {
 }
 
 export interface ReferenceLog {
-  /** Whether the survey ever looked for references. */
+  /**
+   * Whether the survey looked for references the database doesn't declare, as
+   * `datadouble survey` does. A session started from spec files records only
+   * the declared ones, so a table with none may still have some.
+   */
   looked: boolean;
+  /**
+   * Whether the log holds any foreign key the database declares. Without one,
+   * nobody may have read the source's catalog for them yet.
+   */
+  declared: boolean;
   references: Reference[];
 }
 
@@ -45,10 +54,13 @@ export function referencesIn(events: Iterable<SurveyEvent>): ReferenceLog {
   const choices = new Map<number, { subject: string; parent: string | null }>();
   const decided = new Map<string, { id: number; parent: string | null }>();
   let looked = false;
+  let declared = false;
   for (const event of events) {
     const subject = event.subject ?? null;
-    if (event.type === "fact.observed" && typeof event.fact === "object" && event.fact.fact === "reference" && subject !== null) {
-      looked = true;
+    if (event.type === "session.opened") {
+      looked ||= event.mode === "survey";
+    } else if (event.type === "fact.observed" && typeof event.fact === "object" && event.fact.fact === "reference" && subject !== null) {
+      declared ||= event.fact.declared === true;
       facts.set(event.seq, { subject, fact: event.fact });
     } else if (event.type === "fact.contradicted" && typeof event.fact === "number") {
       facts.delete(event.fact);
@@ -98,11 +110,10 @@ export function referencesIn(events: Iterable<SurveyEvent>): ReferenceLog {
   }
   for (const [child, decision] of decided) {
     if (decision.parent !== null) {
-      looked = true;
       add(child, decision.parent, true);
     }
   }
-  return { looked, references: [...found.values()] };
+  return { looked, declared, references: [...found.values()] };
 }
 
 export interface Neighbour {

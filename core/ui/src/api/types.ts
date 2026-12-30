@@ -242,6 +242,8 @@ export interface SurveyEvent {
   question?: string | number;
   answer?: string;
   old?: string;
+  /** Which command opened the session, in `session.opened`. */
+  mode?: string;
   outcome?: string;
   inquiry?: number;
   facts?: number[];

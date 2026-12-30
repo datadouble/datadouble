@@ -59,7 +59,7 @@ from datadouble.registry import Registry
 from datadouble.spec import LoadedSpec, PathsRule, Rule, read_spec
 from datadouble.survey import profiling, render, roots, seeding
 from datadouble.survey import session as sessions
-from datadouble.survey.adopt import structure_of
+from datadouble.survey.adopt import declared_references, structure_of
 from datadouble.survey.drift import handling_of
 from datadouble.survey.keys import (
     ColumnKey,
@@ -689,24 +689,10 @@ class Recorder:
     # References, handling and sizes
 
     def _declared(self) -> None:
-        """A ``reference`` fact for each foreign key the schema declares.
-
-        A key of several columns is recorded on its first column, marked
-        ``composite``: a copy takes parents through it, but can't follow it down.
-        """
-        for table in self.catalog.tables:
-            for fk in table.foreign_keys:
-                target = self.tables.get(str(fk.target))
-                if target is None:
-                    continue
-                fact = ReferenceFact(
-                    parent=ColumnKey(self.key_of(target), fk.target_columns[0]),
-                    checked=0,
-                    matched=0,
-                    declared=True,
-                    composite=len(fk.columns) > 1,
-                )
-                self._fact(ColumnKey(self.key_of(table), fk.columns[0]), fact)
+        """A ``reference`` fact for each foreign key the schema declares."""
+        keys = {table.name: self.key_of(table) for table in self.catalog.tables}
+        for subject, fact in declared_references(self.catalog, keys):
+            self._fact(subject, fact)
 
     def _reference(self, reference: profiling.InferredReference) -> None:
         key = ColumnKey(self._key(reference.child), reference.column)

@@ -39,6 +39,12 @@ fail, the model is taken to be down: the pass waits, longer each time up to
 ten minutes, and carries on once a call succeeds, without counting the wait
 against any table.
 
+Before it judges anything, the first run records a ``reference`` fact for
+each foreign key the catalog declares and the survey doesn't hold yet, so
+the web view can draw them. It guesses no undeclared ones: that takes a
+query per candidate column, which ``datadouble survey`` or a ``references``
+inquiry runs.
+
 The pass spends the budget of ``session/survey``, which the owner can set
 like any actor's (:mod:`datadouble.survey.budgets`): each table's inquiry,
 the rows it samples and the judge calls it makes. When the budget is used
@@ -57,7 +63,7 @@ from typing import TYPE_CHECKING, Final
 from pydantic import JsonValue
 
 from datadouble import progress
-from datadouble.catalog import Table
+from datadouble.catalog import Catalog, Table
 from datadouble.classify import Judge, ModelEntry
 from datadouble.engine import EngineError, Profile, Profiling, TableStats
 from datadouble.names import ColumnName, SourceName, TableName
@@ -65,7 +71,7 @@ from datadouble.planner import SourceCatalog, merge
 from datadouble.registry import Registry, RegistryError
 from datadouble.survey import profiling
 from datadouble.survey import source as sourcing
-from datadouble.survey.adopt import table_keys
+from datadouble.survey.adopt import declared_references, table_keys
 from datadouble.survey.budgets import MeteredProfile, Spend, charging, metered_judge
 from datadouble.survey.first import Answering, Recorder
 from datadouble.survey.keys import ColumnKey, TableKey
@@ -73,12 +79,14 @@ from datadouble.survey.model import (
     Channel,
     Disposition,
     DispositionChoice,
+    FactObserved,
     HandlingChoice,
     InquiryAsked,
     InquiryEnded,
     InquiryKind,
     InquiryOutcome,
     Method,
+    ReferenceFact,
 )
 from datadouble.survey.session import SURVEY_ACTOR, ClosedError, Refine
 from datadouble.survey.state import State, SurveyError
@@ -91,6 +99,9 @@ ASKED: Final = (
     " session profiles the table and has the judge read it, as datadouble survey does"
 )
 """Why the session asks each table's ``survey`` inquiry."""
+
+DECLARED: Final = "the source's catalog declares this foreign key"
+"""Why the pass records a declared reference."""
 
 _ERRORS = 20
 """How many errors the report lists, the latest."""
@@ -328,6 +339,8 @@ class JudgePass:
                 self._finish("failed")
                 return
         targets = self._targets(found, first=first)
+        if first:
+            self._record_declared(merge(found))
         if not targets:
             if first:
                 self._finish("done")
@@ -363,6 +376,35 @@ class JudgePass:
                         # The table waits for another turn, at the back of the line.
                         running[pool.submit(self._one, profiler, target)] = target
         self._finish("stopped" if self._stopping() else "done")
+
+    def _record_declared(self, catalog: Catalog) -> None:
+        """Record the declared foreign keys the survey doesn't hold, all of them at once."""
+        with self.refine.reading() as state:
+            held = {
+                (state.resolve(record.subject), state.resolve(record.fact.parent))
+                for record in state.facts.values()
+                if record.contradicted is None
+                and isinstance(record.fact, ReferenceFact)
+                and record.fact.declared
+            }
+            missing = [
+                (subject, fact)
+                for subject, fact in declared_references(catalog, self._keys)
+                if (state.resolve(subject), state.resolve(fact.parent)) not in held
+            ]
+        if not missing or self._stopping():
+            return
+        try:
+            with self.refine.batched():
+                for subject, fact in missing:
+                    self.refine.record(
+                        FactObserved(
+                            actor=SURVEY_ACTOR, subject=subject, fact=fact, reasoning=DECLARED
+                        )
+                    )
+        except ClosedError:
+            return
+        self.log(f"recorded {len(missing)} foreign keys the source declares")
 
     def _profiler_for(self, found: Sequence[SourceCatalog]) -> profiling.TableProfiler:
         """The profiler every run uses, made by the first that judges a table."""
