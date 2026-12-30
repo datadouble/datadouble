@@ -419,6 +419,10 @@ unresolved, with the specs' `keep_real` still current, until a person
 decides. Where the evidence shows nothing, the pass writes the facts and
 proposes nothing.
 
+When the session starts, the pass also records a `reference` fact for each
+foreign key the source's catalog declares and the survey doesn't hold yet. The
+web view's Connections tab draws them.
+
 The pass judges one table fewer at once than the judge model's
 `concurrency` allows, so a `verdict` or `example` inquiry a person asks
 finds the model free rather than waiting behind the whole pass. A model
@@ -1765,6 +1769,7 @@ yet:
   pull.
 - A session starts no span models, so a `try_rule` inquiry on a `scrub` rule
   counts each value it tries under the `no_model` error.
-- The judge pass looks at columns only. It finds no references between
-  tables, estimates no sizes, and proposes no disposition for a table, which
+- The judge pass judges columns only. It records the foreign keys the source
+  declares, but doesn't look for undeclared references. It estimates no
+  sizes, and proposes no disposition for a table, which
   the specs already decided.

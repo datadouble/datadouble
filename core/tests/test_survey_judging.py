@@ -41,6 +41,7 @@ from datadouble.survey.model import (
     InquiryKind,
     InquiryOutcome,
     Method,
+    ReferenceFact,
     ShapeFact,
     StructureFact,
     VerdictFact,
@@ -269,6 +270,58 @@ def test_tables_already_judged_are_skipped_and_a_finished_pass_does_nothing(
         assert again.refine.state.seq == seq
     finally:
         again.refine.stop()
+
+
+def references(refine: Refine) -> list[tuple[str, str, bool]]:
+    return [
+        (str(e.subject), str(e.fact.parent), e.fact.declared)
+        for e in refine.survey.events
+        if isinstance(e, FactObserved) and isinstance(e.fact, ReferenceFact)
+    ]
+
+
+def test_the_pass_records_the_foreign_keys_the_source_declares(setup: Setup) -> None:
+    assert references(setup.refine) == []
+    run(setup.judge_pass(None))
+    assert ("crm.activities.id", "crm.contacts.id", True) in references(setup.refine)
+    assert all(declared for _, _, declared in references(setup.refine))
+    assert any("foreign keys the source declares" in note for note in setup.notes)
+
+
+def test_a_survey_judged_before_it_recorded_foreign_keys_gets_them_once(
+    tmp_path: Path, specs: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def nothing(*_: object) -> None:
+        pass
+
+    state = tmp_path / "state"
+    with monkeypatch.context() as older:
+        older.setattr(judging.JudgePass, "_record_declared", nothing)
+        first = start(state, specs, engine_of())
+        run(first.judge_pass(None))
+        assert references(first.refine) == []
+        first.refine.stop()
+    found: list[list[tuple[str, str, bool]]] = []
+    for _ in range(2):
+        again = start(state, specs, engine_of())
+        try:
+            run(again.judge_pass(None))
+            found.append(references(again.refine))
+        finally:
+            again.refine.stop()
+    assert found[0]
+    assert found[1] == found[0]
+
+
+def test_a_session_that_closes_first_records_no_foreign_keys(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def closing(*_: object, **__: object) -> None:
+        raise ClosedError
+
+    monkeypatch.setattr(setup.refine, "record", closing)
+    run(setup.judge_pass(None))
+    assert references(setup.refine) == []
 
 
 def test_a_failed_table_is_tried_again_on_the_next_start(tmp_path: Path, specs: Path) -> None:

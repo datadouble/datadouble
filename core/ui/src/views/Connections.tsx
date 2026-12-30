@@ -5,7 +5,7 @@
 
 import { type ReactElement, useState } from "react";
 import { splitParts } from "../model/keys.ts";
-import { copyHint, type Neighbour, neighbours, type Reference } from "../model/references.ts";
+import { copyHint, type Neighbour, neighbours, type Reference, type ReferenceLog } from "../model/references.ts";
 import type { TreeNode } from "../model/tree.ts";
 import { plural } from "../model/words.ts";
 import { Empty } from "../parts/layout.tsx";
@@ -84,6 +84,18 @@ function BoxView({ box, middle, name, onOpen }: { box: Box; middle: boolean; nam
   );
 }
 
+const UNSEARCHED = "Datadouble hasn't searched every table for references the database doesn't declare.";
+
+/** What an empty diagram means, which depends on what the survey read. */
+function nothing(log: ReferenceLog, name: string): string {
+  if (log.looked) {
+    return `No table refers to ${name}, and it refers to none.`;
+  }
+  return log.declared
+    ? `The database declares no foreign keys to or from ${name}. ${UNSEARCHED}`
+    : "This survey holds no foreign keys yet, so the page can't tell which tables this one connects to.";
+}
+
 export function Connections({ table, onOpen }: { table: TreeNode; onOpen: (key: string) => void }): ReactElement {
   const store = useStore();
   const [all, setAll] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
@@ -99,7 +111,7 @@ export function Connections({ table, onOpen }: { table: TreeNode; onOpen: (key: 
   if (left.length + right.length === 0 && itself === undefined) {
     return (
       <div className="scroll">
-        <Empty>{log.looked ? `No table refers to ${table.name}, and it refers to none.` : "This survey has not looked for references. A survey made with datadouble survey does."}</Empty>
+        <Empty>{nothing(log, table.name)}</Empty>
       </div>
     );
   }
@@ -162,6 +174,7 @@ export function Connections({ table, onOpen }: { table: TreeNode; onOpen: (key: 
         </div>
         {itself === undefined ? null : <p>{itself.links.map((link) => `${columnOf(link.child, key)} refers to ${columnOf(link.parent, key)} in the same table`).join("; ")}.</p>}
         <p className="muted small">A solid line is a reference the database declares or a person decided. A dashed line is one the survey worked out from the values.</p>
+        {log.looked ? null : <p className="muted small">{UNSEARCHED}</p>}
         <details>
           <summary>The same as a list, {plural(links.length, "reference")}</summary>
           <ul>

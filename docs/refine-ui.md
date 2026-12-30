@@ -330,10 +330,12 @@ time, when the tab first opens. Then it follows the event stream.
 - A column's accepted `relations` decision wins over its facts. One with no
   parent removes the line.
 
-Only `datadouble survey` and a `references` inquiry record these facts. A
-session started from spec files alone has none. The tab then says **This
-survey has not looked for references**, so that nobody reads an empty diagram
-as a table with no links.
+`datadouble survey` records both kinds. A session started from spec files
+records the declared ones when it starts, and doesn't search for others. The
+tab says so in such a session, under the diagram or in place of an empty one,
+so that nobody reads it as every link the application makes. When the log
+holds no declared one, such as before the session has read the source's
+catalog, the tab says that it can't tell.
 
 ## The panels {#panels}
 
@@ -508,8 +510,10 @@ decides only on this table can't, so the page offers them **Suggest**.
 
 When other tables refer to a table set to Don't copy, the panel warns that
 the copy will fail and names the references. It says that each one needs a
-[fallback](excludes-and-strict-mode.md) in the settings file (C2). In a survey
-that has not looked for references, the panel says that it can't tell.
+[fallback](excludes-and-strict-mode.md) in the settings file (C2). When a
+session started from spec files finds no such reference, the panel says that
+only declared ones were searched for, or that it can't tell when the log holds
+no declared one at all.
 
 ![The warning under Don't copy](assets/refine-ui/flow-4-2.png)
 
