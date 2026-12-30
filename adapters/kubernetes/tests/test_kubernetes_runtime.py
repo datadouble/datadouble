@@ -48,7 +48,9 @@ with open(pod / "log", "w") as log:
     child = subprocess.Popen(command, env=env, stdout=log, stderr=log)
     signal.signal(signal.SIGTERM, lambda *_: child.send_signal(signal.SIGTERM))
     code = child.wait()
-(pod / "exit").write_text(str(code))
+# Renamed into place, so nobody reads it between its creation and its writing.
+(pod / "exiting").write_text(str(code))
+(pod / "exiting").rename(pod / "exit")
 """
 
 FAKE_KUBECTL = """
