@@ -30,6 +30,10 @@ entry here says how to move to it.
 
 ### Added
 
+- **A Claude model can judge a survey** through the Claude API, with a
+  `kind: anthropic` entry in the models file
+  ([#432](https://github.com/datadouble/datadouble/issues/432), decision 432).
+  A call the API is too busy for (status 529) is tried again.
 - **Connections**, a diagram of the tables a table refers to and those that
   refer to it.
 - **Public data or False alarm for a whole table**, as one policy, from the

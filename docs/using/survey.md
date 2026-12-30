@@ -396,7 +396,7 @@ the model the machine lists. [AI-assisted surveys](ai-assisted-survey.md)
 explains why a generative model is worth listing, and [Choosing the models
 survey and verify use](choosing-models.md) how to list one.
 
-**With a generative model** (kind `openai`), the survey judges each copied
+**With a generative model** (kind `openai` or `anthropic`), the survey judges each copied
 table whole. After the last query, it sends the model the table's schema
 (column names, types, keys and references, and, where the engine records
 them, each column's label, help text and allowed values), its sampled rows, with each

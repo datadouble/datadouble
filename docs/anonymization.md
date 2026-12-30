@@ -635,7 +635,7 @@ explains the list, the order and the errors. The plan fails when:
 - the machine's list has no entries;
 - the rule, or `survey.model`, names an entry the list doesn't hold.
   Datadouble never falls back to another model;
-- the entry is a generative model (kind `openai`), which can't mark where a
+- the entry is a generative model (kind `openai` or `anthropic`), which can't mark where a
   name sits in the text.
 
 The build starts each model once and sends it every distinct value of the

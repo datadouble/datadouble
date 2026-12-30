@@ -588,7 +588,8 @@ def _planner(refine: Refine) -> tuple[Planner, str]:
     if planner is None or model is None:
         message = (
             "this session has no judge model that can plan: start it with a spec whose"
-            " survey.model names a generative model of kind openai"
+            " survey.model names a generative model of kind openai or"
+            " anthropic"
         )
         raise NoPlannerError(message)
     return planner, model

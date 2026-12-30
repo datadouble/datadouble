@@ -125,7 +125,7 @@ companies from one that holds people.
 
 `datadouble survey` can hand that search to a generative model inside your
 privacy boundary, such as a Llama or Qwen model behind an OpenAI-compatible
-API. The survey shows it each table's schema and a sample spread across the
+API, or a Claude model your data agreements cover. The survey shows it each table's schema and a sample spread across the
 table, and the model says which columns hold personal data, of what kind,
 and how sure it is. The survey turns that into first decisions, each one
 unreviewed until a person accepts it. A reviewer checks a judged list

@@ -676,7 +676,7 @@ Each request spends one of the caller's judge calls from their
 [budget](#budgets), and one made while any limit of that budget is used up
 gets `429 over_budget`. A session with no judge model that can plan answers
 `503 no_model`: one started without a spec, or whose judge isn't a
-generative `openai` model. A model that fails answers `502 model`, whose
+generative model. A model that fails answers `502 model`, whose
 message quotes neither the request nor the answer. Any role may ask, and so
 may agents, since the endpoint writes nothing.
 
@@ -917,7 +917,7 @@ that explains it:
 | 502 | `model` | A request to the assistant, whose judge model failed. The message quotes neither the request nor the model's answer. |
 | 503 | `no_source` | An inquiry or a preview, in a session started without a spec. |
 | 503 | `source_unreachable` | A preview of rows whose source can't be connected to. |
-| 503 | `no_model` | A request to the assistant, in a session with no judge model that can plan: one started without a spec, or whose judge isn't a generative `openai` model. |
+| 503 | `no_model` | A request to the assistant, in a session with no judge model that can plan: one started without a spec, or whose judge isn't a generative model. |
 
 A 409 is not a failure to report: the caller reads the missed events, decides
 again whether the write still makes sense, and retries it with the new
