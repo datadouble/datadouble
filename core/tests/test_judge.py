@@ -12,6 +12,7 @@ from collections.abc import Generator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 from pydantic import ValidationError
@@ -144,6 +145,18 @@ def test_calls_that_disagree_settle_on_the_kind_it_would_cost_most_to_miss() -> 
     assert settled(Judged.NONE, Judged.UNCLEAR, Judged.USER_TEXT) is Judged.UNCLEAR
     assert settled(Judged.NONE, Judged.USER_TEXT) is Judged.USER_TEXT
     assert settled(Judged.NONE, Judged.PUBLIC_TEXT, Judged.PUBLIC_TEXT) is Judged.PUBLIC_TEXT
+
+
+@pytest.mark.parametrize("kind", [Judged.PUBLIC_TEXT, Judged.GENERATED])
+def test_published_or_generated_on_thin_evidence_is_unclear(kind: Judged) -> None:
+    def said(*calls: Judgement) -> Judged:
+        return merged(calls)["a", None].kind
+
+    sure = Judgement([Verdict("a", None, kind, 0.9)])
+    assert said(sure, sure) is kind
+    assert said(Judgement([Verdict("a", None, kind, 0.3)])) is Judged.UNCLEAR
+    # A call that left the column out isn't sure of it.
+    assert said(sure, Judgement([])) is Judged.UNCLEAR
 
 
 def test_rows_are_dealt_into_calls_that_fit() -> None:
@@ -497,6 +510,30 @@ def test_sparse_columns_are_topped_up_and_sent_to_the_judge(tmp_path: Path) -> N
     assert not any(a.startswith("present crm.activities") for a in asked)
 
 
+def test_a_column_empty_only_in_the_sample_still_goes_to_the_judge(tmp_path: Path) -> None:
+    contacts = name("contacts")
+    blank: list[SampleRow] = [(*row[:7], None, *row[8:]) for row in contact_rows()]
+
+    def asked(present: list[str] | None) -> tuple[bool, bool]:
+        judge = FakeJudge(answers=ANSWERS)
+        directory = tmp_path / str(present)
+        directory.mkdir()
+        found, _ = run(
+            directory,
+            judge,
+            methods={contacts: SampleMethod.SPREAD},
+            samples={contacts: blank},
+            present={(contacts, ColumnName("notes")): present},
+        )
+        brief = next(b for b in judge.briefs if b.table == "crm.contacts")
+        listed = _columns(found.bundle, "crm.contacts").get("notes")
+        return "notes" in {c.name for c in brief.columns}, listed is not None and listed.empty
+
+    # The search for its values failed, so nobody knows; then it found none.
+    assert asked(None) == (True, False)
+    assert asked([])[0] is False
+
+
 def test_without_a_judge_nothing_is_judged(tmp_path: Path) -> None:
     found, _ = run(tmp_path, None, methods={name("accounts"): SampleMethod.NEWEST})
     assert found.bundle.classifier is None
@@ -731,11 +768,13 @@ def test_each_path_of_a_gap_says_only_what_was_found_there() -> None:
     }
 
 
-def _gaps(kind: Judged | None, column: str = "notes", **more: object) -> list[profiling.Gap]:
+def _gaps(
+    kind: Judged | None, column: str = "notes", holds: ColumnKind = ColumnKind.TEXT, **more: object
+) -> list[profiling.Gap]:
     """The gaps of one text column of contacts, with that verdict from its one call."""
     verdicts = () if kind is None else (_verdict(kind, 0.95),)
     read = {"sampled": 4, "covered": False, "verdicts": verdicts, **more}
-    profiled = ColumnProfile.model_validate({"column": column, "kind": ColumnKind.TEXT, **read})
+    profiled = ColumnProfile.model_validate({"column": column, "kind": holds, **read})
     return profiling.gaps([_profiled(profiled)], crm(), json_text=True)
 
 
@@ -764,10 +803,55 @@ def test_a_column_the_judge_leaves_open_is_asked_about(kind: Judged, asked: str)
 
 
 def test_a_column_of_empty_values_gets_no_rule() -> None:
-    assert _gaps(None, blank=4) == []
-    (gap,) = _gaps(None, column="email", blank=4, hints=(profiling.Hint.EMAIL,))
-    assert gap.advised is None
-    assert "every value read was empty" in gap.recommendation
+    assert _gaps(None, empty=True) == []
+    # Every value null, or every one blank.
+    for sampled in (0, 4):
+        (gap,) = _gaps(
+            None, column="email", empty=True, sampled=sampled, hints=(profiling.Hint.EMAIL,)
+        )
+        assert gap.advised is None
+        assert "every value read was empty" in gap.recommendation
+
+
+def _document(
+    whole: Judged,
+    *paths: ColumnVerdict,
+    signals: Mapping[profiling.Signal, int] = MappingProxyType({}),
+    json_paths: tuple[profiling.JsonPath, ...] = (),
+) -> profiling.Gap:
+    """The gap of a column of documents, whose judge said ``whole`` of it."""
+    verdicts = (_verdict(whole, 0.95), *paths)
+    (gap,) = _gaps(
+        whole,
+        holds=ColumnKind.JSON,
+        verdicts=verdicts,
+        signals=dict(signals),
+        json_paths=json_paths,
+    )
+    return gap
+
+
+@pytest.mark.parametrize("whole", [Judged.UNCLEAR, Judged.USER_TEXT, Judged.NONE])
+def test_what_is_said_of_a_whole_document_leaves_its_paths_their_rules(whole: Judged) -> None:
+    named = ColumnVerdict(path="$.name", kind=Judged.PERSON, confidence=0.95, agreed=1, calls=1)
+    assert _document(whole, named).advised == "notes"
+    matched = _document(
+        whole,
+        signals={profiling.Signal.EMAIL: 4},
+        json_paths=(
+            profiling.JsonPath(path="$.email", seen=4, classes={profiling.ValueClass.EMAIL: 4}),
+        ),
+    )
+    assert matched.advised == "notes"
+
+
+def test_a_minority_or_a_path_left_open_is_still_asked_about() -> None:
+    split = (_verdict(Judged.USER_TEXT, 0.9, agreed=1, calls=2),)
+    (gap,) = _gaps(Judged.NONE, verdicts=split, hints=(profiling.Hint.NAME,))
+    assert (gap.advised, "wrote it for anyone" in gap.recommendation) == (None, True)
+    path = ColumnVerdict(path="$.x", kind=Judged.UNCLEAR, confidence=0.9, agreed=1, calls=1)
+    asked = _document(Judged.NONE, path)
+    assert (asked.advised, "couldn't tell" in asked.recommendation) == (None, True)
 
 
 def _verdict(kind: Judged, confidence: float, agreed: int = 1, calls: int = 1) -> ColumnVerdict:

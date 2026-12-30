@@ -145,7 +145,7 @@ writes the text and everyone can read it. Otherwise the survey records
 `unclear`. When calls with different rows disagree, a personal kind wins, then
 `unclear`, then `user_text`.
 
-A column whose values were all empty gets no verdict, since there is nothing to
+A column with no values in it gets no verdict, since there is nothing to
 judge. The judge never sees it.
 
 An agent that has read the application's code can ask for a new verdict and say

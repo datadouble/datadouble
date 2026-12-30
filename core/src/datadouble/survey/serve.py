@@ -472,14 +472,19 @@ def _judged(state: State, record: SubjectRecord) -> JsonValue:
     return str(kinds[-1]) if kinds else None
 
 
-def _empty(state: State, record: SubjectRecord) -> bool:
-    """Whether the subject's newest shape that still holds read values and found every one empty."""
+def _empty(state: State, record: SubjectRecord) -> int:
+    """How many values the subject's newest shape that still holds read, if all were empty; else 0.
+
+    0 too when a second sample found values, since the judge had those to read.
+    """
     shapes = [
         found.fact
         for found in (state.facts[seq] for seq in sorted(record.facts))
         if found.contradicted is None and isinstance(found.fact, ShapeFact)
     ]
-    return bool(shapes) and 0 < shapes[-1].sampled == shapes[-1].nulls + shapes[-1].blank
+    if not shapes or shapes[-1].topped_up:
+        return 0
+    return shapes[-1].sampled if shapes[-1].sampled == shapes[-1].nulls + shapes[-1].blank else 0
 
 
 def _brief(record: DecisionRecord, at: str) -> JsonValue:

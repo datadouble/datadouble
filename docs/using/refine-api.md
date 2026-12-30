@@ -146,8 +146,8 @@ its `current` decision on each channel, the ids of its `proposed`, `stale`,
 the most choices any of them offers (0 when none offers any), its running `inquiries`,
 whether it is `unresolved`, the kind the newest verdict that still holds
 gives it as `judged` (such as `email`, or `none` when the judge found
-nothing personal; `null` before any verdict), whether every value read of it was
-`empty`, the hooks that rewrite it as `rewritten_by`,
+nothing personal; `null` before any verdict), how many values were read when
+every one was `empty` (otherwise 0), the hooks that rewrite it as `rewritten_by`,
 for a table the `source` that holds it, and its `live` decisions, the
 proposed and accepted ones, in brief:
 

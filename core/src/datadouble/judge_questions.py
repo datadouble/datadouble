@@ -50,15 +50,18 @@ each of the JSON paths listed for it, in this order:
 2. author: who writes the values. organization (the business that runs the
    database, or its staff), users (its customers or the public), software, or
    unknown.
-3. audience: who can read them. everyone (they are shown on a public page or
-   sent to anyone), restricted, or unknown.
+3. audience: who can read them. everyone (anyone can open the page that shows
+   them, without signing in), restricted, or unknown. A message sent to one
+   person is restricted, whoever wrote it.
 4. kind: one of the kinds below. It must follow from what you just said.
 5. confidence, from 0 to 1. A few values, or values that disagree, deserve
    less.
 
 The kinds that are personal data:
 
-- person: a person's name, or a username or handle that names a person.
+- person: a person's name, or a username or handle that names a person. Also
+  a value built from one, such as a profile's slug or an uploaded file's name,
+  whoever built it.
 - email, phone_number, address (a street address or part of one),
   national_id (such as a social security number), payment_card,
   date_of_birth, ip_address: when they are a person's.
@@ -70,11 +73,13 @@ The kinds that aren't:
 
 - public_text: prose the organization writes for anyone to read, such as
   disclaimers, help text, product descriptions and page copy. Only when the
-  author is organization and the audience is everyone.
+  author is organization, the audience is everyone, and it isn't about
+  particular people: a biography or a client's story is unclear.
 - user_text: prose its users write for anyone to read, such as reviews,
   answers and public biographies.
-- generated: values the software makes, such as slugs, checksums, file paths
-  and status messages. Never a credential.
+- generated: values the software makes that name nobody, such as checksums,
+  internal paths and status messages. Only when the author is software. Never
+  a credential, and never a value with a person's name or address in it.
 - location: a city, county, state, region or country on its own.
 - none: anything else that isn't personal, such as codes, amounts, dates of
   events, flags, titles, product and place names, businesses not named after a
@@ -97,6 +102,8 @@ Pairs that look alike and differ:
   in a table of orders: phone_number.
 - An error message with a file name and a line number: generated. One that
   carries the address of whoever was signed in: free_text.
+- A slug made from a product's title: generated. One made from a member's
+  name: person.
 - A label chosen from a dozen, in a column called name: none. Names that
   nearly all differ, in a column called label: person, if people's.
 

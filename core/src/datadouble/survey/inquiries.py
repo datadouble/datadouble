@@ -590,6 +590,7 @@ def verdict(
             calls=merged_verdict.calls,
             model=model,
             reason=merged_verdict.reason,
+            usage=usage is not None,
         )
         found.append(Judgment(subject=key, fact=fact))
     return VerdictAnswer(

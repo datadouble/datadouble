@@ -452,9 +452,15 @@ class _RawVerdict(BaseModel):
     audience: Audience = Field(default=Audience.UNKNOWN, strict=False)
 
     def settled(self) -> Judged:
-        """The kind, or ``unclear`` when it says published and the judge's own answers don't."""
-        published = self.author is Author.ORGANIZATION and self.audience is Audience.EVERYONE
-        return Judged.UNCLEAR if self.kind is Judged.PUBLIC_TEXT and not published else self.kind
+        """The kind, or ``unclear`` when it clears a column that the judge's own answers don't."""
+        match self.kind:
+            case Judged.PUBLIC_TEXT:
+                holds = self.author is Author.ORGANIZATION and self.audience is Audience.EVERYONE
+            case Judged.GENERATED:
+                holds = self.author is Author.SOFTWARE
+            case _:
+                holds = True
+        return self.kind if holds else Judged.UNCLEAR
 
 
 REASON_LENGTH = 300

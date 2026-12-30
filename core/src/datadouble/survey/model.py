@@ -432,6 +432,8 @@ class ShapeFact(_Model):
     """Values that read as free text."""
     blank: Count = 0
     """Values that aren't null and are empty or only spaces; 0 in a survey from before 0.5."""
+    topped_up: Count = 0
+    """Non-empty values a second sample of the column found, counted nowhere else here."""
 
 
 class DistinctFact(_Model):
@@ -457,6 +459,8 @@ class VerdictFact(_Model):
     reason: Reason | None = None
     """Why, in one sentence of the judge's own words. The session drops a reason that
     contains a value the judge read, so it may be left out."""
+    usage: bool = False
+    """Whether the judge also weighed an asker's note on how the application uses it."""
 
 
 class LabelFact(_Model):

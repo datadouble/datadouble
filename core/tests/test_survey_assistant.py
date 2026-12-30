@@ -338,6 +338,7 @@ def test_a_column_in_view_shows_its_standing_facts(
             "signals": {},
             "prose": 0,
             "blank": 0,
+            "topped_up": 0,
         },
         {
             "fact": "verdict",
@@ -346,6 +347,7 @@ def test_a_column_in_view_shows_its_standing_facts(
             "agreed": 1,
             "calls": 1,
             "model": MODEL,
+            "usage": False,
         },
     ]
     assert shown["decisions"] == []

@@ -288,9 +288,9 @@ which kind it is:
 | `count` | table | Rows, perhaps matching a `condition`, and whether the number is an estimate. |
 | `volume` | table | Rows and bytes on the source, and the last write time. |
 | `structure` | column | The column's kind, its type as the catalog spells it, and whether it takes null. |
-| `shape` | column, JSON path | Values read, nulls, how many of the rest were `blank`, counts per value class and per PII detector, shortest and longest length, and how many read as prose. |
+| `shape` | column, JSON path | Values read, nulls, how many of the rest were `blank`, how many non-empty values a second sample found (`topped_up`), counts per value class and per PII detector, shortest and longest length, and how many read as prose. |
 | `distinct` | column, JSON path | Distinct values, and how often the most common occur, never which they are. |
-| `verdict` | column, JSON path | A judge model's kind, confidence, how many calls agreed, and its `reason`, a sentence or two on why, when it gave one. |
+| `verdict` | column, JSON path | A judge model's kind, confidence, how many calls agreed, and its `reason`, a sentence or two on why, when it gave one. `usage` says it also weighed an asker's note on how the application uses the column. |
 | `label` | column, JSON path | What a span model found: kind, values checked, hits and scores. |
 | `example` | column, JSON path | A synthetic example a judge model wrote to explain a verdict, how many sampled values it was `checked` against, and how many examples were `rejected` first as too close to one. |
 | `reference` | column | Another column, and how many sampled values matched it. A `declared` reference is a foreign key the catalog holds; when nothing was `checked`, the catalog is the only evidence. A `composite` one is a key of several columns, recorded on its first column. |

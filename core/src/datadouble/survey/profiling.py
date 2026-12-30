@@ -405,6 +405,8 @@ class Shape(_Model):
     """Values that read as free text: longer than 32 characters, with spaces."""
     blank: int = 0
     """Values that aren't null and are empty or only spaces."""
+    topped_up: int = 0
+    """Non-empty values a second sample found, counted nowhere else here."""
 
 
 class ColumnShape(_Model):
@@ -438,8 +440,9 @@ class ColumnProfile(_Model):
     """Sampled values of 32 characters or fewer."""
     distinct: int = 0
     """Distinct sampled values."""
-    blank: int = 0
-    """Of the values sampled, those that are empty or only spaces."""
+    empty: bool = False
+    """Whether every value read was null or blank, in the whole table or after a second
+    sample of the column's own values found none."""
     topped_up: int = 0
     """Of the values sampled, those read by a second sample of the column's own non-empty
     values, because the first found too few (decision 185)."""
@@ -1025,13 +1028,18 @@ _WEIGHED: tuple[frozenset[Judged], ...] = (
 settle on the first group any of them gave."""
 
 
+_EARNED = frozenset({Judged.PUBLIC_TEXT, Judged.GENERATED})
+"""Kinds that clear a column only when the judge is sure."""
+
+
 def merged(judgements: Sequence[Judgement]) -> dict[tuple[str, str | None], ColumnVerdict]:
     """One verdict per column or path from several calls' (decision 185).
 
     Any call saying personal makes it personal, with the kind most calls gave;
     ``agreed`` counts them, so calls that disagree show. Where no call did, one
     that couldn't tell comes next, then text people wrote for the public, then
-    ``location``. A kind that clears a column counts only when every call gave one.
+    ``location``. A kind that clears a column counts only when every call gave one,
+    whichever it was. ``public_text`` or ``generated`` on thin evidence is ``unclear``.
     """
     calls = len(judgements)
     seen: dict[tuple[str, str | None], list[Verdict]] = {}
@@ -1053,14 +1061,17 @@ def merged(judgements: Sequence[Judgement]) -> dict[tuple[str, str | None], Colu
         reasons = sorted(
             (v for v in pool if v.kind is kind and v.reason), key=lambda v: -v.confidence
         )
-        found[key] = ColumnVerdict(
+        merged_verdict = ColumnVerdict(
             path=key[1],
             kind=kind,
             confidence=round(top[kind], 3),
-            agreed=counts[kind],
+            agreed=len(pool) if kind in CLEARED else counts[kind],
             calls=calls,
             reason=reasons[0].reason if reasons else None,
         )
+        if kind in _EARNED and not _sure(merged_verdict):
+            merged_verdict = merged_verdict.model_copy(update={"kind": Judged.UNCLEAR})
+        found[key] = merged_verdict
     return found
 
 
@@ -1157,7 +1168,13 @@ class _Run:
             for i, c in enumerate(columns)
         }
         spread = method not in {None, SampleMethod.WHOLE} and (rows is None or rows > len(sampled))
-        more = self._top_up(profile, table, columns, values, rows) if spread else {}
+        more: dict[ColumnName, list[str]] = {}
+        searched = frozenset(c.name for c in columns) if sampled else frozenset[ColumnName]()
+        if spread:
+            more, searched = self._top_up(profile, table, columns, values, rows)
+        empty = frozenset(
+            name for name in searched if name not in more and not any(map(str.strip, values[name]))
+        )
         for name, extra in more.items():
             values[name] = [*values[name], *extra]
         time = None
@@ -1179,8 +1196,8 @@ class _Run:
             sampled=len(sampled),
             sampling=method,
             time=time,
-            columns=self._columns(table, columns, values, more, sampled),
-            shapes=_shapes(columns, sampled),
+            columns=self._columns(table, columns, values, (more, empty), sampled),
+            shapes=_shapes(columns, sampled, more),
             clutter=clutter(table.name),
             stale=stale,
         )
@@ -1202,10 +1219,11 @@ class _Run:
         columns: Sequence[Column],
         values: Mapping[ColumnName, Sequence[str]],
         rows: int | None,
-    ) -> dict[ColumnName, list[str]]:
+    ) -> tuple[dict[ColumnName, list[str]], frozenset[ColumnName]]:
         """More non-empty values of text and JSON columns the sample found few of (decision 185).
 
-        Asked only when the sample wasn't the whole table.
+        Asked only when the sample wasn't the whole table. The second part names the
+        columns that a search found no more values of.
         """
         sparse = [
             c
@@ -1214,6 +1232,7 @@ class _Run:
             and sum(1 for v in values[c.name] if v.strip()) < SPARSE
         ]
         found: dict[ColumnName, list[str]] = {}
+        bare: set[ColumnName] = set()
         for column in sparse[: self.options.sparse_columns]:
             try:
                 extra = profile.present(table.name, column.name, self.options.sparse_values, rows)
@@ -1222,16 +1241,19 @@ class _Run:
                 continue
             if extra:
                 found[column.name] = list(extra)
-        return found
+            else:
+                bare.add(column.name)
+        return found, frozenset(bare)
 
     def _columns(
         self,
         table: Table,
         columns: Sequence[Column],
         values: Mapping[ColumnName, Sequence[str]],
-        more: Mapping[ColumnName, Sequence[str]],
+        searched: tuple[Mapping[ColumnName, Sequence[str]], frozenset[ColumnName]],
         sampled: Sequence[SampleRow],
     ) -> tuple[ColumnProfile, ...]:
+        more, empty = searched
         found: list[ColumnProfile] = []
         unlisted: dict[ColumnName, ColumnProfile] = {}
         budget = self.options.label_table_values
@@ -1258,7 +1280,7 @@ class _Run:
                 prose=sum(1 for t in texts if len(t) > _SHORT_TEXT and " " in t.strip()),
                 short=sum(1 for t in texts if len(t) <= _SHORT_TEXT),
                 distinct=len(set(texts)),
-                blank=sum(1 for t in texts if not t.strip()),
+                empty=column.name in empty,
                 signals=dict(sorted(counted.items())),
                 hints=named,
                 json_paths=paths,
@@ -1270,7 +1292,9 @@ class _Run:
             else:
                 unlisted[column.name] = profiled
         if self.judge is not None and sampled:
-            kept = self._kept(table, columns, sampled, more, found)
+            kept = self._kept(
+                table, [c for c in columns if c.name not in empty], (columns, sampled), more, found
+            )
             if kept[0].columns:
                 self.unlisted[str(table.name)] = unlisted
                 self.kept[str(table.name)] = kept
@@ -1279,24 +1303,20 @@ class _Run:
     def _kept(
         self,
         table: Table,
-        columns: Sequence[Column],
-        sampled: Sequence[SampleRow],
+        held: Sequence[Column],
+        read: tuple[Sequence[Column], Sequence[SampleRow]],
         more: Mapping[ColumnName, Sequence[str]],
         profiled: Sequence[ColumnProfile],
     ) -> "_Kept":
         """What the judge will read of a table: its schema, rows and top-ups, values cut short.
 
-        A column with no value in it gives the judge nothing to judge, so it is left out
-        (decision 427).
+        ``held`` leaves out the columns with no value in them, which give the judge nothing
+        to judge (decision 427). ``read`` is every column sampled, and the rows.
         """
+        columns, sampled = read
         size = self.options.judge_characters
         paths = {c.column: tuple(p.path for p in c.json_paths) for c in profiled}
         place = {c.name: index for index, c in enumerate(columns)}
-        held = [
-            c
-            for c in columns
-            if c.name in more or any((row[place[c.name]] or "").strip() for row in sampled)
-        ]
         notes = self.notes.get(table.name, {})
         brief = Brief(
             table=str(table.name),
@@ -1570,8 +1590,8 @@ class _Run:
         for name in order:
             found = tuple(by_column.get(name, ()))
             column = listed.get(name)
-            if column is None and any(v.kind not in CLEARED for v in found):
-                # A column only the model noticed; one it cleared isn't listed.
+            if column is None and found:
+                # A column only the model has something to say of, if only that it is fine.
                 column = unlisted.get(name)
             if column is not None:
                 columns.append(column.model_copy(update={"verdicts": found}))
@@ -1823,8 +1843,12 @@ class TableProfiler:
         return tuple(found), _suggestions([profiled], (), self._run)
 
 
-def _shapes(columns: Sequence[Column], sampled: Sequence[SampleRow]) -> tuple[ColumnShape, ...]:
-    """Each sampled column's shape, and its JSON paths' when it holds JSON, top-ups left out."""
+def _shapes(
+    columns: Sequence[Column],
+    sampled: Sequence[SampleRow],
+    more: Mapping[ColumnName, Sequence[str]],
+) -> tuple[ColumnShape, ...]:
+    """Each sampled column's shape, and its JSON paths' when it holds JSON, top-ups only counted."""
     if not sampled:
         return ()
     found: list[ColumnShape] = []
@@ -1835,7 +1859,8 @@ def _shapes(columns: Sequence[Column], sampled: Sequence[SampleRow]) -> tuple[Co
             present = [leaf for leaf in leaves if leaf is not None]
             ranked = list(normal_paths(present).items())[:_JSON_PATHS]
             paths = {path: shape(values) for path, values in ranked}
-        found.append(ColumnShape(column=column.name, shape=shape(leaves), paths=paths))
+        whole = shape(leaves).model_copy(update={"topped_up": len(more.get(column.name, ()))})
+        found.append(ColumnShape(column=column.name, shape=whole, paths=paths))
     return tuple(found)
 
 
@@ -1955,13 +1980,15 @@ def _asked(column: ColumnProfile, *, key: bool) -> str | None:
             "a key column takes no rule: exclude the table, keep it"
             " structure-only, or rewrite the key in an after_transform hook"
         )
-    if _empty(column):
+    if column.empty:
         return (
             "every value read was empty, so only its name suggests personal data: keep it if"
             " it is never filled in, or give it a rule for what it will hold"
         )
+    paths = _holds_documents(column) and bool(_personal(column))
     if column.signals:
-        cleared = None if _judged(column) else _clear(column)
+        # What the judge says of a whole document says nothing of the paths patterns matched.
+        cleared = None if _judged(column) or paths else _clear(column)
         if cleared is None:
             return None
         return (
@@ -1970,7 +1997,11 @@ def _asked(column: ColumnProfile, *, key: bool) -> str | None:
             + ", so the patterns may have matched something else: look at it, then keep it or"
             " give it a rule"
         )
-    return next((_ASK[v.kind] for v in _agreed(column) if v.kind in ASKED and v.path is None), None)
+    if paths or _notable(column) or any(v.kind in PERSONAL for v in _agreed(column)):
+        return None
+    open_verdicts = [v for v in column.verdicts if v.kind in ASKED]
+    first = min(open_verdicts, key=lambda v: v.path is not None, default=None)
+    return None if first is None else _ASK[first.kind]
 
 
 def advise(table: Table, column: ColumnProfile, *, json_text: bool) -> Advice:
@@ -2138,11 +2169,6 @@ def _clear(column: ColumnProfile) -> ColumnVerdict | None:
     return next(
         (v for v in column.verdicts if v.kind in CLEARED and v.path is None and _sure(v)), None
     )
-
-
-def _empty(column: ColumnProfile) -> bool:
-    """Whether values were read and every one was blank, so nothing says what it holds."""
-    return column.sampled > 0 and column.blank == column.sampled
 
 
 def _sure(verdict: ColumnVerdict) -> bool:

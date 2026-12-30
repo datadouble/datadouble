@@ -1038,6 +1038,8 @@ test("a proposed handling says why: the judge's verdict and why that kind gets i
     "The judge read this as free text." +
       " Free text can mention anyone, so the emails, phone numbers, names and addresses found in it are replaced.",
   );
+  const noted = { id: 43, fact: { ...verdict.fact, usage: true } };
+  assert.match(model.whySuggested(noted).text, /^The judge read this as free text\. It also weighed a note on how the application uses this\. /);
   // The numbers stay in the tooltip.
   assert.equal(model.whySuggested(verdict).title, "judge-small, 88% sure, 2 of 3 calls agreed");
   const none = { id: 7, fact: { fact: "verdict", kind: "none", confidence: 1, agreed: 3, calls: 3, model: "judge-small" } };

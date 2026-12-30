@@ -109,7 +109,8 @@ export interface Summary {
   unresolved: boolean;
   judged: string | null;
   /** Whether every value the session read of it was empty. */
-  empty?: boolean;
+  /** How many values were read, when every one was empty; otherwise 0. */
+  empty?: number;
   rewritten_by?: HookLabel[];
   source?: string | null;
   live: Brief[];
@@ -146,6 +147,8 @@ export interface VerdictFact {
   calls: number;
   model: string;
   reason?: string | null;
+  /** Whether the judge also weighed a note on how the application uses it. */
+  usage?: boolean;
 }
 export interface ExampleFact {
   fact: "example";

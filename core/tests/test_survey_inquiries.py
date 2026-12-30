@@ -56,6 +56,7 @@ from datadouble.survey.inquiries import (
     Answer,
     InquiryError,
     Inside,
+    VerdictAnswer,
     ask,
     count,
     distinct,
@@ -708,8 +709,10 @@ def test_the_judge_reads_how_the_application_uses_a_column() -> None:
         usage="Shown on every page.",
         reasoning="the code shows it",
     )
-    ask(inside(judge=judge), asked)
+    found = ask(inside(judge=judge), asked)
     assert [brief.usage for brief in judge.briefs] == ["Shown on every page."]
+    assert isinstance(found, VerdictAnswer)
+    assert all(verdict.fact.usage for verdict in found.verdicts)
 
 
 def test_a_verdict_on_a_path_keeps_only_that_path() -> None:

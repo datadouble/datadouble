@@ -427,8 +427,13 @@ personal, it is, and `agreed` says how many calls gave that kind.
 - `user_text` and `unclear` make a column a `review` finding, and the survey
   asks a person what to do. It suggests a rule only when the detectors matched
   values too.
-- A column whose values were all empty isn't sent to the model. If its name
-  suggests personal data, the survey asks about it and suggests no rule.
+- `public_text` and `generated` become `unclear` when the model isn't at least
+  0.8 confident, or a call didn't clear the column.
+- What the model says of a whole JSON document doesn't change the rules for the
+  paths inside it.
+- A column with no values, in the whole table or after the survey looked for
+  more, isn't sent to the model. If its name suggests personal data, the survey
+  asks about it and suggests no rule.
 - `location` never makes a finding on its own.
 
 **Without one**, the findings are best effort. If the machine has the span

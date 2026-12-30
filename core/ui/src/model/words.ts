@@ -423,7 +423,7 @@ export function whySuggested(verdict: FactRecord<VerdictFact>): Traced {
   const read = fact.kind === "unclear" ? "The judge couldn't tell what this holds" : fact.kind === "none" ? "The judge found nothing personal" : `The judge read this as ${judgedNoun(fact.kind)}`;
   const reason = fact.reason ? `: ${fact.reason.replace(/[.!?]?$/, ".")}` : ".";
   return {
-    text: `${read}${reason} ${BECAUSE[fact.kind] ?? "It holds nothing personal, so its real values can stay."}`,
+    text: `${read}${reason}${fact.usage ? " It also weighed a note on how the application uses this." : ""} ${BECAUSE[fact.kind] ?? "It holds nothing personal, so its real values can stay."}`,
     title: `${fact.model}, ${Math.round(fact.confidence * 100)}% sure, ${fact.agreed} of ${fact.calls} calls agreed`,
   };
 }

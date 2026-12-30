@@ -159,7 +159,7 @@ function ColumnRow({ node, brief, onPick, onMethod, twist }: { node: TreeNode; b
         </div>
       </td>
       <td className="muted" title={structure?.type}><div className="cut" style={{ maxWidth: brief ? 140 : 90 }}>{structure?.type ?? ""}</div></td>
-      {brief ? null : <td className={node.summary?.judged && !cleared(node.summary.judged) ? "" : "muted"}>{node.level === "column" && node.children.length > 0 && node.summary?.judged == null ? "In its paths" : describeJudged(node.summary?.judged ?? null, node.summary?.empty)}</td>}
+      {brief ? null : <td className={node.summary?.judged && !cleared(node.summary.judged) ? "" : "muted"}>{node.level === "column" && node.children.length > 0 && node.summary?.judged == null ? "In its paths" : describeJudged(node.summary?.judged ?? null, (node.summary?.empty ?? 0) > 0)}</td>}
       <td style={{ minWidth: brief ? 130 : 140 }}>
         <CopyMenu node={node} onMethod={onMethod} detail={detail} />
       </td>

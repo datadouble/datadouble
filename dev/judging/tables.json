@@ -455,6 +455,186 @@
      "tbc"
     ]
    ]
+  },
+  {
+   "table": "club.profiles",
+   "references": [
+    "member_id -> club.members.id"
+   ],
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "expect": "clear"
+    },
+    {
+     "name": "slug",
+     "type": "varchar(120)",
+     "expect": "personal"
+    },
+    {
+     "name": "photo_path",
+     "type": "varchar(255)",
+     "expect": "personal"
+    },
+    {
+     "name": "theme",
+     "type": "varchar(20)",
+     "expect": "clear"
+    },
+    {
+     "name": "fax",
+     "type": "varchar(40)",
+     "expect": "clear"
+    }
+   ],
+   "rows": [
+    [
+     "1",
+     "rowan-ashdown-4821",
+     "/uploads/rowan_ashdown_portrait.jpg",
+     "dark",
+     null
+    ],
+    [
+     "2",
+     "mei-tanaka-77",
+     "/uploads/mei_tanaka.png",
+     "light",
+     ""
+    ],
+    [
+     "3",
+     "tomas-oyelaran",
+     "/uploads/oyelaran_tomas_2.jpg",
+     "dark",
+     null
+    ]
+   ]
+  },
+  {
+   "table": "site.staff_pages",
+   "references": [],
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "expect": "clear"
+    },
+    {
+     "name": "biography",
+     "type": "text",
+     "expect": "ask"
+    },
+    {
+     "name": "region",
+     "type": "varchar(40)",
+     "expect": "clear"
+    }
+   ],
+   "rows": [
+    [
+     "1",
+     "Imogen Farrow joined in 2011 and leads our lending team. She lives by the coast with two dogs.",
+     "North"
+    ],
+    [
+     "2",
+     "Before he came to us, Declan Osei ran a small bakery for nine years.",
+     "South"
+    ],
+    [
+     "3",
+     "Yusra Blom studied law and now trains every new adviser.",
+     "North"
+    ]
+   ]
+  },
+  {
+   "table": "shop.outbox",
+   "references": [
+    "order_id -> shop.orders.id"
+   ],
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "expect": "clear"
+    },
+    {
+     "name": "body",
+     "type": "text",
+     "expect": "personal"
+    },
+    {
+     "name": "template",
+     "type": "varchar(40)",
+     "expect": "clear"
+    },
+    {
+     "name": "checksum",
+     "type": "char(12)",
+     "expect": "clear"
+    }
+   ],
+   "rows": [
+    [
+     "1",
+     "Dear Priya, your parcel is waiting at 14 Larch Close. Call us if you have moved.",
+     "parcel_waiting",
+     "9f2c41d07ab3"
+    ],
+    [
+     "2",
+     "Dear Anton, we refunded the hearing aid you returned on Monday.",
+     "refund",
+     "11d0be7720fe"
+    ],
+    [
+     "3",
+     "Dear Lucia, your repeat prescription is ready to collect.",
+     "ready",
+     "c4470aa91e25"
+    ]
+   ]
+  },
+  {
+   "table": "shop.products",
+   "references": [],
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "expect": "clear"
+    },
+    {
+     "name": "slug",
+     "type": "varchar(120)",
+     "expect": "clear"
+    },
+    {
+     "name": "details",
+     "type": "json",
+     "expect": "clear"
+    }
+   ],
+   "rows": [
+    [
+     "1",
+     "folding-camp-chair",
+     "{\"colour\": \"green\", \"weight_g\": 2100}"
+    ],
+    [
+     "2",
+     "enamel-mug",
+     "{\"colour\": \"white\", \"weight_g\": 140}"
+    ],
+    [
+     "3",
+     "wool-blanket",
+     "{\"colour\": \"grey\", \"weight_g\": 900}"
+    ]
+   ]
   }
  ]
 }

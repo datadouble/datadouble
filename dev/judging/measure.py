@@ -7,10 +7,11 @@
 
 Each column in the file says what a careful person would do with it: ``clear``
 (real values can stay), ``ask`` (a person decides) or ``personal`` (it needs a
-rule). Two numbers matter, and both should be low:
+rule). These numbers matter, and all should be low:
 
 - **missed:** personal columns the judge cleared or left out. The worse mistake.
 - **needless:** clear columns it called personal, so each would get a rule.
+- **asked:** clear columns it left to a person, who then does the judge's work.
 
 Change a prompt only when the first doesn't rise. Every value in the file is
 invented, so any model may read it. It calls the model, which can cost money.
@@ -84,14 +85,14 @@ class Answer:
 
     @property
     def mistake(self) -> str | None:
-        """``missed``, ``needless`` or ``unasked``, or None when the answer will do."""
+        """``missed``, ``needless``, ``asked`` or ``unasked``, or None when the answer will do."""
         personal = self.said in PERSONAL
         asked = self.said in ASKED
         match self.expect:
             case Expect.PERSONAL:
                 return None if personal or asked else "missed"
             case Expect.CLEAR:
-                return "needless" if personal else None
+                return "needless" if personal else "asked" if asked else None
             case Expect.ASK:
                 return None if personal or asked else "unasked"
 
@@ -133,6 +134,7 @@ def report(found: Sequence[Answer]) -> str:
             *lines,
             f"missed    {mistakes['missed']} of {expected[Expect.PERSONAL]} personal columns",
             f"needless  {mistakes['needless']} of {expected[Expect.CLEAR]} clear columns",
+            f"asked     {mistakes['asked']} of {expected[Expect.CLEAR]} clear columns",
             f"unasked   {mistakes['unasked']} of {expected[Expect.ASK]} columns to ask about",
         ]
     )
