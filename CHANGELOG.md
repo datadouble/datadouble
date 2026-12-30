@@ -36,6 +36,15 @@ entry here says how to move to it.
   of their own, and the judge can answer that it can't tell. Empty columns get
   no verdict and no rule. A `verdict` inquiry takes `usage`, what the
   application's code says about the column.
+- **An agent can read a few real rows,** for an organization that lets the
+  agent's model see them
+  ([#428](https://github.com/datadouble/datadouble/issues/428), decision 428).
+  It is off by default. The session needs `--allow-agent-rows`, and an owner
+  grants one agent some tables for up to 7 days or until the session is closed.
+  The agent's client also asks the person using it, and the log records what the
+  client reported. Columns named for credentials, payment details and national
+  IDs are withheld, each read is recorded, and the session refuses an agent's
+  text that quotes a value directly.
 - **A Claude model can judge a survey** through the Claude API, with a
   `kind: anthropic` entry in the models file
   ([#432](https://github.com/datadouble/datadouble/issues/432), decision 432).

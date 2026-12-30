@@ -369,6 +369,7 @@ export function describeEvent(event: SurveyEvent, context: Context | null = null
     "lock.placed": `${who} locked it`,
     "lock.lifted": `${who} lifted a lock`,
     "preview.viewed": `${who} looked at real rows`,
+    "rows.read": `${who} read real rows`,
   };
   return { text: phrase[event.type] ?? `${who}: ${event.type.replace(".", " ")}`, title: `event ${event.seq}` };
 }

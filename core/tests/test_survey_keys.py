@@ -333,6 +333,7 @@ TEXT_FIELDS = {
     "RoleGranted.holder": "a person's name",
     "RoleGranted.within": "subject keys and globs an owner wrote",
     "AgentGranted.agent": "an agent's name",
+    "RowsRead.columns": "column names from the catalog",
     "AgentGranted.within": "subject keys and globs an owner wrote",
     "LockPlaced.policy": "a policy's id",
     "Batch.scope": "a subject key or a glob of keys a person gave",

@@ -37,6 +37,7 @@ export const EVENT_TYPES: readonly string[] = [
   "spec.adopted",
   "budget.set",
   "preview.viewed",
+  "rows.read",
   "role.granted",
   "agent.granted",
   "grant.revoked",
