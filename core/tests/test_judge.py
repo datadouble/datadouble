@@ -108,7 +108,7 @@ def _rows(count: int, width: int) -> list[Row]:
     return [{"n": str(i).ljust(width, "x")} for i in range(count)]
 
 
-def test_text_counts_as_published_only_when_the_judge_says_who_wrote_and_reads_it() -> None:
+def test_a_clearing_kind_counts_only_when_the_judge_says_who_writes_and_reads_it() -> None:
     said = verdict("name", "public_text", 0.9)
     published = {**said, "author": "organization", "audience": "everyone"}
     for item, kind in (
@@ -116,6 +116,9 @@ def test_text_counts_as_published_only_when_the_judge_says_who_wrote_and_reads_i
         (said, Judged.UNCLEAR),
         ({**published, "author": "users"}, Judged.UNCLEAR),
         ({**published, "audience": "restricted"}, Judged.UNCLEAR),
+        # Values count as generated only when it says software writes them.
+        ({**said, "kind": "generated", "author": "software"}, Judged.GENERATED),
+        ({**said, "kind": "generated", "author": "users"}, Judged.UNCLEAR),
     ):
         assert [v.kind for v in judged(BRIEF, [item]).verdicts] == [kind]
 
