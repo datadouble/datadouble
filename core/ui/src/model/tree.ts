@@ -5,6 +5,7 @@
 
 import type { Brief, Coverage, Disposition, Summary } from "../api/types.ts";
 import { nameMatches, OTHER_KINDS, quotePart, splitParts } from "./keys.ts";
+import { cleared } from "./words.ts";
 
 // The schema tree: its nodes, each node's one status, and the counts.
 
@@ -216,7 +217,7 @@ export function reasonsOf(node: TreeNode): string[] {
  * judged, needs a handling chosen.
  */
 export function confirmable(node: TreeNode): boolean {
-  return node.kept !== null && (node.level === "table" || node.summary?.judged === "none");
+  return node.kept !== null && (node.level === "table" || cleared(node.summary?.judged ?? null));
 }
 
 /** The statuses that wait for a person. */

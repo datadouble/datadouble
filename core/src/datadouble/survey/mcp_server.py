@@ -668,6 +668,15 @@ class Tools:
             list[str] | None,
             Field(description="try_rule or references: column keys to check against."),
         ] = None,
+        usage: Annotated[
+            str | None,
+            Field(
+                max_length=8000,
+                description="verdict only: what the application's code says about the column."
+                " Who writes it, which pages show it, and whether someone who isn't signed in"
+                " can see it. The judge weighs it with the rows. Never include a real value.",
+            ),
+        ] = None,
     ) -> dict[str, JsonValue]:
         """Ask the source a question about the data. It runs in the background.
 
@@ -687,6 +696,7 @@ class Tools:
             rule=rule,
             where=where,
             parents=parents,
+            usage=usage,
         )
 
     def claim_subject(

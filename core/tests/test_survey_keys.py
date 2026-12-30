@@ -322,6 +322,7 @@ TEXT_FIELDS = {
     "QuestionAnswered.answer": "an actor's own words",
     "InquiryAsked.condition": "a condition a driver wrote",
     "InquiryAsked.where": "a condition a driver wrote",
+    "InquiryAsked.usage": "what a driver says of the application's code",
     "InquiryEnded.error": "an inquiry error's message, which quotes no value",
     "SessionOpened.owner": "a person's name",
     "SpecRendered.spec": "a spec's name",

@@ -9,7 +9,7 @@ import type { Detail, HandlingChoice, Method, Question } from "../api/types.ts";
 import { choiceFromForm, FAKERS, formFromChoice, type HandlingForm, LOCALES, METHOD_GROUPS, RULED, ruleFromForm, sameChoice, SCRUB_KINDS, suggestHandling, whyNot } from "../model/handling.ts";
 import { mayDecide } from "../model/rows.ts";
 import { currentLive, newestProposal, subjectsOf, type TreeNode, waitingSubjects } from "../model/tree.ts";
-import { actionsFor, describeChoice, describeTrial, exampleOf, fakerWords, keeping, latestVerdict, mayAnswer, shortActor, whySuggested } from "../model/words.ts";
+import { actionsFor, describeChoice, describeTrial, exampleOf, fakerWords, keeping, latestVerdict, mayAnswer, plural, shortActor, whySuggested } from "../model/words.ts";
 import { Banner, Field, HeldWords } from "../parts/common.tsx";
 import { SidePanel } from "../parts/layout.tsx";
 import { answer, choose, lock as placeLock, nameOf, settle } from "../session/actions.ts";
@@ -141,7 +141,7 @@ function AskJudge({ node, onSuggested }: { node: TreeNode; onSuggested: () => vo
       if (verdict === null) {
         store.notify("warn", "The judge gave no answer for it.");
       } else if (choice === null) {
-        store.notify("done", "The judge found nothing personal.");
+        store.notify("done", whySuggested(verdict).text);
       } else {
         if (await store.write("decisions", { subject: key, choice, rests_on: [verdict.id], reasoning: whySuggested(verdict).text }, key, `The judge read it, and ${describeChoice(choice)} is now suggested`)) {
           onSuggested();
@@ -154,7 +154,7 @@ function AskJudge({ node, onSuggested }: { node: TreeNode; onSuggested: () => vo
   };
   return (
     <div className="row">
-      <span className="grow muted">The judge has not read this column.</span>
+      <span className="grow muted">{node.summary?.empty ? `All ${plural(node.summary.empty, "value")} sampled were empty, so there was nothing to judge.` : "The judge has not read this column."}</span>
       <Button size="small" loading={busy} onClick={() => void run()}>
         Ask the judge
       </Button>

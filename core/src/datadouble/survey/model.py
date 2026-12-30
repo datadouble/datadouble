@@ -430,6 +430,10 @@ class ShapeFact(_Model):
     longest: Count | None = None
     prose: Count = 0
     """Values that read as free text."""
+    blank: Count = 0
+    """Values that aren't null and are empty or only spaces; 0 in a survey from before 0.5."""
+    topped_up: Count = 0
+    """Non-empty values a second sample of the column found, counted nowhere else here."""
 
 
 class DistinctFact(_Model):
@@ -455,6 +459,8 @@ class VerdictFact(_Model):
     reason: Reason | None = None
     """Why, in one sentence of the judge's own words. The session drops a reason that
     contains a value the judge read, so it may be left out."""
+    usage: bool = False
+    """Whether the judge also weighed an asker's note on how the application uses it."""
 
 
 class LabelFact(_Model):
@@ -1317,7 +1323,7 @@ _INQUIRY_PARAMETERS: dict[InquiryKind, frozenset[str]] = {
     InquiryKind.COUNT: frozenset({"condition"}),
     InquiryKind.SHAPE: frozenset(),
     InquiryKind.DISTINCT: frozenset(),
-    InquiryKind.VERDICT: frozenset(),
+    InquiryKind.VERDICT: frozenset({"usage"}),
     InquiryKind.EXAMPLE: frozenset({"judged"}),
     InquiryKind.TRY_RULE: frozenset({"rule", "where"}),
     InquiryKind.REFERENCES: frozenset({"parents"}),
@@ -1333,7 +1339,8 @@ class InquiryAsked(_Reasoned):
     """An actor asks an inquiry about the subject; its id is this event's sequence number.
 
     The parameters a kind takes: ``condition`` for ``count``; ``judged``, the
-    kind of value to invent, for ``example``; ``rule`` and perhaps ``where``
+    kind of value to invent, for ``example``; perhaps ``usage``, how the
+    application uses the subject, for ``verdict``; ``rule`` and perhaps ``where``
     for ``try_rule``; perhaps ``parents``, the columns to check, for
     ``references``; and perhaps ``columns``, those a judge pass judges, for
     ``survey``, which otherwise covers the whole table.
@@ -1347,12 +1354,21 @@ class InquiryAsked(_Reasoned):
     where: Condition | None = None
     parents: tuple[ColumnRef, ...] = ()
     columns: tuple[ColumnRef, ...] = ()
+    usage: Text | None = None
 
     @model_validator(mode="after")
     def _parameters_fit_the_kind(self) -> Self:
         given = {
             name
-            for name in ("condition", "judged", "rule", "where", "parents", "columns")
+            for name in (
+                "condition",
+                "judged",
+                "rule",
+                "where",
+                "parents",
+                "columns",
+                "usage",
+            )
             if getattr(self, name) not in (None, ())
         }
         extra = given - _INQUIRY_PARAMETERS[self.inquiry]

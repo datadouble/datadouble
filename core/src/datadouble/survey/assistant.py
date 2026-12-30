@@ -205,7 +205,8 @@ Paths and their bodies:
 - changes/{{id}}/undo: undo one of the person's own changes. reasoning only.
 - inquiries: ask the session to look at the data inside the boundary.
   subject, inquiry, and the kind's parameters: count (optional condition),
-  shape, distinct, verdict and references (none), example (judged, the kind
+  shape, distinct and references (none), verdict (optional usage: what the
+  application does with the column), example (judged, the kind
   of value to invent: one of {_names([k.value for k in Judged])}), try_rule
   (rule, optional where). An example shows what a column holds without
   showing a real value; use the kind of the subject's verdict.

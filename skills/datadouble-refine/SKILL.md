@@ -243,9 +243,38 @@ Ask about a kept table nothing seems to use. Never call it unused: another
 program may read it. A table the copy excludes and the code reads is worth a
 question too.
 
-**Find what a column is for.** Before proposing a handling, see where the
-column is written and where it is shown. Text the site publishes to everyone
-isn't treated like a private note.
+**Find what a column is for.** The judge sees rows, and you see the code. Many
+wrong suggestions come from a judge that saw prose and couldn't know that
+everyone can read it already. Start where the two can differ:
+
+1. Columns the judge read as `unclear`, `user_text` or `free_text`, and open
+   suggestions for a whole column that rest on one verdict.
+2. Columns whose name says one thing and whose verdict says another.
+
+For each one, answer these from the code:
+
+- **Who writes it?** Find the forms, imports and jobs that assign it: staff in
+  an admin page, a customer in a form, or the software itself.
+- **Who reads it?** Find the views, serializers, feeds and emails that show it,
+  and the check in front of each. A page a visitor can open without signing in
+  makes it public. A page behind an admin or account check doesn't.
+- **Whom is it about?** The business, the reader, or a particular person.
+- **What does the code say it holds?** Validations, comments, defaults, seeds
+  and tests often say so outright.
+
+Then act on the answer:
+
+- When it differs from the judge's, ask for a new verdict with `start_inquiry`,
+  and put what you found in `usage`: who writes it, which pages show it, and
+  who can open them. Never put a value in it.
+- Propose `public_data` when the code shows the value to anyone, as it is, and
+  nothing else in the column is private. Name the page and cite it. One line
+  that shows it only to staff is evidence against.
+- Propose the rule that fits when the code shows it holds something private,
+  even if the judge cleared it. A missed column is the worse mistake.
+- When the code doesn't settle it, ask a person with `ask_question`, and say
+  what you looked at.
+- Leave an empty column alone, unless the code shows it will hold personal data.
 
 Cite what you read as `evidence`:
 `{"code": "code/web-app@4f2a1c9e0b7d", "path": "app/models/note.rb", "line": 3}`,

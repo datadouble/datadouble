@@ -2657,6 +2657,8 @@ Amends [decision 160](#decision-160): the skill writes the spec or a diff of it,
 
 ### 185. With a generative model, `discover` judges whole tables from a spread sample {#decision-185}
 
+*Amended by [decision 427](#decision-427): new kinds, and what they lead to.*
+
 **Decided:** `discover` works in one of two ways, depending on the model the machine lists and the spec chooses.
 
 - **Without a generative model, its suggestions are best effort.** The detectors and column-name hints run, and the span model labels free text if the machine has it. None of them can tell what a column is for, so a person has to check every suggestion they make, and `summary.md` opens by saying that no language model judged the columns and how to list one.
@@ -3349,6 +3351,24 @@ Supersedes [decision 221](#decision-221). Amends [decision 220](#decision-220), 
 **Why:** An organization whose agreements cover the Claude API had to run a translating proxy to use it. The `openai` client can't call it directly, since current Claude models refuse the `temperature` it sends.
 
 Amends [decision 181](#decision-181), and [decision 307](#decision-307): an `anthropic` judge plans too.
+
+### 427. The judge says what a column is for before it names its kind {#decision-427}
+
+**Decided:** A generative judge describes the table, then says of each column what it holds, who writes it and who can read it, and only then gives a kind. [The kinds](using/ai-assisted-survey.md#kinds) tell prose apart by those answers.
+
+- **New kinds.** `public_text` and `generated` clear a column as `none` does. `user_text` and `unclear` ask a person, and suggest no rule unless detectors matched values or the judge is sure of a JSON path inside. `free_text` now means private prose with personal data in it.
+- **The new kinds that clear must be earned.** `public_text` counts only when the same answer says the organization writes the text and anyone can open it, and `generated` only when it says software writes the values. Both need every call to agree and be sure. Otherwise they become `unclear`. Text about particular people, and a slug or file name built from a person's name, is neither.
+- **Calls that disagree settle on the costliest kind to miss:** personal, then `unclear`, `user_text`, `location`, and the kinds that clear a column.
+- **An empty column isn't judged,** and gets no rule. One whose name suggests personal data is asked about, since it may be filled in later. A column counts as empty only when the sample was the whole table or a second sample looked for values and found none.
+- **Every verdict is recorded,** those that clear a column too, so a person can read why.
+- **A detector that disagrees with a sure judge raises a question,** not a rule.
+- **The judge sees counts:** rows read, empty values, different values and a typical length.
+- **A driver can say how the application uses a column** (`usage` on a `verdict` inquiry). It is recorded, the verdict says one was given, and the judge is told it can't make personal data in the rows harmless.
+- **`dev/judging/measure.py` measures a judge** on invented tables: personal columns it missed, and rules it would propose for nothing. Run it before and after changing the prompt.
+
+**Why:** Every kind of prose became `free_text`, so a published disclaimer got the same rule as a support note, and so did a column with no values. People had to check every suggestion, which is the work the judge should save.
+
+Amends [decision 185](#decision-185).
 
 ## Open
 

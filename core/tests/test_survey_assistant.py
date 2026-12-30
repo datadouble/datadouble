@@ -330,7 +330,16 @@ def test_a_column_in_view_shows_its_standing_facts(
     assert "columns" not in shown
     # The contradicted shape is gone; the rejected decision too.
     assert [f["fact"] for f in shown["facts"]] == [
-        {"fact": "shape", "sampled": 10, "nulls": 2, "classes": {}, "signals": {}, "prose": 0},
+        {
+            "fact": "shape",
+            "sampled": 10,
+            "nulls": 2,
+            "classes": {},
+            "signals": {},
+            "prose": 0,
+            "blank": 0,
+            "topped_up": 0,
+        },
         {
             "fact": "verdict",
             "kind": "person",
@@ -338,6 +347,7 @@ def test_a_column_in_view_shows_its_standing_facts(
             "agreed": 1,
             "calls": 1,
             "model": MODEL,
+            "usage": False,
         },
     ]
     assert shown["decisions"] == []

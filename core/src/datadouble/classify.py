@@ -247,12 +247,43 @@ class Judged(StrEnum):
     CREDENTIAL = "credential"
     """A password, password hash, token or key."""
     FREE_TEXT = "free_text"
-    """Prose with personal data somewhere inside it."""
+    """Private prose with personal data somewhere inside it."""
+    PUBLIC_TEXT = "public_text"
+    """Prose the organization writes for anyone to read, such as a disclaimer (decision 427)."""
+    USER_TEXT = "user_text"
+    """Prose its users write for anyone to read, such as a review."""
+    GENERATED = "generated"
+    """Values the software makes, such as slugs, checksums and status messages."""
+    UNCLEAR = "unclear"
+    """The judge can't tell from what it saw."""
     NONE = "none"
 
 
-PERSONAL = frozenset(Judged) - {Judged.LOCATION, Judged.NONE}
-"""Kinds that make an unruled column a gap."""
+CLEARED = frozenset({Judged.NONE, Judged.GENERATED, Judged.PUBLIC_TEXT})
+"""Kinds that say real values can stay."""
+
+ASKED = frozenset({Judged.USER_TEXT, Judged.UNCLEAR})
+"""Kinds a person decides about: they make an unruled column a gap, and suggest no rule."""
+
+PERSONAL = frozenset(Judged) - CLEARED - ASKED - {Judged.LOCATION}
+"""Kinds that say a column holds personal data, so an unruled one is a gap."""
+
+
+class Author(StrEnum):
+    """Who writes a column's values, which a judge says before it gives a kind."""
+
+    ORGANIZATION = "organization"
+    USERS = "users"
+    SOFTWARE = "software"
+    UNKNOWN = "unknown"
+
+
+class Audience(StrEnum):
+    """Who can read a column's values, which a judge says before it gives a kind."""
+
+    EVERYONE = "everyone"
+    RESTRICTED = "restricted"
+    UNKNOWN = "unknown"
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,6 +301,33 @@ class BriefColumn:
     label: str | None = None
     description: str | None = None
     values: tuple[str, ...] = ()
+    seen: "Seen | None" = None
+
+
+@dataclass(frozen=True, slots=True)
+class Seen:
+    """What was read of a column, as counts, so a judge knows how much its verdict rests on."""
+
+    read: int
+    """Rows read."""
+    empty: int
+    """Of those, how many hold no value, or only spaces."""
+    distinct: int
+    """Different values among the rest."""
+    typical_length: int
+    """The middle length of the rest, in characters."""
+
+    @classmethod
+    def of(cls, values: "Sequence[str | None]") -> "Seen":
+        """What some sampled values show; a value of only spaces counts as empty."""
+        held = [value for value in values if value is not None and value.strip()]
+        lengths = sorted(map(len, held))
+        return cls(
+            read=len(values),
+            empty=len(values) - len(held),
+            distinct=len(set(held)),
+            typical_length=lengths[len(lengths) // 2] if lengths else 0,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -281,6 +339,8 @@ class Brief:
     primary_key: tuple[str, ...] = ()
     references: tuple[str, ...] = ()
     """Each foreign key, as ``column -> table.column``."""
+    usage: str | None = None
+    """How the application uses the values asked about, in the words of whoever read its code."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -388,6 +448,19 @@ class _RawVerdict(BaseModel):
     confidence: float = Field(ge=0, le=1)
     reason: str = ""
     """Left out by a judge that gives none."""
+    author: Author = Field(default=Author.UNKNOWN, strict=False)
+    audience: Audience = Field(default=Audience.UNKNOWN, strict=False)
+
+    def settled(self) -> Judged:
+        """The kind, or ``unclear`` when it clears a column that the judge's own answers don't."""
+        match self.kind:
+            case Judged.PUBLIC_TEXT:
+                holds = self.author is Author.ORGANIZATION and self.audience is Audience.EVERYONE
+            case Judged.GENERATED:
+                holds = self.author is Author.SOFTWARE
+            case _:
+                holds = True
+        return self.kind if holds else Judged.UNCLEAR
 
 
 REASON_LENGTH = 300
@@ -414,7 +487,7 @@ def _verdict(
     return Verdict(
         column=column,
         path=raw.path or None,
-        kind=raw.kind,
+        kind=raw.settled(),
         confidence=raw.confidence,
         reason=_reason(raw.reason),
     )

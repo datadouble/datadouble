@@ -670,6 +670,19 @@ def test_a_summary_says_what_the_newest_verdict_judged(
     assert judged() == "none"
 
 
+def test_a_summary_says_when_every_value_read_was_empty(
+    client: httpx.Client, refine: Refine
+) -> None:
+    for shape, empty in (
+        (ShapeFact(sampled=0, nulls=0), 0),
+        (ShapeFact(sampled=3, nulls=1, blank=1), 0),
+        (ShapeFact(sampled=3, nulls=1, blank=2), 3),
+        (ShapeFact(sampled=3, nulls=1, blank=2, topped_up=5), 0),
+    ):
+        refine.record(FactObserved(actor=ACTOR, subject=column(EMAIL), fact=shape))
+        assert read(client, f"/subjects/{EMAIL}")["empty"].value == empty
+
+
 def test_a_table_summary_names_the_source_that_holds_it(
     client: httpx.Client, refine: Refine
 ) -> None:

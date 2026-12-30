@@ -57,6 +57,7 @@ from datadouble.classify import (
     Judged,
     Judgement,
     Row,
+    Seen,
     unquoted,
 )
 from datadouble.engine import EngineError, Inquiring, ProfileTimeoutError, SampleRow, Selection
@@ -480,7 +481,7 @@ class _Judging:
     own: list[str | None]
 
 
-def _judging(inside: Inside, table: Table, column: Column) -> _Judging:
+def _judging(inside: Inside, table: Table, column: Column, usage: str | None = None) -> _Judging:
     """What the judge reads: the column's schema and paths, and rows of the whole table.
 
     The rows give context; only the subject's column is asked about. Values
@@ -510,10 +511,15 @@ def _judging(inside: Inside, table: Table, column: Column) -> _Judging:
         table=str(table.name),
         columns=(
             BriefColumn(
-                name=column.name, type=column.type, nullable=column.nullable, paths=tuple(normal)
+                name=column.name,
+                type=column.type,
+                nullable=column.nullable,
+                paths=tuple(normal),
+                seen=Seen.of(own),
             ),
         ),
         primary_key=tuple(str(k) for k in table.primary_key),
+        usage=usage,
     )
     return _Judging(brief, rows, normal, own)
 
@@ -538,20 +544,26 @@ def _judge(inside: Inside) -> tuple[Judge, str]:
     return inside.judge, inside.model
 
 
-def verdict(inside: Inside, subject: ColumnKey | PathKey) -> VerdictAnswer:
+def verdict(
+    inside: Inside, subject: ColumnKey | PathKey, usage: str | None = None
+) -> VerdictAnswer:
     """The judge's verdict on a column and each of its JSON paths, or on one path.
 
     The judge reads the column's schema and paths and sampled rows of its
     whole table, in up to ``judge_calls`` calls, and the calls' verdicts are
-    merged as the survey's profiling merges them.
+    merged as the survey's profiling merges them. ``usage`` is what the
+    application's code says about the column, in the asker's words, which the
+    judge weighs with the rows. A column whose sampled values are all empty
+    gets no verdict, and no call.
     """
     judge, model = _judge(inside)
     table, column, column_key, path = _target(inside, subject)
-    judging = _judging(inside, table, column)
+    judging = _judging(inside, table, column, usage)
     brief, rows, normal = judging.brief, judging.rows, judging.normal
     answers: list[Judgement] = []
     unreadable = 0
-    chunks = slices(rows, inside.judge_call_characters, inside.judge_calls) if rows else []
+    held = any(value is not None and value.strip() for value in judging.own)
+    chunks = slices(rows, inside.judge_call_characters, inside.judge_calls) if held else []
     for chunk in chunks:
         try:
             answer = unquoted(judge.judge(brief, chunk, {}), chunk, {})
@@ -578,6 +590,7 @@ def verdict(inside: Inside, subject: ColumnKey | PathKey) -> VerdictAnswer:
             calls=merged_verdict.calls,
             model=model,
             reason=merged_verdict.reason,
+            usage=usage is not None,
         )
         found.append(Judgment(subject=key, fact=fact))
     return VerdictAnswer(
@@ -970,7 +983,9 @@ _ASKED: dict[InquiryKind, Callable[[Inside, InquiryAsked], Answer]] = {
     ),
     InquiryKind.SHAPE: lambda inside, asked: shape(inside, _a_value(asked.subject)),
     InquiryKind.DISTINCT: lambda inside, asked: distinct(inside, _a_value(asked.subject)),
-    InquiryKind.VERDICT: lambda inside, asked: verdict(inside, _a_value(asked.subject)),
+    InquiryKind.VERDICT: lambda inside, asked: verdict(
+        inside, _a_value(asked.subject), asked.usage
+    ),
     InquiryKind.EXAMPLE: lambda inside, asked: example(
         inside, _a_value(asked.subject), _judged(asked)
     ),

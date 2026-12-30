@@ -86,6 +86,7 @@ from datadouble.survey.model import (
     HookEvidence,
     KeyContext,
     Role,
+    ShapeFact,
     VerdictFact,
 )
 from datadouble.survey.oidc import Oidc, OidcError, Settings
@@ -471,6 +472,21 @@ def _judged(state: State, record: SubjectRecord) -> JsonValue:
     return str(kinds[-1]) if kinds else None
 
 
+def _empty(state: State, record: SubjectRecord) -> int:
+    """How many values the subject's newest shape that still holds read, if all were empty; else 0.
+
+    0 too when a second sample found values, since the judge had those to read.
+    """
+    shapes = [
+        found.fact
+        for found in (state.facts[seq] for seq in sorted(record.facts))
+        if found.contradicted is None and isinstance(found.fact, ShapeFact)
+    ]
+    if not shapes or shapes[-1].topped_up:
+        return 0
+    return shapes[-1].sampled if shapes[-1].sampled == shapes[-1].nulls + shapes[-1].blank else 0
+
+
 def _brief(record: DecisionRecord, at: str) -> JsonValue:
     """A live decision in brief: what it chooses, who last acted on it and when."""
     by = record.decided_by or record.proposed_by
@@ -547,6 +563,7 @@ def _summary(
         "inquiries": [seq for seq in record.inquiries if state.inquiries[seq].outcome is None],
         "unresolved": _unresolved(state, record),
         "judged": _judged(state, record),
+        "empty": _empty(state, record),
         "live": [_brief(d, when(d.version)) for d in decisions if d.status in _LIVE],
         "locks": [lock.id for lock in state.authority.locks_at(state, record.key)],
         "rewritten_by": _rewritten_by(record.key, rewritten),
@@ -608,6 +625,7 @@ def _unrecorded(key: SubjectKey, rewritten: _Rewritten) -> JsonValue:
         "inquiries": [],
         "unresolved": False,
         "judged": None,
+        "empty": False,
         "live": [],
         "locks": [],
         "rewritten_by": _rewritten_by(key, rewritten),
