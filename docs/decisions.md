@@ -3049,6 +3049,8 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 
 ### 336. A survey finds the core table and proposes sizes seeded from it {#decision-336}
 
+*Amended by [decision 429](#decision-429): a session's sizes follow down only the rows that belong to the core table.*
+
 **Decided:** A survey ranks candidate core tables from its facts and decisions, writes only the size `all`, and proposes smaller sizes seeded from each core table for a person to accept. [Sizes](using/survey.md#sizes) documents it.
 
 - **One ranking, run twice.** A pure function ranks tables by the rows, then the tables, that descend from them through child edges, over declared references, inferred references that hold, and accepted relations decisions. More than one table can be a core table. Tables small next to every table that refers to them are lookups, copied whole; a small parent never stops its child from being a candidate. An unknown last write is not a year-old one, since most engines don't keep one. Profiling ranks to know which children to count parents for. The survey ranks again on its state, records `core` facts, and estimates every way from that same ranking. A refine session ranks again whenever a fact, decision or name it reads changes. A changed shape (roles, ranks, edges, busiest child, attached tables) contradicts the old `core` facts, so what rests on them is flagged stale the usual way; new row counts alone change nothing.
@@ -3406,6 +3408,28 @@ Amends [decision 185](#decision-185).
 **Why:** Judging what a column is for sometimes takes its values and the application's code together, and only the agent has the code. Pointing it at production directly would give it everything, with no record. Datadouble can't tell where a client's model runs, or who answered for it, so the rule rests on the two people the session can hold to their word: one who runs it and one who owns the survey. Asking an owner to confirm each read would add no information the grant lacks. The survey is committed and shared, which is why the check on quotes is worth having although it catches only direct ones.
 
 Amends [decision 181](#decision-181) and [decision 240](#decision-240).
+
+### 429. Every refine session looks for undeclared references, and follows down only what belongs {#decision-429}
+
+**Decided:** The judge pass looks for undeclared references in every table the survey keeps, however the session started. It proposes [references and then sizes](using/refine.md#finding-references), each with a reason, and accepts none.
+
+- **A name first, then the values.** A name suggests a parent, or the judge does, and sampled values confirm it. Values alone suggest nothing, since keys that count up from 1 match each other in any two tables.
+- **The type column's values name the parents** of a polymorphic pair. The pass reads the different values, and each proposal's `when` quotes only those that are a class or table name from end to end. A module in front, such as `Shop::`, counts only when the schema or database is called that, web frameworks use it (`App\Models`), or two different tables are named with it. When a type names a table and can't be quoted, the session asks which tables the column refers to, since a reference without a condition would point rows of other types at the wrong table. Two rows with one value prove nothing, since a person can have two rows. Any other value is counted and never written, since a type column can hold anything.
+- **Four ties.** A child row is `part` of its parent, a `record` about it, a `mention` of it, or `none`. The judge says which from names, types and counts, and sees no value. Without its word, only plain names settle one, in `datadouble survey` too. A reference accepted later, even during the first run, is weighed before the tables are ranked. The pass doesn't measure it again, since new counts would mark the decisions that rest on the old ones as stale.
+- **Sizes follow down only parts.** Following a log down brings in most of the database. A mention that can be null is cleared where the copy lacks the row, since bringing the row in would bring back the people a smaller size left out.
+- **The judge can doubt the survey, not a person.** It never overrules a reference the schema declares, or one that a person, their spec or policy, or an agent allowed to decide accepted, even if it said otherwise first. It can call one that only `datadouble survey` accepted a coincidence. No size follows that one down, and the session asks the owner.
+- **What an agent found in the code outranks a name.** The judge reads an agent's proposal as evidence, and the pass never proposes over it.
+- **Rankings wait for quiet.** The pass ranks tables again 20 seconds after the last change, so a person who accepts ten references doesn't get ten sets of sizes. They wait five minutes at most, then go by what is decided and are replaced later. A column that needs judging goes first. It replaces only proposals of its own that nobody decided.
+- **Each setting shows its effect.** An estimate can say what each reference adds or saves, by estimating the size with that one setting the other way.
+- **A size owns its fallbacks** (`on_missing`), as it owns the edges it follows. They render as `subset.edges`, and drift reads them back. An empty one says there are none, and a size without the field leaves the file's alone. The same goes for `follow`.
+
+**Why:** Applications often keep their references in code. Without them, a size either copies whole tables or misses rows that belong, and a session started from specs proposed no sizes at all. Following every reference down is no better: one audit log refers to everything.
+
+A proposal says when some values name a row that is gone, and leaves what to do to a person. Clearing them in every size was considered. A size that clears a reference no longer brings in the rows it names, so a size that starts from orders would lose its customers.
+
+Showing the judge sampled keys was considered. They say nothing that the count of matches doesn't, and they are real values.
+
+Amends [decision 336](#decision-336), whose sizes followed every reference down, and [decision 431](#decision-431), whose estimate gains the effects.
 
 ## Open
 

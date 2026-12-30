@@ -30,7 +30,16 @@ from enum import StrEnum
 from typing import Final
 
 from datadouble.classify import Brief, Explainer, Judge, Judged, Judgement, Row
-from datadouble.engine import Inquiring, Profile, Sample, SampleRow, Selection, TableStats
+from datadouble.engine import (
+    EngineError,
+    Inquiring,
+    Profile,
+    Sample,
+    SampleRow,
+    Selection,
+    TableStats,
+    Typed,
+)
 from datadouble.names import ColumnName, TableName
 from datadouble.survey.inquiries import Inside
 from datadouble.survey.model import Budget
@@ -206,10 +215,22 @@ class MeteredProfile:
         return self.inner.newest(table, column)
 
     def matched(
-        self, child: TableName, column: ColumnName, parent: TableName, key: ColumnName, rows: int
+        self,
+        child: TableName,
+        column: ColumnName | Typed,
+        parent: TableName,
+        key: ColumnName,
+        rows: int,
     ) -> tuple[int, int] | None:
-        """How many sampled values a parent holds; each value checked is charged as a row."""
-        found = self.inner.matched(child, column, parent, key, rows)
+        """How many sampled values a parent holds; each value checked is charged as a row.
+
+        A query that fails is charged for every value it was to check, since it read rows too.
+        """
+        try:
+            found = self.inner.matched(child, column, parent, key, rows)
+        except EngineError:
+            self.charge(Spend.ROWS, rows)
+            raise
         if found is not None:
             self.charge(Spend.ROWS, found[0])
         return found
@@ -217,6 +238,10 @@ class MeteredProfile:
     def since(self, column: ColumnName, days: int) -> str:
         """A seed condition; reads nothing."""
         return self.inner.since(column, days)
+
+    def equals(self, typed: Typed) -> str:
+        """A condition on one value; reads nothing."""
+        return self.inner.equals(typed)
 
 
 class MeteredInquiring(MeteredProfile):

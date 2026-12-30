@@ -46,6 +46,7 @@ A survey runs once. If it fails after it starts, the error says to delete the
 state directory and run it again.
 """
 
+import contextlib
 import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -57,7 +58,7 @@ from datadouble.catalog import Catalog, Table
 from datadouble.names import ColumnName, SpecName
 from datadouble.registry import Registry
 from datadouble.spec import LoadedSpec, PathsRule, Rule, read_spec
-from datadouble.survey import profiling, render, roots, seeding
+from datadouble.survey import effects, profiling, render, roots, seeding
 from datadouble.survey import session as sessions
 from datadouble.survey.adopt import declared_references, structure_of
 from datadouble.survey.drift import handling_of
@@ -101,7 +102,7 @@ from datadouble.survey.model import (
     when,
 )
 from datadouble.survey.roots import CoreRole, Seeding
-from datadouble.survey.state import DecisionRecord, SurveyError
+from datadouble.survey.state import DecisionRecord, RefusedError, SurveyError
 
 ALL = seeding.ALL
 """The size that copies every table whole, which a size seeded from a core table extends."""
@@ -332,11 +333,23 @@ def _model(bundle: profiling.Bundle) -> str | None:
 
 @dataclass(frozen=True, slots=True)
 class Answering:
-    """A judge pass's ``survey`` inquiry, whose answer a recorder writes."""
+    """A judge pass's inquiry, whose answer a recorder writes."""
 
-    inquiry: int
+    inquiry: int | None
+    """None for what the pass finds about the whole survey, which answers no one inquiry."""
     key_of: Callable[[Table], TableKey]
     """The survey's key for a table of the catalog."""
+
+
+@dataclass(frozen=True, slots=True)
+class Counted:
+    """What a survey counted to estimate its sizes."""
+
+    tables: tuple[profiling.TableProfile, ...]
+    """Tables with their time columns' windows."""
+    sizes: tuple[profiling.SizeEstimate, ...]
+    """Each window's condition on every table with a time column."""
+    parents: tuple[profiling.ParentCount, ...]
 
 
 class Recorder:
@@ -365,6 +378,8 @@ class Recorder:
         self.catalog = catalog
         self.tables = {str(t.name): t for t in catalog.tables}
         self.key_of = _full_key if answering is None else answering.key_of
+        self.proposing = answering is not None
+        """Whether it only proposes, as a judge pass does."""
         self.answering = None if answering is None else answering.inquiry
         self.written: list[int] = []
         """The facts written, in order."""
@@ -390,19 +405,19 @@ class Recorder:
 
     # Writing
 
-    def _fact(self, subject: SubjectKey, fact: Fact) -> int:
+    def fact(self, subject: SubjectKey, fact: Fact) -> int:
         """Write a fact; one that answers a judge pass reuses the same fact already written.
 
         A table the pass tried before, and that failed or was cut off partway
         through writing its answer, would otherwise hold each fact twice.
         """
-        seq = None if self.answering is None else self._held(subject, fact)
+        seq = self._held(subject, fact) if self.proposing else None
         if seq is None:
             evidence = () if self.answering is None else (EventEvidence(event=self.answering),)
             event = FactObserved(
                 actor=sessions.SURVEY_ACTOR, subject=subject, fact=fact, evidence=evidence
             )
-            seq = self.refine.record(event, contradict=self.answering is not None).seq
+            seq = self.refine.record(event, contradict=self.proposing).seq
             self.written.append(seq)
             self.facts += 1
         if fact.fact in _GROUNDS:
@@ -438,7 +453,7 @@ class Recorder:
         A judge pass only proposes, unless something live already makes the
         same choice.
         """
-        if self.answering is not None:
+        if self.proposing:
             self._suggest(subject, _Finding(choice, reasoning, rests_on))
             return False
         with self.refine.reading() as state:
@@ -475,6 +490,18 @@ class Recorder:
         )
         self.decisions += 1
         return True
+
+    def suggest(
+        self, subject: SubjectKey, choice: Choice, reasoning: str, rests_on: tuple[int, ...]
+    ) -> None:
+        """Propose ``choice`` without accepting it, unless something live makes it already."""
+        self._suggest(subject, _Finding(choice, reasoning, rests_on))
+
+    def doubt(
+        self, subject: SubjectKey, question: str, reasoning: str, about: tuple[int, ...]
+    ) -> None:
+        """Ask the owner about something the survey accepted that a later finding speaks against."""
+        self._ask(subject, question, reasoning, about=about)
 
     def _suggest(self, subject: SubjectKey, finding: "_Finding") -> None:
         """Propose ``finding`` without accepting it, unless something live makes its choice.
@@ -541,7 +568,7 @@ class Recorder:
         to: str | None = None,
         about: tuple[int, ...] = (),
     ) -> None:
-        if self.answering is not None:
+        if self.proposing:
             to = to or self.owner
             with self.refine.reading() as state:
                 if any(
@@ -579,7 +606,7 @@ class Recorder:
         """
         found = self.tables[profiled.table]
         key = self.key_of(found)
-        self._fact(key, _volume(profiled))
+        self.fact(key, _volume(profiled))
         self._windows(key, profiled, windows, sizes)
         if only is None and profiled.time is not None:
             time = profiled.time
@@ -589,14 +616,19 @@ class Recorder:
                 named=profiling.time_named(time.column),
                 newest=time.newest,
             )
-            self._fact(key, fact)
+            self.fact(key, fact)
         for column in found.columns if only is None else ():
             structure = structure_of(column)
             if structure is not None:
-                self._fact(ColumnKey(key, column.name), structure)
+                self.fact(ColumnKey(key, column.name), structure)
         self._values(key, profiled, only)
         if only is None:
             self._disposition(key, profiled)
+
+    def windows(self, counted: Counted) -> None:
+        """A count fact for each window a judge pass counted, for estimates to read."""
+        for each in counted.tables:
+            self._windows(self._key(each.table), each, {}, counted.sizes)
 
     def _windows(
         self,
@@ -616,7 +648,7 @@ class Recorder:
             if window.days is None or window.rows is None or condition is None:
                 continue
             fact = CountFact(rows=window.rows, condition=condition, estimated=window.estimated)
-            windows.setdefault(window.days, []).append(self._fact(key, fact))
+            windows.setdefault(window.days, []).append(self.fact(key, fact))
 
     def _values(
         self, key: TableKey, profiled: profiling.TableProfile, only: frozenset[ColumnName] | None
@@ -626,16 +658,16 @@ class Recorder:
             if only is not None and shaped.column not in only:
                 continue
             column_key = ColumnKey(key, shaped.column)
-            self._fact(column_key, ShapeFact(**shaped.shape.model_dump()))
+            self.fact(column_key, ShapeFact(**shaped.shape.model_dump()))
             for path, shape in shaped.paths.items():
-                self._fact(PathKey(column_key, path), ShapeFact(**shape.model_dump()))
+                self.fact(PathKey(column_key, path), ShapeFact(**shape.model_dump()))
         for noted in profiled.columns:
             if only is None or noted.column in only:
                 self._column(ColumnKey(key, noted.column), noted)
 
     def _column(self, key: ColumnKey, column: profiling.ColumnProfile) -> None:
         if column.sampled:
-            self._fact(key, DistinctFact(sampled=column.sampled, distinct=column.distinct))
+            self.fact(key, DistinctFact(sampled=column.sampled, distinct=column.distinct))
         if self.model is None:
             return
         judged: list[tuple[str | None, Fact]] = [
@@ -669,7 +701,7 @@ class Recorder:
         for path, fact in judged:
             subject = within(key, path)
             if subject is not None:
-                self._fact(subject, fact)
+                self.fact(subject, fact)
 
     def _disposition(self, key: TableKey, profiled: profiling.TableProfile) -> None:
         if profiled.clutter:
@@ -692,13 +724,13 @@ class Recorder:
         """A ``reference`` fact for each foreign key the schema declares."""
         keys = {table.name: self.key_of(table) for table in self.catalog.tables}
         for subject, fact in declared_references(self.catalog, keys):
-            self._fact(subject, fact)
+            self.fact(subject, fact)
 
     def _reference(self, reference: profiling.InferredReference) -> None:
         key = ColumnKey(self._key(reference.child), reference.column)
         target = ColumnKey(self._key(reference.parent), reference.key)
         fact = ReferenceFact(parent=target, checked=reference.checked, matched=reference.matched)
-        seq = self._fact(key, fact)
+        seq = self.fact(key, fact)
         if profiling.holds(reference):
             self._decide(
                 key,
@@ -776,7 +808,7 @@ class Recorder:
             SizesChoice(seeds={"*": "TRUE"}),
             f"every table whole: about {whole.rows:,} rows and {whole.bytes:,} bytes",
         )
-        core, offered = self._core(bundle)
+        core, offered = self.core(Counted(bundle.tables, bundle.sizes, bundle.parents))
         rendered = (
             f" The survey rendered only {pipeline}-{ALL}, which copies every table whole."
             if decided
@@ -808,8 +840,8 @@ class Recorder:
             about=(*(seq for _, _, _, seq in offered), *core),
         )
 
-    def _core(
-        self, bundle: profiling.Bundle
+    def core(
+        self, counted: Counted
     ) -> tuple[tuple[int, ...], list[tuple[str, seeding.Way, seeding.Window, int]]]:
         """Record the ranking of core tables and its estimates, and propose a size per way.
 
@@ -821,22 +853,38 @@ class Recorder:
         with self.refine.reading() as state:
             found, ranked = seeding.ranking(state, case_sensitive=self.refine.case_sensitive)
         facts = seeding.core_facts(found, ranked)
-        core = {key: self._fact(key, fact) for key, fact in facts.items()}
-        self._seeds(found, ranked, bundle)
+        core = {key: self.fact(key, fact) for key, fact in facts.items()}
+        self._seeds(found, ranked, counted)
         with self.refine.reading() as state:
             ways = [way for way in seeding.choices(state) if facts[way.root].role is CoreRole.ROOT]
             offers: list[tuple[str, seeding.Way, seeding.Window, SizesChoice]] = []
+            saves: dict[str, int] = {}
             for way in ways:
                 days = seeding.default_days([window.days for window in way.windows])
                 window = next((w for w in way.windows if w.days == days), None)
                 if window is not None:
                     name = seeding.size_name(way, window.days)
-                    offers.append((name, way, window, seeding.proposal(state, way, window)))
+                    choice = seeding.proposal(state, way, window)
+                    offers.append((name, way, window, choice))
+                    if choice.on_missing:
+                        # A size can't be estimated when a file it reads leaves its rows to a
+                        # Jailer model. It is proposed without the number.
+                        with contextlib.suppress(RefusedError):
+                            saves[name], _ = effects.saved(
+                                state,
+                                choice,
+                                self.refine.subsets,
+                                case_sensitive=self.refine.case_sensitive,
+                            )
         offered: list[tuple[str, seeding.Way, seeding.Window, int]] = []
         for name, way, window, choice in offers:
             reasoning = (
                 f"{way.root} is a core table, and this size seeds {seeding.described(way, window)}"
             )
+            if saves.get(name):
+                reasoning += (
+                    f". Copying the rows it clears instead would add about {saves[name]:,} rows"
+                )
             rests_on = (way.core, *(() if window.fact is None else (window.fact,)))
             seq = self._offer(SizeKey(name), choice, reasoning, rests_on)
             if seq is not None:
@@ -844,7 +892,7 @@ class Recorder:
         return tuple(core.values()), offered
 
     def _seeds(
-        self, found: seeding.Graph, ranked: Sequence[roots.Ranked], bundle: profiling.Bundle
+        self, found: seeding.Graph, ranked: Sequence[roots.Ranked], windowed: Counted
     ) -> None:
         """A ``seed`` fact for each way to seed each ranked candidate, at each window.
 
@@ -853,10 +901,10 @@ class Recorder:
         the core table that the window's child rows refer to. Rows and bytes
         are of the tree the survey's own ranking gives the candidate.
         """
-        windows = self._time_windows(bundle)
+        windows = self._time_windows(windowed)
         counts = {
             (self._key(c.parent), self._key(c.child), c.reference, c.column, c.days): c.parents
-            for c in bundle.parents
+            for c in windowed.parents
         }
         rows_of = {node.name: node.rows for node in found.nodes}
         for each in (each for each in ranked if each.role is not CoreRole.LOOKUP):
@@ -891,15 +939,15 @@ class Recorder:
                         bytes=size,
                         estimated=guessed,
                     )
-                    self._fact(root, fact)
+                    self.fact(root, fact)
 
     def _time_windows(
-        self, bundle: profiling.Bundle
+        self, windowed: Counted
     ) -> dict[TableKey, tuple[ColumnName, list[tuple[int, int, bool, str]]]]:
         """Each table's time column, and each window's rows and condition, where both are known."""
-        conditions = {size.days: size.seeds for size in bundle.sizes if size.days is not None}
+        conditions = {size.days: size.seeds for size in windowed.sizes if size.days is not None}
         found: dict[TableKey, tuple[ColumnName, list[tuple[int, int, bool, str]]]] = {}
-        for table in bundle.tables:
+        for table in windowed.tables:
             if table.time is None:
                 continue
             counted = [
@@ -927,10 +975,11 @@ class Recorder:
     def _offer(
         self, subject: SizeKey, choice: SizesChoice, reasoning: str, rests_on: tuple[int, ...]
     ) -> int | None:
-        """Propose a size without accepting it, unless the size has a live decision already."""
+        """Propose a size without accepting it, unless one is live or a person turned it down."""
         with self.refine.reading() as state:
             if any(
-                record.subject == subject and record.status in _LIVE
+                record.subject == subject
+                and (record.status in _LIVE or record.decided_by != sessions.SURVEY_ACTOR)
                 for record in state.decisions.values()
             ):
                 return None

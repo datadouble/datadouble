@@ -40,6 +40,12 @@ one that does, is **attached** to it. A size seeded from the candidate gives
 attached tables no rows, since copying one whole would bring back much of
 the tree. :func:`estimate` says how big such a copy would be, from how many
 of the root's rows the seed selects.
+
+A third kind of reference only **mentions** its parent, such as the user who
+last edited a page. It ranks nothing and is never followed down. When it
+points into a candidate's tree from a table the copy keeps, a size clears it
+where the copy lacks the parent. Otherwise every page would bring back its
+editor, and every editor their own pages.
 """
 
 import math
@@ -125,16 +131,22 @@ class Ranked:
     busiest: Link | None = None
     """The reference from its largest child table that has a time column, if any."""
     attached: tuple[str, ...] = ()
-    """Tables outside its tree that refer to it through references a copy can't follow down."""
+    """Tables outside its tree that refer to it through references a copy doesn't follow down."""
+    mentions: tuple[Link, ...] = ()
+    """References into its tree, from tables a copy keeps, that only mention a row of it."""
 
 
 def rank(
-    nodes: Sequence[Node], links: Sequence[Link], attached: Sequence[Link] = ()
+    nodes: Sequence[Node],
+    links: Sequence[Link],
+    attached: Sequence[Link] = (),
+    mentions: Sequence[Link] = (),
 ) -> tuple[Ranked, ...]:
     """The candidate core tables, best first, then the lookups, by name.
 
-    ``attached`` are references a copy can't follow down, such as foreign
-    keys of several columns: they rank nothing, but attach tables to trees.
+    ``attached`` are references a copy doesn't follow down, such as foreign
+    keys of several columns, or an audit table's: they rank nothing, but
+    attach tables to trees. ``mentions`` rank nothing and attach nothing.
     """
     by_name = {node.name: node for node in nodes}
     kept = _kept(by_name, links)
@@ -175,6 +187,7 @@ def rank(
         if name not in passed
     )
     others = _kept(by_name, attached)
+    named = _kept(by_name, mentions)
     ranked: list[Ranked] = []
     covered: set[str] = set()
     for place, (rows, _, name, under, down) in enumerate(found[:CANDIDATES], start=1):
@@ -184,6 +197,7 @@ def rank(
         root = first or (bool(under - covered) and fresh >= ROOT_SHARE * total)
         if root:
             covered |= tree
+        outside = _attached(tree, [*edges, *others], lookups)
         ranked.append(
             Ranked(
                 table=name,
@@ -194,7 +208,10 @@ def rank(
                 share=_share(-rows, total),
                 down=down,
                 busiest=_busiest(name, below, by_name),
-                attached=_attached(tree, [*edges, *others], lookups),
+                attached=outside,
+                mentions=tuple(
+                    link for link in named if link.parent in tree and link.child not in outside
+                ),
             )
         )
     for name in sorted(lookups | passed):

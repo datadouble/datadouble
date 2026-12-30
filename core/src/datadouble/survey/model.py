@@ -47,6 +47,7 @@ from datadouble.spec import (
     FormatPreservingRule,
     HashRule,
     NullRule,
+    OnMissing,
     ScrubRule,
 )
 from datadouble.survey.keys import (
@@ -186,6 +187,9 @@ TablePattern = Annotated[str, Field(min_length=1, max_length=500, pattern=r"^\S+
 
 FollowEdge = Annotated[str, Field(min_length=1, max_length=1000, pattern=r"^[^\r\n]+$")]
 """A child edge as ``subset.follow.down`` writes it: ``parent -> child.column``."""
+
+ReferenceEdge = Annotated[str, Field(min_length=1, max_length=1000, pattern=r"^[^\r\n]+$")]
+"""A reference as ``subset.edges`` writes it: ``child.column -> parent``."""
 
 ModelName = Annotated[str, Field(pattern=r"^[A-Za-z0-9._:/@+-]{1,200}$")]
 """A model's name, as the machine's model list gives it."""
@@ -505,6 +509,34 @@ class ReferenceFact(_Model):
     """
 
 
+class Tie(StrEnum):
+    """What a child row is to the parent row its column refers to.
+
+    A copy follows a reference down only to rows that are part of the parent.
+    """
+
+    PART = "part"
+    """Part of it: an order's items."""
+    RECORD = "record"
+    """A record about it: an audit row, a log line, an old version."""
+    MENTION = "mention"
+    """It belongs to something else, and names the parent: who last edited it."""
+    NONE = "none"
+    """The column doesn't refer to the parent, whatever its values match."""
+
+
+class TieFact(_Model):
+    """What the subject column's rows are to the rows it refers to, from names or a judge."""
+
+    fact: Literal["tie"] = "tie"
+    parent: ColumnRef
+    tie: Tie
+    model: ModelName | None = None
+    """The judge model that said so; None when the names alone did."""
+    reason: Reason | None = None
+    """Why, in the judge's words. It saw names, types and counts, never a value."""
+
+
 class TimeFact(_Model):
     """The column that best says when a table's rows were written, and why it was chosen.
 
@@ -550,7 +582,11 @@ class CoreFact(_Model):
     busiest: ColumnRef | None = None
     """The column of its largest time-stamped child that references it."""
     attached: tuple[TableRef, ...] = ()
-    """Tables outside its tree that refer into it through references a copy can't follow down."""
+    """Tables outside its tree that refer into it through references a copy doesn't follow down:
+    ones it can't, and ones whose rows are only records about the tree or mentions of it."""
+    mentions: Annotated[tuple[Down, ...], Field(exclude_if=lambda value: not value)] = ()
+    """References from tables the copy keeps that only mention a row of the tree. A size clears
+    one whose parent it doesn't copy, so a mention brings no more of the tree back."""
 
 
 class SeedFact(_Model):
@@ -657,6 +693,7 @@ type Fact = Annotated[
     | LabelFact
     | ExampleFact
     | ReferenceFact
+    | TieFact
     | CodeUseFact
     | RuleTrialFact
     | TimeFact
@@ -728,8 +765,15 @@ class SizesChoice(_Model):
     extends: SizeName | None = None
     seeds: dict[TablePattern, Condition] = Field(default_factory=dict[TablePattern, Condition])
     follow: tuple[FollowEdge, ...] | None = None
-    """The child edges the size follows down, as ``subset.follow.down`` writes them. Without
-    them, the spec file's own ``subset.follow`` stays as written."""
+    """The child edges the size follows down, as ``subset.follow.down`` writes them. An
+    empty one says it follows none; without it, the spec file's own ``subset.follow`` stays as
+    written."""
+    on_missing: Annotated[
+        dict[ReferenceEdge, OnMissing] | None, Field(exclude_if=lambda value: value is None)
+    ] = None
+    """What becomes of a reference whose parent the size doesn't copy, by reference, as
+    ``subset.edges`` writes one: ``child.column -> parent``. An empty one says there are none;
+    without it, the spec file's own ``subset.edges`` stays as written."""
 
 
 class DispositionChoice(_Model):
@@ -1006,6 +1050,9 @@ class InquiryKind(StrEnum):
     REFERENCES = "references"
     SURVEY = "survey"
     """What ``datadouble survey`` finds in one table; only a session asks it, in its judge pass."""
+    CONNECTIONS = "connections"
+    """What one table refers to, and what its rows are to each parent; only a session asks it,
+    in its judge pass."""
 
 
 class InquiryOutcome(StrEnum):
@@ -1340,6 +1387,7 @@ _INQUIRY_PARAMETERS: dict[InquiryKind, frozenset[str]] = {
     InquiryKind.TRY_RULE: frozenset({"rule", "where"}),
     InquiryKind.REFERENCES: frozenset({"parents"}),
     InquiryKind.SURVEY: frozenset({"columns"}),
+    InquiryKind.CONNECTIONS: frozenset({"columns"}),
 }
 _REQUIRED_PARAMETERS: dict[InquiryKind, frozenset[str]] = {
     InquiryKind.EXAMPLE: frozenset({"judged"}),
@@ -1355,7 +1403,8 @@ class InquiryAsked(_Reasoned):
     application uses the subject, for ``verdict``; ``rule`` and perhaps ``where``
     for ``try_rule``; perhaps ``parents``, the columns to check, for
     ``references``; and perhaps ``columns``, those a judge pass judges, for
-    ``survey``, which otherwise covers the whole table.
+    ``survey``, or whose accepted references it weighs, for ``connections``.
+    Both otherwise cover the whole table.
     """
 
     type: Literal["inquiry.asked"] = "inquiry.asked"

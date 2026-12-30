@@ -35,6 +35,7 @@ from datadouble.engine import (
     SampleMethod,
     Tooling,
     Transformation,
+    Typed,
 )
 from datadouble.locales import packs
 from datadouble.names import ColumnName, ColumnRef, EngineName, GroupName, SourceName, TableName
@@ -1544,6 +1545,13 @@ def test_the_profile(org: RestOrg, monkeypatch: pytest.MonkeyPatch) -> None:
             5,
             0,
         )
+        account, name = ColumnName("AccountId"), ColumnName("Partner__c")
+        ada = Typed(account, name, "Ada Allen")
+        assert profile.equals(ada) == "Partner__c = 'Ada Allen'"
+        assert profile.equals(Typed(account, name, "O'Neil\\")) == r"Partner__c = 'O\'Neil\\'"
+        assert profile.matched(CONTACT, ada, ACCOUNT, ColumnName("Id"), 5) == (1, 1)
+        nobody = Typed(account, name, "Nobody")
+        assert profile.matched(CONTACT, nobody, ACCOUNT, ColumnName("Id"), 5) == (0, 0)
         assert profile.since(ColumnName("CreatedDate"), 30) == "CreatedDate >= :as_of - 30 days"
         # Contacts reference accounts by number % 30, and every tenth has none.
         assert profile.parents_since(

@@ -537,7 +537,7 @@ export class Store {
       }
     }
     for (const event of batch) {
-      if (event.type === "inquiry.ended" && event.inquiry !== undefined) {
+      if (event.type === "inquiry.ended" && typeof event.inquiry === "number") {
         this.ended.add(event.inquiry);
         this.asked.get(event.inquiry)?.();
       }

@@ -438,7 +438,7 @@ optional where the body column says so; everywhere else it is required.
 | `POST /close` | | `session.closed` | the survey |
 | `POST /changes` | `subject`, `choice`, optional `reasoning`, `rests_on` and `evidence` | `decision.proposed`, `decision.superseded` if the subject had a decision, `decision.accepted`, and for a person, `decision.rejected` for each other open proposal on its channel | the subject |
 | `POST /changes/{id}/undo` | optional `reasoning` | the events that put back what change `id` replaced | the change's subject |
-| `POST /sizes` | `name`, optional `extends`, `seeds`, `follow` and `reasoning` | as `POST /changes`, for `size/NAME` | the size |
+| `POST /sizes` | `name`, optional `extends`, `seeds`, `follow`, `on_missing` and `reasoning` | as `POST /changes`, for `size/NAME` | the size |
 | `POST /sizes/remove` | `name`, optional `reasoning` | `decision.superseded` | the size |
 | `POST /patterns` | `glob`, `disposition` (`exclude.tables` or `structure_only`), optional `reasoning` | as `POST /changes`, for `pattern/GLOB` | the pattern |
 | `POST /patterns/remove` | `glob`, optional `reasoning` | `decision.superseded`, and a `question.asked` on each table the pattern leaves with no disposition | the pattern |
@@ -638,8 +638,9 @@ don't fit in a URL. The body has at least one of `size` and `choice`:
 | Field | Meaning |
 |---|---|
 | `size` | The name of a size. Alone, it estimates the size's decision, or its newest proposal when it has none |
-| `choice` | A size's rules, saved or not: `extends`, `seeds` and `follow`, as `POST /sizes` takes them. With `size`, it stands in for that size's own |
+| `choice` | A size's rules, saved or not: `extends`, `seeds`, `follow` and `on_missing`, as `POST /sizes` takes them. An empty `follow` or `on_missing` says there are none, and leaving it out keeps what the size's spec file says. With `size`, it stands in for that size's own |
 | `limit` | The most tables to list. The totals still count every table |
+| `references` | `true` to list too what each reference adds or saves (below) |
 
 ```json
 {"size": "contacts-30d", "seq": 212, "rows": 9100, "bytes": 2048000, "full_rows": 107000, "full_bytes": 24100000, "unknown": [], "unselected": "fail", "problems": [], "tables": [{"table": "crm.activities", "rows": 7900, "bytes": 1777000, "share": 0.8677, "full_rows": 91000, "full_bytes": 20470000, "certainty": "estimated", "why": "child", "reasons": [{"why": "child", "rows": 7900, "parent": "crm.contacts", "child": "crm.activities.contact_id"}], "condition": null, "basis": null, "needs_fallback": [], "dropped": []}], "more": 11}
@@ -660,6 +661,25 @@ seeds, the estimate uses the size's own. A table's other fields are:
 | `condition`, `basis` | Its condition in this size, and what a guess rests on, when that is the condition or the table's size |
 | `needs_fallback` | The columns that refer to it and would need an `on_missing` if it had no rows |
 | `dropped` | Its columns with `on_missing: drop` that leave out some of the rows it would have |
+
+With `references`, the answer has `follow`, every reference the size follows down,
+and `references`, a list of those it decides about:
+
+```json
+{"follow": "crm.contacts -> crm.activities.contact_id", "on_missing": "crm.activities.contact_id -> crm.contacts", "parent": "crm.contacts", "child": "crm.activities.contact_id", "setting": "follow", "tie": "part", "reason": "An activity is one contact's.", "fact": 188, "rows": 7900, "bytes": 1777000}
+```
+
+| Field | Meaning |
+|---|---|
+| `follow`, `on_missing` | The reference as those two fields of a size's choice write it |
+| `setting` | `follow` when the size copies the child rows, `fallback` when it doesn't bring in the parent rows, or `left_out` when it could follow the reference and doesn't |
+| `tie`, `reason`, `fact` | [What a child row is to its parent](refine.md#finding-references), why, and the `tie` fact that says so. `null` when nothing does |
+| `rows`, `bytes` | What the followed rows add to the size, or what the size would gain without the fallback, or by following the reference |
+
+It lists at most 60, followed ones first, and stops estimating after 3 seconds. The
+rest then have `null` for `rows` and `bytes`. Two references that bring in the same
+rows each count them only when the other doesn't, so the numbers don't add up to
+the total.
 
 [How it estimates](refine.md#largest-tables) says what it assumes. An unknown
 size answers `404`. A body with neither field, a base size the survey doesn't

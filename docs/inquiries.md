@@ -37,11 +37,13 @@ parameters.
 The facts are the ones the [survey format](survey-format.md#facts)
 describes. The rest of this section explains each kind.
 
-The log knows one more kind, `survey`, which nobody asks through the API. A
-refine session asks it itself, for each table of its
+The log knows two more kinds, `survey` and `connections`, which nobody asks through the API. A
+refine session asks a `survey` inquiry itself, for each table of its
 [judge pass](using/refine.md#judge-pass), and answers it with what
 `datadouble survey` finds in the table. Its one parameter, `columns`, names
 the columns it judges; a `survey` inquiry without it judged the whole table.
+It asks a `connections` inquiry the same way, for each table whose
+[references](using/refine.md#finding-references) it looks for.
 
 ### count {#count}
 

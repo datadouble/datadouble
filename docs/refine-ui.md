@@ -588,13 +588,26 @@ lookup says **copied whole**. The mockup leaves out Tables below.
 ![Size settings](assets/refine-ui/flow-7-2.png)
 
 Size settings opens in a panel. The mockup draws one starting table. The page
-lists the starting tables as rows, each with its table and condition, and the
-references it follows under it (D15). It also has:
+lists the starting tables as rows, each with its table and condition (D15). It
+also has:
 
 - a button to add a row, and the two ways to seed each core table;
 - **Estimate this size**, which counts in the source. The list of sizes shows
   the total, and hovering it shows the count for each table;
 - **Find large tables with no seed**.
+
+**Rows that come along** stands under the starting tables, with a tick box for each
+reference ([decision 429](decisions.md#decision-429)). The mockups don't draw it.
+
+- **Two groups.** The first lists the tables whose rows refer to a copied row:
+  ticked ones are copied, and the ones a size could follow come after them. The
+  second lists the columns the copy clears where it lacks the row they name.
+- **Each says why and how much,** in that order: "Part of orders." with the judge's
+  reason, then "Adds about 1,200 rows, 340 kB." The reason tells a person whether
+  the tick is right, and the number whether it matters.
+- **The numbers follow the form before Save,** as Largest tables does.
+- **A reference set elsewhere can't be changed here.** It is grayed out, and says it
+  comes from the size this one is built on or from the settings file.
 
 ### Largest tables {#largest-tables}
 

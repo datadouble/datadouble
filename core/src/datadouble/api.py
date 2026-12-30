@@ -1419,7 +1419,7 @@ def _sources(
         ).start()
     if model is not None and isinstance(model[0], Planner):
         refine.planner, refine.planner_model = model[0], model[1].model
-    if not judging_pass.wanted(refine.state):
+    if not judging_pass.wanted(refine.state, case_sensitive=refine.case_sensitive):
         return None
     options = profiling.Options(work=request.state, timeout=request.timeout, windows=(), models=())
     found = judging_pass.JudgePass(refine, source, entry=entry, options=options, log=note)

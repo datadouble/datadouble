@@ -20,6 +20,7 @@ from datadouble.engine import (
     Profiling,
     SampleMethod,
     Selection,
+    Typed,
 )
 from datadouble.names import ColumnName, SpecName, TableName
 from datadouble.spec import ExpressionRule, FakerKind, FakerRule, parse_spec
@@ -43,6 +44,7 @@ from datadouble.survey.render import render
 from datadouble.survey.source import SpecSource, read_catalog
 from datadouble_mysql import MysqlEngine
 from datadouble_mysql.profile import MysqlProfile, lost
+from datadouble_mysql.render import compose, quote
 from test_mysql_conformance import MysqlScratch, scratch
 
 pytestmark = pytest.mark.integration
@@ -58,6 +60,7 @@ SCHEMA = [
         INDEX contacts_created (created_at)
     )""",
     "CREATE TABLE events (id INT NOT NULL, at DATE NOT NULL)",
+    "CREATE TABLE notes (id INT PRIMARY KEY, about_type VARCHAR(40), about_id INT)",
     """INSERT INTO accounts
         WITH RECURSIVE seq (g) AS (SELECT 1 UNION ALL SELECT g + 1 FROM seq WHERE g < 20)
         SELECT g, CONCAT('Account ', g) FROM seq""",
@@ -69,6 +72,8 @@ SCHEMA = [
                1 + g % 20
         FROM seq""",
     "INSERT INTO events VALUES (1, '2024-01-01'), (2, '2024-02-01')",
+    r"""INSERT INTO notes VALUES
+        (1, 'Account', 1), (2, 'Account', 2), (3, 'Contact', 300), (4, 'It''s\\odd', 5)""",
     "ANALYZE TABLE contacts",
 ]
 
@@ -143,6 +148,38 @@ def test_survey_profiles_a_mysql_source(source: MysqlScratch, tmp_path: Path) ->
         for days, parents in ((7, 6), (30, 20), (90, 20), (365, 20))
     ]
     assert bundle.skipped == ()
+
+
+def test_a_typed_reference_reads_only_its_own_rows(source: MysqlScratch) -> None:
+    about, kind, key = ColumnName("about_id"), ColumnName("about_type"), ColumnName("id")
+    notes = TableName.of(source.database, "notes")
+    accounts = TableName.of(source.database, "accounts")
+    with MysqlEngine().connect(source.connection) as session:
+        assert isinstance(session, Profiling)
+        with session.profile(10) as profile:
+            assert profile.matched(notes, about, accounts, key, 10) == (4, 3)
+            account, contact = Typed(about, kind, "Account"), Typed(about, kind, "Contact")
+            assert profile.matched(notes, account, accounts, key, 10) == (2, 2)
+            assert profile.matched(notes, contact, accounts, key, 10) == (1, 0)
+            odd = Typed(about, kind, "It's\\odd")
+            assert profile.matched(notes, odd, accounts, key, 10) == (1, 1)
+            # What a virtual foreign key's ``when`` says picks the same rows.
+            condition = profile.equals(odd)
+            assert condition == r"`about_type` = 'It''s\\odd'"
+            assert isinstance(profile, MysqlProfile)
+            chosen = profile.fetch(
+                compose("SELECT id FROM {} WHERE {}", quote("notes"), condition), (), "reading"
+            )
+            assert [row[0] for row in chosen] == [4]
+            profile.fetch(
+                "SET SESSION sql_mode = CONCAT(@@sql_mode, ',NO_BACKSLASH_ESCAPES')", (), "setting"
+            )
+            condition = profile.equals(odd)
+            assert condition == r"`about_type` = 'It''s\odd'"
+            chosen = profile.fetch(
+                compose("SELECT id FROM {} WHERE {}", quote("notes"), condition), (), "reading"
+            )
+            assert [row[0] for row in chosen] == [4]
 
 
 def test_profiling_is_read_only_and_time_limited(source: MysqlScratch) -> None:

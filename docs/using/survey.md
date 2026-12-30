@@ -284,6 +284,13 @@ subset:
       - crm.public.contacts -> crm.public.activities.contact_id
 ```
 
+Not every table that refers to a core table belongs to it. An audit log only
+records what happened to it, and a column such as `approved_by_id` only names a
+person. `datadouble survey` knows these by plain names only: a table called
+`audit_log`, or a column called `created_by`. It follows every other reference
+down. A [refine session](refine.md#finding-references) asks the judge model too, so
+its sizes leave out records and mentions whatever they are called.
+
 The survey estimates each way at each `--windows` window: how many rows of
 the core table it selects, and the rows and bytes of the copy its seeds
 make, with the tree copied in proportion and attached tables empty. For the

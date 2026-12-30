@@ -23,6 +23,7 @@ from datadouble.engine import (
     Profiling,
     SampleMethod,
     Selection,
+    Typed,
 )
 from datadouble.names import ColumnName, TableName
 from datadouble.spec import parse_spec
@@ -48,6 +49,9 @@ CREATE INDEX contacts_created ON public.contacts (created_at);
 CREATE TABLE public.events (id integer NOT NULL, at date NOT NULL) PARTITION BY RANGE (at);
 CREATE TABLE public.events_2020 PARTITION OF public.events
     FOR VALUES FROM ('2020-01-01') TO ('2030-01-01');
+CREATE TABLE public.notes (id integer PRIMARY KEY, about_type text, about_id integer);
+INSERT INTO public.notes VALUES
+    (1, 'Account', 1), (2, 'Account', 2), (3, 'Contact', 300), (4, 'It''s\\odd', 5);
 INSERT INTO public.accounts SELECT g, 'Account ' || g FROM generate_series(1, 20) g;
 INSERT INTO public.contacts
 SELECT g, 'person' || g || '@corp.net', now() - make_interval(days => g, hours => 12),
@@ -176,6 +180,19 @@ def test_profiling_is_read_only_and_time_limited(prefix: str) -> None:
             )
             is None
         )
+        notes = TableName.of(crm, "public", "notes")
+        accounts = TableName.of(crm, "public", "accounts")
+        about, kind, key = ColumnName("about_id"), ColumnName("about_type"), ColumnName("id")
+        odd = Typed(about, kind, "It's\\odd")
+        assert checked.matched(notes, about, accounts, key, 10) == (4, 3)
+        assert checked.matched(notes, Typed(about, kind, "Account"), accounts, key, 10) == (2, 2)
+        assert checked.matched(notes, Typed(about, kind, "Contact"), accounts, key, 10) == (1, 0)
+        assert checked.matched(notes, odd, accounts, key, 10) == (1, 1)
+        # What a virtual foreign key's ``when`` says picks the same rows.
+        chosen_rows = sql.SQL("SELECT id FROM public.notes WHERE {}").format(
+            trusted(checked.equals(odd))
+        )
+        assert connection.execute(chosen_rows).fetchall() == [(4,)]
         newest = checked.newest(contacts, ColumnName("created_at"))
         assert newest is not None
         assert newest < dt.datetime.now(dt.UTC)

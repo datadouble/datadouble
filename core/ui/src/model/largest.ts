@@ -9,9 +9,9 @@ import { bytesWords, listed, plural } from "./words.ts";
 // The largest tables of a size, in the page's words, and sizes side by side.
 
 /** A size as the session takes it. A table whose condition nobody typed yet is left out. */
-export function draftChoice(form: { extends: string; seeds: Record<string, string>; follow: string[] }): Omit<SizesChoice, "channel"> {
+export function draftChoice(form: { extends: string; seeds: Record<string, string>; follow: string[] | null; on_missing: Record<string, string> | null }): Omit<SizesChoice, "channel"> {
   const seeds = Object.fromEntries(Object.entries(form.seeds).filter(([, condition]) => condition !== ""));
-  return { seeds, ...(form.extends === "" ? {} : { extends: form.extends }), ...(form.follow.length === 0 ? {} : { follow: form.follow }) };
+  return { seeds, ...(form.extends === "" ? {} : { extends: form.extends }), ...(form.follow === null ? {} : { follow: form.follow }), ...(form.on_missing === null ? {} : { on_missing: form.on_missing }) };
 }
 
 /** What a number is now, and what it was when that reads differently. */

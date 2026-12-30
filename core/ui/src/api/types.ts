@@ -56,6 +56,8 @@ export interface SizesChoice {
   extends?: string | null;
   seeds?: Record<string, string>;
   follow?: string[];
+  /** What to do where the copy lacks the row a reference names, by the reference: `null`, `stub` or `drop`. */
+  on_missing?: Record<string, string>;
 }
 export interface PolicyChoice {
   channel: "policy";
@@ -127,6 +129,7 @@ export type Fact =
   | { fact: "label"; kind: string; checked: number; hits: number; max_score: number; model: string }
   | ExampleFact
   | ReferenceFact
+  | TieFact
   | TimeFact
   | CoreFact
   | { fact: "seed"; table: string; column: string; days: number; estimated?: boolean; selected: number; rows: number; bytes: number }
@@ -165,6 +168,14 @@ export interface ReferenceFact {
   matched: number;
   declared?: boolean;
   composite?: boolean;
+}
+/** What a row is to the row its column refers to. */
+export interface TieFact {
+  fact: "tie";
+  parent: string;
+  tie: "part" | "record" | "mention" | "none";
+  model?: string | null;
+  reason?: string | null;
 }
 export interface TimeFact {
   fact: "time";
@@ -252,7 +263,8 @@ export interface SurveyEvent {
   /** Which command opened the session, in `session.opened`. */
   mode?: string;
   outcome?: string;
-  inquiry?: number;
+  /** The kind of inquiry asked, or the number of the one that ended. */
+  inquiry?: number | string;
   facts?: number[];
   batch?: { scope: string; filter?: string | null } | null;
 }
@@ -459,6 +471,20 @@ export interface TableInSize {
   /** The columns whose missing parents leave some of its rows out. */
   dropped: string[];
 }
+/** One reference a size decides about, and what its setting adds or would add. */
+export interface ReferenceInSize {
+  /** As a size's `follow` and its `on_missing` write it. */
+  follow: string;
+  on_missing: string;
+  parent: string;
+  child: string;
+  setting: "follow" | "fallback" | "left_out";
+  tie: TieFact["tie"] | null;
+  reason: string | null;
+  fact: number | null;
+  rows: number | null;
+  bytes: number | null;
+}
 export interface SizeEstimate {
   size: string | null;
   seq: number;
@@ -471,6 +497,9 @@ export interface SizeEstimate {
   problems: string[];
   tables: TableInSize[];
   more: number;
+  /** Only when asked for: every reference the size follows down, then what the first 60 settings do. */
+  follow?: string[];
+  references?: ReferenceInSize[];
 }
 
 export interface MatchedTable {

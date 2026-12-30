@@ -34,6 +34,7 @@ from datadouble.engine import (
     SampleRow,
     Selection,
     TableStats,
+    Typed,
     utc,
 )
 from datadouble.names import ColumnName, TableName
@@ -44,6 +45,8 @@ _READ = 10
 _RUNS = 8
 """Runs a spread sample reads from random points across the key, besides the newest."""
 """A reference check reads at most ten times as many child rows as values it wants."""
+_TYPED_READ = 100
+"""The same for one type of a polymorphic column, whose rows lie among those of other types."""
 
 _TIMEOUT_CODE = 3024
 """ER_QUERY_TIMEOUT: a statement ran past ``max_execution_time``."""
@@ -317,26 +320,45 @@ class MysqlProfile:
         return utc(found[0][0])
 
     def matched(
-        self, child: TableName, column: ColumnName, parent: TableName, key: ColumnName, rows: int
+        self,
+        child: TableName,
+        column: ColumnName | Typed,
+        parent: TableName,
+        key: ColumnName,
+        rows: int,
     ) -> tuple[int, int] | None:
         """How many of a sample of the child's values the parent's key holds."""
+        typed, column = (column, column.column) if isinstance(column, Typed) else (None, column)
         statement = compose(
             "SELECT COUNT(*), COUNT(p.{0}) FROM (SELECT DISTINCT v FROM"
-            " (SELECT {1} AS v FROM (SELECT {1} FROM {2} LIMIT %s) r"
-            " WHERE {1} IS NOT NULL LIMIT %s) s) d"
+            " (SELECT {1} AS v FROM (SELECT {1}{4} FROM {2} LIMIT %s) r"
+            " WHERE {1} IS NOT NULL{5} LIMIT %s) s) d"
             " LEFT JOIN {3} p ON p.{0} = d.v",
             quote(key),
             quote(column),
             qualified(child),
             qualified(parent),
+            "" if typed is None else compose(", {}", quote(typed.type)),
+            "" if typed is None else compose(" AND {} = %s", quote(typed.type)),
         )
         action = f"checking {child}.{column} against {parent}"
-        found = self.fetch(statement, (rows * _READ, rows), action)
+        chosen = () if typed is None else (typed.value,)
+        read = rows * (_READ if typed is None else _TYPED_READ)
+        found = self.fetch(statement, (read, *chosen, rows), action)
         return int(str(found[0][0])), int(str(found[0][1]))
 
     def since(self, column: ColumnName, days: int) -> str:
         """```created_at` >= :as_of - INTERVAL 30 DAY``."""
         return f"{quote(column)} >= :as_of - INTERVAL {days} DAY"
+
+    def equals(self, typed: Typed) -> str:
+        """```subject_type` = 'Order'``, escaped as the session's SQL mode reads it."""
+        value = typed.value.replace("'", "''")
+        if "\\" in value:
+            mode = self.fetch("SELECT @@SESSION.sql_mode", (), "reading the SQL mode")
+            if "NO_BACKSLASH_ESCAPES" not in str(mode[0][0]).split(","):
+                value = value.replace("\\", "\\\\")
+        return f"{quote(typed.type)} = '{value}'"
 
     def count(self, table: TableName, where: str | None, as_of: dt.datetime) -> int:
         """Rows that match the driver's condition, with ``:as_of`` bound, or every row."""

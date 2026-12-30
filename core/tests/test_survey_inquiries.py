@@ -33,6 +33,7 @@ from datadouble.engine import (
     SampleRow,
     Selection,
     TableStats,
+    Typed,
 )
 from datadouble.locales import Detector
 from datadouble.names import ColumnName, EngineName, SpecName, TableName
@@ -341,15 +342,24 @@ class Source:
         raise NotImplementedError
 
     def matched(
-        self, child: TableName, column: ColumnName, parent: TableName, key: ColumnName, rows: int
+        self,
+        child: TableName,
+        column: ColumnName | Typed,
+        parent: TableName,
+        key: ColumnName,
+        rows: int,
     ) -> tuple[int, int] | None:
         if parent == LEADS:
             return None
+        assert not isinstance(column, Typed)  # an inquiry checks a column's every value
         values = {r[column] for r in self.rows[child][:rows] if r[column] is not None}
         keys = {r[key] for r in self.rows[parent]}
         return len(values), len(values & keys)
 
     def since(self, column: ColumnName, days: int) -> str:
+        raise NotImplementedError
+
+    def equals(self, typed: Typed) -> str:
         raise NotImplementedError
 
     def count(self, table: TableName, where: str | None, as_of: dt.datetime) -> int:
@@ -446,6 +456,10 @@ def inside(source: Source | None = None, judge: Judge | None = None, **settings:
     return made
 
 
+PASS_ONLY = {InquiryKind.SURVEY, InquiryKind.CONNECTIONS}
+"""Only a judge pass asks these, and it answers with the facts it writes."""
+
+
 def answers_of_every_kind(source: Source) -> list[Answer]:
     found = inside(source)
     return [
@@ -485,7 +499,7 @@ def every_kind_source() -> Source:
 def test_no_answer_or_event_holds_a_sampled_value(tmp_path: Path) -> None:
     found = answers_of_every_kind(every_kind_source())
     # A judge pass's survey inquiry answers with the facts it writes, not an answer of its own.
-    assert {a.inquiry for a in found} == set(InquiryKind) - {InquiryKind.SURVEY}
+    assert {a.inquiry for a in found} == set(InquiryKind) - PASS_ONLY
     path = tmp_path / EVENTS
     with Survey.create(path, SpecName("crm"), 2) as survey:
         survey.append(SessionOpened(actor=REFINE, mode=SessionMode.REFINE, owner=ANA.id))
@@ -510,7 +524,7 @@ def test_a_survey_inquiry_is_not_asked_here() -> None:
 
 def test_answers_have_a_schema_and_read_back() -> None:
     schema = ANSWER.json_schema(mode="serialization")
-    assert set(schema["discriminator"]["mapping"]) == set(InquiryKind) - {InquiryKind.SURVEY}
+    assert set(schema["discriminator"]["mapping"]) == set(InquiryKind) - PASS_ONLY
     answer = count(inside(), CONTACTS_KEY)
     assert json.loads(ANSWER.dump_json(answer)) == {
         "inquiry": "count",

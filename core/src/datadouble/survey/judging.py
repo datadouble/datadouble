@@ -41,9 +41,12 @@ against any table.
 
 Before it judges anything, the first run records a ``reference`` fact for
 each foreign key the catalog declares and the survey doesn't hold yet, so
-the web view can draw them. It guesses no undeclared ones: that takes a
-query per candidate column, which ``datadouble survey`` or a ``references``
-inquiry runs.
+the web view can draw them. Once the columns are judged, the pass finds what
+lies between the tables: the references nobody declared, what each table's
+rows are to the rows they refer to, and the sizes a copy could have
+(:mod:`datadouble.survey.connecting`). Each table that refers to anything is
+a ``connections`` inquiry, taken in turn, budgeted and tried again just as a
+``survey`` inquiry is.
 
 The pass spends the budget of ``session/survey``, which the owner can set
 like any actor's (:mod:`datadouble.survey.budgets`): each table's inquiry,
@@ -52,11 +55,13 @@ up, the pass waits until it frees up, or until the owner raises it, and
 carries on.
 """
 
+import dataclasses
 import threading
 import time
 import traceback
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Generator, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
@@ -69,16 +74,16 @@ from datadouble.engine import EngineError, Profile, Profiling, TableStats
 from datadouble.names import ColumnName, SourceName, TableName
 from datadouble.planner import SourceCatalog, merge
 from datadouble.registry import Registry, RegistryError
-from datadouble.survey import profiling
+from datadouble.survey import connecting, linking, profiling, seeding
 from datadouble.survey import source as sourcing
 from datadouble.survey.adopt import declared_references, table_keys
+from datadouble.survey.assistant import Planner
 from datadouble.survey.budgets import MeteredProfile, Spend, charging, metered_judge
-from datadouble.survey.first import Answering, Recorder
+from datadouble.survey.first import Answering, Counted, Recorder
 from datadouble.survey.keys import ColumnKey, TableKey
 from datadouble.survey.model import (
     Channel,
     Disposition,
-    DispositionChoice,
     FactObserved,
     HandlingChoice,
     InquiryAsked,
@@ -128,6 +133,11 @@ WAITING: Final = "waiting for the judge"
 """The pass's state while it waits for the judge model to come back."""
 OVER_BUDGET: Final = "waiting for its budget"
 """The pass's state while ``session/survey``'s budget is used up."""
+QUIET: Final = 20.0
+"""Seconds without a change before the pass ranks the core tables, so a person who accepts
+references one after another gets one new set of sizes, not one for each."""
+LONGEST: Final = 300.0
+"""Seconds after which the pass ranks them anyway, while people go on deciding."""
 BACKOFF: Final = (60.0, 120.0, 240.0, 480.0, 600.0)
 """Seconds the pass waits for a judge model that seems down, the first time, the second..."""
 _TRIES = 3
@@ -136,21 +146,82 @@ _DOWN = 3
 """Tables whose calls fail in a row, with none succeeding, before the model counts as down."""
 _POLL = 1.0
 """Seconds between checks that the session is still running, while the pass waits."""
-_KEEP = DispositionChoice(disposition=Disposition.KEEP)
+
+
+@dataclass(slots=True)
+class Quiet:
+    """How long the ranking still waits for people to stop deciding things."""
+
+    seconds: float = QUIET
+    longest: float = LONGEST
+    newest: int | None = None
+    """The newest decision the pass has seen, by its last event."""
+    changed: float | None = None
+    """When it saw that one, on the monotonic clock."""
+    since: float | None = None
+    """When the ranking began to wait, or None when it doesn't."""
+
+    def left(self, newest: int, now: float) -> float:
+        """Seconds to wait yet, once the newest decision is ``newest``; 0 or less for none."""
+        if newest != self.newest:
+            # What was decided before the first ranking is no reason to wait.
+            self.changed = None if self.newest is None else now
+            self.newest = newest
+        if self.since is None:
+            self.since = now
+        if self.changed is None:
+            return 0.0
+        return min(self.changed + self.seconds, self.since + self.longest) - now
+
+    def spent(self, now: float) -> bool:
+        """Whether the ranking has waited as long as it may."""
+        return self.since is not None and now >= self.since + self.longest
+
+    def rest(self, newest: int) -> None:
+        """Stop waiting, with every decision until ``newest`` dealt with."""
+        self.newest, self.changed, self.since = newest, None, None
 
 
 @dataclass(frozen=True, slots=True)
 class _Target:
-    """A table the pass judges, and the columns in it that keep real values by default."""
+    """A table the pass judges, and the columns in it that keep real values by default.
+
+    For its references, the columns are those with newly accepted ones to
+    weigh, or none for the whole table.
+    """
 
     key: TableKey
     table: Table
     columns: frozenset[ColumnName]
+    connects: bool = False
+    """Whether its turn is for its references, not its columns."""
 
 
-def wanted(state: State) -> bool:
-    """Whether a survey has a judge pass: whether it started from its spec files."""
-    return bool(state.adopted)
+def _why(target: _Target) -> str:
+    """Why the pass asks its inquiry about a target."""
+    if not target.connects:
+        return ASKED
+    return connecting.ASKED_AGAIN if target.columns else connecting.ASKED
+
+
+def wanted(state: State, *, case_sensitive: bool) -> bool:
+    """Whether a survey has a judge pass: whether it keeps a table for one to read.
+
+    A survey that ``datadouble survey`` made has its columns judged already,
+    so its pass only finds references and sizes.
+    """
+    return bool(state.adopted) or any(
+        _keeps_rows(state, key, case_sensitive=case_sensitive)
+        for key in state.subjects
+        if isinstance(key, TableKey) and state.resolve(key) == key
+    )
+
+
+def _keeps_rows(state: State, key: TableKey, *, case_sensitive: bool) -> bool:
+    """Whether a copy holds a table's rows. One nobody decided about is copied."""
+    kept = seeding.disposition_of(state, key, case_sensitive=case_sensitive) is Disposition.KEEP
+    # A table pattern's exclude or structure_only takes it out all the same.
+    return kept and state.covering(key, case_sensitive=case_sensitive) is None
 
 
 def _judged(state: State, key: TableKey, table: Table) -> frozenset[ColumnName]:
@@ -237,8 +308,9 @@ class JudgePass:
         self._outages = 0
         self._until = 0.0
         """When the pass may call the judge again, on the monotonic clock."""
-        self._tries: dict[TableKey, int] = {}
-        self._asked: dict[TableKey, int] = {}
+        self._tries: dict[tuple[bool, TableKey], int] = {}
+        """Failed calls by table, counted apart for its references and its columns."""
+        self._asked: dict[tuple[bool, TableKey], int] = {}
         """Each table's running inquiry, kept while it waits for another turn."""
         self._stats_lock = threading.Lock()
         self._stats: dict[SourceName, Mapping[TableName, TableStats]] = {}
@@ -250,6 +322,12 @@ class JudgePass:
         self._found: Sequence[SourceCatalog] | None = None
         """The sources' catalogs, read once by the first run."""
         self._profiler: profiling.TableProfiler | None = None
+        self.connections: connecting.Connections | None = None
+        self._to_connect = 0
+        self._connected = 0
+        self._linked: set[TableKey] = set()
+        """Tables whose references this process has measured, or tried to."""
+        self.quiet = Quiet()
         self._again = False
         """Whether an event came since the pass last looked for columns to judge."""
         self._looking = False
@@ -281,6 +359,9 @@ class JudgePass:
     def report(self) -> JsonValue:
         """How far the pass has got: its state, tables and columns judged, and its errors.
 
+        ``references`` counts the tables whose references it looks for, and
+        ``references_found`` those it has finished.
+
         The state is ``starting``; ``running``, or ``waiting for the judge``
         while the judge model seems down, or ``waiting for its budget`` while
         ``session/survey``'s budget is used up; ``done`` once every table has been
@@ -300,6 +381,8 @@ class JudgePass:
                 "failed": self._failed,
                 "columns": self._columns,
                 "columns_judged": self._columns_judged,
+                "references": self._to_connect,
+                "references_found": self._connected,
                 "model": None if self.model is None else self.model[1].name,
                 "skipped": self._skipped,
                 "errors": list(self._errors),
@@ -318,6 +401,11 @@ class JudgePass:
                 self.log(f"the judge pass failed:\n{trace}")
                 self._error(BROKEN)
                 self._finish("failed")
+            if subscribe and self._state == "done":
+                self.refine.subscribe(self._woken)
+                subscribe = False
+                with self._lock:
+                    self._again = True  # look at what came while the first run was under way
             with self._lock:
                 again = self._again and self._state == "done"
                 self._again = False
@@ -325,8 +413,6 @@ class JudgePass:
             if not again:
                 break
             first = False
-        if subscribe and self._state == "done":
-            self.refine.subscribe(self._woken)
 
     def _plan(self, *, first: bool) -> None:
         found = self._found
@@ -341,23 +427,29 @@ class JudgePass:
         targets = self._targets(found, first=first)
         if first:
             self._record_declared(merge(found))
-        if not targets:
-            if first:
-                self._finish("done")
-            return
+        if targets:
+            judge = (
+                "with no judge model, so only the detectors run"
+                if self.model is None
+                else f"with {self.model[1].name}"
+            )
+            more = "" if first else " more"
+            self.log(f"the judge pass judges {len(targets)}{more} tables, {judge}")
+            self._take(found, targets)
+        self._connect(found)
+        if self._stopping():
+            self._finish("stopped")
+        elif first or targets or self._state != "done":
+            self._finish("done")
+
+    def _take(self, found: Sequence[SourceCatalog], targets: Sequence[_Target]) -> None:
+        """Give each table its turns, several tables at once."""
         profiler = self._profiler_for(found)
         # A slot of the model is left for the verdicts and examples people ask for.
         concurrency = 1 if self.model is None else self.model[1].concurrency
         width = min(max(concurrency - 1, 1), len(targets))
-        judge = (
-            "with no judge model, so only the detectors run"
-            if self.model is None
-            else f"with {self.model[1].name}"
-        )
         with self._lock:
             self._state = "running"
-        more = "" if first else " more"
-        self.log(f"the judge pass judges {len(targets)}{more} tables, {width} at a time, {judge}")
         with ThreadPoolExecutor(max_workers=width, thread_name_prefix="judge-pass") as pool:
             running: dict[Future[bool], _Target] = {
                 pool.submit(self._one, profiler, target): target for target in targets
@@ -375,7 +467,178 @@ class JudgePass:
                     elif future.result():
                         # The table waits for another turn, at the back of the line.
                         running[pool.submit(self._one, profiler, target)] = target
-        self._finish("stopped" if self._stopping() else "done")
+
+    # Connections and sizes
+
+    def _connect(self, found: Sequence[SourceCatalog]) -> None:
+        """Find the references of tables not looked at yet, and propose the sizes they allow."""
+        connections = self._connections_for(found)
+        catalog = merge(found)
+        while not self._stopping():
+            kept = self._look(found, connections, catalog)
+            if not connections.wanting():
+                break
+            if not self._settled():
+                return
+            # A reference accepted meanwhile is weighed before a size can follow it, unless
+            # the sizes have waited long enough. The next run replaces them then.
+            final = self.quiet.spent(time.monotonic())
+            if (final or not connections.waiting(kept)) and self._offer(
+                found, connections, kept, final=final
+            ):
+                break
+        # What was decided until now is ranked. Only what comes next is worth waiting out.
+        self.quiet.rest(self._newest())
+
+    def _look(
+        self,
+        found: Sequence[SourceCatalog],
+        connections: connecting.Connections,
+        catalog: Catalog,
+    ) -> list[Table]:
+        """Find and weigh references until none is left to weigh; the tables the survey keeps."""
+        outlined: set[TableName] = set()
+        while True:
+            with self.refine.reading() as state:
+                kept = [table for table in catalog.tables if self._keeps(state, table)]
+                unsized = [
+                    table
+                    for table in kept
+                    if table.name not in outlined and connections.unsized(state, table)
+                ]
+                targets: list[_Target] = []
+                for table in kept:
+                    key = self._keys[table.name]
+                    looked = key in self._linked or connecting.connected(state, key) is not None
+                    accepted = connections.unweighed(state, table)
+                    if linking.asks(table) and not looked:
+                        targets.append(_Target(key, table, frozenset(), connects=True))
+                        self._linked.add(key)
+                    elif accepted:
+                        targets.append(_Target(key, table, accepted, connects=True))
+            connections.keep(kept)
+            self._read(found, unsized, connections.outline)
+            outlined.update(table.name for table in unsized)
+            if not targets or self._stopping():
+                return kept
+            with self._lock:
+                self._to_connect += len(targets)
+            self.log(f"the judge pass looks for the references of {len(targets)} tables")
+            self._take(found, targets)
+
+    def _keeps(self, state: State, table: Table) -> bool:
+        """Whether the survey has a table and keeps it with its rows."""
+        key = self._keys.get(table.name)
+        return (
+            key is not None
+            and state.subject(key) is not None
+            and _keeps_rows(state, key, case_sensitive=self.refine.case_sensitive)
+        )
+
+    def _connections_for(self, found: Sequence[SourceCatalog]) -> connecting.Connections:
+        if self.connections is None:
+            planner = None
+            if self.model is not None and isinstance(self.model[0], Planner):
+                planner = (self.model[0], self.model[1].model)
+            options = dataclasses.replace(self.options, windows=profiling.DEFAULT_WINDOWS)
+            self.connections = connecting.Connections(
+                self.refine,
+                (merge(found), self._keys),
+                options,
+                planner,
+                (self._charge, lambda note: self.log(f"the judge pass: {note}")),
+            )
+        return self.connections
+
+    def _newest(self) -> int:
+        """The newest decision, by its last event."""
+        with self.refine.reading() as state:
+            return max((record.version for record in state.decisions.values()), default=0)
+
+    def _settled(self) -> bool:
+        """Wait until nobody has decided anything for a while, but not for ever.
+
+        False when the session stops, or when an event came, which may need
+        the pass to judge a column first. The next run goes on waiting.
+        """
+        while not self._stopping():
+            left = self.quiet.left(self._newest(), time.monotonic())
+            if left <= 0:
+                return True
+            time.sleep(min(left, _POLL))
+            with self._lock:
+                if self._again:
+                    return False
+        return False
+
+    def _read(
+        self,
+        found: Sequence[SourceCatalog],
+        tables: Collection[Table],
+        do: Callable[[Profile, Table, TableStats | None], object],
+    ) -> None:
+        """Do something with each of ``tables``, on one connection to each source."""
+        wanted = {table.name for table in tables}
+        for source in found:
+            here = [table for table in source.catalog.tables if table.name in wanted]
+            if not here:
+                continue
+            try:
+                with self._reading(source.name) as (reading, stats):
+                    for table in here:
+                        if self._stopping():
+                            return
+                        do(reading, table, stats.get(table.name))
+            except (EngineError, profiling.ProfilingError) as error:
+                self.log(f"the judge pass couldn't read source {source.name}: {error}")
+            except ClosedError:
+                return
+
+    def _offer(
+        self,
+        found: Sequence[SourceCatalog],
+        connections: connecting.Connections,
+        kept: Sequence[Table],
+        *,
+        final: bool,
+    ) -> bool:
+        """Count what the best core tables' sizes would hold, and propose them.
+
+        False when the ranking changed meanwhile, so the pass has to look
+        again. A ``final`` one only counts the tables it lacks, and goes on.
+        """
+        options = connections.options
+        profiler = profiling.TableProfiler(self.spec, found, options, json_text=False, model=None)
+        counted: dict[TableKey, Counted] = {}
+        tried: set[TableKey] = set()
+
+        def count(reading: Profile, table: Table, stats: TableStats | None) -> None:
+            counted[self._keys[table.name]] = connections.count(profiler, reading, table, stats)
+
+        while True:
+            seeded = connections.seeded()
+            tables = [
+                table
+                for table in kept
+                if self._keys[table.name] in seeded and self._keys[table.name] not in tried
+            ]
+            tried.update(self._keys[table.name] for table in tables)
+            try:
+                self._wait_for_budget()
+                self._read(found, tables, count)
+                if self._stopping():
+                    return True
+                held = [counted[key] for key in seeded if key in counted]
+                offered = connections.offer(held, seeded, kept, final=final)
+            except ClosedError:
+                return True
+            if offered is not None:
+                break
+            if not final:
+                return False
+        self._note_skipped(profiler)
+        self.log(f"the judge pass ranked the core tables and proposed {offered} sizes")
+        return True
 
     def _record_declared(self, catalog: Catalog) -> None:
         """Record the declared foreign keys the survey doesn't hold, all of them at once."""
@@ -430,16 +693,14 @@ class JudgePass:
         rewritten = self.refine.rewritten()
         with self.refine.reading() as state:
             self._keys, _ = table_keys(catalog, state.header.table_parts)
+            if not state.adopted:
+                return []  # ``datadouble survey`` judged every column
             targets: list[_Target] = []
             done = 0
             for table in catalog.tables:
-                key = self._keys.get(table.name)
-                current = None if key is None else state.decision(key, Channel.DISPOSITION)
-                if key is None or current is None or current.choice != _KEEP:
+                if not self._keeps(state, table):
                     continue
-                # A table pattern's exclude or structure_only takes it out all the same.
-                if state.covering(key, case_sensitive=self.refine.case_sensitive) is not None:
-                    continue
+                key = self._keys[table.name]
                 judged = _judged(state, key, table) | self._tried.get(key, frozenset())
                 columns = _defaults(state, key, table, rewritten) - judged
                 if columns:
@@ -472,7 +733,7 @@ class JudgePass:
             self._wait_for_budget()
         except ClosedError:
             return False
-        asked = self._asked.get(target.key)
+        asked = self._asked.get((target.connects, target.key))
         if asked is None and not self._still_kept(target):
             return False
         if asked is None:
@@ -482,16 +743,18 @@ class JudgePass:
                     InquiryAsked(
                         actor=SURVEY_ACTOR,
                         subject=target.key,
-                        inquiry=InquiryKind.SURVEY,
+                        inquiry=(
+                            InquiryKind.CONNECTIONS if target.connects else InquiryKind.SURVEY
+                        ),
                         columns=tuple(
                             ColumnKey(target.key, column) for column in sorted(target.columns)
                         ),
-                        reasoning=ASKED,
+                        reasoning=_why(target),
                     )
                 ).seq
             except ClosedError:
                 return False
-            self._asked[target.key] = asked
+            self._asked[target.connects, target.key] = asked
         ended = False
         again = False
         try:
@@ -511,17 +774,20 @@ class JudgePass:
         to judge, and the pass spends nothing on it.
         """
         with self.refine.reading() as state:
-            current = state.decision(target.key, Channel.DISPOSITION)
-            covered = state.covering(target.key, case_sensitive=self.refine.case_sensitive)
-        if current is not None and current.choice == _KEEP and covered is None:
-            return True
+            if _keeps_rows(state, target.key, case_sensitive=self.refine.case_sensitive):
+                return True
         with self._lock:
+            if target.connects:
+                self._to_connect -= 1
+                return False
             self._tables -= 1
             self._columns -= len(target.table.columns)
         return False
 
     def _turn(self, profiler: profiling.TableProfiler, target: _Target, asked: int) -> bool:
         self._wait_for_judge()
+        if target.connects:
+            return self._find(profiler, target, asked)
         profiled = self._profile(profiler, target)
         try:
             judged = profiler.judge(profiled)
@@ -534,6 +800,38 @@ class JudgePass:
             self._end(asked, target, UNJUDGED)
         else:
             self._record(profiler, target, asked, judged)
+        return False
+
+    def _find(self, profiler: profiling.TableProfiler, target: _Target, asked: int) -> bool:
+        """Find one table's references; True when the judge failed and it needs another turn.
+
+        No connection stays open while the judge reads, since it can take
+        long enough for the source to drop one as idle.
+        """
+        connections = self._connections_for(self._found or ())
+        source = profiler.source_of(target.table.name)
+        if target.columns:
+            measured = connections.recall(target.table, target.columns)
+        else:
+            with self._reading(source) as (reading, stats):
+                known = stats.get(target.table.name)
+                measured = connections.measure(
+                    reading, target.table, None if known is None else known.rows
+                )
+        try:
+            weighing = connections.weigh(measured)
+        except profiling.JudgeCallError:
+            return self._call_failed(asked, target)
+        if weighing is not None:
+            self._call_worked()
+        if weighing is not None and weighing.guesses:
+            with self._reading(source) as (reading, _):
+                weighing = connections.guessed(reading, measured, weighing)
+        with self.refine.batched():
+            recorder = connections.record(asked, self.refine.owner.id, measured, weighing)
+            self._answered(target, asked, recorder)
+        with self._lock:
+            self._connected += 1
         return False
 
     def _wait_for_budget(self) -> None:
@@ -574,7 +872,8 @@ class JudgePass:
                 self._until = time.monotonic() + delay
                 tries = 0
             else:
-                tries = self._tries[target.key] = self._tries.get(target.key, 0) + 1
+                counted = (target.connects, target.key)
+                tries = self._tries[counted] = self._tries.get(counted, 0) + 1
             failing = len(self._failing)
         if down:
             self.log(
@@ -599,7 +898,14 @@ class JudgePass:
         """Read one table on a connection of its own, closed before the judge reads."""
         table = target.table
         ruled = [column.name for column in table.columns if column.name not in target.columns]
-        name = profiler.source_of(table.name)
+        with self._reading(profiler.source_of(table.name)) as (reading, stats):
+            return profiler.profile(reading, table, stats.get(table.name), ruled)
+
+    @contextmanager
+    def _reading(
+        self, name: SourceName
+    ) -> Generator[tuple[Profile, Mapping[TableName, TableStats]]]:
+        """A connection to a source, charged to the pass's budget, and its tables' statistics."""
         engine = self.registry.engine(self.spec.engine)
         with engine.connect(self.spec.sources[name].connection) as session:
             if not isinstance(session, Profiling):
@@ -607,8 +913,7 @@ class JudgePass:
                 raise profiling.ProfilingError(message)
             with session.profile(self.options.timeout) as reading:
                 stats = self._stats_of(name, reading)
-                metered = MeteredProfile(reading, self._charge)
-                return profiler.profile(metered, table, stats.get(table.name), ruled)
+                yield MeteredProfile(reading, self._charge), stats
 
     def _stats_of(self, name: SourceName, reading: Profile) -> Mapping[TableName, TableStats]:
         """Every table's statistics on one source, read once for the whole pass."""
@@ -637,27 +942,34 @@ class JudgePass:
         with self.refine.batched():
             recorder.table(profiled, {}, only=target.columns)
             recorder.handling(gaps, suggestions)
-            self.refine.record(
-                InquiryEnded(
-                    actor=SURVEY_ACTOR,
-                    subject=target.key,
-                    inquiry=asked,
-                    outcome=InquiryOutcome.ANSWERED,
-                    facts=tuple(recorder.written),
-                    reasoning=(
-                        f"the survey of the table answered with {recorder.facts} facts,"
-                        f" {recorder.decisions} proposals and {recorder.questions} questions"
-                    ),
-                )
-            )
+            self._answered(target, asked, recorder)
         with self._lock:
             self._judged += 1
             self._columns_judged += len(target.table.columns)
 
+    def _answered(self, target: _Target, asked: int, recorder: Recorder) -> None:
+        """End a table's inquiry with the facts written for it."""
+        # The table may get another inquiry, when a reference is accepted later.
+        self._asked.pop((target.connects, target.key), None)
+        self.refine.record(
+            InquiryEnded(
+                actor=SURVEY_ACTOR,
+                subject=target.key,
+                inquiry=asked,
+                outcome=InquiryOutcome.ANSWERED,
+                facts=tuple(recorder.written),
+                reasoning=(
+                    f"the survey of the table answered with {recorder.facts} facts,"
+                    f" {recorder.decisions} proposals and {recorder.questions} questions"
+                ),
+            )
+        )
+
     def _end(self, asked: int, target: _Target, error: str) -> None:
         """End a table's inquiry as failed, if it is still running, and count it."""
+        self._asked.pop((target.connects, target.key), None)
         with self._lock:
-            self._failed += 1
+            self._failed += not target.connects
         self._error(f"{target.key}: {error}")
         try:
             with self.refine.reading() as state:

@@ -27,6 +27,9 @@ export interface Draft {
 interface Asked {
   size?: string;
   choice?: Omit<SizesChoice, "channel">;
+  limit?: number;
+  /** Whether to say what each reference adds or saves. */
+  references?: boolean;
 }
 
 /** An answer, or why there is none. */
@@ -43,7 +46,7 @@ const APART = 5000;
  * reads, and not more than once in a while. One round of questions goes out at a time, and what
  * changed meanwhile goes in the next, so a busy survey can't hold the answers back.
  */
-function useEstimates(store: Store, asked: Record<string, Asked>): Record<string, Answered> {
+export function useEstimates(store: Store, asked: Record<string, Asked>): Record<string, Answered> {
   const [found, setFound] = useState<Record<string, Answered>>({});
   const text = JSON.stringify(asked);
   const { counts } = store;

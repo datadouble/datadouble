@@ -255,7 +255,8 @@ so whatever ends a session first ends its inquiries as `interrupted`.
 A `survey` inquiry is one table's turn in a refine session's
 [judge pass](using/refine.md#judge-pass). Only the session asks one, as
 `session/survey`, and it takes no parameters. Its answer is the facts its
-`inquiry.ended` lists, and it has no answer of its own.
+`inquiry.ended` lists, and it has no answer of its own. A `connections`
+inquiry is the same for a table's [references](using/refine.md#finding-references).
 
 Budgets are settings rather than findings, but the log is the survey's only
 durable store, so a `budget.set` event keeps each one. Work claims, by
@@ -296,8 +297,9 @@ which kind it is:
 | `label` | column, JSON path | What a span model found: kind, values checked, hits and scores. |
 | `example` | column, JSON path | A synthetic example a judge model wrote to explain a verdict, how many sampled values it was `checked` against, and how many examples were `rejected` first as too close to one. |
 | `reference` | column | Another column, and how many sampled values matched it. A `declared` reference is a foreign key the catalog holds; when nothing was `checked`, the catalog is the only evidence. A `composite` one is a key of several columns, recorded on its first column. |
+| `tie` | column | What a row is to the row of `parent` it refers to: `part`, `record`, `mention` or `none` ([what each means](using/refine.md#finding-references)), with the judge's `model` and `reason`. Without a `model`, names alone settled it. |
 | `time` | table | The table's time column: whether it is `indexed`, whether it is `named` like a time, and its `newest` value. |
-| `core` | table | The table's `role` in the core-table ranking (`root`, `candidate`, `lookup` or `none`), its `rank`, the `tables` and `rows` that descend from it and their `share` of all rows, how many tables refer to a lookup (`referenced_by`), the child edges it follows `down`, its `busiest` child with a time column, and the tables `attached` to its tree through references a copy can't follow down. |
+| `core` | table | The table's `role` in the core-table ranking (`root`, `candidate`, `lookup` or `none`), its `rank`, the `tables` and `rows` that descend from it and their `share` of all rows, how many tables refer to a lookup (`referenced_by`), the child edges it follows `down`, its `busiest` child with a time column, the tables `attached` to its tree through references a copy doesn't follow down, and the references that are `mentions` of its rows, which a size clears. |
 | `seed` | table | An estimate of a size seeded from the subject, a core table: how it is seeded (`own` or `child`), the seeded `table`, its time `column`, the window in `days` and its `condition`, the core-table rows it `selected`, the `rows` and `bytes` of the whole copy, and whether the numbers are `estimated`. |
 | `code_use` | table, column, JSON path | Earlier versions only: a place in a code base that reads, writes, filters on or joins on the subject. |
 | `rule_trial` | column, JSON path | A rule tried on sampled values without a build, and the problems it would hit, as counts: errors by kind, PII scan findings left, outputs too long, of the wrong type or with characters the column's character set can't store. |
@@ -321,7 +323,7 @@ current decision.
 
 | Channel | Subject | Choice |
 | --- | --- | --- |
-| `sizes` | size | The size's `seeds`, the size it `extends`, if it only narrows another, and the edges it `follow`s down, if any. |
+| `sizes` | size | The size's `seeds`, the size it `extends`, if it only narrows another, the edges it `follow`s down, if any, and its fallbacks (`on_missing`): `null`, `stub` or `drop` for each reference whose parent rows it doesn't bring in. An empty `follow` or `on_missing` says there are none. Without the field, the spec file decides. |
 | `disposition` | table, table pattern | `keep`, `structure_only` or `exclude`. A pattern's `keep` means no spec lists it. |
 | `handling` | column, JSON path | A `method`, its `rule`, and an optional `where` condition. |
 | `relations` | column | The column it references as `parent`, and an optional `when` condition; or `parents`, two or more of them for a polymorphic column, each with its `when`; or none. |

@@ -421,7 +421,9 @@ proposes nothing.
 
 When the session starts, the pass also records a `reference` fact for each
 foreign key the source's catalog declares and the survey doesn't hold yet. The
-web view's Connections tab draws them.
+web view's Connections tab draws them. Many databases declare few of the
+references their tables really have, so the pass then
+[looks for the rest](#finding-references).
 
 The pass judges one table fewer at once than the judge model's
 `concurrency` allows, so a `verdict` or `example` inquiry a person asks
@@ -446,8 +448,10 @@ judge model, and the latest errors. The state is one of:
   catalog. The next start tries again.
 
 The web view shows it in the bar at the bottom while it runs, with the counts
-when you point at it. A survey that didn't start from its specs has no pass, and
-`judge_pass` is `null`.
+when you point at it. A survey that `datadouble survey` made has its columns
+judged already, so its pass only looks for references and proposes sizes. A
+survey that keeps no table with its rows has no pass, and `judge_pass` is
+`null`.
 
 A pass can take hours on a large database, and the session stays usable all
 the while. A judge model that goes away for a while doesn't end it. A table
@@ -483,6 +487,93 @@ A table that failed waits for the next start, as before. The pass reads the
 sources' catalogs and the spec files' hooks once, when the session starts,
 since neither changes while it runs; a restart reads both again, so a
 column a changed hook no longer rewrites is judged then.
+
+### References and sizes {#finding-references}
+
+A size smaller than the whole database starts from some rows and follows
+references to the rest, so it can only be as good as the references the survey
+knows. Applications often keep them in their code and declare none. The judge
+pass therefore looks for undeclared references in every table the survey keeps,
+once it has judged its columns. Each table is one `connections` inquiry, which
+only the session asks.
+
+**Finding them.** Column names suggest parents: `customer_id` suggests
+`customers`, and `billing_customer_id` suggests `billing_customers`, or else
+`customers`. `parent_id` suggests the table itself, and a table called `parents` if
+there is one. A database with a schema for
+each tenant has the same table many times over, so a table in the column's own
+schema comes first. When only other schemas have one, the pass suggests it if
+there is just one.
+
+A pair such as `subject_type` and `subject_id` can refer to several tables. The
+pass reads the type column in up to 1,000 rows and matches each different value to
+a table. It writes a value down only when all of it is a class or table name, such
+as `Order`, since a type column can hold anything. The module in `Shop::Order`
+counts as a name when the schema or the database is called that, when it is one
+that web frameworks use, such as `App\Models`, or when two different tables are
+named with it. The pass counts the rest without quoting them. When a type seems to
+name a table but can't be quoted, and nothing else about the column holds, the
+session asks you which tables it refers to. It also asks when the source couldn't
+read the types.
+
+It then checks a sample of the column's values against the suggested parent's key, and records how many matched as a `reference` fact. Small
+whole numbers match almost any key that counts up from 1, so matching values
+alone never suggest a reference that no name does.
+
+A type can be so rare that none of its rows are in the sample. The proposal still
+includes the table it names, and says that its keys are unchecked.
+
+**Weighing them.** The judge model sees the table's columns, each possible
+reference with its counts, and the parents' columns. It never sees a value here.
+It says what each row is to the row it refers to, and why:
+
+- `part`: the row belongs to its parent, as an order's items belong to the order;
+- `record`: the row records something about its parent, as an audit log does;
+- `mention`: the row only names it, as `approved_by_id` names a person;
+- `none`: it isn't a reference, although values match.
+
+It can also name a parent for a column whose name suggests none, such as
+`sender_id`. The session checks that guess against the source like any other. The
+answers are `tie` facts. What an agent found in the application's code and wrote
+as a proposal goes to the judge as evidence, and the pass never proposes over it.
+
+`datadouble survey` accepts some references by their names and values alone. When
+the judge calls one of those a coincidence, the session asks you which is right,
+and until you decide no size follows it down. When you, your
+spec, a policy or an agent you allowed to decide accepted a reference, the judge
+can't call it a coincidence. It still says whether the rows are part of the parent.
+
+**Proposing them.** The pass proposes a `relations` decision where at least 80%
+of the values matched and the judge calls it a reference. Without a judge model it
+needs 95%, and only names settle the tie: a table named like a log holds records,
+and a column such as `created_by_id` is a mention. A person decides each one, and
+the pass doesn't propose again what a person turned down.
+
+A source that doesn't enforce a reference often has rows whose parent is gone. The
+proposal says how many of the sampled values name such a row. A build fails on
+them, so give the reference an `on_missing` before you accept it, or clean the
+source.
+
+**Proposing sizes.** Once the references that are declared or accepted single out
+a [core table](survey.md#sizes), the pass counts its time windows on the source
+and proposes the same sizes `datadouble survey` does. It waits until nobody has
+decided anything for 20 seconds, so accepting several references ranks the tables
+once. While people go on deciding, it waits five minutes at most, then goes by what
+is decided and replaces the sizes later. The judge
+weighs an accepted reference first if it hasn't yet, such as one an agent found.
+That doesn't read the source again. Ties decide what each size does:
+
+- It follows a reference down only to rows that are `part` of the parent. Following
+  down to a log could bring in most of the database.
+- A `mention` in a column that can be empty gets a fallback: the copy clears it
+  where it lacks the row. So a copy of last month's orders doesn't bring in every
+  person who ever approved one.
+- Everything else keeps the rows that the copied ones need.
+
+A size's settings list these references as tick boxes, each with the judge's
+reason and [what it adds](#largest-tables). When later decisions change the
+ranking, the session replaces the sizes it proposed. It leaves alone a size a
+person accepted, and doesn't propose one again that a person turned down.
 
 ### Hand edits between sessions {#hand-edits}
 
@@ -1504,8 +1595,10 @@ size gives counts too.
 [Largest tables](#largest-tables) shows where a size's bytes go. Below it is
 the [ranking](survey.md#sizes) the survey made: the core tables, the candidates
 and the lookups. **Start a size here** offers the ways to seed a
-size from a table, with an estimate per window. The size's settings show the
-edges it follows.
+size from a table, with an estimate per window. The size's settings list the
+references it follows, those it could follow, and those it clears where it lacks
+the row. Each says why, and about how much it adds. Untick one to see the
+estimate change before you save.
 The session ranks again when a fact, decision or table name the ranking reads
 changes, and the page follows. New row counts alone leave it as it is. The
 estimates select rows by each table's time column. A table's settings show that
@@ -1823,7 +1916,7 @@ The server has one tool per thing a contributor may do:
 | `preview_pattern` | `GET /patterns/preview?glob=GLOB` |
 | `list_hooks` | `GET /hooks` |
 | `list_core_tables` | `GET /core` |
-| `estimate_size` | `POST /sizes/estimate`, which writes nothing. It lists the 25 largest tables unless `limit` says otherwise |
+| `estimate_size` | `POST /sizes/estimate`, which writes nothing. It lists the 25 largest tables unless `limit` says otherwise. `references` adds what each reference adds or saves |
 | `read_rows` | `POST /rows`, where the session and an owner [allow it](#agent-rows) |
 
 Each tool returns the API's JSON as it is, and each write takes
@@ -1917,7 +2010,6 @@ yet:
   pull.
 - A session starts no span models, so a `try_rule` inquiry on a `scrub` rule
   counts each value it tries under the `no_model` error.
-- The judge pass judges columns only. It records the foreign keys the source
-  declares, but doesn't look for undeclared references. It estimates no
-  sizes, and proposes no disposition for a table, which
-  the specs already decided.
+- The judge pass proposes no disposition for a table, which the specs already
+  decided. It checks references to one-column keys only. It finds none that
+  neither a column's name nor the judge suggests.
