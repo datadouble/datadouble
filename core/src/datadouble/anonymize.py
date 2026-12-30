@@ -466,6 +466,8 @@ class Anonymizer:
     def _prefetch(self, rule: ValueRule, values: Iterable[str]) -> None:
         """Have the span models read every text ``rule`` will scrub in ``values``, in batches.
 
+        A text a model has read already isn't read again.
+
         A ``paths`` rule is run once without a model to collect the strings
         its scrub rules reach; nothing it makes then is kept.
         """
@@ -483,7 +485,7 @@ class Anonymizer:
         finally:
             self._pending = None
         by_model: dict[str, list[str]] = {}
-        for model, text in sorted(pending):
+        for model, text in sorted(pending - self._spans.keys()):
             by_model.setdefault(model, []).append(text)
         for model, texts in by_model.items():
             self._read(model, texts)

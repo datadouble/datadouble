@@ -1027,8 +1027,8 @@ A few things about policies aren't obvious:
   that anonymizes decides over it. A policy that decides `scrub` keeps the cut,
   in the same rule, and any other rule replaces it. A policy that gives a path
   inside the column a rule supersedes the column's cut. A policy that keeps
-  real values leaves the cut alone. A `shorten` a person proposed, or accepted
-  on that one column, is their word, and it stays.
+  real values leaves the cut alone. A `shorten` a person both proposed and
+  accepted is their word, and it stays.
 - **The first policy keeps a subject.** When two current policies select
   the same subject, the one that decided it first keeps it, so they don't
   undo each other. A policy that only shortens gives way to one that
