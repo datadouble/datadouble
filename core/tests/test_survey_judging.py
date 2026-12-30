@@ -7,6 +7,7 @@ import time
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TypedDict
 
 import pytest
@@ -441,6 +442,24 @@ def test_a_pass_waiting_for_the_judge_says_so_and_stops_with_the_session(setup: 
     thread.join(timeout=10)
     assert not thread.is_alive()
     assert REPORT.validate_python(judge_pass.report())["state"] == "stopped"
+
+
+def test_a_turn_waiting_for_the_judge_ends_when_the_session_stops(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The test above may stop the session before any turn waits. This one stops it during a wait.
+    waited: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        waited.append(seconds)
+        setup.refine.stop()
+
+    monkeypatch.setattr(judging, "time", SimpleNamespace(monotonic=time.monotonic, sleep=sleep))
+    judge = Outage(answers=ANSWERS, failures=1_000_000)
+    judge_pass = setup.judge_pass(judge, ModelEntry(name="llm", kind="judge", model="m"))
+    judge_pass.backoff = (30.0,)
+    assert run(judge_pass)["state"] == "stopped"
+    assert waited
 
 
 def test_without_a_judge_the_detectors_still_run(setup: Setup) -> None:

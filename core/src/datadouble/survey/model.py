@@ -1029,6 +1029,18 @@ class SessionMode(StrEnum):
     REFINE = "refine"
 
 
+class ClientReport(StrEnum):
+    """How an agent's client says the person using it approved its reading real rows.
+
+    It is only what the client reported. The session can't check it.
+    """
+
+    ASKED = "asked"
+    """The client says it asked them, and they said yes."""
+    OPTION = "option"
+    """The client says its MCP server was started with the option that allows it."""
+
+
 class PreviewRules(StrEnum):
     """Which rules a row preview applies (``GET /preview/{table}``)."""
 
@@ -1486,9 +1498,10 @@ class RoleGranted(_Free):
 
 
 class AgentGranted(_Free):
-    """An owner lets an agent accept some kinds of decision, or place locks, within some subjects.
+    """An owner lets an agent do more than propose, within some subjects.
 
-    What the agent accepts or locks is marked as an agent's: its acceptances
+    It may accept some kinds of decision, place locks, or read real rows until a
+    time the owner chose. What the agent accepts or locks is marked as an agent's: its acceptances
     stay unreviewed by a person, and any person who decides there may lift its
     locks.
     """
@@ -1500,13 +1513,18 @@ class AgentGranted(_Free):
     """The kinds of decision it may accept."""
     lock: bool = False
     """Whether it may place locks."""
+    rows_until: AwareDatetime | None = None
+    """When it stops being able to read real rows of those tables; None if it never could."""
     within: tuple[Scope, ...] = ()
     """The subjects it holds within; none means the whole survey."""
 
     @model_validator(mode="after")
     def _grants_something(self) -> Self:
-        if not self.accept and not self.lock:
-            message = "an agent's grant names kinds it may accept, or lets it lock, or both"
+        if not self.accept and not self.lock and self.rows_until is None:
+            message = (
+                "an agent's grant names kinds it may accept, lets it lock, or lets it read"
+                " real rows until a time"
+            )
             raise ValueError(message)
         return self
 
@@ -1522,6 +1540,22 @@ class PreviewViewed(_About):
     type: Literal["preview.viewed"] = "preview.viewed"
     rules: PreviewRules
     rows: Count
+
+
+class RowsRead(_About):
+    """An agent was sent real rows of the subject table (decision 428).
+
+    It records which columns and how many rows, and never a value. It leaves
+    the table's version as it was.
+    """
+
+    type: Literal["rows.read"] = "rows.read"
+    columns: tuple[ColumnName, ...]
+    rows: Count
+    grant: Seq
+    """The owner's grant that let it."""
+    client_reported: ClientReport
+    """What the agent's client said of its user's approval, unchecked."""
 
 
 class GrantRevoked(_Free):
@@ -1595,6 +1629,7 @@ type Event = Annotated[
     | SpecAdopted
     | BudgetSet
     | PreviewViewed
+    | RowsRead
     | RoleGranted
     | AgentGranted
     | GrantRevoked

@@ -16,7 +16,7 @@ import datetime as dt
 import fnmatch
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from datadouble.survey.keys import SubjectKey, parent
 from datadouble.survey.model import (
@@ -37,6 +37,9 @@ from datadouble.survey.model import (
 
 if TYPE_CHECKING:
     from datadouble.survey.state import State
+
+ROWS_LAST: Final = dt.timedelta(days=7)
+"""The longest an agent may read real rows on one grant."""
 
 type _Change = Callable[[], None]
 type AccessEvent = RoleGranted | AgentGranted | GrantRevoked | LockPlaced | LockLifted
@@ -88,7 +91,7 @@ class RoleRecord:
 
 @dataclass(slots=True)
 class AgentRecord:
-    """What an agent may accept or lock, within some subjects."""
+    """What an agent may accept, lock or read, within some subjects."""
 
     id: int
     agent: str
@@ -98,6 +101,9 @@ class AgentRecord:
     by: Actor
     at: dt.datetime
     revoked: int | None = None
+    rows_until: dt.datetime | None = None
+    """When it stops letting the agent read real rows; None if it never did, or a session has
+    closed since."""
 
     @property
     def named(self) -> str:
@@ -192,6 +198,24 @@ class Authority:
                 return record
         return None
 
+    def reading(self, agent: str, table: SubjectKey, now: dt.datetime) -> AgentRecord | None:
+        """The live grant that lets ``agent`` read real rows of ``table`` at ``now``, if any."""
+        for record in self.agents.values():
+            if (
+                record.revoked is None
+                and record.agent == agent
+                and record.rows_until is not None
+                and now < record.rows_until
+                and covers(record.within, table)
+            ):
+                return record
+        return None
+
+    def end_rows(self) -> None:
+        """End every agent's reading of real rows, as closing a session does."""
+        for record in self.agents.values():
+            record.rows_until = None
+
     def live_locks(self) -> list[LockRecord]:
         """Locks not lifted, oldest first."""
         return [record for record in self.locks.values() if record.lifted is None]
@@ -254,7 +278,17 @@ class Authority:
             )
             return lambda: self.roles.__setitem__(event.seq, record)
         agent = AgentRecord(
-            event.seq, event.agent, event.accept, event.lock, event.within, event.actor, event.at
+            event.seq,
+            event.agent,
+            event.accept,
+            event.lock,
+            event.within,
+            event.actor,
+            event.at,
+            # Capped here too, since a log may come from anywhere.
+            rows_until=None
+            if event.rows_until is None
+            else min(event.rows_until, event.at + ROWS_LAST),
         )
         return lambda: self.agents.__setitem__(event.seq, agent)
 

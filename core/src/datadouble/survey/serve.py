@@ -93,6 +93,7 @@ from datadouble.survey.oidc import Oidc, OidcError, Settings
 from datadouble.survey.patterns import Matched, preview
 from datadouble.survey.preview import Previews, Values, asked
 from datadouble.survey.render import RenderError, SpecFileError
+from datadouble.survey.rows import ReadRows, answer, verdicts
 from datadouble.survey.session import (
     SURVEY_ACTOR,
     AcceptBatch,
@@ -106,6 +107,7 @@ from datadouble.survey.session import (
     ClosedError,
     Decide,
     EstimateSize,
+    ForbiddenRowsError,
     GrantAgent,
     GrantRole,
     Inquire,
@@ -413,6 +415,7 @@ def _agent_grant(record: AgentRecord) -> JsonValue:
         "agent": record.agent,
         "accept": [str(kind) for kind in record.accept],
         "lock": record.lock,
+        "rows_until": None if record.rows_until is None else record.rows_until.isoformat(),
         "within": list(record.within),
         "by": _dump(record.by),
         "at": record.at.isoformat(),
@@ -798,6 +801,7 @@ def _sse(event: Event) -> str:
 _FAILURES: tuple[tuple[type[Exception], int, str], ...] = (
     (rights.ForbiddenError, 403, "forbidden"),
     (rights.LockedError, 423, "locked"),
+    (ForbiddenRowsError, 403, "forbidden"),
     (NotFoundError, 404, "not_found"),
     (ClosedError, 410, "closed"),
     (NoSourceError, 503, "no_source"),
@@ -1504,6 +1508,31 @@ class _Api:
         await run_in_threadpool(self.refine.viewed, caller, wanted.table, wanted.rules, shown.rows)
         return JSONResponse(shown.body, headers=_NOT_KEPT)
 
+    async def read_rows(self, request: Request, caller: Caller) -> Response:
+        body = await self._body(request, ReadRows)
+        found = await run_in_threadpool(self._read_rows, caller, body)
+        return JSONResponse(found, headers=_NOT_KEPT)
+
+    def _read_rows(self, caller: Caller, asked: ReadRows) -> JsonValue:
+        table = asked.subject
+        if not isinstance(table, TableKey):
+            message = f"only a table has rows to read, not {table}"
+            raise RefusedError(message)
+        # One name throughout: the grant's, the verdicts' and the source's.
+        current = self.refine.reading_rows(caller, table)
+        sample = self.previews.take(current)
+        names = {column.name for column in sample.columns}
+        unknown = [name for name in asked.columns if name not in names]
+        if unknown:
+            message = f"{table} has no column {unknown[0]}"
+            raise RefusedError(message)
+        with self.refine.reading() as state:
+            judged = verdicts(state, current)
+        read = answer(current, sample.columns, sample.rows, asked, judged)
+        # Recorded and remembered before a real value leaves the session.
+        self.refine.read_rows(caller, current, read, asked.client_reported)
+        return read.body
+
     async def render(self, request: Request, caller: Caller) -> Response:
         del caller
         given = await self._body(request, _Render)
@@ -1899,6 +1928,7 @@ def application(
         route("/render", api.render, post),
         route("/assistant", api.assistant, post),
         route("/preview/{key:path}", api.preview, get),
+        route("/rows", api.read_rows, post),
         route("/access", api.access, get),
         route("/grants/roles", api.grant_role, post, owner),
         route("/grants/agents", api.grant_agent, post, owner),

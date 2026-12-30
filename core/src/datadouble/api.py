@@ -552,6 +552,10 @@ class _RefineSession(_Request):
     """Let the session's owner preview a table's real rows in the web view. Each real
     preview is recorded in the survey, and the browser must count as inside the privacy
     boundary. Without it, previews show only stand-ins for real values."""
+    allow_agent_rows: bool = False
+    """Let an owner of the survey allow a named agent to read real rows of some tables,
+    until a time. The rows leave the session for whichever model the agent uses, so that
+    model must count as inside the privacy boundary. Each read is recorded in the survey."""
     oidc: Path | None = None
     """A sign-in file, which lets people sign a browser in through the organization's
     OpenID Connect provider: its issuer, the session's client id, the environment variable
@@ -618,6 +622,10 @@ class RefineMcpRequest(_Request):
     fingerprint: str | None = None
     """The SHA-256 fingerprint of the session's TLS certificate, as ``refine pull`` takes it
     (default: the ``DATADOUBLE_REFINE_FINGERPRINT`` environment variable)."""
+    allow_rows: bool = False
+    """Say that the person starting the server approves of its client's model seeing real rows,
+    where an owner of the survey lets the agent read them. Without it, the server asks them
+    through the client, and reads none when the client can't ask."""
 
 
 type Request = (
@@ -1469,6 +1477,7 @@ def _refine_serve(
         refine = refining.Refine.start(request.state, options, None, note)
         stack.callback(refine.stop)
         refine.real_preview = request.allow_real_preview
+        refine.agent_rows = request.allow_agent_rows
         refine.restart_help = restart_help
         if spec is not None:
             refine.variables = sourcing.connection_variables(spec)
@@ -1541,7 +1550,7 @@ def _refine_mcp(request: RefineMcpRequest) -> RefineMcpResponse:
             " extra, such as pip install 'datadouble[mcp]'"
         )
         raise pulling.PullError(message) from None
-    mcp_server.run(session)
+    mcp_server.run(session, allow_rows=request.allow_rows)
     return RefineMcpResponse(url=session.url)
 
 

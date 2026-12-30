@@ -6,6 +6,7 @@
 import { Button, Checkbox, Input, InputNumber, Select } from "antd";
 import { type ReactElement, type ReactNode, useState } from "react";
 import type { AgentGrant, Budget, Policy, Role, RoleGrant } from "../api/types.ts";
+import { ROW_HOURS, agentGrant, describeAgentGrant, mayGrant, split, withinHint } from "../model/grants.ts";
 import { atStart, describeActor, describeBudget, describeChoice, listed, minutesLeft, plural, sentence } from "../model/words.ts";
 import { Field, WithReason } from "../parts/common.tsx";
 import { Empty, Page, Sheet } from "../parts/layout.tsx";
@@ -14,7 +15,6 @@ import { type Store, useStore } from "../session/store.ts";
 import { mayLift } from "./Notices.tsx";
 
 const live = (grant: { revoked?: unknown }): boolean => grant.revoked === null || grant.revoked === undefined;
-const split = (text: string): string[] => text.split(",").map((each) => each.trim()).filter(Boolean);
 const where = (within: string[]): string => (within.length === 0 ? "everywhere" : `within ${within.join(", ")}`);
 const count = (n: number | null | undefined): string => (n ?? 0).toLocaleString("en-US");
 
@@ -131,9 +131,11 @@ function AgentForm(): ReactElement {
   const [accept, setAccept] = useState("");
   const [lock, setLock] = useState(false);
   const [within, setWithin] = useState("");
-  const parts = split(within);
+  const [hours, setHours] = useState(0);
+  const [allowed, setAllowed] = useState(false);
+  const form = { agent, accept, lock, within, hours, allowed };
   return (
-    <Form title="Let an agent accept" action="Allow it" ready={agent.trim() !== ""} onSend={(reasoning) => setAccess(store, "grants/agents", { agent: agent.trim(), accept: split(accept), lock, ...(parts.length === 0 ? {} : { within: parts }), reasoning }, `${agent.trim()} may now accept`)}>
+    <Form title="Let an agent do more" action="Allow it" ready={mayGrant(form)} onSend={(reasoning) => setAccess(store, "grants/agents", { ...agentGrant(form, new Date()), reasoning }, `${agent.trim()} may now do that`)}>
       <Field label="Agent">
         <Input value={agent} onChange={(event) => setAgent(event.target.value)} />
       </Field>
@@ -143,7 +145,15 @@ function AgentForm(): ReactElement {
       <Checkbox checked={lock} onChange={(event) => setLock(event.target.checked)}>
         It may lock
       </Checkbox>
-      <Field label="Within" hint="Leave it empty for everywhere.">
+      <Field label="Real rows" hint="Only in a session started with --allow-agent-rows. The agent's client should also ask the person using it, but the session can't check that.">
+        <Select<number> value={hours} onChange={setHours} options={ROW_HOURS} />
+      </Field>
+      {hours === 0 ? null : (
+        <Checkbox checked={allowed} onChange={(event) => setAllowed(event.target.checked)}>
+          My organization allows the model this agent uses to see this data
+        </Checkbox>
+      )}
+      <Field label="Within" hint={withinHint(hours)}>
         <Input value={within} onChange={(event) => setWithin(event.target.value)} />
       </Field>
     </Form>
@@ -268,13 +278,12 @@ export function Access(): ReactElement {
       </Sheet>
       <Sheet title="Agents" about="Agents suggest and people accept, unless you allow more here. What an agent accepts stays Not reviewed until a person confirms it.">
         {access.agents.length === 0 ? null : (
-          <Grid heads={["Agent", "May accept", "Where", "Actions"]}>
+          <Grid heads={["Agent", "May", "Where", "Actions"]}>
             {access.agents.map((grant) => (
               <tr key={grant.id} className={live(grant) ? "" : "muted"}>
                 <td>{grant.agent}</td>
                 <td>
-                  {grant.accept.join(", ") || "Nothing"}
-                  {grant.lock ? ", and may lock" : ""}
+                  {describeAgentGrant(grant, new Date())}
                 </td>
                 <td>{sentence(where(grant.within))}</td>
                 <td style={{ textAlign: "right" }}>
