@@ -1128,6 +1128,135 @@ test("sizes come with their choice, proposal and the sizes that extend them, by 
   assert.equal(found[2].choice, null);
 });
 
+// The largest tables of a size
+
+const inSize = (table, bytes, extra = {}) => ({
+  table,
+  rows: bytes === null ? null : bytes / 10,
+  bytes,
+  share: null,
+  full_rows: 1000,
+  full_bytes: 10000,
+  certainty: "estimated",
+  why: "whole",
+  reasons: [],
+  condition: null,
+  basis: null,
+  needs_fallback: [],
+  dropped: [],
+  ...extra,
+});
+
+test("a size being edited goes to the session without the conditions nobody typed yet", () => {
+  assert.deepEqual(model.draftChoice({ extends: "", seeds: { "crm.a": "id < 9", "crm.b": "" }, follow: [] }), { seeds: { "crm.a": "id < 9" } });
+  assert.deepEqual(model.draftChoice({ extends: "all", seeds: {}, follow: ["a -> b.c"] }), { seeds: {}, extends: "all", follow: ["a -> b.c"] });
+});
+
+test("a changed size says what it was, when that reads differently", () => {
+  assert.deepEqual(model.changedBytes(4.1e9, 11.8e9), { now: "4.1 GB", was: "11.8 GB" });
+  assert.deepEqual(model.changedBytes(4.1e9, 4.1e9 + 1), { now: "4.1 GB", was: null });
+  assert.deepEqual(model.changedBytes(512, 2.5e14), { now: "512 bytes", was: "250 TB" });
+  assert.deepEqual(model.changedBytes(null, 1.5e6), { now: "Not known", was: "1.5 MB" });
+  assert.deepEqual(model.changedBytes(1500, undefined), { now: "1.5 kB", was: null });
+  assert.deepEqual(model.changedRows(1200, null), { now: "1,200", was: null });
+  assert.deepEqual(model.changedRows(1200, 91000), { now: "1,200", was: "91,000" });
+});
+
+test("a share of nearly nothing isn't 0%", () => {
+  assert.deepEqual([null, 0, 0.004, 0.425, 1].map(model.shareWords), ["", "0%", "under 1%", "43%", "100%"]);
+});
+
+test("only a number that rests on something nobody counted is marked", () => {
+  assert.equal(model.doubt(inSize("crm.a", 10)), null);
+  assert.equal(model.doubt(inSize("crm.a", 10, { certainty: "counted" })), null);
+  assert.equal(model.doubt(inSize("crm.a", null, { certainty: "unknown" })).label, "Not known");
+  assert.deepEqual(model.doubt(inSize("crm.a", 10, { certainty: "guess", basis: "nobody counted 14 days" })), { label: "Guess", why: "Nobody counted 14 days." });
+  assert.equal(model.doubt(inSize("crm.a", 10, { certainty: "guess" })).why, "It rests on something nobody counted.");
+});
+
+test("each reason a table has rows reads as the rule behind it", () => {
+  const reason = (why, extra = {}) => ({ why, rows: 5, parent: null, child: null, ...extra });
+  const edge = { parent: "crm.contacts", child: "crm.leads.contact_id" };
+  const cases = [
+    [reason("whole"), "fail", "Copied whole", null],
+    [reason("whole", edge), "fail", "Copied whole, for leads.contact_id", edge.child],
+    [reason("condition"), "fail", "Its condition", null],
+    [reason("child", edge), "fail", "Comes with contacts", edge.child],
+    [reason("parent", edge), "fail", "leads.contact_id refers to it", edge.child],
+    [reason("unselected"), "fail", "Nothing selects it, so the build stops", null],
+    [reason("unselected"), "none", "Nothing selects it, so it is copied empty", null],
+    [reason("unselected"), "all", "Nothing selects it, so it is copied whole", null],
+    [reason("unselected"), "other", "Nothing selects it", null],
+    [reason("empty"), "fail", "Copy empty", null],
+    [reason("left_out"), "fail", "Don't copy", null],
+  ];
+  for (const [given, unselected, text, column] of cases) {
+    assert.deepEqual(model.reasonWords(given, unselected), { text, column });
+  }
+  assert.equal(model.reasonWords(reason("parent"), "fail").text, " refers to it");
+  assert.equal(model.reasonWords(reason("child"), "fail").text, "Comes with ");
+});
+
+test("rows that a condition leaves out and a reference brings back are said", () => {
+  const picks = (rows) => ({ reasons: [{ why: "condition", rows, parent: null, child: null }] });
+  assert.equal(model.broughtBack(inSize("crm.a", 13000, picks(100))), "Its condition picks 100 rows. Other tables bring in 1,200 more.");
+  assert.equal(model.broughtBack(inSize("crm.a", 13000, picks(0))), "Its condition picks no rows. Other tables bring in 1,300.");
+  assert.equal(model.broughtBack(inSize("crm.a", 1000, picks(100))), null);
+  assert.equal(model.broughtBack(inSize("crm.a", 1000, picks(null))), null);
+  assert.equal(model.broughtBack(inSize("crm.a", null, picks(100))), null);
+  assert.equal(model.broughtBack(inSize("crm.a", 1000)), null);
+});
+
+test("rows that a missing parent leaves out are said", () => {
+  assert.equal(model.droppedWords(inSize("crm.a", 10)), null);
+  assert.equal(model.droppedWords(inSize("crm.a", 10, { dropped: ["crm.a.lead_id"] })), "Rows whose lead_id names a row that isn't copied are dropped.");
+  assert.equal(model.droppedWords(inSize("crm.a", 10, { dropped: ["crm.a.lead_id", "crm.a.owner_id"] })), "Rows whose lead_id and owner_id name a row that isn't copied are dropped.");
+});
+
+test("a table's condition keeps the name the size already gives it", () => {
+  assert.equal(model.seedNaming({ "*": "TRUE", contacts: "id < 9" }, "crm.contacts"), "contacts");
+  assert.equal(model.seedNaming({ "CRM.Contacts": "id < 9" }, "crm.contacts"), "CRM.Contacts");
+  assert.equal(model.seedNaming({ contacts: "FALSE", "crm.contacts": "TRUE" }, "crm.contacts"), "crm.contacts");
+  assert.equal(model.seedNaming({ "crm.*": "TRUE", tacts: "TRUE" }, "crm.contacts"), null);
+});
+
+test("only an event an estimate reads asks for it again", () => {
+  const moves = (event, channels = []) => model.movesEstimate(event, new Set(channels));
+  for (const fact of ["volume", "count", "shape", "structure", "reference", "core", "seed"]) {
+    assert.ok(moves({ type: "fact.observed", subject: "crm.a", fact: { fact } }), fact);
+  }
+  for (const fact of ["verdict", "label", "distinct"]) {
+    assert.ok(!moves({ type: "fact.observed", subject: "crm.a.b", fact: { fact } }), fact);
+  }
+  assert.ok(moves({ type: "fact.contradicted", subject: "crm.a", fact: 4 }));
+  assert.ok(moves({ type: "fact.observed", subject: "crm.a", fact: 4 }));
+  assert.ok(moves({ type: "subject.renamed", subject: "crm.a" }));
+  for (const type of ["question.asked", "inquiry.ended", "lock.placed", "decision.confirmed", "decision.flagged_stale"]) {
+    assert.ok(!moves({ type, subject: "size/qa" }, ["sizes"]), type);
+  }
+  assert.ok(moves({ type: "decision.accepted", subject: "size/qa" }));
+  assert.ok(moves({ type: "decision.superseded", subject: "pattern/tmp_*" }));
+  assert.ok(moves({ type: "decision.proposed", subject: "crm.a", choice: { channel: "disposition" } }, ["handling"]));
+  assert.ok(!moves({ type: "decision.proposed", subject: "crm.a.b", choice: { channel: "handling" } }, ["relations"]));
+  assert.ok(!moves({ type: "decision.accepted", subject: "crm.a.b" }, ["handling"]));
+  assert.ok(moves({ type: "decision.accepted", subject: "crm.a.b" }, ["handling", "relations"]));
+  assert.ok(moves({ type: "decision.accepted", subject: "crm.a.b" }));
+});
+
+test("sizes side by side have a row a table, by the most it takes in any of them", () => {
+  const first = { tables: [inSize("crm.a", 500), inSize("crm.b", 100), inSize("crm.d", null, { full_bytes: null }), inSize("crm.c", null, { full_bytes: null })] };
+  const second = { tables: [inSize("crm.b", 900), inSize("crm.e", 0)] };
+  const rows = model.compareSizes([first, null, second]);
+  assert.deepEqual(rows.map((row) => [row.table, row.cells.map((cell) => cell?.bytes)]), [
+    ["crm.b", [100, undefined, 900]],
+    ["crm.a", [500, undefined, undefined]],
+    ["crm.e", [undefined, undefined, 0]],
+    ["crm.c", [null, undefined, undefined]],
+    ["crm.d", [null, undefined, undefined]],
+  ]);
+  assert.deepEqual([rows[0].fullRows, rows[0].fullBytes], [1000, 10000]);
+});
+
 test("a size's window is the days every seed looks back, when they agree", () => {
   assert.equal(model.windowOf({ "crm.orders": "created_at > now() - INTERVAL '30 days'" }), 30);
   assert.equal(model.windowOf({ "crm.orders": "created_at > now() - INTERVAL 30 DAY", "crm.leads": "DATEADD(day, -30, GETDATE()) < at" }), 30);

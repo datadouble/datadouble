@@ -433,6 +433,44 @@ export interface Core {
   ways: Way[];
 }
 
+/** One thing that gives a table rows in a size (`POST /sizes/estimate`). */
+export interface SizeReason {
+  why: "whole" | "condition" | "parent" | "child" | "unselected" | "empty" | "left_out";
+  rows: number | null;
+  parent: string | null;
+  child: string | null;
+}
+/** One table of a size's estimate. */
+export interface TableInSize {
+  table: string;
+  rows: number | null;
+  bytes: number | null;
+  share: number | null;
+  full_rows: number | null;
+  full_bytes: number | null;
+  certainty: "counted" | "estimated" | "guess" | "unknown";
+  why: SizeReason["why"];
+  reasons: SizeReason[];
+  condition: string | null;
+  basis: string | null;
+  needs_fallback: string[];
+  /** The columns whose missing parents leave some of its rows out. */
+  dropped: string[];
+}
+export interface SizeEstimate {
+  size: string | null;
+  seq: number;
+  rows: number;
+  bytes: number;
+  full_rows: number;
+  full_bytes: number;
+  unknown: string[];
+  unselected: string;
+  problems: string[];
+  tables: TableInSize[];
+  more: number;
+}
+
 export interface MatchedTable {
   table: string;
   written: string | null;

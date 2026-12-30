@@ -3337,6 +3337,26 @@ What is lost is a repeatable scan. An agent may miss things, so it says which co
 
 Supersedes [decision 221](#decision-221). Amends [decision 220](#decision-220), whose parser now reads only hooks, and the roles of [decision 199](#decision-199).
 
+### 431. The session estimates each table of a size from what the survey counted {#decision-431}
+
+**Decided:** `POST /sizes/estimate` says about how many rows and bytes of each table a size would copy, and why, for rules that are saved or still being typed. The Sizes area shows it as [Largest tables](using/refine.md#largest-tables), and agents have it as `estimate_size`.
+
+- **It asks the source nothing and writes nothing.** It uses the row counts, table sizes and window counts the survey holds, so it can follow each keystroke. **Estimate this size** still counts on the source.
+- **It follows a build's rules.** Followed references bring children, every other reference brings parents, and a row that a table's own condition leaves out counts when a reference brings it back. `on_missing`, `follow: all` and `unselected` count too.
+- **It never passes off a guess as a count.** Each number is counted, estimated, a guess or unknown. A condition nobody counted is judged by the nearest counted window, or else taken as every row. A column nobody sampled makes a guess too, unless the schema says it can't be null. A table the survey has no size for has no bytes, and the answer names it.
+- **Rows that hang from the same row are taken to refer to each other.** An order's items name the order's own customer, so they bring in no more customers. This holds for one reference between two tables only: a message's sender and recipient are two people. A number that rests on it is an estimate, never a count.
+- **Dropped rows bring nothing.** The arithmetic starts from no rows and grows, as a build's selection does, so `on_missing: drop` also takes out what the dropped rows would have brought. The answer names the reference that dropped them.
+- **What a build refuses is a problem, not a silent choice.** Two spellings of one table, a reference that fits two columns and an extended spec that can't be read are each listed.
+- **The arithmetic is a plain function** of tables, references and rules (`datadouble.survey.estimating`), with no survey in it. Comparing two sets of rules is calling it twice.
+
+**Why:** People found out what filled a copy by building it. The total alone, which the survey already gave, doesn't say which table to change. The surprise is usually a table whose condition is `FALSE` and that a reference fills again.
+
+Counting every table on the source was the alternative. It is exact, but it costs a query with joins for each table on each edit, against production. Taking every reference as random was tried in the arithmetic: in a schema whose tables repeat their customer's key, each step brought in strangers, and the estimate grew to the whole database. The rule about rows that hang together prevents that. The cost is an estimate that is too low where rows do refer outside their own tree.
+
+Taking a column of the same name on a parent and its child as the same key was tried as well. It is right for an item's `customer_id` and wrong for a comment's `user_id`, which names somebody other than the post's author. A name can't tell the two apart, so the estimate doesn't use it.
+
+Amends [decision 420](#decision-420), whose page added no endpoint.
+
 ### 432. A Claude model can judge through the Claude API {#decision-432}
 
 **Decided:** The models file takes `kind: anthropic`, a judge that calls the Claude API's `POST /v1/messages`. [Choosing the models](using/choosing-models.md#anthropic) documents it.

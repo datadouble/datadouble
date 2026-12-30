@@ -7,7 +7,7 @@ import { createContext, useContext, useState, useSyncExternalStore } from "react
 import { ApiError, get, post, refusedAs, subjectPath } from "../api/client.ts";
 import { optional, readAll, readDetails, readLog, summaryOf } from "../api/read.ts";
 import type { Access, Budgets, Change, Coverage, Detail, FactRecord, Hook, Inquiry, Me, Policy, Role, Summary, Survey, SurveyEvent } from "../api/types.ts";
-import { ACCESS_EVENTS, afterStreamError, EVENT_TYPES, type Probe, renamedTo, retryDelay, touched } from "../model/events.ts";
+import { ACCESS_EVENTS, afterStreamError, EVENT_TYPES, movesEstimate, type Probe, renamedTo, retryDelay, touched } from "../model/events.ts";
 import { decidesAt, roleAt } from "../model/keys.ts";
 import { referencesIn, type ReferenceLog } from "../model/references.ts";
 import { standing } from "../model/rows.ts";
@@ -76,6 +76,8 @@ export class Store {
   /** The ids of the tree's open rows. */
   open: ReadonlySet<string> = new Set();
   seq = 0;
+  /** Goes up when something a size's estimate reads has changed. */
+  counts = 0;
 
   private summaries = new Map<string, Summary>();
   private covered = new Map<string, Coverage>();
@@ -326,6 +328,7 @@ export class Store {
         await this.loadFeatures();
         await this.loadChanges();
         await this.loadAll();
+        this.counts += 1; // What the page missed may have been about anything.
         return true;
       } catch (error) {
         if (signInOver(error)) {
@@ -540,7 +543,11 @@ export class Store {
       }
     }
     const { keys, everything } = touched(batch);
+    const before = batch.map((event) => this.channelsOf(event.subject));
     await (everything ? this.loadAll() : this.refresh(keys));
+    if (batch.some((event, at) => movesEstimate(event, new Set([...(before[at] ?? []), ...this.channelsOf(event.subject)])))) {
+      this.counts += 1;
+    }
     if (batch.some((event) => ACCESS_EVENTS.has(event.type))) {
       await this.loadAccess();
     }
@@ -551,6 +558,11 @@ export class Store {
       await this.loadChanges();
     }
     this.changed();
+  }
+
+  /** The channels a subject has decisions or proposals on. */
+  private channelsOf(key: string | null | undefined): string[] {
+    return (typeof key === "string" ? this.summaries.get(key)?.live ?? [] : []).map((brief) => brief.channel);
   }
 
   private async streamFailed(): Promise<void> {

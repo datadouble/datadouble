@@ -1500,8 +1500,9 @@ copies whole, largest first. Both read the seeds the size copies, as its spec
 file merges them: its own, over those of the sizes it extends, so a seed a base
 size gives counts too.
 
-Below them is the [ranking](survey.md#sizes) the survey made: the core tables,
-the candidates and the lookups. **Start a size here** offers the ways to seed a
+[Largest tables](#largest-tables) shows where a size's bytes go. Below it is
+the [ranking](survey.md#sizes) the survey made: the core tables, the candidates
+and the lookups. **Start a size here** offers the ways to seed a
 size from a table, with an estimate per window. The size's settings show the
 edges it follows.
 The session ranks again when a fact, decision or table name the ranking reads
@@ -1516,6 +1517,65 @@ it would match, exactly as a build matches them, each with its newest write,
 and warns about tables a spec keeps by name. It also looks for groups of tables
 with no write in a number of days, and offers to suggest a pattern for each.
 Check first that the application no longer uses them.
+
+#### Largest tables {#largest-tables}
+
+**Largest tables** shows where a size's bytes go: each table's bytes and rows in
+the size, its share, its full size on the source, and why it has rows. While a
+size's settings are open, it follows them before you save, and shows what each
+number was. **Compare sizes** puts every size side by side. A row's menu adds a
+condition to the size, or copies the table empty, or leaves it out, for every
+size.
+
+The numbers come from what the survey recorded, so they cost the source nothing.
+They follow the rules a build follows:
+
+- A condition picks the rows profiling counted for it.
+- A followed reference brings a table's rows with the share of its parents that
+  the size copies.
+- A reference to a parent brings in the parents its rows name, taking the rows
+  to name them at random. That includes rows the parent's own condition leaves
+  out.
+- `on_missing: drop` leaves out the rows whose parent isn't copied, and
+  everything those rows would bring. The table says so.
+- Bytes are the table's bytes times the share of its rows.
+
+The page marks a **guess**, a number that rests on something nobody counted:
+
+- **A time window nobody counted** is read between the windows on either side, or
+  from the nearest one. The conditions must be the same but for the number of
+  days.
+- **Any other uncounted condition** counts as every row, so the guess is too high
+  rather than too low.
+- **A column nobody sampled** counts as always holding a value, unless the schema
+  says it can't be null.
+- **A table with fewer rows on record than a count found** has at least the
+  rows of that count.
+
+**Estimate this size** counts the condition on the source, and the numbers use
+that count from then on.
+
+An estimate can be far off in these cases:
+
+- **References the survey doesn't know.** A size copies the parents they name,
+  and the estimate can't.
+- **Rows that refer outside their own tree.** When a size follows customers down
+  to orders and items, the estimate takes an order's items to name the order's
+  own customer. Where many don't, it is too low. A number that rests on this is
+  an estimate, never a count. The estimate assumes it of one column only when a
+  table has several that refer to one parent, so a message's recipient is
+  somebody other than its sender.
+- **Keys copied down a tree the size doesn't follow.** When a size follows orders
+  to items but not customers to orders, each item's own `customer_id` counts as
+  naming any customer. Where it repeats the order's, the estimate is too high.
+- **Uneven data.** A few customers with most of the orders, or long documents in
+  the newest rows, differ from the average the estimate uses.
+- **Placeholder rows.** It leaves out those that `on_missing: stub` adds.
+
+`subset.edges` and `subset.unselected` are read from the spec files when the
+session starts, with every spec those files extend, so later changes to those
+files don't count until it restarts. When a file they extend can't be read, the
+page says so.
 
 ### Hooks {#web-hooks}
 
@@ -1643,6 +1703,7 @@ The server has one tool per thing a contributor may do:
 | `preview_pattern` | `GET /patterns/preview?glob=GLOB` |
 | `list_hooks` | `GET /hooks` |
 | `list_core_tables` | `GET /core` |
+| `estimate_size` | `POST /sizes/estimate`, which writes nothing. It lists the 25 largest tables unless `limit` says otherwise |
 
 Each tool returns the API's JSON as it is, and each write takes
 `reasoning` and `if_version` as the API does. A few things about it aren't

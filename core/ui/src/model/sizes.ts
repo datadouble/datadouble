@@ -82,6 +82,18 @@ export function seedsWithBase(seeds: Record<string, string>, extendsName: string
   return Object.assign({}, ...chain.reverse(), seeds) as Record<string, string>;
 }
 
+/**
+ * The name `seeds` give a table's own condition by, such as `orders` for
+ * `crm.orders`, or null when they give it none of its own. The last one wins,
+ * as the session takes it. Another spelling would give the table a second
+ * condition, which a build refuses.
+ */
+export function seedNaming(seeds: Record<string, string>, table: string): string | null {
+  const full = table.toLowerCase();
+  const names = Object.keys(seeds).filter((name) => full === name.toLowerCase() || full.endsWith(`.${name.toLowerCase()}`));
+  return names.at(-1) ?? null;
+}
+
 /** The tables a size starts from: those whose condition picks some rows, not all or none. */
 export function startsFrom(seeds: Record<string, string>): string[] {
   return Object.keys(seeds).filter((table) => !/^(true|false|1\s*=\s*[01])?$/i.test((seeds[table] ?? "").trim()));

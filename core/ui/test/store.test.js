@@ -112,3 +112,19 @@ test("an address with an old name opens the renamed column, and asks the session
   }
   assert.deepEqual(sent.filter(([, path]) => path.startsWith("subjects/")), []);
 });
+
+test("a burst counts once when an estimate reads any of it, and not at all otherwise", async () => {
+  const store = await ready();
+  const live = (channel) => subject({ live: [{ id: 1, channel, status: "accepted", choice: { channel }, by: HUMAN, at: "", review: null, stale: false }] });
+  answers.set(`GET subjects/${KEY}`, reply(200, live("handling")));
+  await store.apply([{ seq: 10, type: "decision.proposed", subject: KEY, choice: { channel: "handling" } }]);
+  await store.apply([{ seq: 11, type: "decision.accepted", subject: KEY, decision: 10 }]);
+  assert.equal(store.counts, 0);
+  answers.set(`GET subjects/${KEY}`, reply(200, live("relations")));
+  await store.apply([{ seq: 12, type: "decision.accepted", subject: KEY, decision: 9 }, { seq: 13, type: "fact.observed", subject: KEY, fact: { fact: "shape" } }]);
+  assert.equal(store.counts, 1);
+  // The decision is gone once it is superseded, and it was about a reference.
+  answers.set(`GET subjects/${KEY}`, reply(200, live("handling")));
+  await store.apply([{ seq: 14, type: "decision.superseded", subject: KEY, decision: 9 }]);
+  assert.equal(store.counts, 2);
+});

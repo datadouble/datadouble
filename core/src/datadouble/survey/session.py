@@ -62,7 +62,7 @@ from datadouble.catalog import Catalog
 from datadouble.classify import ClassifyError, HookReader, Judged
 from datadouble.names import ColumnName, SpecName
 from datadouble.survey import batch as batching
-from datadouble.survey import patterns, rights, seeding, sql
+from datadouble.survey import patterns, rights, seeding, sizing, sql
 from datadouble.survey import policy as policing
 from datadouble.survey.adopt import Start, adopt, catalog_facts, table_keys
 from datadouble.survey.authority import LockRecord
@@ -77,6 +77,7 @@ from datadouble.survey.changes import (
 )
 from datadouble.survey.claims import Claim, Claims
 from datadouble.survey.drift import drift
+from datadouble.survey.estimating import estimate
 from datadouble.survey.hooks import AFTER_TRANSFORM, HookCheck, HookEntry, read_hooks, suspects
 from datadouble.survey.inquiries import Answer, InquiryError, Inside, ask, events
 from datadouble.survey.keys import (
@@ -166,7 +167,7 @@ from datadouble.survey.model import (
     public_reason,
     when,
 )
-from datadouble.survey.render import render, spec_file
+from datadouble.survey.render import render, spec_file, subsets
 from datadouble.survey.state import (
     DecisionRecord,
     FactRecord,
@@ -587,6 +588,25 @@ class RemovePattern(Decide):
     glob: Glob
 
 
+class EstimateSize(_Request):
+    """A size to estimate: one the survey has, by name, or a choice nobody saved yet.
+
+    With both, the choice is estimated as what the size would become.
+    """
+
+    size: SizeName | None = None
+    choice: SizesChoice | None = None
+    limit: Annotated[int, Field(ge=1)] | None = None
+    """At most this many tables, the largest; every table without it."""
+
+    @model_validator(mode="after")
+    def _names_a_size(self) -> Self:
+        if self.size is None and self.choice is None:
+            message = "give a size the survey has, a choice to estimate, or both"
+            raise ValueError(message)
+        return self
+
+
 REASONED: frozenset[Method] = frozenset({Method.PUBLIC_DATA})
 """Handling methods a person gives a reason for, whatever the request: the reason is part of
 what makes the method safe to choose. A public data decision's reasoning is why its values
@@ -925,6 +945,8 @@ class Refine:
 
     table_sources: Mapping[TableKey, str] = MappingProxyType({})
     """The source that holds each table, once the session has read its sources' catalogs."""
+    subsets: sizing.Subsets = MappingProxyType({})
+    """What each size's spec file said under ``subset`` when the session started, by size."""
 
     def __init__(
         self,
@@ -1035,7 +1057,7 @@ class Refine:
             try:
                 refine = cls((directory, survey, lock), inquirer, options, log)
                 files = {} if options.specs is None else spec_files(options.specs, survey)
-                refine._begin(owner, files)
+                refine._begin(owner, files, options.specs)
             except BaseException as error:
                 survey.close()
                 if options.mode is SessionMode.SURVEY and isinstance(error, Exception):
@@ -1046,7 +1068,7 @@ class Refine:
             raise
         return refine
 
-    def _begin(self, owner: str, specs: Mapping[str, str]) -> None:
+    def _begin(self, owner: str, specs: Mapping[str, str], directory: Path | None) -> None:
         with self._mutex:
             if self.survey.dropped is not None:
                 self.log(self.survey.dropped)
@@ -1086,6 +1108,8 @@ class Refine:
                 for found in drift(self.state, specs):
                     self._append(found)
             self._check_hooks(specs)
+            if directory is not None:
+                self.subsets = subsets(self.state.header.pipeline, specs, directory)
             # A new survey reaches the disk only now, whole: a process that stopped before
             # this point left nothing, and the next one starts the survey over.
             self.survey.commit()
@@ -1268,6 +1292,28 @@ class Refine:
         return sorted(facts + decisions)
 
     # Reading
+
+    def estimate_size(self, request: EstimateSize) -> dict[str, JsonValue]:
+        """What each table of a size would hold, from what the survey has. It writes nothing."""
+        with self._mutex:
+            choice = request.choice
+            if choice is None and request.size is not None:
+                choice = sizing.saved(self.state, request.size)
+            if choice is None:
+                message = f"the survey has no size/{request.size}"
+                raise NotFoundError(message)
+            sized = sizing.graph(self.state, case_sensitive=self.case_sensitive)
+            ruled = sizing.rules(
+                self.state,
+                sized,
+                (request.size, choice),
+                self.subsets,
+                case_sensitive=self.case_sensitive,
+            )
+            seq = self.state.seq
+        # The rest reads only what was copied out of the state, so writes needn't wait for it.
+        found = sizing.as_json(estimate(sized.graph, ruled.size), ruled, sized, limit=request.limit)
+        return {"size": request.size, "seq": seq, **found}
 
     @contextmanager
     def reading(self) -> Generator[State]:
