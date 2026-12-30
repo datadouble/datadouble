@@ -66,16 +66,11 @@ test("a write the session took is saved, even when the page can't read what foll
   store.signedOut = "over"; // stops the retries
 });
 
-test("a refused write says so, and a code base is read again under the key the session gave it", async () => {
+test("a refused write says so", async () => {
   const store = await ready();
   answers.set("POST changes", reply(422, { error: "refused", message: "no" }));
   assert.equal(await store.write("changes", { subject: KEY }, KEY, "Saved it"), false);
   assert.equal(store.notice.tone, "error");
-  answers.set("POST code", reply(200, { event: { seq: 13, subject: "code/web@1f" } }));
-  answers.set("GET subjects/code%2Fweb%401f", reply(200, { ...subject(), key: "code/web@1f", kind: "code", parent: null }));
-  assert.equal(await store.write("code", { name: "web" }, "code/web", "Added web"), true);
-  assert.deepEqual([store.notice.tone, store.notice.text], ["done", "Added web"]);
-  assert.ok(sent.some(([, path]) => path === "subjects/code%2Fweb%401f"));
 });
 
 test("public data is agreed with again for the reason it gives, and a lock holds one decision", async () => {

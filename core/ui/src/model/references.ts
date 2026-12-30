@@ -51,8 +51,8 @@ export function tableOfColumn(column: string): string {
  */
 export function referencesIn(events: Iterable<SurveyEvent>): ReferenceLog {
   const facts = new Map<number, { subject: string; fact: ReferenceFact }>();
-  const choices = new Map<number, { subject: string; parent: string | null }>();
-  const decided = new Map<string, { id: number; parent: string | null }>();
+  const choices = new Map<number, { subject: string; parents: string[] }>();
+  const decided = new Map<string, { id: number; parents: string[] }>();
   let looked = false;
   let declared = false;
   for (const event of events) {
@@ -73,18 +73,18 @@ export function referencesIn(events: Iterable<SurveyEvent>): ReferenceLog {
       }
       for (const made of choices.values()) {
         made.subject = moved(made.subject);
-        made.parent = made.parent === null ? null : moved(made.parent);
+        made.parents = made.parents.map(moved);
       }
       for (const [key, decision] of [...decided]) {
         decided.delete(key);
-        decided.set(moved(key), { ...decision, parent: decision.parent === null ? null : moved(decision.parent) });
+        decided.set(moved(key), { ...decision, parents: decision.parents.map(moved) });
       }
     } else if ((event.type === "decision.proposed" || event.type === "decision.amended") && event.choice?.channel === "relations" && subject !== null) {
-      choices.set(event.type === "decision.amended" ? event.decision ?? event.seq : event.seq, { subject, parent: event.choice.parent ?? null });
+      choices.set(event.type === "decision.amended" ? event.decision ?? event.seq : event.seq, { subject, parents: event.choice.parents?.length ? event.choice.parents.map((each) => each.parent) : event.choice.parent ? [event.choice.parent] : [] });
     } else if (event.type === "decision.accepted" && event.decision !== undefined) {
       const made = choices.get(event.decision);
       if (made !== undefined) {
-        decided.set(made.subject, { id: event.decision, parent: made.parent });
+        decided.set(made.subject, { id: event.decision, parents: made.parents });
       }
     } else if (event.type === "decision.superseded" || event.type === "decision.reopened") {
       for (const [key, decision] of decided) {
@@ -109,8 +109,8 @@ export function referencesIn(events: Iterable<SurveyEvent>): ReferenceLog {
     }
   }
   for (const [child, decision] of decided) {
-    if (decision.parent !== null) {
-      add(child, decision.parent, true);
+    for (const parent of decision.parents) {
+      add(child, parent, true);
     }
   }
   return { looked, declared, references: [...found.values()] };

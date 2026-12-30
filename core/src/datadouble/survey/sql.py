@@ -1,14 +1,12 @@
 # Copyright (c) 2026- Tight Line LLC
 # SPDX-License-Identifier: MIT
 
-"""Reading SQL a person wrote: a hook's statements, and the queries in a code base.
+"""Reading SQL a person wrote: a hook's statements.
 
-A refine session reads SQL in two places. A spec's hooks are SQL the build
-runs, and the session checks the columns they say they rewrite against the
-columns their statements write. A code base holds the queries an application
-runs, and the session records which tables and columns they use. Both read
-the SQL with `sqlglot <https://github.com/tobymao/sqlglot>`_ in the source's
-dialect (decision 220).
+A spec's hooks are SQL the build runs, and a refine session checks the
+columns they say they rewrite against the columns their statements write. It
+reads them with `sqlglot <https://github.com/tobymao/sqlglot>`_ in the
+source's dialect (decision 220).
 
 The parser reads ordinary statements. What it can't read, such as a
 procedure call, dynamic SQL or a block of procedural code, it reads as a
@@ -19,7 +17,6 @@ anything.
 """
 
 import logging
-from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Final
 
@@ -27,8 +24,6 @@ from sqlglot import exp
 from sqlglot.dialects.dialect import Dialect
 from sqlglot.errors import SqlglotError
 from sqlglot.tokenizer_core import Token, TokenType
-
-from datadouble.survey.model import CodeUse
 
 # The parser warns, on its own logger, each time it reads a statement as a command. This
 # module says so itself, in its results.
@@ -73,19 +68,6 @@ class Constant:
     literal: str
     """The literal as SQL, such as ``'active'``."""
     where: str | None
-
-
-@dataclass(frozen=True, slots=True)
-class Reference:
-    """A table or column a statement uses, and how.
-
-    ``tables`` is the one table a use is in, or, for a column the statement
-    doesn't qualify, every table it reads, any of which may hold it.
-    """
-
-    tables: tuple[Name, ...]
-    column: str | None
-    use: CodeUse
 
 
 def dialect_of(name: str | None) -> Dialect:
@@ -237,62 +219,3 @@ def _number(text: str) -> int | float:
         return int(text)
     except ValueError:
         return float(text)
-
-
-def uses(tree: exp.Expr) -> list[Reference]:
-    """The tables and columns a statement uses: read, written, filtered on or joined on."""
-    tables = _tables(tree)
-    every = tuple(dict.fromkeys(tables.values()))
-    target = _target(tree)
-    found: list[Reference] = [
-        Reference((name,), None, CodeUse.WRITE if name == target else CodeUse.READ)
-        for name in every
-    ]
-    for column in tree.find_all(exp.Column):
-        if not column.name or isinstance(column.this, exp.Star):
-            continue
-        qualifier = column.table.casefold()
-        if qualifier:
-            named = tables.get(qualifier)
-            if named is None:
-                continue
-            within: tuple[Name, ...] = (named,)
-        else:
-            within = every
-        found.append(Reference(within, column.name, _how(column, tree)))
-    if isinstance(tree, exp.Insert) and isinstance(tree.this, exp.Schema) and target is not None:
-        found.extend(
-            Reference((target,), item.name, CodeUse.WRITE)
-            for item in tree.this.expressions
-            if isinstance(item, exp.Identifier)
-        )
-    return list(dict.fromkeys(found))
-
-
-def _target(tree: exp.Expr) -> Name | None:
-    """The table an ``INSERT``, ``UPDATE`` or ``DELETE`` writes."""
-    if not isinstance(tree, exp.Insert | exp.Update | exp.Delete):
-        return None
-    node = tree.this
-    if isinstance(node, exp.Schema):
-        node = node.this
-    return _name(node) if isinstance(node, exp.Table) else None
-
-
-def _ancestors(node: exp.Expr, top: exp.Expr) -> Iterator[tuple[exp.Expr, str | None]]:
-    """Each node above ``node`` up to ``top``, with the argument the child below it sits in."""
-    child = node
-    while child is not top and (above := child.parent) is not None:
-        yield above, child.arg_key
-        child = above
-
-
-def _how(column: exp.Column, top: exp.Expr) -> CodeUse:
-    for above, key in _ancestors(column, top):
-        if isinstance(above, exp.Where | exp.Having):
-            return CodeUse.FILTER
-        if isinstance(above, exp.Join) and key in {"on", "using"}:
-            return CodeUse.JOIN
-        if isinstance(above, exp.EQ) and isinstance(above.parent, exp.Update):
-            return CodeUse.WRITE if key == "this" else CodeUse.READ
-    return CodeUse.READ

@@ -110,9 +110,8 @@ _Subject = Annotated[
     Field(
         min_length=1,
         description="A subject key: a table (crm.contacts), a column (crm.contacts.email),"
-        " a JSON path (crm.contacts.profile:$.address.city), a size (size/qa), a code base"
-        " (code/web-app@4f2a1c), a table pattern a spec lists (pattern/tmp_*) or a policy"
-        " (policy/staff-names).",
+        " a JSON path (crm.contacts.profile:$.address.city), a size (size/qa),"
+        " a table pattern a spec lists (pattern/tmp_*) or a policy (policy/staff-names).",
     ),
 ]
 _Id = Annotated[int, Field(ge=1)]
@@ -129,7 +128,9 @@ _Evidence = Annotated[
         description='Optional evidence, each one of {"event": SEQ},'
         ' {"code": "code/web-app@4f2a1c", "path": "app/models/contact.rb", "line": 12} or'
         ' {"scan": DETECTOR, "found": COUNT} or {"hook": STATEMENT}, a statement list_hooks'
-        " proposes a rule for, which the decision replaces.",
+        " proposes a rule for, which the decision replaces. A code entry cites a file you read:"
+        " a short name for the repository, the commit, the path and the line. Nothing registers"
+        " the repository first.",
     ),
 ]
 _Choice = Annotated[
@@ -145,7 +146,9 @@ _Choice = Annotated[
         ' "names of the listed businesses", since the spec keeps it beside the column; only'
         " expression takes a where. A column"
         ' that references another: {"channel": "relations", "parent": "crm.accounts.id"},'
-        ' optionally with "when"; no parent says it references nothing. A size:'
+        ' optionally with "when", or for a polymorphic column {"channel": "relations",'
+        ' "parents": [{"parent": "crm.leads.id", "when": "subject_type = \'Lead\'"}, ...]};'
+        " neither says it references nothing. A size:"
         ' {"channel": "sizes", "seeds": {"crm.contacts": "created_at >= :as_of - INTERVAL'
         ' 90 DAY"}}, optionally with "extends". A policy (policy/NAME), a rule that decides'
         ' every subject it selects: {"channel": "policy", "statement": "Staff names stay'
@@ -456,15 +459,6 @@ class Tools:
         """
         return self._call("/core")
 
-    def list_code_bases(self) -> dict[str, JsonValue]:
-        """The code bases in the survey, their revisions and live uses, and what they cover.
-
-        Each has its key, where it lives, its ref and paths, and the uses its scans and
-        agents found. "coverage" lists kept tables no code uses, and excluded tables some
-        code does: both worth a question to a person.
-        """
-        return self._call("/code")
-
     # Writing
 
     def propose_decision(
@@ -720,52 +714,6 @@ class Tools:
         """Release your claim on a subject once you are done with it, so others can take it."""
         return self._call("/claims/release", {"subject": subject})
 
-    def record_code_uses(
-        self,
-        *,
-        code: Annotated[
-            str,
-            Field(
-                description="The code base at its current revision, as list_code_bases"
-                " gives its key, such as code/web-app@4f2a1c."
-            ),
-        ],
-        reasoning: _Reasoning,
-        if_version: _IfVersion,
-        uses: Annotated[
-            list[dict[str, JsonValue]],
-            Field(
-                min_length=1,
-                description="Places the code uses a table, column or JSON path, each"
-                ' {"subject": "crm.contacts.email", "path": "app/models/contact.rb",'
-                ' "line": 12, "use": "read"}; use is read, write, filter or join.',
-            ),
-        ],
-    ) -> dict[str, JsonValue]:
-        """Record uses you found reading a code base the session scanned, such as ORM models.
-
-        The session's own scan finds the SQL the code holds; this adds what it can't see,
-        such as a table an ORM model maps. Each use becomes a code_use fact you can cite.
-        if_version is the code key's version. Read the code at the code base's current
-        revision: uses at another are refused.
-        """
-        return self._write("/code/uses", reasoning, if_version, subject=code, uses=uses)
-
-    def rescan_code(
-        self,
-        *,
-        name: Annotated[str, Field(description="The code base's name, such as web-app.")],
-        reasoning: _Reasoning,
-        if_version: _IfVersion,
-    ) -> dict[str, JsonValue]:
-        """Scan a code base again at the newest commit of its ref, and move it there.
-
-        if_version is the version of its current key. Uses the new revision no longer has
-        are contradicted, which flags decisions resting on them stale. At the same revision
-        nothing is written and "event" is null.
-        """
-        return self._write(_path("code", name, "rescan"), reasoning, if_version)
-
 
 def _given(**fields: object) -> dict[str, object]:
     return {name: value for name, value in fields.items() if value is not None}
@@ -791,7 +739,6 @@ def server(session: Session) -> MCPServer:
         tools.preview_batch,
         tools.list_hooks,
         tools.list_core_tables,
-        tools.list_code_bases,
     ):
         described = inspect.getdoc(read)
         found.add_tool(read, description=f"{described}{_DATA}", annotations=_READS)
@@ -807,8 +754,6 @@ def server(session: Session) -> MCPServer:
         tools.accept_decision,
         tools.place_lock,
         tools.lift_lock,
-        tools.record_code_uses,
-        tools.rescan_code,
     ):
         found.add_tool(write, annotations=_WRITES)
     return found

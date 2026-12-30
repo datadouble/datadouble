@@ -44,6 +44,8 @@ export interface RelationsChoice {
   channel: "relations";
   parent?: string | null;
   when?: string | null;
+  /** The columns a polymorphic column refers to, given instead of `parent` and `when`. */
+  parents?: { parent: string; when: string }[];
 }
 export interface TimeChoice {
   channel: "time";
@@ -298,7 +300,6 @@ export interface Survey {
   version: number;
   session: { opened: number; owner: string; mode?: string; at: string } | null;
   closed: boolean;
-  code?: Record<string, string>;
   claims?: Claim[];
   judge_pass?: JudgePass | null;
   pulled?: { at: string; seq: number; by: string } | null;
@@ -389,21 +390,6 @@ export interface Hook {
   undeclared?: string[];
   judge?: { state: string; model: string; columns?: string[] } | null;
   proposals?: HookProposal[];
-}
-
-export interface CodeBase {
-  key: string;
-  name: string;
-  revision: string | null;
-  pinned?: string | null;
-  location: string | null;
-  paths?: string[] | null;
-  scanned: string | null;
-  uses: { fact: number; subject: string; path: string; line?: number | null; use: string }[];
-}
-export interface Code {
-  code: CodeBase[];
-  coverage: { unread: string[]; excluded_used: { table: string; code: string[] }[] };
 }
 
 export interface Policy {

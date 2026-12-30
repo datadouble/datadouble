@@ -54,13 +54,12 @@ export function lastPart(table: string): string {
 
 /**
  * Patterns that would exclude the tables nobody writes to any more: tables
- * with no write since `cutoff` and no use in code (`used` holds the tables
- * some code base uses), grouped by a common prefix or suffix of their names,
+ * with no write since `cutoff`, grouped by a common prefix or suffix of their names,
  * such as `audit_*` or `*_bak`. A group is offered only when every table
  * its glob matches is one of them, and only for two tables or more.
  */
-export function deadPatterns(tables: MatchedTable[], used: Set<string>, cutoff: Date): DeadGroup[] {
-  const dead = tables.filter((table) => table.written !== null && new Date(table.written) < cutoff && !used.has(table.table) && table.disposition !== "exclude" && table.covered === null);
+export function deadPatterns(tables: MatchedTable[], cutoff: Date): DeadGroup[] {
+  const dead = tables.filter((table) => table.written !== null && new Date(table.written) < cutoff && table.disposition !== "exclude" && table.covered === null);
   const deadNames = new Set(dead.map((table) => table.table));
   const groups = new Map<string, MatchedTable[]>();
   for (const table of dead) {

@@ -43,11 +43,6 @@ export interface Context {
   decisions: Map<number, Decision>;
 }
 
-export interface CodeUses {
-  code: string;
-  files: { path: string; uses: { line: number | null; use: string }[] }[];
-}
-
 export type DecisionAction = "accept" | "reject" | "confirm";
 
 const FAKER_WORDS: Record<string, string> = {
@@ -128,7 +123,11 @@ export function describeChoice(choice: Choice, whole = true): string {
       return detail === null ? methodWords(choice.method) : `${methodWords(choice.method)} (${detail})`;
     }
     case "relations":
-      return choice.parent ? `refers to ${choice.parent}` : "refers to nothing";
+      return choice.parents?.length
+        ? `refers to ${choice.parents.map((each) => `${each.parent} when ${each.when}`).join(", or ")}`
+        : choice.parent
+          ? `refers to ${choice.parent}${choice.when ? ` when ${choice.when}` : ""}`
+          : "refers to nothing";
     case "time":
       return choice.column ? `time column ${choice.column}` : "no time column";
     case "sizes": {
@@ -351,12 +350,6 @@ export function describeEvent(event: SurveyEvent, context: Context | null = null
 /** A change in GET /changes, as My changes says it. */
 export function describeChange(change: Change): { text: string; note: string } {
   const subject = change.subject;
-  if (change.kind === "add_code") {
-    return { text: `Added the code base ${subject}`, note: "Undo takes it out again, with its uses" };
-  }
-  if (change.kind === "remove_code") {
-    return { text: `Removed the code base ${subject}`, note: "Undo puts it back, with its uses" };
-  }
   if (change.kind === "batch" && change.batch !== undefined) {
     const batch = change.batch;
     const parts = [
@@ -475,23 +468,6 @@ export function latestVerdict(facts: FactRecord[]): FactRecord<VerdictFact> | nu
   return found;
 }
 
-/** The code_use facts of a subject, by code base and then file, each with its lines and uses. */
-export function codeUses(facts: FactRecord[]): CodeUses[] {
-  const bases = new Map<string, Map<string, { line: number | null; use: string }[]>>();
-  for (const record of facts) {
-    const fact = record.fact;
-    if (record.contradicted || fact.fact !== "code_use") {
-      continue;
-    }
-    const base = bases.get(fact.code) ?? new Map<string, { line: number | null; use: string }[]>();
-    bases.set(fact.code, base);
-    const uses = base.get(fact.path) ?? [];
-    base.set(fact.path, uses);
-    uses.push({ line: fact.line ?? null, use: fact.use });
-  }
-  return [...bases].map(([code, paths]) => ({ code, files: [...paths].map(([path, uses]) => ({ path, uses })) }));
-}
-
 /**
  * What the page knows about a subject's events, facts and decisions, by
  * number, from GET /subjects/{key}, so it can say what a number refers to.
@@ -519,7 +495,8 @@ export function describeEvidence(item: Evidence, context: Context | null = null)
     return describeSeq(item.event, context);
   }
   if (item.code !== undefined) {
-    return { text: `${item.code} ${item.path}${item.line ? `:${item.line}` : ""}`, title: "" };
+    const [name, revision] = item.code.replace(/^code\//, "").split("@");
+    return { text: `${item.path}${item.line ? `:${item.line}` : ""} in ${name}${revision ? ` at ${revision}` : ""}`, title: item.code };
   }
   if (item.hook !== undefined) {
     return { text: `the hook statement ${item.hook}`, title: "" };

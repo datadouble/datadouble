@@ -148,15 +148,9 @@ a self-signed certificate, the fingerprint.
    Don't propose an `exclude.tables` or `structure_only` pattern over a table a
    person kept with rows, or a keep for a table such a pattern covers: the
    session refuses to accept either, naming the other (decision 261).
-8. **Use the code and the hooks.** `list_code_bases` lists the code bases a
-   person added, the uses the session's scan found in them, and their
-   `coverage`: kept tables no code uses, and excluded tables some code
-   uses, both worth a question. A scan reads plain SQL only; when you read
-   the code and find a use it missed, such as an ORM query, record it with
-   `record_code_uses`, citing the code base at its current revision, and
-   cite the fact in what you propose. `rescan_code` reads a code base again
-   after it moved. Only a person adds or removes one: ask them with
-   `ask_question` when the application's code isn't there.
+8. **Read the application's code and check the hooks.** Read the code when
+   you have the repository (see "Read the application's code" below). When
+   you don't, ask for it with `ask_question`.
    `list_hooks` shows how the session checked each hook of the specs
    (`docs/using/refine.md#hooks`). A hook that `writes_undeclared` or is
    `unanalyzed` is worth a question to a person; the judge model's reading
@@ -191,9 +185,7 @@ a self-signed certificate, the fingerprint.
    then say why. When a person decides a subject's channel, the session
    rejects every other open proposal on it, yours included, saying whether
    the person decided the same or otherwise: that rejection is the person's
-   answer, so don't propose the same choice again. Adding and removing a
-   code base are changes too (`add_code`, `remove_code`); when one is undone, the code base's uses
-   come or go with it, so read the subjects you cited them on again.
+   answer, so don't propose the same choice again.
 11. **Repeat** until `list_subjects` is empty or holds only proposals
     waiting for a person. Then tell the person what you proposed and what is
     waiting for them. Point them at the session's web view
@@ -204,6 +196,67 @@ a self-signed certificate, the fingerprint.
     there. `POST /assistant` acts for the signed-in person, not for you:
     never call it yourself, and never ask the person to run a plan on your
     behalf.
+
+## Read the application's code {#read-code}
+
+The session never sees the application's code. You do, if the person gives
+you the repository. It settles things the data can't: which tables are used,
+what a column is for, and which references the database doesn't declare.
+Read the code yourself. Don't copy it into the session.
+
+Ask the person which repositories use the database, since there is often more
+than one. Note the commit of each checkout (`git rev-parse HEAD`), and ask
+whether it is the one in production.
+
+**Find the references.** Subsetting copies the rows a row refers to only when
+it knows the reference, so a missing one leaves broken rows in a small copy.
+
+1. Read each subject's `reference` facts first. A `declared` one is a foreign
+   key the database holds, and needs no proposal.
+2. List every association the models declare. In Rails that is `belongs_to`,
+   `has_many`, `has_one` and `has_and_belongs_to_many`; Django has
+   `ForeignKey` and `GenericForeignKey`; other ORMs have their own. Many
+   models never name their table. Work it out the way the framework does,
+   from its naming rules, prefixes, table name overrides and inflections,
+   then check it with `list_subjects` or `get_subject`.
+3. Look for references no association declares: joins in hand-written SQL,
+   finders such as `find_by(account_id: ...)`, and columns named like a key.
+4. For a polymorphic association (`belongs_to :subject, polymorphic: true`,
+   or a pair such as `subject_type` and `subject_id`), find every model that
+   can be on the other side: each `has_many ..., as: :subject`, and each
+   place that assigns it. The type column holds what the framework writes,
+   usually the base class's full name, such as `Crm::Contact`. With
+   single-table inheritance several classes share a table, and one parent's
+   `when` lists all the names the code can store.
+5. Check each one against the data. `references` on the child column, with the
+   parents you expect, says how many sampled values match. For a polymorphic
+   one, a `count` on the child table with the `when` condition says whether
+   any row matches it, and a `count` with `NOT IN` all the types you found
+   says whether you missed one. `NOT IN` skips rows whose type is NULL, so count
+   those too.
+6. Propose one `relations` decision for each child column. A polymorphic
+   column takes all its parents in one choice: a second proposal competes
+   with the first.
+
+**Find what is used.** Search for each kept table by its name and its model.
+Ask about a kept table nothing seems to use. Never call it unused: another
+program may read it. A table the copy excludes and the code reads is worth a
+question too.
+
+**Find what a column is for.** Before proposing a handling, see where the
+column is written and where it is shown. Text the site publishes to everyone
+isn't treated like a private note.
+
+Cite what you read as `evidence`:
+`{"code": "code/web-app@4f2a1c9e0b7d", "path": "app/models/note.rb", "line": 3}`,
+with a short name for the repository and the commit you read. The name takes
+lowercase letters, digits, `.`, `_` and `-`. No tool registers it. When you come back to a survey, compare the commit its evidence
+cites with your checkout (`git diff 4f2a1c9e0b7d -- app/models`), and look
+again only at what changed.
+
+When you finish, tell the person which repositories, commits and directories
+you read, which models you couldn't tie to a table, and what you didn't read.
+A person can't tell a reference you ruled out from one you never saw.
 
 ## Grants and locks
 
@@ -269,7 +322,7 @@ A `choice` names its channel:
 | --- | --- | --- |
 | `disposition` | table, or a table pattern such as `pattern/tmp_*` | `{"channel": "disposition", "disposition": "keep"}`, or `structure_only`, or `exclude` |
 | `handling` | column, JSON path | `{"channel": "handling", "method": "fake", "rule": {"faker": "email"}}` |
-| `relations` | column | `{"channel": "relations", "parent": "crm.accounts.id"}`, optionally with `when`; no `parent` says it references nothing |
+| `relations` | column | `{"channel": "relations", "parent": "crm.accounts.id"}`, optionally with `when`; for a polymorphic column, `{"channel": "relations", "parents": [{"parent": "crm.contacts.id", "when": "subject_type = 'Contact'"}, {"parent": "crm.leads.id", "when": "subject_type = 'Lead'"}]}`, all of them in one choice; neither says it references nothing |
 | `sizes` | size, such as `size/qa` | `{"channel": "sizes", "seeds": {"crm.contacts": "created_at >= :as_of - INTERVAL 90 DAY"}}`, optionally with `extends` and `follow` edges (`["crm.contacts -> crm.activities.contact_id"]`) |
 | `time` | table | `{"channel": "time", "column": "signed_up_at"}`, the column seeded sizes select its rows by; no `column` says it has none |
 | `policy` | policy, such as `policy/staff-names` | `{"channel": "policy", "statement": "...", "selector": {...}, "decides": {...}}` (next section) |

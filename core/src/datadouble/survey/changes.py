@@ -20,16 +20,12 @@ each carrying ``undoes``, the change's number:
 - a supersession: the decision accepted again, as it was;
 - a confirmation: ``decision.unconfirmed``;
 - a batch, a person's acceptance of what waits inside a scope: the undo of
-  each acceptance, confirmation and keep in it, all at once;
-- an addition of a code base: ``code.removed``, and its uses contradicted;
-- a removal of a code base: ``code.added`` at the revision it left, with the
-  uses it had observed again.
+  each acceptance, confirmation and keep in it, all at once.
 
 A change can't be undone once it has been, nor while a later change on the
-same subject and channel, or the same code base, stands: that one is undone
-first. A batch is undone whole or not at all. Accepting a
-decision that was already accepted, to reaffirm it or review a session's
-acceptance, can't be undone.
+same subject and channel stands: that one is undone first. A batch is undone
+whole or not at all. Accepting a decision that was already accepted, to
+reaffirm it or review a session's acceptance, can't be undone.
 """
 
 import dataclasses
@@ -38,15 +34,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
-from datadouble.survey.keys import CodeKey, SizeKey, SubjectKey
+from datadouble.survey.keys import SizeKey, SubjectKey
 from datadouble.survey.model import (
     Actor,
     ActorKind,
     Batch,
     Channel,
-    CodeAdded,
-    CodeRemoved,
-    CodeUseFact,
     DecisionAccepted,
     DecisionConfirmed,
     DecisionProposed,
@@ -57,7 +50,6 @@ from datadouble.survey.model import (
     DecisionUnconfirmed,
     Event,
     EventEvidence,
-    FactObserved,
     SizesChoice,
     when,
 )
@@ -73,9 +65,6 @@ class ChangeKind(StrEnum):
     REJECT = "reject"
     SUPERSEDE = "supersede"
     CONFIRM = "confirm"
-    ADD_CODE = "add_code"
-    """Added a code base, with the uses a scan of it found."""
-    REMOVE_CODE = "remove_code"
     BATCH = "batch"
     """Accepted proposals, confirmed decisions and kept undecided subjects inside a scope."""
 
@@ -85,8 +74,6 @@ _BEFORE = {
     ChangeKind.REJECT: "proposed",
     ChangeKind.SUPERSEDE: "accepted",
     ChangeKind.CONFIRM: "adopted",
-    ChangeKind.ADD_CODE: "absent",
-    ChangeKind.REMOVE_CODE: "present",
     ChangeKind.BATCH: "waiting",
 }
 
@@ -101,7 +88,7 @@ class Change:
     actor: Actor
     at: dt.datetime
     decision: int | None
-    """The decision it acted on: for a change, the new one; None for a code base's change."""
+    """The decision it acted on: for a change, the new one; None for a batch."""
     replaced: int | None
     """For a change, the decision it superseded, if the subject had one."""
     events: tuple[int, ...]
@@ -109,8 +96,6 @@ class Change:
     """The first event of its undo, once it is undone."""
     again: bool = False
     """For an acceptance, whether the decision was already accepted before it."""
-    code: CodeKey | None = None
-    """For a code base's change, the code base at the revision it added or removed."""
     unreviewed: bool = False
     """For a confirmation, whether it confirmed a decision a session or an agent accepted."""
     batch: Batch | None = None
@@ -140,13 +125,7 @@ def _batch(event: Event) -> Batch | None:
 def _undoes(event: Event) -> int | None:
     """The change an undo's event undoes; None for any other event."""
     if isinstance(
-        event,
-        DecisionAccepted
-        | DecisionSuperseded
-        | DecisionUnconfirmed
-        | DecisionReopened
-        | CodeAdded
-        | CodeRemoved,
+        event, DecisionAccepted | DecisionSuperseded | DecisionUnconfirmed | DecisionReopened
     ):
         return event.undoes
     return None
@@ -259,8 +238,6 @@ def _one(
             kind = ChangeKind.SUPERSEDE
         case DecisionConfirmed():
             return _confirmation(state, event)
-        case CodeAdded(subject=CodeKey() as code) | CodeRemoved(subject=CodeKey() as code):
-            return _coded(event, code, events, after)
         case _:
             return None
     return Change(event.seq, kind, actor, at, event.decision, None, (event.seq,))
@@ -299,27 +276,6 @@ def _changed(proposed: DecisionProposed, events: Sequence[Event], after: int) ->
     return Change(seq, ChangeKind.CHANGE, actor, proposed.at, seq, replaced, written)
 
 
-def _coded(
-    event: CodeAdded | CodeRemoved, key: CodeKey, events: Sequence[Event], after: int
-) -> Change:
-    """A code base's addition with the uses its scan found, or its removal."""
-    written = [event.seq]
-    if isinstance(event, CodeAdded):
-        for found in events[after:]:
-            if not (
-                isinstance(found, FactObserved)
-                and isinstance(found.fact, CodeUseFact)
-                and found.fact.code == key
-                and found.actor == event.actor
-            ):
-                break
-            written.append(found.seq)
-        kind = ChangeKind.ADD_CODE
-    else:
-        kind = ChangeKind.REMOVE_CODE
-    return Change(event.seq, kind, event.actor, event.at, None, None, tuple(written), code=key)
-
-
 def extending(state: State, name: str) -> list[str]:
     """The sizes whose accepted decision extends size ``name``."""
     return [
@@ -329,25 +285,19 @@ def extending(state: State, name: str) -> list[str]:
     ]
 
 
-def slot(state: State, change: Change) -> tuple[SubjectKey, Channel | None]:
-    """The subject and channel a change is about, by the subject's current name.
-
-    A code base's change is about the code base at the revision it added or
-    removed, on no channel.
-    """
-    if change.code is not None:
-        return change.code, None
+def slot(state: State, change: Change) -> tuple[SubjectKey, Channel]:
+    """The subject and channel a change is about, by the subject's current name."""
     record = state.decisions[_decided(change)]
     return record.subject, record.channel
 
 
 def _decided(change: Change) -> int:
-    """The decision a change acted on; only a code base's change has none, and asks for none."""
+    """The decision a change acted on; only a batch has none, and asks for none."""
     return change.id if change.decision is None else change.decision
 
 
 def _same(state: State, one: Change, other: Change) -> bool:
-    """Whether two changes are on one subject and channel, or one code base.
+    """Whether two changes are on one subject and channel.
 
     A batch is on every subject and channel its items are.
     """
@@ -357,8 +307,6 @@ def _same(state: State, one: Change, other: Change) -> bool:
             for mine in one.items or (one,)
             for theirs in other.items or (other,)
         )
-    if one.code is not None or other.code is not None:
-        return one.code is not None and other.code is not None and one.code.name == other.code.name
     return slot(state, one) == slot(state, other)
 
 
@@ -380,17 +328,10 @@ def why_not(state: State, change: Change, found: Sequence[Change]) -> str | None
         if later.id > change.id and later.undone is None and _same(state, change, later):
             mine = next(each for each in change.items or (change,) if _same(state, each, later))
             subject, channel = slot(state, mine)
-            where = (
-                f"code base {subject.name}"
-                if isinstance(subject, CodeKey)
-                else f"{subject} {channel}"
-            )
             return (
-                f"a later change on {where}, by {later.actor.id} at {when(later.at)},"
+                f"a later change on {subject} {channel}, by {later.actor.id} at {when(later.at)},"
                 " came after it; undo that first"
             )
-    if change.code is not None:
-        return _code_drifted(state, change, change.code)
     for each in change.items:
         problem = _decision_drifted(state, each)
         if problem is not None:
@@ -410,16 +351,6 @@ def _decision_drifted(state: State, change: Change) -> str | None:
         subject = record.subject
         if isinstance(subject, SizeKey) and (sizes := extending(state, subject.name)):
             return f"{', '.join(sizes)} extends {subject}; remove or change it first"
-    return None
-
-
-def _code_drifted(state: State, change: Change, code: CodeKey) -> str | None:
-    """Why a code base's change can't be undone as the survey stands, or None."""
-    current = state.code.get(code.name)
-    if change.kind is ChangeKind.ADD_CODE and current is None:
-        return f"code base {code.name} is no longer in the survey"
-    if change.kind is ChangeKind.REMOVE_CODE and current is not None:
-        return f"code base {code.name} is in the survey again, at {current}"
     return None
 
 
@@ -453,7 +384,6 @@ def undoing(
 
     A batch's undo undoes each of its items, every event naming the batch.
     ``undoes`` is the change the events name, when it isn't ``change`` itself.
-    A code base's change is undone by the session, which scans and records its uses.
     """
     if change.items:
         return [

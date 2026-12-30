@@ -112,7 +112,6 @@ The survey as a whole:
 | `unresolved` | How many decisions are `proposed`, `stale`, `unreviewed` and `adopted`, and how many `questions` are open. |
 | `questions` | The open questions about the survey as a whole, such as which sizes to keep, each as `GET /subjects/{key}` gives a subject's. |
 | `subjects` | How many subjects have history. |
-| `code` | Each code base's current revision. |
 | `rendered` | Each spec's last `spec.rendered` event and digest. |
 | `inquiries` | The inquiries still running. |
 | `claims` | Every live [work claim](#claims), as `GET /claims` lists them. |
@@ -329,19 +328,6 @@ it. `judge` is the judge model's reading of an `unanalyzed` hook: its
 the model thinks the script rewrites, or `failed`; `model` names the model.
 `judge` is `null` for a hook the model hasn't been asked about.
 
-### `GET /code` {#get-code}
-
-Every [code base](refine.md#code) and its live uses:
-
-```json
-{"code": [{"name": "web-app", "key": "code/web-app@4f2a1c9e0b7d", "revision": "4f2a1c9e0b7d", "pinned": "commit", "location": "https://git.example.com/shop/web-app.git", "ref": "main", "paths": ["app/", "!spec/"], "credentials": "WEB_APP_GIT_TOKEN", "added": 31, "scanned": "2026-12-11T09:14:03+00:00", "uses": [{"fact": 33, "subject": "crm.contacts.email", "path": "app/models/contact.rb", "line": 12, "use": "read"}]}], "coverage": {"unread": ["crm.audit_log"], "excluded_used": [{"table": "crm.sessions", "code": ["web-app"]}]}}
-```
-
-`credentials` is the name of the variable that holds the token, never the
-token. `coverage.unread` lists the kept tables no code base uses, and
-`coverage.excluded_used` the excluded tables some code base uses. Both are
-empty while the survey has no code base.
-
 ### `GET /core` {#get-core}
 
 The [core-table ranking](survey.md#sizes), and each way to seed a size from
@@ -421,10 +407,6 @@ optional where the body column says so; everywhere else it is required.
 | `POST /questions/{id}/withdraw` | | `question.withdrawn` | the question's subject, or the survey |
 | `POST /inquiries` | `subject`, `inquiry`, and the kind's parameters | `inquiry.asked` | the subject |
 | `POST /budgets` | optional `holder` and `budget` | `budget.set` | the survey |
-| `POST /code` | `name`, `location`, optional `ref`, `paths` and `credentials` | `code.added`, then a fact for each use the scan found | the code key it gets, `code/{name}@{revision}`, so 0 for a new one |
-| `POST /code/{name}/rescan` | | `code.updated`, the new uses, and contradictions of the old ones, or nothing | the code key |
-| `POST /code/{name}/remove` | | `code.removed`, then contradictions of every use | the code key |
-| `POST /code/uses` | `subject` (the code key at its current revision), `uses` | a fact for each use | the code key |
 | `POST /close` | | `session.closed` | the survey |
 | `POST /changes` | `subject`, `choice`, optional `reasoning`, `rests_on` and `evidence` | `decision.proposed`, `decision.superseded` if the subject had a decision, `decision.accepted`, and for a person, `decision.rejected` for each other open proposal on its channel | the subject |
 | `POST /changes/{id}/undo` | optional `reasoning` | the events that put back what change `id` replaced | the change's subject |
@@ -434,10 +416,10 @@ optional where the body column says so; everywhere else it is required.
 | `POST /patterns/remove` | `glob`, optional `reasoning` | `decision.superseded`, and a `question.asked` on each table the pattern leaves with no disposition | the pattern |
 
 A contributor may propose, amend, ask, answer, withdraw, inquire, claim and
-release subjects, rescan code bases, record code uses, render and ask the assistant. Accepting, rejecting, superseding,
+release subjects, render and ask the assistant. Accepting, rejecting, superseding,
 confirming and changing a decision, adding or removing a size or a table
 pattern, and undoing one's own change take a decider's role at the subject.
-Setting a budget, adding or removing a code base, and closing take the
+Setting a budget and closing take the
 owner's role. An agent may accept a
 decision of a kind an owner's grant names, within the grant's subjects
 ([agents' grants](#post-grants-agents)), and never does the rest. A question
@@ -561,16 +543,15 @@ The changes the caller made in the open session, newest first. With
 `everyone=true`, every person's. A change is one request in which a person
 decided something: `change` (a `POST /changes`, size or pattern added),
 `accept`, `reject`, `supersede` (or a size or pattern removed), `confirm`,
-`add_code` and `remove_code`, a code base added or removed, and `batch`, a
-[`POST /accept`](#post-accept). The session
+and `batch`, a [`POST /accept`](#post-accept). The session
 reads them from the log, so a restart keeps them.
 
 | Field | Holds |
 | --- | --- |
 | `id` | The change's number: the sequence number of its first event. |
 | `kind`, `actor`, `at` | What the change did, who made it and when. |
-| `subject`, `channel`, `decision`, `choice` | The decision it acted on, and that decision's choice. For a change, the new decision. A code base's change has the code base at the revision it added or removed as its `subject`, and null for the rest. |
-| `before` | What there was before: `unresolved`, `proposed`, `accepted`, `adopted` or `unreviewed`; for a code base, `absent` or `present`; for a batch, `waiting`. |
+| `subject`, `channel`, `decision`, `choice` | The decision it acted on, and that decision's choice. For a change, the new decision. |
+| `before` | What there was before: `unresolved`, `proposed`, `accepted`, `adopted` or `unreviewed`; for a batch, `waiting`. |
 | `replaced` | For a change that replaced a decision, that decision's id and choice; otherwise null. |
 | `events` | The sequence numbers of the events it wrote. |
 | `undone_by` | The first event of its undo, once it is undone; otherwise null. |
@@ -590,8 +571,6 @@ carrying `undoes`, the change's number, that put back what was there:
 | a supersession | `decision.accepted`, which makes the decision current again |
 | a confirmation | `decision.unconfirmed`, so the decision reads as `adopted`, or `unreviewed`, again |
 | a batch | the undo of each acceptance, confirmation and keep in it, all at once |
-| a code base added | `code.removed`, with its uses contradicted and its clone deleted, as `POST /code/{name}/remove` does |
-| a code base removed | `code.added` at the revision it left, read from where it was before, and each use the removal contradicted observed again |
 
 A decision accepted again by an undo comes back as it was: whoever accepted
 it, adopted or reviewed, confirmed or not. Only the person who made a
@@ -607,13 +586,6 @@ nothing to put back. A batch is undone whole: its undo checks no
 `if_version`, since it is about many subjects, and is refused instead while
 anything in it has moved on.
 
-A code base's change is undone by an owner only, as only an owner makes
-one; locks don't bind it. A later change to the same code base blocks it,
-as does the code base having left the survey, or come back, some other way.
-A code base put back is at the revision it left, not the newest one: rescan
-it to move it on. A decision its removal flagged stale stays flagged, since
-the uses observed again are new facts; accept it again once you've looked.
-
 ### `GET /patterns/preview?glob=GLOB` {#get-pattern-preview}
 
 The survey's tables a table pattern would match, as a person types it,
@@ -626,25 +598,7 @@ its columns, or a person accepted keeping it. `kept_by_name` lists those
 tables, since a pattern that excludes one takes it out of the copy all the
 same. A glob that isn't a table pattern, such as a plain name, is refused.
 
-### Code bases and closing {#code-and-close}
-
-`POST /code` adds a [code base](refine.md#code) and scans it before it
-answers, so it takes as long as a clone. Its `location` is a git URL or a
-directory on the session's server, and `credentials` names an environment
-variable on the server that holds a token for an HTTPS URL. A location the
-session can't read safely, a ref the repository doesn't have, or a git that
-fails answers `422` and writes nothing. A name already in the survey is
-refused: rescan it, or remove it first.
-
-`POST /code/{name}/rescan` answers like any write when the revision moved.
-When it didn't, it writes nothing and answers `{"event": null, "also": [],
-"version": V, "key": "code/web-app@4f2a1c9e0b7d"}`. A code base an agent
-recorded by revision alone has no location, so it can't be rescanned.
-
-Each of `POST /code/uses`'s `uses` is a place in the code that uses a table,
-column or JSON path:
-`{"subject": "crm.contacts.email", "path": "app/models/contact.rb", "line": 12, "use": "read"}`.
-The session writes each use as a `code_use` fact.
+### Closing {#close}
 
 `POST /close` ends the session. Only a person can close it, and the process
 exits once it answers. Since nothing can pull the survey after that,

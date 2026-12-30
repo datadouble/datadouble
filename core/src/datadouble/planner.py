@@ -185,8 +185,8 @@ class Capabilities(BaseModel):
     """Whether ``before_load`` and ``after_transform`` hooks can run."""
     sql_dialect: str | None = None
     """The SQL dialect the engine speaks, as sqlglot names it, such as ``postgres``: what
-    a refine session reads hooks and code bases' queries in. None for an engine whose
-    hooks and queries aren't SQL, which sqlglot's own dialect then reads."""
+    a refine session reads hooks in. None for an engine whose hooks aren't SQL, which
+    sqlglot's own dialect then reads."""
     containers: bool = True
     """Whether the engine runs software in containers, so a build needs the
     spec's ``runtime``. Without, a spec may leave ``runtime`` out."""

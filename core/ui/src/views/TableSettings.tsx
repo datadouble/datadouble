@@ -16,7 +16,7 @@ import { Banner, Field } from "../parts/common.tsx";
 import { SidePanel } from "../parts/layout.tsx";
 import { choose, reject } from "../session/actions.ts";
 import { type Store, useSeen, useStore } from "../session/store.ts";
-import { type PanelFrame, UsedByCode } from "./ColumnSettings.tsx";
+import { type PanelFrame } from "./ColumnSettings.tsx";
 import { heldFrom, Moved, Notices, nowSays } from "./Notices.tsx";
 import { Why } from "./Review.tsx";
 
@@ -314,7 +314,6 @@ function TableForm({ table, frame, onOpen, onRestart }: TableProps & { onRestart
         <h3>About this table</h3>
         <span className="muted code">{key}</span>
         {table.summary?.source ? <span className="muted">Source: {table.summary.source}</span> : null}
-        {detail ? <UsedByCode detail={detail} /> : null}
       </section>
     </SidePanel>
   );

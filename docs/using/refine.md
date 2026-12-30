@@ -185,9 +185,9 @@ A token carries one of three roles:
 
 | Role | May |
 | --- | --- |
-| `owner` | Everything: read, propose, ask and answer, run inquiries, add and remove code bases, decide, undo anyone's change, change what a lock holds, grant roles and agents' rights, set budgets, close the session, and issue, list and revoke tokens. |
+| `owner` | Everything: read, propose, ask and answer, run inquiries, decide, undo anyone's change, change what a lock holds, grant roles and agents' rights, set budgets, close the session, and issue, list and revoke tokens. |
 | `decider` | What a contributor may, and also accept, reject, supersede, change and confirm decisions, add and remove sizes and table patterns, undo their own changes, answer questions addressed to deciders, and place locks. |
-| `contributor` | Read, propose and amend decisions, ask, answer and withdraw questions, run inquiries, rescan code bases and record the uses a scan missed, and preview the specs. |
+| `contributor` | Read, propose and amend decisions, ask, answer and withdraw questions, run inquiries, and preview the specs. |
 
 An agent's token is always a contributor's: agents propose, and people
 decide, unless an owner lets an agent accept some kinds of decision
@@ -482,9 +482,7 @@ it is kept.
 A table that failed waits for the next start, as before. The pass reads the
 sources' catalogs and the spec files' hooks once, when the session starts,
 since neither changes while it runs; a restart reads both again, so a
-column a changed hook no longer rewrites is judged then. A [code
-base](#code) is evidence for people and agents, not for the pass, so adding
-or removing one doesn't make it look again.
+column a changed hook no longer rewrites is judged then.
 
 ### Hand edits between sessions {#hand-edits}
 
@@ -855,9 +853,7 @@ acceptance or a rejection of a proposal leaves it a proposal again, and a
 confirmation is taken back. Only
 the person who made a change, while they still decide at its subject, or the
 session's owner, can undo it, and a [lock](#locks) binds an undo as it binds
-the change. Adding and removing a [code base](#code) are changes too, which
-only an owner undoes: undoing an addition removes the code base, and
-undoing a removal puts it back at the revision it left, with its uses. A
+the change. A
 later change on the same subject blocks the undo until it is undone itself, and
 so does the session moving the decision on in the meantime, such as its
 judge pass superseding it. Accepting a decision that was already accepted,
@@ -929,67 +925,52 @@ database's name. Only a person accepts a batch. An agent may preview one
 (`dry_run`, or the `preview_batch` tool) and tell a person what it holds,
 as it may with a policy.
 
-## Code bases {#code}
+## What the application's code says {#code}
 
-Which tables and columns the application uses is the best evidence for what
-to keep. A **code base** is a repository whose code uses the source, read
-at one revision. An owner adds one with `POST /code`, giving it a name and
-a location:
+Some of what a copy needs is written only in the application's code: which
+tables it uses, what a column is for, and which table a reference points to
+when the database declares no foreign key. The session doesn't read that code.
+A coding agent does, on the machine where the code is checked out. It
+proposes what it finds through the [MCP server](#mcp) or the API, and a person
+decides. The `datadouble-refine` [skill](../agent-skills.md) tells an agent
+what to look for.
 
-- a git URL, `https://`, `ssh://`, `git://`, `file://` or `git@host:path`,
-  with an optional `ref`, a branch, tag or commit; or
-- a directory on the session's server, such as a checkout someone keeps up
-  to date.
+**An agent cites the code it read.** Each entry in a proposal's or question's
+`evidence` can name a place in a repository:
 
-`paths` narrows what is read to some directories, and a leading `!` leaves
-one out: `["app/", "lib/", "!spec/"]`. Each entry is a directory prefix or a
-glob.
+```json
+{"code": "code/web-app@4f2a1c9e0b7d", "path": "app/models/note.rb", "line": 3}
+```
 
-The session reads the code itself. It clones a URL into its state
-directory, once, and fetches it again on each rescan, so it needs `git` on
-its server and its server needs to reach the repository. A directory that
-is a git checkout is read at its commit, from git, so edits not yet committed
-aren't read. A directory that isn't one is read as its files are, and its
-revision is a hash of them. Files over 1 MiB, binary files and symbolic links
-are skipped.
+`web-app` is a name the agent gives the repository, and `4f2a1c9e0b7d` is the
+commit it read. Nobody registers the repository first. The session can't check
+the citation, so a reviewer opens the file at that commit when it matters. The
+web view shows it under **Why**.
 
-A private repository over HTTPS needs a token. Put the token in an
-environment variable on the session's server, and name the variable in
-`credentials`, as in `"credentials": "WEB_APP_GIT_TOKEN"`. The session hands
-the token to git as a password when git asks for one, and never writes it to
-the survey, to its clone's configuration, or to any answer. The survey
-records only the variable's name. A URL that holds a user name or token
-itself is refused, and so are credentials for an `ssh://` URL, which uses
-the server's own ssh setup.
+**A column that refers to one of several tables names them all.** A
+polymorphic reference stores the parent's type in one column and its key in
+another. For example, `crm.notes.subject_id` holds a contact's id when
+`subject_type` is `Contact`, and a lead's id when it is `Lead`. That is one
+`relations` decision on `subject_id`, with a `when` condition for each parent:
 
-A scan reads every `.sql` file whole, and in other files every string
-literal, heredoc and template string that reads like SQL, with its
-placeholders taken as values. The parser then finds the tables and columns
-each statement uses, and how: `read`, `write`, `filter` or `join`. The
-session records a `code_use` fact for each one on a table or column the
-survey knows, citing the file and line. Use of a column the query doesn't
-qualify, in a statement that reads more than one table, is taken to be use
-of the column in whichever of those tables has it.
+```json
+{
+  "channel": "relations",
+  "parents": [
+    {"parent": "crm.contacts.id", "when": "subject_type = 'Contact'"},
+    {"parent": "crm.leads.id", "when": "subject_type = 'Lead'"}
+  ]
+}
+```
 
-`POST /code/{name}/rescan` reads the code base again. When the revision
-hasn't changed, nothing is written. When it has, the session writes
-`code.updated` and the new uses, and contradicts each use the new revision
-no longer has. A decision that rests on a contradicted use is flagged
-stale, as any other. `POST /code/{name}/remove` takes a code base out of
-the survey, contradicts all its uses and deletes its clone. Adding,
-rescanning and removing run git and read the server's files, so adding and
-removing are for owners only; rescanning reads only what an owner already
-added, so contributors may rescan.
+It renders as one entry of [`subset.virtual_fks`](../subsetting.md) for each
+parent. A reference to one table has a `parent`, and a `when` only if some
+rows don't refer to it.
 
-A scan misses what isn't plain SQL, such as an ORM's queries. An agent
-that reads the code records those uses with `POST /code/uses`, citing the
-code base at its current revision.
+A survey made with an earlier version may hold code bases a session scanned.
+It opens as before, and its history keeps them. Its decisions can still cite
+their uses, but nothing scans them again.
 
-`GET /code` lists each code base with its revision, what pins it (`commit`
-or `files`), its location, ref, paths, the name of its credentials
-variable, when it was last scanned and its live uses. Its `coverage` lists
-the kept tables no code base uses, which may not be needed, and the
-excluded tables some code base uses, which the application may need.
 ## Policies {#policies}
 
 Stale flags keep one decision honest when its ground moves. Many decisions
@@ -1086,7 +1067,7 @@ specs/
 `state.json` says what the log says now, for people reading the repository
 and for reviewing a diff, since a diff of the log only shows new lines at
 its end. It holds the header, the last event and the hash of its line, the
-open session, how much is unresolved, code revisions and renderings, the
+open session, how much is unresolved, renderings, the
 open questions about the survey as a whole, and for each subject its facts
 that aren't contradicted, its proposed and accepted decisions, and its open
 questions. Its keys are sorted and its lists are in log order, so the same
@@ -1282,8 +1263,6 @@ count:
   decision, an open question or an acceptance no person has reviewed. Sizes also
   counts the open questions about the survey as a whole, which stand at its top.
 - On Sources it is the sources with a connection variable that isn't set.
-- On Code it is the code bases that wait, plus the tables that aren't copied
-  but some code uses.
 - On Hooks it is the hooks that write columns they don't declare or whose
   statements could be rules.
 - On My changes it is the changes you can still undo.
@@ -1535,17 +1514,10 @@ decision on the table, and the ways to seed use it from then on.
 matches and their newest write. While you type a new glob, it lists the tables
 it would match, exactly as a build matches them, each with its newest write,
 and warns about tables a spec keeps by name. It also looks for groups of tables
-with no write in a number of days and no use in any code base, and offers to
-suggest a pattern for each.
+with no write in a number of days, and offers to suggest a pattern for each.
+Check first that the application no longer uses them.
 
-### Code and hooks {#web-code}
-
-**Code** lists the code bases the survey has read, each with its revision, its
-paths, how many uses a scan found and when, with **Rescan**. Below them are the
-tables that are copied but no code reads, and those that aren't copied but some
-code uses. An owner can add a code base: a git URL or a directory on the
-session's server, a ref, its paths, and the name of a server variable holding a
-token, never the token.
+### Hooks {#web-hooks}
 
 **Hooks** lists the spec's hooks in the order a build runs them, read-only:
 each one's SQL, the columns it says it rewrites, and whether a SQL parser found
@@ -1670,10 +1642,7 @@ The server has one tool per thing a contributor may do:
 | `list_changes` | `GET /changes?everyone=true` |
 | `preview_pattern` | `GET /patterns/preview?glob=GLOB` |
 | `list_hooks` | `GET /hooks` |
-| `list_code_bases` | `GET /code` |
 | `list_core_tables` | `GET /core` |
-| `record_code_uses` | `POST /code/uses` |
-| `rescan_code` | `POST /code/{name}/rescan` |
 
 Each tool returns the API's JSON as it is, and each write takes
 `reasoning` and `if_version` as the API does. A few things about it aren't
@@ -1683,9 +1652,7 @@ obvious:
   decision, to undo a change, or to close the session.** Agents propose and
   people decide, whatever token the server holds. A person accepts in their
   own tools or through the API. An agent can still read people's changes,
-  to see what was changed or taken back before it proposes again. Nor has
-  it one to add or remove a code base, which reads files on the session's
-  server: an owner does that.
+  to see what was changed or taken back before it proposes again.
 - **It acts with its token's role only.** The session decides what the
   token may do, as for any other client, and each tool's error says when it
   refused.
@@ -1762,8 +1729,7 @@ yet:
   channel.
 - A row preview shows at most the 50 rows the session samples at once, five
   at a time. Asking again takes a new sample.
-- Sources are not decisions, and a rescan isn't a change: moving a code
-  base to a new revision can't be undone, though adding or removing one can.
+- Sources are not decisions.
 - An inquiry's whole answer is kept in memory only. After a restart, its facts
   are in the survey but the answer itself is gone. So is the time of the last
   pull.

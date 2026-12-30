@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 
 import { createHash } from "node:crypto";
-import { copyHint, neighbours, policyKey, policyOf, referencesIn, sha256, startsFrom, tablePolicy } from "./model.js";
+import { copyHint, describeChoice, neighbours, policyKey, policyOf, referencesIn, sha256, startsFrom, tablePolicy } from "./model.js";
 
 const found = (seq, subject, fact) => ({ seq, type: "fact.observed", subject, fact: { fact: "reference", ...fact } });
 const pairs = (events) => referencesIn(events).references.map((each) => `${each.child} > ${each.parent}${each.declared ? " declared" : ""}`);
@@ -48,6 +48,15 @@ test("a person's decision about a reference wins over what the survey found", ()
   assert.deepEqual(pairs([...accepted, { seq: 4, type: "decision.superseded", decision: 2 }]), ["s.a.b_id > s.b.id declared"]);
   const nothing = [events[0], { seq: 2, type: "decision.proposed", subject: "s.a.b_id", choice: { channel: "relations" } }, { seq: 3, type: "decision.accepted", decision: 2 }];
   assert.deepEqual(pairs(nothing), []);
+});
+
+test("a polymorphic column refers to each of its tables", () => {
+  const parents = [{ parent: "s.b.id", when: "kind = 'B'" }, { parent: "s.c.id", when: "kind = 'C'" }];
+  const events = [{ seq: 1, type: "decision.proposed", subject: "s.a.about_id", choice: { channel: "relations", parents } }, { seq: 2, type: "decision.accepted", decision: 1 }];
+  assert.deepEqual(pairs(events), ["s.a.about_id > s.b.id declared", "s.a.about_id > s.c.id declared"]);
+  const one = [{ ...events[0], choice: { channel: "relations", parent: "s.b.id", parents: [] } }, events[1]];
+  assert.deepEqual(pairs(one), ["s.a.about_id > s.b.id declared"]);
+  assert.equal(describeChoice({ channel: "relations", parents }), "refers to s.b.id when kind = 'B', or s.c.id when kind = 'C'");
 });
 
 test("a rename carries a table's references with it, on both sides", () => {

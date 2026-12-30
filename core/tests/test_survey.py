@@ -40,6 +40,7 @@ from datadouble.survey.model import (
     Choice,
     CodeAdded,
     CodeEvidence,
+    CodeRemoved,
     CodeUpdated,
     CodeUse,
     CodeUseFact,
@@ -1024,9 +1025,13 @@ def test_code_bases_move_from_revision_to_revision(survey: Survey) -> None:
         (CodeUpdated(actor=ANA, subject=newer, previous="9b3e77"), "can't move from 9b3e77"),
         (CodeUpdated(actor=ANA, subject=WEB, previous="1111"), "can't move from 1111"),
         (CodeAdded(actor=ANA, subject=CONTACTS), "is about a code base, not crm.contacts"),
+        (CodeRemoved(actor=ANA, subject=WEB), "at 9b3e77, not at 4f2a1c"),
+        (CodeRemoved(actor=ANA, subject=CodeKey("jobs", "1")), "is not in the survey, not at 1"),
     ):
         with pytest.raises(RefusedError, match=message):
             survey.append(event)
+    survey.append(CodeRemoved(actor=ANA, subject=newer))
+    assert survey.state.code == {}
 
 
 def test_evidence_points_at_what_the_survey_knows(survey: Survey) -> None:
@@ -1049,14 +1054,9 @@ def test_evidence_points_at_what_the_survey_knows(survey: Survey) -> None:
     assert len(survey.state.decisions[survey.state.seq].evidence) == 3
     with pytest.raises(RefusedError, match="cites an event that isn't in the log yet"):
         survey.append(QuestionAsked(actor=ANA, question="?", evidence=(EventEvidence(event=90),)))
-    with pytest.raises(RefusedError, match="cites code/other@1"):
-        survey.append(
-            QuestionAsked(
-                actor=ANA,
-                question="?",
-                evidence=(CodeEvidence(code=CodeKey("other", "1"), path="x"),),
-            )
-        )
+    # An agent cites code it read itself, which the survey never heard of.
+    evidence = (CodeEvidence(code=CodeKey("other", "1"), path="x"),)
+    survey.append(QuestionAsked(actor=ANA, question="?", evidence=evidence))
 
 
 def test_renders_are_recorded_per_spec(survey: Survey) -> None:

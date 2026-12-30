@@ -81,10 +81,7 @@ from datadouble.survey.model import (
     ActorKind,
     Batch,
     Channel,
-    CodeUseFact,
     DecisionStatus,
-    Disposition,
-    DispositionChoice,
     Event,
     HookEvidence,
     KeyContext,
@@ -98,7 +95,6 @@ from datadouble.survey.render import RenderError, SpecFileError
 from datadouble.survey.session import (
     SURVEY_ACTOR,
     AcceptBatch,
-    AddCode,
     AddPattern,
     AddSize,
     Amend,
@@ -119,13 +115,11 @@ from datadouble.survey.session import (
     Pull,
     QueueFullError,
     ReadingKey,
-    RecordUses,
     Refine,
     ReleaseClaim,
     RemovePattern,
     RemoveSize,
     Reply,
-    Rescanned,
     SessionError,
     SetBudget,
     SourceUnreachableError,
@@ -652,7 +646,7 @@ def state_document(state: State, last: str) -> bytes:
     """``state.json``: what a survey's log says now, for readers and diffs.
 
     It holds the header, the last event and the hash of its line (``last``),
-    the open session, the counts of what is unresolved, code revisions and
+    the open session, the counts of what is unresolved, the
     renderings, and for each subject its facts that aren't contradicted, its
     proposed and accepted decisions, and its open questions. Keys are sorted
     and lists are in log order, so the same log always gives the same bytes.
@@ -683,7 +677,6 @@ def state_document(state: State, last: str) -> bytes:
             "unreviewed": unresolved.unreviewed,
             "adopted": unresolved.adopted,
         },
-        "code": dict(sorted(state.code.items())),
         "rendered": {
             str(name): {"event": event.seq, "digest": event.digest}
             for name, event in state.rendered.items()
@@ -772,70 +765,6 @@ def _hook_state(state: State, statement: str, column: ColumnKey) -> str:
         for seq in (() if found is None else found.decisions)
     )
     return "open" if waiting else "kept"
-
-
-def _code_bases(state: State, *, case_sensitive: bool) -> JsonValue:
-    """Every code base, its live uses, and the tables whose disposition its uses question."""
-    uses: dict[str, list[JsonValue]] = {name: [] for name in state.bases}
-    used: dict[TableKey | None, set[str]] = {}
-    for record in state.facts.values():
-        fact = record.fact
-        # A removed code base's uses are all contradicted, so every live use's base is here.
-        if not isinstance(fact, CodeUseFact) or record.contradicted is not None:
-            continue
-        uses[fact.code.name].append(
-            {
-                "fact": record.id,
-                "subject": str(record.subject),
-                "path": fact.path,
-                "line": fact.line,
-                "use": str(fact.use),
-            }
-        )
-        used.setdefault(_table_of(record.subject), set()).add(fact.code.name)
-    bases: list[JsonValue] = []
-    for name, base in sorted(state.bases.items()):
-        added = base.added
-        bases.append(
-            {
-                "name": name,
-                "key": str(base.key),
-                "revision": base.key.revision,
-                "pinned": None if added.pinned is None else str(added.pinned),
-                "location": added.location,
-                "ref": added.ref,
-                "paths": list(added.paths),
-                "credentials": added.credentials,
-                "added": added.seq,
-                "scanned": base.scanned.isoformat(),
-                "uses": uses[name],
-            }
-        )
-    unread: list[JsonValue] = []
-    excluded: list[JsonValue] = []
-    tables = sorted((key for key in state.subjects if isinstance(key, TableKey)), key=str)
-    for table in tables if state.bases else ():
-        disposition = _disposition(state, table, case_sensitive=case_sensitive)
-        if disposition is Disposition.KEEP and table not in used:
-            unread.append(str(table))
-        if disposition is Disposition.EXCLUDE and table in used:
-            names: list[JsonValue] = [*sorted(used[table])]
-            excluded.append({"table": str(table), "code": names})
-    return {"code": bases, "coverage": {"unread": unread, "excluded_used": excluded}}
-
-
-def _disposition(state: State, table: TableKey, *, case_sensitive: bool) -> Disposition | None:
-    record = state.decision(table, Channel.DISPOSITION)
-    if record is not None and isinstance(record.choice, DispositionChoice):
-        return record.choice.disposition
-    covered = state.covering(table, case_sensitive=case_sensitive)
-    return None if covered is None else covered.disposition
-
-
-def _rescanned(refine: Refine, result: Written | Rescanned) -> JsonValue:
-    if isinstance(result, Written):
-        return _written(refine, result)
-    return {"event": None, "also": [], "version": result.version, "key": str(result.key)}
 
 
 def _error(status: int, code: str, message: str, **more: JsonValue) -> JSONResponse:
@@ -1296,7 +1225,6 @@ class _Api:
                     _question(record) for record in state.open_questions() if record.subject is None
                 ],
                 "subjects": len(state.subjects),
-                "code": dict(sorted(state.code.items())),
                 "rendered": {
                     str(name): {"event": event.seq, "digest": event.digest}
                     for name, event in sorted(state.rendered.items())
@@ -1633,16 +1561,6 @@ class _Api:
         del request, caller
         return JSONResponse(_hooks(self.refine))
 
-    async def code_bases(self, request: Request, caller: Caller) -> Response:
-        del request, caller
-        with self.refine.reading() as state:
-            body = _code_bases(state, case_sensitive=self.refine.case_sensitive)
-        return JSONResponse(body)
-
-    async def add_code(self, request: Request, caller: Caller) -> Response:
-        body = await self._body(request, AddCode)
-        return await self._wrote(lambda: self.refine.add_code(caller, body))
-
     # Changes, sizes and table patterns
 
     async def choose(self, request: Request, caller: Caller) -> Response:
@@ -1734,21 +1652,6 @@ class _Api:
         body = await self._body(request, Note)
         return await self._wrote(lambda: self.refine.lift(caller, seq, body))
 
-    async def rescan(self, request: Request, caller: Caller) -> Response:
-        name = request.path_params["name"]
-        body = await self._body(request, Note)
-        result = await run_in_threadpool(self.refine.rescan_code, caller, name, body)
-        return JSONResponse(_rescanned(self.refine, result))
-
-    async def remove_code(self, request: Request, caller: Caller) -> Response:
-        name = request.path_params["name"]
-        body = await self._body(request, Note)
-        return await self._wrote(lambda: self.refine.remove_code(caller, name, body))
-
-    async def uses(self, request: Request, caller: Caller) -> Response:
-        body = await self._body(request, RecordUses)
-        return await self._wrote(lambda: self.refine.record_code_uses(caller, body))
-
     async def close(self, request: Request, caller: Caller) -> Response:
         body = await self._body(request, Note)
         pull = request.query_params.get("pull") in _TRUE
@@ -1839,19 +1742,15 @@ def _batch_change(state: State, change: Change, batch: Batch) -> JsonValue:
 def _change(state: State, change: Change, why: str | None) -> JsonValue:
     """A change in ``GET /changes``: what it did, what it replaced, and whether it can be undone.
 
-    A code base's change names the code base at the revision it added or
-    removed, with no channel, decision or choice. A batch names its scope,
-    with what it did to each subject under ``batch``.
+    A batch names its scope, with what it did to each subject under ``batch``.
     """
     replaced = None if change.replaced is None else state.decisions[change.replaced]
     batch: JsonValue = None
     if change.batch is not None:
         subject, channel, decision, choice = change.batch.scope, None, None, None
         batch = _batch_change(state, change, change.batch)
-    elif change.decision is None:
-        subject, channel, decision, choice = str(change.code), None, None, None
     else:
-        record = state.decisions[change.decision]
+        record = state.decisions[change.id if change.decision is None else change.decision]
         subject, channel = str(record.subject), str(record.channel)
         decision, choice = record.id, _dump(record.choice)
     return {
@@ -1972,11 +1871,6 @@ def application(
         route("/budgets", api.budgets, get),
         route("/budgets", api.set_budget, post, owner),
         route("/hooks", api.hooks, get),
-        route("/code", api.code_bases, get),
-        route("/code", api.add_code, post, owner),
-        route("/code/uses", api.uses, post),
-        route("/code/{name}/rescan", api.rescan, post),
-        route("/code/{name}/remove", api.remove_code, post, owner),
         route("/render", api.render, post),
         route("/assistant", api.assistant, post),
         route("/preview/{key:path}", api.preview, get),

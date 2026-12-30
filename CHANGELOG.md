@@ -20,6 +20,11 @@ entry here says how to move to it.
   [its design](https://datadouble.tightlinesoftware.com/refine-ui/) maps
   each to the spec's. The spec and the event log are unchanged.
   Links to the old page open the new one, but not at the same place.
+- **Coding agents read the application's code, and refine sessions don't**
+  ([#426](https://github.com/datadouble/datadouble/issues/426), decision 426).
+  An agent proposes what it finds through the MCP server, and cites a
+  repository, commit, path and line that nobody has to register first. The
+  `datadouble-refine` skill says what to look for.
 - **A git checkout builds the web view with `make page`,** which needs Node.js
   22.18 or later and npm. Released packages and images include it.
 
@@ -33,6 +38,10 @@ entry here says how to move to it.
   refer to it.
 - **Public data or False alarm for a whole table**, as one policy, from the
   table's settings.
+- **A column can refer to several tables.** A `relations` decision takes
+  `parents`, each with a `when` condition, for a polymorphic reference. It
+  renders as one `subset.virtual_fks` entry for each, and `datadouble` reads
+  such entries back from a spec as one decision.
 - `GET /events/stream` sends a `pulled` message when someone pulls the survey,
   and a preview whose source can't be connected to answers `503
   source_unreachable`.
@@ -50,7 +59,6 @@ entry here says how to move to it.
 - **The survey's own question about sizes shows in the web view,** at the top of
   Sizes. `GET /survey` lists the open questions about the whole survey.
 - A preview no longer marks a `fixed` value as synthetic.
-- **Adding a code base no longer says it failed** when it worked.
 - A batch's plan counts False alarm among the choices that keep real values.
 - **A session started from spec files shows the tables' connections.** It records
   the foreign keys the source declares, in a survey it started earlier too. The
@@ -59,8 +67,12 @@ entry here says how to move to it.
 
 ### Removed
 
-- **The assistant panel.** Try on sample, Used by code and Ask the judge are in
-  a column's settings. `POST /assistant` stays in the API.
+- **The assistant panel.** Try on sample and Ask the judge are in a column's
+  settings. `POST /assistant` stays in the API.
+- **Code bases in refine sessions** (decision 426): the Code area, `GET /code`
+  and `POST /code*`, `code` in `GET /survey` and `state.json`, and the MCP tools
+  `list_code_bases`, `record_code_uses` and `rescan_code`. A survey that holds
+  scanned code bases still opens.
 
 ## [0.4.1] - 2026-12-28
 

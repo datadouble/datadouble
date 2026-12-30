@@ -44,7 +44,6 @@ import dataclasses
 import datetime as dt
 import fcntl
 import getpass
-import itertools
 import json
 import os
 import queue
@@ -63,7 +62,6 @@ from datadouble.catalog import Catalog
 from datadouble.classify import ClassifyError, HookReader, Judged
 from datadouble.names import ColumnName, SpecName
 from datadouble.survey import batch as batching
-from datadouble.survey import code as coding
 from datadouble.survey import patterns, rights, seeding, sql
 from datadouble.survey import policy as policing
 from datadouble.survey.adopt import Start, adopt, catalog_facts, table_keys
@@ -71,7 +69,6 @@ from datadouble.survey.authority import LockRecord
 from datadouble.survey.budgets import Ledger, Spend, charging, metered
 from datadouble.survey.changes import (
     Change,
-    ChangeKind,
     changes,
     extending,
     slot,
@@ -83,7 +80,6 @@ from datadouble.survey.drift import drift
 from datadouble.survey.hooks import AFTER_TRANSFORM, HookCheck, HookEntry, read_hooks, suspects
 from datadouble.survey.inquiries import Answer, InquiryError, Inside, ask, events
 from datadouble.survey.keys import (
-    CodeKey,
     ColumnKey,
     PathKey,
     PatternKey,
@@ -104,14 +100,6 @@ from datadouble.survey.model import (
     BudgetSet,
     Channel,
     Choice,
-    CodeAdded,
-    CodePath,
-    CodePattern,
-    CodeRef,
-    CodeRemoved,
-    CodeUpdated,
-    CodeUse,
-    CodeUseFact,
     ColumnRef,
     Condition,
     CoreFact,
@@ -129,7 +117,6 @@ from datadouble.survey.model import (
     Disposition,
     DispositionChoice,
     DistinctFact,
-    EnvName,
     Event,
     EventEvidence,
     Evidence,
@@ -137,7 +124,6 @@ from datadouble.survey.model import (
     FactContradicted,
     FactObserved,
     FollowEdge,
-    GitRef,
     GrantRevoked,
     HandlingChoice,
     HookEvidence,
@@ -147,7 +133,6 @@ from datadouble.survey.model import (
     InquiryOutcome,
     KindRef,
     LabelFact,
-    Location,
     LockLifted,
     LockPlaced,
     Method,
@@ -357,7 +342,7 @@ class Options:
     """Whether the spec matches table and column names case-sensitively."""
     dialect: str | None = None
     """The SQL dialect the source's engine speaks, as sqlglot names it, such as ``postgres``;
-    None for sqlglot's own. Hooks and code bases are read in it."""
+    None for sqlglot's own. Hooks are read in it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -378,14 +363,6 @@ class Reading:
     columns: tuple[ColumnKey, ...] = ()
     """The columns the model says the hook writes."""
     model: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class Rescanned:
-    """A rescan that found the code base at the revision it was already at, so wrote nothing."""
-
-    key: CodeKey
-    version: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -745,15 +722,6 @@ class Inquire(Note):
     parents: tuple[ColumnRef, ...] = ()
 
 
-class CodeUseFound(_Request):
-    """A place where a code base uses a table, column or JSON path."""
-
-    subject: Subject
-    path: CodePath
-    line: Annotated[int, Field(ge=1)] | None = None
-    use: CodeUse
-
-
 class SetBudget(Note):
     """An actor's budget, or the default of every person and agent with none of their own."""
 
@@ -775,31 +743,6 @@ class ReleaseClaim(_Request):
     """A claimed subject to release."""
 
     subject: Subject
-
-
-CodeName = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,62}$")]
-"""A code base's name, as its key writes it, such as ``web-app``."""
-
-
-class AddCode(Note):
-    """A code base to scan: its name, where it lives, and how to read it.
-
-    ``if_version`` is the version of the key the scan gives it, 0 unless the
-    survey had the code base at that revision before.
-    """
-
-    name: CodeName
-    location: Location
-    ref: GitRef | None = None
-    paths: tuple[CodePattern, ...] = ()
-    credentials: EnvName | None = None
-
-
-class RecordUses(Note):
-    """Uses a driver found in a code base, at its current revision, the subject."""
-
-    subject: CodeRef
-    uses: tuple[CodeUseFound, ...] = Field(min_length=1)
 
 
 def _reading_key(entry: HookEntry) -> ReadingKey:
@@ -853,15 +796,6 @@ class _Names:
     def columns_of(self, table: TableKey) -> list[ColumnKey]:
         """The columns the survey has in ``table``."""
         return [key for (owner, _), key in self.known.items() if owner == table]
-
-    def subject(self, reference: sql.Reference) -> SubjectKey | None:
-        """The table or column a statement uses, when the survey has it and it is one only."""
-        tables = [table for name in reference.tables if (table := self.table(name)) is not None]
-        if reference.column is None:
-            return tables[0] if len(tables) == 1 else None
-        name = self._fold(reference.column)
-        holders = [self.known[table, name] for table in tables if (table, name) in self.known]
-        return holders[0] if len(holders) == 1 else None
 
 
 class GrantRole(Note):
@@ -1971,9 +1905,6 @@ class Refine:
         if change.items:
             return
         subject, channel = slot(self.state, change)
-        if channel is None:
-            rights.require(self.state, caller, None, Role.OWNER, "undo a code base's change")
-            return
         if caller.actor.id != self.owner.id:
             rights.require(self.state, caller, subject, Role.DECIDER, "undo a change")
         rights.unlocked(self.state, caller, subject, channel, "undo a change")
@@ -2019,8 +1950,6 @@ class Refine:
             if reason is not None:
                 message = f"the change can't be undone: {reason}"
                 raise RefusedError(message)
-            if change.code is not None:
-                return self._undo_code(caller, change, change.code, request.reasoning)
             self._check_undone(undoing(self.state, change, caller.actor, request.reasoning))
             before = len(self.survey.events)
             current = set(self.state.current.values())
@@ -2037,75 +1966,6 @@ class Refine:
                     ):
                         self._flag(event.decision)
             return Written(self.survey.events[before], tuple(self.survey.events[before + 1 :]))
-
-    def _undo_code(
-        self, caller: Caller, change: Change, code: CodeKey, reasoning: str | None
-    ) -> Written:
-        """Take back a code base's addition, or put back the code base a removal took out.
-
-        A code base put back is at the revision it left, with the uses its
-        removal contradicted observed again; a rescan moves it on.
-        """
-        before = len(self.survey.events)
-        with self.batched():
-            if change.kind is ChangeKind.ADD_CODE:
-                current = self._base(code.name)
-                self._append(
-                    CodeRemoved(
-                        actor=caller.actor, subject=current, undoes=change.id, reasoning=reasoning
-                    )
-                )
-                self._retire(
-                    code.name,
-                    [],
-                    f"undoing {change.actor.id}'s change at {when(change.at)} took code base out",
-                )
-                coding.forget(self._cache(code.name))
-            else:
-                self._append(self._readded(caller, change, code, reasoning))
-                for record in self._removed_uses(change.id):
-                    self._append(
-                        FactObserved(
-                            actor=caller.actor,
-                            subject=record.subject,
-                            fact=record.fact,
-                            reasoning=reasoning,
-                        )
-                    )
-        return Written(self.survey.events[before], tuple(self.survey.events[before + 1 :]))
-
-    def _readded(
-        self, caller: Caller, change: Change, code: CodeKey, reasoning: str | None
-    ) -> CodeAdded:
-        """The code base a removal took out, added again where and as it was read."""
-        added = next(
-            event
-            for event in reversed(self.survey.events[: change.id])
-            if isinstance(event, CodeAdded)
-            and isinstance(event.subject, CodeKey)
-            and event.subject.name == code.name
-        )
-        return CodeAdded(
-            actor=caller.actor,
-            subject=code,
-            location=added.location,
-            ref=added.ref,
-            paths=added.paths,
-            credentials=added.credentials,
-            pinned=added.pinned,
-            undoes=change.id,
-            reasoning=reasoning,
-        )
-
-    def _removed_uses(self, removal: int) -> list[FactRecord]:
-        """The uses a code base's removal, event ``removal``, contradicted right after it."""
-        after = itertools.takewhile(
-            lambda event: isinstance(event, FactContradicted) and event.actor == self.actor,
-            self.survey.events[removal:],
-        )
-        return [
-            self.state.facts[event.fact] for event in after if isinstance(event, FactContradicted)
-        ]
 
     def reject(self, caller: Caller, decision: int, request: Note) -> Written:
         """Reject a proposed decision."""
@@ -2223,212 +2083,6 @@ class Refine:
             return self._append(
                 PreviewViewed(actor=caller.actor, subject=table, rules=rules, rows=rows)
             )
-
-    # Code bases
-
-    def _cache(self, name: str) -> Path:
-        """Where the bare clone of a code base at a git URL is kept between scans."""
-        return self.directory / "code" / f"{name}.git"
-
-    def _scan(self, name: str, where: coding.Where) -> tuple[coding.Snapshot, list[coding.Found]]:
-        """A code base's files at the revision its ref names now, and the SQL uses in them.
-
-        It reads git and the files outside the session's lock, so other
-        requests go on while it runs.
-        """
-        found = coding.snapshot(where, self._cache(name))
-        return found, coding.references(found.files, self.dialect)
-
-    def add_code(self, caller: Caller, request: AddCode) -> Written:
-        """Scan a code base at a git URL or a directory on the server, and add it with its uses."""
-        where = coding.Where(request.location, request.ref, request.paths, request.credentials)
-        with self._mutex:
-            self._writable()
-            rights.require(self.state, caller, None, Role.OWNER, "add a code base")
-            self._absent(request.name)
-            coding.check(where)
-        snapshot, found = self._scan(request.name, where)
-        with self._mutex:
-            self._absent(request.name)
-            key = CodeKey(request.name, snapshot.revision)
-            self._writable()
-            self._check_version(key, request.if_version)
-            added = self._append(
-                CodeAdded(
-                    actor=caller.actor,
-                    subject=key,
-                    location=request.location,
-                    ref=request.ref,
-                    paths=request.paths,
-                    credentials=request.credentials,
-                    pinned=snapshot.pinned,
-                    reasoning=request.reasoning,
-                )
-            )
-            uses = self._record_uses(caller, key, self._found(found), request.reasoning)
-            return Written(added, uses)
-
-    def _absent(self, name: str) -> None:
-        current = self.state.code.get(name)
-        if current is not None:
-            message = f"code base {name} is already in the survey, at {current}; rescan it instead"
-            raise RefusedError(message)
-
-    def _base(self, name: str) -> CodeKey:
-        record = self.state.bases.get(name)
-        if record is None:
-            message = f"{name} is not a code base in the survey"
-            raise NotFoundError(message)
-        return record.key
-
-    def rescan_code(self, caller: Caller, name: str, request: Note) -> Written | Rescanned:
-        """Scan a code base again at the newest commit its ref names, and move it there.
-
-        Uses the new revision still has stay; the code base's other uses no
-        longer hold and are contradicted, which flags decisions resting on
-        them stale. At the same revision, nothing is written.
-        """
-        with self._mutex:
-            self._writable()
-            rights.require(self.state, caller, None, Role.CONTRIBUTOR, "rescan a code base")
-            key = self._base(name)
-            added = self.state.bases[name].added
-            if added.location is None:
-                message = (
-                    f"code base {name} was added at a revision an agent read, with no location"
-                    " to scan; remove it and add it again by its git URL or path"
-                )
-                raise RefusedError(message)
-            where = coding.Where(added.location, added.ref, added.paths, added.credentials)
-        snapshot, found = self._scan(name, where)
-        with self._mutex:
-            current = self._base(name)
-            self._writable()
-            self._check_version(current, request.if_version)
-            if snapshot.revision == current.revision:
-                return Rescanned(current, self.version(current))
-            new = CodeKey(name, snapshot.revision)
-            moved = self._append(
-                CodeUpdated(
-                    actor=caller.actor,
-                    subject=new,
-                    previous=key.revision,
-                    reasoning=request.reasoning,
-                )
-            )
-            before = len(self.survey.events)
-            uses = self._found(found)
-            kept = self._retire(name, uses, f"code base {name} moved to {new.revision}")
-            fresh = [use for use in uses if (use[0], use[1].path, use[1].reference.use) not in kept]
-            self._record_uses(caller, new, fresh, request.reasoning)
-            return Written(moved, tuple(self.survey.events[before:]))
-
-    def remove_code(self, caller: Caller, name: str, request: Note) -> Written:
-        """Take a code base out of the survey: its uses no longer hold, and its clone goes."""
-        with self._mutex:
-            self._writable()
-            rights.require(self.state, caller, None, Role.OWNER, "remove a code base")
-            key = self._base(name)
-            self._check_version(key, request.if_version)
-            removed = self._append(
-                CodeRemoved(actor=caller.actor, subject=key, reasoning=request.reasoning)
-            )
-            before = len(self.survey.events)
-            self._retire(name, [], f"code base {name} left the survey")
-            coding.forget(self._cache(name))
-            return Written(removed, tuple(self.survey.events[before:]))
-
-    def record_code_uses(self, caller: Caller, request: RecordUses) -> Written:
-        """Record uses a driver found in a code base, at its current revision."""
-        code = request.subject
-        with self._mutex:
-            rights.require(self.state, caller, None, Role.CONTRIBUTOR, "record code uses")
-            current = self._base(code.name)
-            if current != code:
-                message = (
-                    f"code base {code.name} is at {current.revision}, not {code.revision}; record"
-                    " the uses you find at that revision"
-                )
-                raise RefusedError(message)
-            for use in request.uses:
-                if not self.state.takes_fact(use.subject, "code_use"):
-                    message = f"a code use is about a table, column or JSON path, not {use.subject}"
-                    raise RefusedError(message)
-            self._writable()
-            self._check_version(code, request.if_version)
-            facts = [
-                FactObserved(
-                    actor=caller.actor,
-                    subject=use.subject,
-                    fact=CodeUseFact(code=code, path=use.path, line=use.line, use=use.use),
-                    reasoning=request.reasoning,
-                )
-                for use in request.uses
-            ]
-            first, *rest = [self._append(fact) for fact in facts]
-            return Written(first, tuple(rest))
-
-    def _found(self, found: Sequence[coding.Found]) -> list[tuple[SubjectKey, coding.Found]]:
-        """Each use a scan found, on the survey's table or column, once each; others dropped."""
-        names = self._names()
-        seen: set[tuple[SubjectKey, str, int, CodeUse]] = set()
-        uses: list[tuple[SubjectKey, coding.Found]] = []
-        for item in found:
-            subject = names.subject(item.reference)
-            if subject is None:
-                continue
-            mark = (subject, item.path, item.line, item.reference.use)
-            if mark not in seen:
-                seen.add(mark)
-                uses.append((subject, item))
-        return uses
-
-    def _record_uses(
-        self,
-        caller: Caller,
-        code: CodeKey,
-        uses: Sequence[tuple[SubjectKey, coding.Found]],
-        reasoning: str,
-    ) -> tuple[Event, ...]:
-        return tuple(
-            self._append(
-                FactObserved(
-                    actor=caller.actor,
-                    subject=subject,
-                    fact=CodeUseFact(
-                        code=code, path=item.path, line=item.line, use=item.reference.use
-                    ),
-                    reasoning=reasoning,
-                )
-            )
-            for subject, item in uses
-        )
-
-    def _retire(
-        self, name: str, uses: Sequence[tuple[SubjectKey, coding.Found]], why: str
-    ) -> set[tuple[SubjectKey, str, CodeUse]]:
-        """Contradict the code base's live uses that ``uses`` doesn't hold; return those it does."""
-        again = {(subject, item.path, item.reference.use) for subject, item in uses}
-        kept: set[tuple[SubjectKey, str, CodeUse]] = set()
-        live: list[tuple[FactRecord, CodeUseFact]] = [
-            (record, fact)
-            for record in self.state.facts.values()
-            if isinstance(fact := record.fact, CodeUseFact)
-            and fact.code.name == name
-            and record.contradicted is None
-        ]
-        for record, fact in live:
-            mark = (record.subject, fact.path, fact.use)
-            if mark in again:
-                kept.add(mark)
-                continue
-            self._append(
-                FactContradicted(
-                    actor=self.actor, subject=record.subject, fact=record.id, reasoning=why
-                )
-            )
-            self._flag(record.id)
-        return kept
 
     def set_budget(self, caller: Caller, request: SetBudget) -> Written:
         """Set an actor's budget, or the default; a survey-wide write, so a person's."""

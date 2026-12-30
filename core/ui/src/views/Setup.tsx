@@ -3,19 +3,17 @@
  * SPDX-License-Identifier: MIT
  */
 
-import { DeleteOutlined } from "@ant-design/icons";
-import { Button, Input } from "antd";
+import { Button } from "antd";
 import { type ReactElement, type ReactNode, useEffect, useState } from "react";
 import { getText } from "../api/client.ts";
-import type { CodeBase, Hook, HookProposal } from "../api/types.ts";
+import type { Hook, HookProposal } from "../api/types.ts";
 import { inlines, markdownBlocks, sourcesOf } from "../model/sources.ts";
-import { tableOf } from "../model/tree.ts";
-import { describeChoice, listed, plural, shortTime } from "../model/words.ts";
-import { Banner, Field, WithReason } from "../parts/common.tsx";
+import { describeChoice, listed } from "../model/words.ts";
+import { Banner } from "../parts/common.tsx";
 import { Empty, Page, Sheet } from "../parts/layout.tsx";
 import { useStore } from "../session/store.ts";
 
-// The Setup group: Sources, Code and Hooks.
+// The Setup group: Sources and Hooks.
 
 function Line({ text }: { text: string }): ReactElement {
   return <>{inlines(text).map((piece, index) => (piece.code ? <code key={index}>{piece.text}</code> : <span key={index}>{piece.text}</span>))}</>;
@@ -119,165 +117,6 @@ export function Sources(): ReactElement {
       <p className="muted small" style={{ padding: "0 16px 16px" }}>
         The page shows each variable's name, never its value. To change a source, edit the settings file and restart the session. Every decision survives a restart.
       </p>
-    </Page>
-  );
-}
-
-function AddCode(): ReactElement {
-  const store = useStore();
-  const blank = { name: "", location: "", ref: "", paths: "", credentials: "" };
-  const [form, setForm] = useState(blank);
-  const [busy, setBusy] = useState(false);
-  const field = (name: keyof typeof blank, label: string, hint: string, placeholder: string): ReactElement => (
-    <Field label={label} hint={hint}>
-      <Input value={form[name]} placeholder={placeholder} onChange={(event) => setForm({ ...form, [name]: event.target.value })} />
-    </Field>
-  );
-  const add = async (): Promise<void> => {
-    const name = form.name.trim();
-    const paths = form.paths.split(",").map((path) => path.trim()).filter(Boolean);
-    const body = {
-      name,
-      location: form.location.trim(),
-      ...(form.ref.trim() === "" ? {} : { ref: form.ref.trim() }),
-      ...(paths.length === 0 ? {} : { paths }),
-      ...(form.credentials.trim() === "" ? {} : { credentials: form.credentials.trim() }),
-      reasoning: `Added ${name} from the web view`,
-    };
-    setBusy(true);
-    if (await store.write("code", body, `code/${name}`, `Added ${name}`)) {
-      setForm(blank);
-      await store.reload();
-    }
-    setBusy(false);
-  };
-  return (
-    <Sheet title="Add a code base" about="The survey records it. The settings file doesn't change.">
-      <div className="pad stack" style={{ maxWidth: 560 }}>
-        {field("name", "Name", "What the page calls it.", "web-app")}
-        {field("location", "Location", "A git URL, or a directory on the session's server, not on your computer.", "https://git.example.com/shop/web-app.git")}
-        {field("ref", "Branch, tag or commit", "A scan records the commit it read.", "main")}
-        {field("paths", "Paths", "Separated by commas. ! skips one.", "app/, lib/, !spec/")}
-        {field("credentials", "Credentials", "The name of a variable on the server that holds a token. Never the token.", "WEB_APP_GIT_TOKEN")}
-        <div>
-          <Button type="primary" loading={busy} disabled={form.name.trim() === "" || form.location.trim() === ""} onClick={() => void add()}>
-            Add and scan
-          </Button>
-        </div>
-      </div>
-    </Sheet>
-  );
-}
-
-export function Code(): ReactElement {
-  const store = useStore();
-  const { code } = store;
-  if (code === null) {
-    return (
-      <Page title="Code">
-        <Sheet title="Code bases" about="Agents recorded these, at the revision they read.">
-          <table className="grid">
-            <thead>
-              <tr>
-                <th scope="col">Code base</th>
-                <th scope="col">Revision</th>
-              </tr>
-            </thead>
-            <tbody>
-              {Object.entries(store.survey?.code ?? {}).map(([name, revision]) => (
-                <tr key={name}>
-                  <td className="strong">{name}</td>
-                  <td className="code">{revision}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Sheet>
-      </Page>
-    );
-  }
-  const tablesOf = (base: CodeBase): number =>
-    new Set(
-      base.uses.map((use) => {
-        const node = store.tree?.nodes.get(use.subject);
-        return (node === undefined ? null : tableOf(node)?.key) ?? use.subject;
-      }),
-    ).size;
-  const after = (done: boolean): void => {
-    if (done) {
-      void store.reload();
-    }
-  };
-  return (
-    <Page title="Code">
-      <Sheet title="Code bases" about="The survey reads them to see which tables and columns the software uses.">
-        {code.code.length === 0 ? (
-          <Empty>No code bases yet.</Empty>
-        ) : (
-          <div style={{ overflowX: "auto" }}>
-            <table className="grid">
-              <thead>
-                <tr>
-                  {["Code base", "Revision", "Paths", "Uses", "Scanned"].map((title) => (
-                    <th key={title} scope="col">
-                      {title}
-                    </th>
-                  ))}
-                  <th scope="col">
-                    <span className="hidden">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {code.code.map((base) => (
-                  <tr key={base.key}>
-                    <td>
-                      <span className="strong">{base.name}</span>
-                      <div className="second">{base.location ?? "recorded by an agent"}</div>
-                    </td>
-                    <td>
-                      <span className="code" title={base.revision ?? undefined}>{base.revision?.slice(0, 12) ?? "None"}</span>
-                      {base.pinned === "hash" ? <div className="second">a hash of its files: not a git checkout</div> : null}
-                    </td>
-                    <td className="code">{(base.paths ?? []).join(", ")}</td>
-                    <td>{base.scanned === null ? <span className="warn">Not scanned</span> : `${plural(base.uses.length, "use")} of ${plural(tablesOf(base), "table")}`}</td>
-                    <td>{base.scanned === null ? "Never" : shortTime(base.scanned)}</td>
-                    <td>
-                      <div className="row" style={{ justifyContent: "flex-end" }}>
-                        {base.location === null ? null : (
-                          <Button size="small" title="Read the newest commit" onClick={() => void store.write(`code/${encodeURIComponent(base.name)}/rescan`, { reasoning: "Rescanned from the web view" }, base.key, `Rescanned ${base.name}`).then(after)}>
-                            Rescan
-                          </Button>
-                        )}
-                        {store.isOwner() ? (
-                          <WithReason title={`Remove ${base.name}? Its uses stop counting.`} action="Remove" required onReason={(reasoning) => void store.write(`code/${encodeURIComponent(base.name)}/remove`, { reasoning }, base.key, `Removed ${base.name}`).then(after)}>
-                            <Button size="small" type="text" icon={<DeleteOutlined />} aria-label={`Remove ${base.name}`} />
-                          </WithReason>
-                        ) : null}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Sheet>
-      {code.coverage.excluded_used.length === 0 ? null : (
-        <Sheet title="Not copied, but used" about="Code uses these tables, and the copy leaves them out.">
-          <div className="pad stack tight">
-            {code.coverage.excluded_used.map((each) => (
-              <span key={each.table}>
-                <Subject subject={each.table} /> is used by {listed(each.code)}
-              </span>
-            ))}
-          </div>
-        </Sheet>
-      )}
-      <Sheet title="Copied, but not used" about="No code base uses these tables.">
-        <div className="pad row wrap">{code.coverage.unread.length === 0 ? <span className="muted">None.</span> : code.coverage.unread.map((table) => <Subject key={table} subject={table} />)}</div>
-      </Sheet>
-      {store.isOwner() ? <AddCode /> : null}
     </Page>
   );
 }
