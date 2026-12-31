@@ -19,7 +19,6 @@ says so in its containers' termination messages, which the suite reads.
 
 import json
 import os
-import time
 from collections.abc import Generator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -50,8 +49,9 @@ pytestmark = pytest.mark.ci_conformance
 ARGOCD = "https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.6/manifests/core-install.yaml"
 CHART = Path(__file__).resolve().parents[1] / "chart"
 CHARTS_URL = "http://charts.argocd.svc.cluster.local:8080"
-_ASK_AGAIN = 60
-"""Seconds between asking Argo CD to compare an unsynced Application again."""
+REDIS = "redis:8.2.3-alpine"
+"""The image of Argo CD's cache, from Docker Hub. Its manifest names a copy on a registry
+that CI's network policy blocks, and without a cache each comparison nearly times out."""
 _SYNCED_WITHIN = 480
 """Seconds an Application may take to sync, below the 600 pytest allows a whole test."""
 _OBJECT: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
@@ -114,10 +114,16 @@ def _charts(cluster: Cluster, scratch: Path) -> None:
 def cluster(tmp_path_factory: pytest.TempPathFactory) -> Generator[Cluster]:
     """A kind cluster with Argo CD and the chart, removed afterwards."""
     scratch = tmp_path_factory.mktemp("cluster")
-    with kind_cluster(scratch, [os.environ[IMAGE_VARIABLE], POSTGRES]) as built:
+    with kind_cluster(scratch, [os.environ[IMAGE_VARIABLE], POSTGRES, REDIS]) as built:
         built.kubectl("create", "namespace", "argocd")
         built.kubectl("--namespace", "argocd", "apply", "--server-side", "--filename", ARGOCD)
+        cached = {"name": "redis", "image": REDIS, "imagePullPolicy": "IfNotPresent"}
+        built.kubectl(
+            "--namespace", "argocd", "patch", "deployment", "argocd-redis", "--patch",
+            json.dumps({"spec": {"template": {"spec": {"containers": [cached]}}}}),
+        )  # fmt: skip
         for workload in (
+            "deployment/argocd-redis",
             "statefulset/argocd-application-controller",
             "deployment/argocd-repo-server",
         ):
@@ -281,25 +287,14 @@ class ArgoCdOnKind:
             self._synced(str(metadata["name"]))
 
     def _synced(self, name: str) -> None:
-        """Wait for an Application to sync, asking again every minute.
-
-        Argo CD keeps a failed comparison, such as one made before the chart's
-        repository answered, and retries it only every few minutes.
-        """
-        asked = time.monotonic()
         status: JsonValue = None
 
         def synced() -> bool:
-            nonlocal asked, status
+            nonlocal status
             status = self.cluster.json("--namespace", "argocd", "get", "application", name).get(
                 "status"
             )
-            if _at(status, "sync", "status") == "Synced":
-                return True
-            if time.monotonic() - asked > _ASK_AGAIN:
-                self._ask(name)
-                asked = time.monotonic()
-            return False
+            return _at(status, "sync", "status") == "Synced"
 
         try:
             wait(synced, f"Argo CD to sync {name}", _SYNCED_WITHIN)
@@ -307,13 +302,6 @@ class ArgoCdOnKind:
             why = [_at(status, "conditions"), _at(status, "operationState", "message")]
             message = f"{error}: {json.dumps(why)}"
             raise TimeoutError(message) from None
-
-    def _ask(self, name: str) -> None:
-        """Have Argo CD compare an Application with its source now, from scratch."""
-        self.cluster.kubectl(
-            "--namespace", "argocd", "annotate", "application", name, "--overwrite",
-            "argocd.argoproj.io/refresh=hard",
-        )  # fmt: skip
 
     def run(self, repository: Path, job: str, event: Event, context: RunContext) -> JobRun:
         world = self._world(repository)
@@ -377,7 +365,10 @@ class ArgoCdOnKind:
             "--namespace", "argocd", "patch", "application", name, "--type", "merge",
             "--patch", json.dumps(patch),
         )  # fmt: skip
-        self._ask(name)
+        self.cluster.kubectl(
+            "--namespace", "argocd", "annotate", "application", name, "--overwrite",
+            "argocd.argoproj.io/refresh=hard",
+        )  # fmt: skip
         self._synced(name)
         world = self._world(repository)
         self._current(world.namespace, release, spec, bool(lock.exists()))
