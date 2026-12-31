@@ -3410,10 +3410,7 @@ Amends [decision 185](#decision-185).
 - **The survey needs several signs.** Long text fills the table and is worth at least 100 MB, and two of these agree: the name, an indexed time column, no table that refers to it, and the judge. The judge answers in the call it already makes, and its "no" stops the suggestion.
 - **The survey proposes 500 characters and never accepts it.** That is an error and its first frames, and as much as a judge reads of a value. Losing text is a choice for the people who use the copy.
 - **A `log` fact holds the evidence:** names, counts, and lengths rounded to two digits.
-<<<<<<< HEAD
 - **A size's estimate counts the cut.** It takes off what the `log` fact says a cut saves, and never more than the real saving: a shorter cut counts as the measured one, and a longer one by what it takes off the average value. A shortened column whose saving the survey can't tell counts at full length, and the estimate names it, since a size that looks too large is safer than one that looks too small.
-=======
->>>>>>> follow-references
 
 **Why:** Logs often take most of a copy's space for text few people read. An `expression` could cut it, in each engine's own SQL, but an `expression` counts as anonymization, so a column cut that way looked safe while it held real text.
 
