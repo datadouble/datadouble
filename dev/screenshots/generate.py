@@ -63,6 +63,8 @@ ACCENT = (217, 70, 239)
 LABEL_TEXT = (255, 255, 255)
 PAD = 4
 GUTTER = 14
+SETTLES = 300
+"""The most seconds the judge pass may take on the demo."""
 
 
 # Services
@@ -163,6 +165,25 @@ class Session:
     def version(self, key: str) -> int:
         """A subject's version, for ``if_version``."""
         return int(str(self.call("GET", f"/subjects/{key}")["version"]))
+
+    def settle(self, seconds: float) -> None:
+        """Wait until the judge pass is done and the survey hasn't changed for ``seconds``.
+
+        The pass works beside the people here, and an image has to show the
+        same survey every time.
+        """
+        ends = time.monotonic() + SETTLES
+        seen, since = -1, time.monotonic()
+        while time.monotonic() < ends:
+            survey = self.call("GET", "/survey")
+            judging = survey["judge_pass"]
+            busy = isinstance(judging, dict) and judging["state"] not in {"done", "failed"}
+            if busy or survey["seq"] != seen:
+                seen, since = int(str(survey["seq"])), time.monotonic()
+            elif time.monotonic() - since >= seconds:
+                return
+            time.sleep(0.5)
+        sys.exit("the judge pass never finished")
 
     def current(self, key: str) -> str | None:
         """The method of a column's handling now, or None when nobody decided it."""
@@ -577,7 +598,10 @@ def demo() -> Iterator[Session]:
             env=env,
         )
         with session(work, env) as s:
+            s.settle(3)
             seed(s)
+            # The pass ranks the tables again 20 seconds after the last decision.
+            s.settle(25)
             yield s
     judge.shutdown()
 
