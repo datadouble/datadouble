@@ -77,8 +77,9 @@ from datadouble.survey.session import (
     Options,
     Propose,
     Refine,
+    StaleVersionError,
 )
-from datadouble.survey.state import DecisionRecord, RefusedError
+from datadouble.survey.state import DecisionRecord, RefusedError, State
 from fake_engine import FakeEngine, FakeSession
 from fakes import FakeSource, catalog, one, table
 
@@ -407,22 +408,33 @@ class Shop:
         A decision wakes the pass by itself, and that run is waited for first.
         """
         assert self.judge_pass is not None
-        for each in threading.enumerate():
-            if each.name == "judge-pass":
-                each.join(timeout=60)
+        self.rest()
         self.judge_pass.start().join(timeout=60)
         report = self.judge_pass.report()
         assert isinstance(report, dict)
         return report
 
+    def rest(self) -> None:
+        """Wait for the runs that decisions woke."""
+        for each in threading.enumerate():
+            if each.name == "judge-pass":
+                each.join(timeout=60)
+
+    @property
+    def state(self) -> State:
+        """The survey's state, once the pass no longer writes to it."""
+        self.rest()
+        return self.refine.state
+
     def proposed(self, channel: Channel) -> dict[str, DecisionRecord]:
-        return {
-            str(record.subject): record
-            for record in self.refine.state.decisions.values()
-            if record.channel is channel
-            and record.status is DecisionStatus.PROPOSED
-            and record.proposed_by == SURVEY_ACTOR
-        }
+        with self.refine.reading() as state:
+            return {
+                str(record.subject): record
+                for record in state.decisions.values()
+                if record.channel is channel
+                and record.status is DecisionStatus.PROPOSED
+                and record.proposed_by == SURVEY_ACTOR
+            }
 
     def references(self) -> dict[str, list[str]]:
         found: dict[str, list[str]] = {}
@@ -438,11 +450,12 @@ class Shop:
         self.refine.accept(OWNER, record.id, Decide(if_version=version))
 
     def ties(self) -> dict[tuple[str, str], TieFact]:
-        return {
-            (str(each.subject), str(each.fact.parent)): each.fact
-            for each in self.refine.state.facts.values()
-            if isinstance(each.fact, TieFact) and each.contradicted is None
-        }
+        with self.refine.reading() as state:
+            return {
+                (str(each.subject), str(each.fact.parent)): each.fact
+                for each in state.facts.values()
+                if isinstance(each.fact, TieFact) and each.contradicted is None
+            }
 
 
 def start(tmp_path: Path, live: Catalog, engine: RowsEngine | None = None) -> Shop:
@@ -501,7 +514,7 @@ def test_the_pass_recovers_the_references_nobody_declared(found: Shop) -> None:
     order = ties["shop.orders.user_id", "shop.users.id"]
     assert (order.tie, order.model) == (PART, "example/llm")
     assert order.reason == "What a row of orders is."
-    kinds = {record.kind for record in found.refine.state.inquiries.values()}
+    kinds = {record.kind for record in found.state.inquiries.values()}
     assert InquiryKind.CONNECTIONS in kinds
 
 
@@ -576,14 +589,14 @@ def test_a_changed_ranking_replaces_the_sizes_nobody_decided(found: Shop) -> Non
     found.refine.reject(OWNER, turned_down.id, Note(reasoning="too odd", if_version=version))
     found.accept(references["shop.order_items.order_id"])
     found.look()
-    again = found.refine.state.decisions[first.id]
+    again = found.state.decisions[first.id]
     assert again.status is DecisionStatus.REJECTED
     assert again.decided_by == SURVEY_ACTOR
     # The one the owner turned down stays turned down.
     assert set(found.proposed(Channel.SIZES)) == {"size/users-30d"}
-    seq = found.refine.state.seq
+    seq = found.state.seq
     found.look()
-    assert found.refine.state.seq == seq
+    assert found.state.seq == seq
 
 
 def test_a_restarted_session_repeats_nothing(tmp_path: Path) -> None:
@@ -594,12 +607,12 @@ def test_a_restarted_session_repeats_nothing(tmp_path: Path) -> None:
     first.refine.stop()
     again = start(tmp_path, shop())
     try:
-        seq = again.refine.state.seq
+        seq = again.state.seq
         judge = KnowingJudge()
         report = again.run(judge)
         assert (report["state"], report["references"]) == ("done", 0)
         assert judge.questions == []
-        assert again.refine.state.seq == seq
+        assert again.state.seq == seq
     finally:
         again.refine.stop()
 
@@ -652,7 +665,7 @@ def test_a_table_the_judge_fails_on_fails_alone(found: Shop) -> None:
     assert report["state"] == "done"
     outcomes = {
         str(record.subject): record.outcome
-        for record in found.refine.state.inquiries.values()
+        for record in found.state.inquiries.values()
         if record.kind is InquiryKind.CONNECTIONS
     }
     failed = {table for table, outcome in outcomes.items() if outcome is InquiryOutcome.FAILED}
@@ -702,7 +715,7 @@ def test_declared_references_propose_sizes_at_once(tmp_path: Path) -> None:
         }
         facts = [
             each.fact
-            for each in started.refine.state.facts.values()
+            for each in started.state.facts.values()
             if isinstance(each.fact, ReferenceFact) and each.subject == col("orders.user_id")
         ]
         assert [fact.declared for fact in facts] == [True]
@@ -748,9 +761,9 @@ def test_a_table_the_owner_leaves_out_is_not_looked_at(found: Shop) -> None:
     version = found.refine.version(subject)
     found.refine.choose(OWNER, Choose(subject=subject, choice=choice, if_version=version))
     found.run(KnowingJudge())
-    assert not connecting.connected(found.refine.state, subject)
+    assert not connecting.connected(found.state, subject)
     assert "comments.subject_id" not in found.references()
-    assert SizeKey("all") in found.refine.state.subjects
+    assert SizeKey("all") in found.state.subjects
 
 
 def test_a_survey_with_its_columns_judged_gets_only_its_references(tmp_path: Path) -> None:
@@ -763,8 +776,8 @@ def test_a_survey_with_its_columns_judged_gets_only_its_references(tmp_path: Pat
             choice = DispositionChoice(disposition=Disposition.KEEP)
             chosen = Choose(subject=key(name), choice=choice, if_version=0)
             started.refine.choose(OWNER, chosen)
-        assert not started.refine.state.adopted
-        assert judging.wanted(started.refine.state, case_sensitive=True)
+        assert not started.state.adopted
+        assert judging.wanted(started.state, case_sensitive=True)
         judge = KnowingJudge()
         report = started.run(judge)
         assert (report["tables"], report["references_found"]) == (0, 1)
@@ -873,7 +886,7 @@ def test_a_parent_the_survey_cant_name_is_left_out(found: Shop) -> None:
     link = linking.Link(
         ColumnName("user_id"), linking.Parent(named("users"), ColumnName("id")), 5, 5
     )
-    asked = max(found.refine.state.inquiries)
+    asked = max(found.state.inquiries)
     recorder = connections.record(
         asked, "ana", connecting.Measured(orders, [link], ()), linking.Weighing({})
     )
@@ -952,7 +965,7 @@ def test_effects_stop_when_they_take_too_long(found: Shop) -> None:
     found.run(None)
     for name in ("orders.user_id", "order_items.order_id"):
         found.accept(found.proposed(Channel.RELATIONS)[f"shop.{name}"])
-    state = found.refine.state
+    state = found.state
     sized = sizing.graph(state, case_sensitive=False)
     choice = SizesChoice(
         seeds={"shop.users": "TRUE"},
@@ -972,7 +985,7 @@ def test_effects_stop_when_they_take_too_long(found: Shop) -> None:
 def test_a_sizes_own_fallbacks_take_the_place_of_its_files(found: Shop) -> None:
     found.run(None)
     found.accept(found.proposed(Channel.RELATIONS)["shop.orders.user_id"])
-    state = found.refine.state
+    state = found.state
     sized = sizing.graph(state, case_sensitive=False)
     edge = "shop.orders.user_id -> shop.users"
     choice = SizesChoice(seeds={"shop.orders": "TRUE"}, on_missing={edge: OnMissing.DROP})
@@ -991,7 +1004,7 @@ def test_a_sizes_own_fallbacks_take_the_place_of_its_files(found: Shop) -> None:
 def test_a_parent_copied_whole_is_no_fallback_to_measure(found: Shop) -> None:
     found.run(None)
     found.accept(found.proposed(Channel.RELATIONS)["shop.orders.user_id"])
-    state = found.refine.state
+    state = found.state
     sized = sizing.graph(state, case_sensitive=False)
     choice = SizesChoice(seeds={"shop.orders": "TRUE"})
     edges: dict[str, JsonValue] = {"shop.orders.user_id -> shop.users": {"follow": "all"}}
@@ -1122,7 +1135,7 @@ def test_an_accepted_reference_nobody_weighed_goes_by_its_names(found: Shop) -> 
     found.run(None)
     record = found.proposed(Channel.RELATIONS)["shop.order_audit_log.order_id"]
     found.accept(record)
-    graph = seeding.graph(found.refine.state, case_sensitive=False)
+    graph = seeding.graph(found.state, case_sensitive=False)
     assert list(graph.links) == []
     assert [(link.child, link.column) for link in graph.attached] == [
         ("shop.order_audit_log", "order_id")
@@ -1254,13 +1267,17 @@ def test_an_event_ends_the_wait_so_a_new_column_is_judged_first(found: Shop) -> 
     assert found.judge_pass is not None
     found.judge_pass.quiet.seconds = 60
     found.accept(found.proposed(Channel.RELATIONS)["shop.orders.user_id"])
+    deadline = time.monotonic() + 30
+    while found.judge_pass.quiet.since is None:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    # The pass waits now, so what comes next ends its wait.
     asked = Choose(
         subject=key("old_users"),
         choice=DispositionChoice(disposition=Disposition.KEEP),
         if_version=found.refine.version(key("old_users")),
     )
     found.refine.choose(OWNER, asked)
-    deadline = time.monotonic() + 30
     while True:
         report = found.judge_pass.report()
         assert isinstance(report, dict)
@@ -1308,7 +1325,7 @@ def test_failed_calls_for_columns_leave_the_tries_for_references(found: Shop) ->
 def test_an_empty_choice_says_none_and_a_missing_one_leaves_the_file_alone(found: Shop) -> None:
     found.run(None)
     found.accept(found.proposed(Channel.RELATIONS)["shop.orders.user_id"])
-    state = found.refine.state
+    state = found.state
     sized = sizing.graph(state, case_sensitive=False)
     edges: dict[str, JsonValue] = {"shop.orders.user_id -> shop.users": {"on_missing": "null"}}
     own: dict[str, JsonValue] = {
@@ -1327,34 +1344,52 @@ def test_an_empty_choice_says_none_and_a_missing_one_leaves_the_file_alone(found
 
 
 def _looks(found: Shop) -> int:
-    return sum(
-        record.kind is InquiryKind.CONNECTIONS for record in found.refine.state.inquiries.values()
-    )
+    return sum(record.kind is InquiryKind.CONNECTIONS for record in found.state.inquiries.values())
 
 
 def _stale(found: Shop) -> list[str]:
-    return [str(each.subject) for each in found.refine.state.decisions.values() if each.stale]
+    return [str(each.subject) for each in found.state.decisions.values() if each.stale]
 
 
 def agreed(found: Shop, child: str, parent: str) -> None:
-    """Have an agent that read the code propose a reference, and its owner accept it."""
-    subject = col(child)
-    proposal = Propose(
-        subject=subject,
-        choice=RelationsChoice(parent=col(parent)),
-        reasoning="The code says so.",
-        if_version=found.refine.version(subject),
-    )
-    found.refine.propose(AGENT, proposal)
-    # The session may have proposed the same already, and then the agent only supports it.
-    (record,) = [
-        each
-        for each in found.refine.state.decisions.values()
-        if each.subject == subject
-        and each.choice == proposal.choice
-        and each.status is DecisionStatus.PROPOSED
-    ]
-    found.accept(record)
+    """Have an agent that read the code propose a reference, and its owner accept it.
+
+    The pass may be writing about the same column, so each reads again and
+    tries once more when it is behind, as a client of the API does.
+    """
+    subject, choice = col(child), RelationsChoice(parent=col(parent))
+
+    def propose() -> None:
+        version = found.refine.version(subject)
+        proposal = Propose(
+            subject=subject, choice=choice, reasoning="The code says so.", if_version=version
+        )
+        found.refine.propose(AGENT, proposal)
+
+    def accept() -> None:
+        # The session may have proposed the same already, and then the agent only supports it.
+        with found.refine.reading() as state:
+            (record,) = [
+                each
+                for each in state.decisions.values()
+                if each.subject == subject
+                and each.choice == choice
+                and each.status is DecisionStatus.PROPOSED
+            ]
+        found.accept(record)
+
+    caught_up(propose)
+    caught_up(accept)
+
+
+def caught_up(decide: Callable[[], None]) -> None:
+    """Run ``decide`` until nothing was written between its reading and its writing."""
+    while True:
+        try:
+            decide()
+        except StaleVersionError:
+            continue
+        return
 
 
 def test_weighing_a_later_reference_leaves_accepted_ones_alone(
@@ -1376,7 +1411,7 @@ def test_weighing_a_later_reference_leaves_accepted_ones_alone(
     assert [each["column"] for each in _entries(question)] == ["id"]
     assert found.ties()["shop.orders.id", "shop.products.id"].tie is MENTION
     assert _stale(found) == []
-    assert found.refine.state.open_questions() == []
+    assert found.state.open_questions() == []
 
 
 def test_without_a_judge_an_accepted_reference_is_not_looked_at_again(found: Shop) -> None:
@@ -1549,7 +1584,7 @@ def test_a_column_with_an_open_proposal_gets_no_second_one(found: Shop) -> None:
     assert (
         sum(
             each.subject == col("comments.subject_id") and each.channel is Channel.RELATIONS
-            for each in found.refine.state.decisions.values()
+            for each in found.state.decisions.values()
         )
         == 1
     )
@@ -1603,7 +1638,7 @@ def survey_accepts(found: Shop, child: str, parent: str) -> None:
 
 
 def followed(found: Shop) -> list[tuple[str, str]]:
-    graph = seeding.graph(found.refine.state, case_sensitive=False)
+    graph = seeding.graph(found.state, case_sensitive=False)
     return [(link.child, link.column) for link in graph.links]
 
 
@@ -1616,7 +1651,7 @@ def test_a_person_outranks_the_judge_who_called_a_reference_a_coincidence(
     found.run(judge)
     assert ("shop.products", "batch_id") not in followed(found)
     subject = col("products.batch_id")
-    decision = found.refine.state.decision(subject, Channel.RELATIONS)
+    decision = found.state.decision(subject, Channel.RELATIONS)
     assert decision is not None
     asked = len(judge.questions)
     found.accept(decision)
@@ -1662,7 +1697,7 @@ def test_the_survey_is_doubted_once_however_the_judge_words_it(
 
     monkeypatch.setattr(found.engine.reading, "matched", failing)
     found.run(KnowingJudge())
-    assert len(found.refine.state.open_questions()) == 1
+    assert len(found.state.open_questions()) == 1
     ties = [each for each in found.ties() if each[0] == "shop.products.batch_id"]
     monkeypatch.setattr(found.engine.reading, "matched", matched)
 
@@ -1673,7 +1708,7 @@ def test_the_survey_is_doubted_once_however_the_judge_words_it(
             return json.loads(answer.replace("What a row", "In other words, what a row"))
 
     found.run(Wordy())
-    assert len(found.refine.state.open_questions()) == 1
+    assert len(found.state.open_questions()) == 1
     assert [each for each in found.ties() if each[0] == "shop.products.batch_id"] == ties
 
 
@@ -1712,7 +1747,7 @@ def test_a_column_with_types_that_cant_be_quoted_gets_a_question_not_a_plain_ref
     judge = KnowingJudge()
     found.run(judge)
     assert "comments.subject_id" not in found.references()
-    (question,) = found.refine.state.open_questions()
+    (question,) = found.state.open_questions()
     assert question.subject == col("comments.subject_id")
     assert "Billing" not in (found.refine.directory / "events.jsonl").read_text("utf-8")
     # Once somebody has said, there is nothing to ask.
@@ -1724,7 +1759,7 @@ def test_types_that_cant_be_quoted_raise_no_question_once_someone_has_said(found
     typed(found, "Billing::Order", "Billing::Newsletter")
     agreed(found, "comments.subject_id", "orders.id")
     found.run(None)
-    assert found.refine.state.open_questions() == []
+    assert found.state.open_questions() == []
 
 
 def test_a_type_the_source_couldnt_check_is_not_called_unread(found: Shop) -> None:
@@ -1807,7 +1842,7 @@ def test_a_column_whose_types_couldnt_be_read_gets_a_question_not_a_plain_refere
     found.engine.reading.broken.add("types")
     found.run(KnowingJudge())
     assert "comments.subject_id" not in found.references()
-    (question,) = found.refine.state.open_questions()
+    (question,) = found.state.open_questions()
     assert question.subject == col("comments.subject_id")
     assert "The source couldn't read the types." in question.question
 
@@ -1823,7 +1858,7 @@ def test_an_ordinary_reference_survives_types_that_couldnt_be_read(found: Shop) 
         patch.setattr(linking, "pairs", pairs)
         found.run(None)
     assert found.references()["orders.user_id"] == ["users"]
-    assert found.refine.state.open_questions() == []
+    assert found.state.open_questions() == []
 
 
 def test_a_size_doesnt_repeat_a_none_that_a_person_overruled(
@@ -1835,8 +1870,8 @@ def test_a_size_doesnt_repeat_a_none_that_a_person_overruled(
     found.look()
     assert ("shop.orders", "user_id") in followed(found)
     subject = col("orders.user_id")
-    assert seeding.ties(found.refine.state, subject)
-    assert seeding.weighed(found.refine.state, subject) == {}
+    assert seeding.ties(found.state, subject)
+    assert seeding.weighed(found.state, subject) == {}
     size = next(iter(found.proposed(Channel.SIZES).values())).choice
     assert isinstance(size, SizesChoice)
     answer = json.dumps(

@@ -561,15 +561,13 @@ class JudgePass:
         False when the session stops, or when an event came, which may need
         the pass to judge a column first. The next run goes on waiting.
         """
-        while not self._stopping():
-            left = self.quiet.left(self._newest(), time.monotonic())
-            if left <= 0:
-                return True
+        while (left := self.quiet.left(self._newest(), time.monotonic())) > 0:
             time.sleep(min(left, _POLL))
             with self._lock:
-                if self._again:
-                    return False
-        return False
+                woken = self._again
+            if woken or self._stopping():
+                return False
+        return True
 
     def _read(
         self,
