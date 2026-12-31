@@ -363,6 +363,8 @@ class Judgement:
     dropped: int = 0
     unreadable: bool = False
     """Whether the answer as a whole couldn't be read, so no verdicts came of it."""
+    log: bool | None = None
+    """Whether the judge read the table as a log of what happened; None when it didn't say."""
 
 
 type Row = Mapping[str, str | None]
@@ -411,7 +413,7 @@ type ClassifierFactory = Callable[
 ]
 
 
-def judged(brief: Brief, raw: object) -> Judgement:
+def judged(brief: Brief, raw: object, log: object = None) -> Judgement:
     """``raw``, a judge's list of verdicts, kept only where it names the brief's columns and paths.
 
     ``path`` is empty for the column's own values. A column the table doesn't
@@ -419,6 +421,7 @@ def judged(brief: Brief, raw: object) -> Judgement:
     confidence outside 0 to 1 is dropped and counted. A column's name matches
     whatever its capitals, unless two columns differ only by them. An answer with
     no verdict left in it is unreadable: it never means nothing is personal.
+    ``log`` is the answer to whether the table is a log, kept only when it is a boolean.
     """
     items = _as_list(raw)
     if items is None:
@@ -427,7 +430,7 @@ def judged(brief: Brief, raw: object) -> Judgement:
     folded = Counter(name.casefold() for name in paths)
     names = {n.casefold(): n for n in paths if folded[n.casefold()] == 1}
     names.update({n: n for n in paths})
-    answer = Judgement(verdicts=[])
+    answer = Judgement(verdicts=[], log=log if isinstance(log, bool) else None)
     for item in items:
         verdict = _verdict(item, paths, names)
         if verdict is None:
@@ -527,6 +530,7 @@ def unquoted(
         ],
         dropped=judgement.dropped,
         unreadable=judgement.unreadable,
+        log=judgement.log,
     )
 
 

@@ -50,8 +50,8 @@ def _fictional(national: str) -> bool:
     return national[3:6] == "555" and national[6:8] == "01"
 
 
-def _in_text(value: str) -> list[str]:
-    return [m[0] for m in _FORMATTED.finditer(value) if not _FORMATTED_FICTIONAL.search(m[0])]
+def _in_text(value: str) -> list[Span]:
+    return [m.span() for m in _FORMATTED.finditer(value) if not _FORMATTED_FICTIONAL.search(m[0])]
 
 
 def _fake_phone(rng: random.Random) -> str:

@@ -26,16 +26,25 @@ import fnmatch
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from datadouble.spec import ExpressionRule, FakerRule
+from datadouble.spec import ExpressionRule, FakerRule, ScrubRule, ShortenRule, shortens
 from datadouble.survey.keys import ColumnKey, PathKey, PolicyKey, SubjectKey, TableKey
 from datadouble.survey.model import (
     Channel,
+    Choice,
     DecisionStatus,
     DispositionChoice,
+    HandlingChoice,
     PolicyChoice,
     VerdictFact,
 )
-from datadouble.survey.state import DecisionRecord, State, SurveyError
+from datadouble.survey.state import (
+    DecisionRecord,
+    State,
+    SurveyError,
+    protects,
+    shortening,
+    with_cut,
+)
 
 _LIVE = frozenset({DecisionStatus.PROPOSED, DecisionStatus.ACCEPTED})
 
@@ -81,7 +90,9 @@ def _takes(choice: PolicyChoice, key: SubjectKey) -> bool:
         return True
     rule = decides.rule
     return isinstance(key, PathKey) and not (
-        isinstance(rule, ExpressionRule) or (isinstance(rule, FakerRule) and rule.unique)
+        isinstance(rule, ExpressionRule)
+        or (isinstance(rule, FakerRule) and rule.unique)
+        or shortens(rule)
     )
 
 
@@ -154,29 +165,58 @@ def channel_of(choice: PolicyChoice) -> Channel:
 
 
 def held(
-    state: State, key: SubjectKey, channel: Channel, policy: PolicyKey | None = None
+    state: State, key: SubjectKey, choice: PolicyChoice, policy: PolicyKey | None = None
 ) -> DecisionRecord | None:
-    """A live decision on the subject's channel that ``policy`` leaves alone, if there is one.
+    """A live decision on the subject that ``policy``, deciding ``choice``, leaves alone, if any.
 
-    That is one a person proposed or made (:attr:`DecisionRecord.binding`), or one
+    That is one a person proposed or made (:meth:`DecisionRecord.binds`), or one
     another policy made while that policy's decision is still current: the first
-    policy to decide a subject keeps it.
+    policy to decide a subject keeps it. A policy that only shortens a column
+    never holds off one that anonymizes it.
     """
     record = state.subjects.get(key)
     if record is None:
         return None
+    channel = channel_of(choice)
     for seq in record.decisions:
         decision = state.decisions[seq]
         if decision.channel is not channel or decision.status not in _LIVE:
             continue
         other = decision.policy
-        if decision.binding or (
+        if decision.binds(choice.decides) or (
             other is not None
             and other != policy
+            and not (shortening(decision.choice) and protects(choice.decides))
             and state.current.get((other, Channel.POLICY)) in decision.rests_on
         ):
             return decision
     return None
+
+
+def decided(state: State, choice: PolicyChoice, current: DecisionRecord | None) -> Choice:
+    """What the policy decides for a subject whose decision is ``current``.
+
+    That is the policy's own choice, except that a ``scrub`` keeps the cut the
+    column already has: one from a ``shorten`` rule, or one an earlier policy
+    decision carried over in its turn.
+    """
+    decides = choice.decides
+    if (
+        current is None
+        or not isinstance(decides, HandlingChoice)
+        or not isinstance(decides.rule, ScrubRule)
+        or decides.rule.shorten is not None
+        or not isinstance(current.choice, HandlingChoice)
+    ):
+        return decides
+    rule = current.choice.rule
+    if isinstance(rule, ShortenRule):
+        return with_cut(decides, decides.rule, rule.shorten)
+    if isinstance(rule, ScrubRule) and current.policy is not None:
+        made = [state.decisions[seq].choice for seq in current.rests_on if seq in state.decisions]
+        if any(isinstance(m, PolicyChoice) and m.decides != current.choice for m in made):
+            return with_cut(decides, decides.rule, rule.shorten)
+    return decides
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,12 +234,11 @@ class Preview:
 def preview(state: State, record: DecisionRecord, *, case_sensitive: bool) -> Preview:
     """Which subjects the policy decision ``record`` selects, and which of them it decides."""
     owner, choice = rule_of(record)
-    channel = channel_of(choice)
     matches: list[SubjectKey] = []
     kept: list[SubjectKey] = []
     for key in candidates(state, choice):
         if selects(state, choice, key, case_sensitive=case_sensitive) is None:
             continue
-        (kept if held(state, key, channel, owner) is not None else matches).append(key)
+        (kept if held(state, key, choice, owner) is not None else matches).append(key)
     decided = sorted({d.subject for d in state.dependents(record.id)}, key=str)
     return Preview(tuple(matches), tuple(kept), tuple(decided))

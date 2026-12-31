@@ -31,7 +31,7 @@ from datadouble.files import copy_tree, move_tree
 from datadouble.fixed import stored
 from datadouble.names import ColumnRef, TableName
 from datadouble.planner import Fixup, Plan, PlannedGroup, PlannedRule
-from datadouble.spec import ExpressionRule, FixedRule, Hook, ImageFormat, NullRule
+from datadouble.spec import ExpressionRule, FixedRule, Hook, ImageFormat, NullRule, ShortenRule
 from datadouble.subset import Edge, EdgeMode
 from datadouble_mongodb.filters import Document, as_document, as_list, parse
 from datadouble_mongodb.server import MongoServer, Tools
@@ -223,10 +223,12 @@ class MongoWorking:
         server = MongoServer(self.tools, directory / _DBPATH, directory)
         with server.running(), server.client() as client:
             database = client[info.database]
-            for rule in progress.each(
-                "anonymizing field", transformation.rules, lambda r: r.column
-            ):
-                self._anonymize(database, rule, transformation)
+            tables = list(transformation.tables().items())
+            for _, rules in progress.each("anonymizing collection", tables, lambda t: t[0]):
+                # Each rule reads what the ones before it wrote, so cuts come last.
+                for step in transformation.steps(rules):
+                    for rule in step.rules:
+                        self._anonymize(database, rule, step)
             counts = MongoRestored(database).counts(group.tables)
         return tuple(TableCount(table=t, rows=n) for t, n in counts.items())
 
@@ -248,6 +250,14 @@ class MongoWorking:
                         parse(where, _EPOCH, f"the `where` for {rule.column}") if where else {}
                     )
                     collection.update_many(match_, [{"$set": {field: value["value"]}}])
+                case ShortenRule(shorten=options):
+                    # The type is checked with $expr, since {"$type": "string"} also matches an
+                    # array that holds a string. $substrCP counts whole characters.
+                    held = f"${field}"
+                    collection.update_many(
+                        {"$expr": {"$eq": [{"$type": held}, "string"]}},
+                        [{"$set": {field: {"$substrCP": [held, 0, options.characters]}}}],
+                    )
                 case FixedRule() if rule.kind in _TYPED:
                     collection.update_many(
                         {field: {"$type": _TYPED[rule.kind]}},

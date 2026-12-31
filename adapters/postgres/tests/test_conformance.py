@@ -23,9 +23,11 @@ from datadouble.engine import Tooling
 from datadouble.names import ColumnName, ColumnRef, TableName
 from datadouble.registry import Registry, installed
 from datadouble.run import Run, RunOptions, Stage
-from datadouble.spec import parse_spec
+from datadouble.spec import ExpressionRule, parse_spec
 from datadouble.storage import filesystem_store
 from datadouble_conformance.engine import (
+    GONE,
+    PAST,
     EngineConformance,
     EngineHarness,
     runtime_for_tests,
@@ -185,6 +187,16 @@ class PostgresScratch:
         """Insert and commit a row."""
         self.execute(sql.SQL("INSERT INTO public.items (id) VALUES ({})").format(item_id))
 
+    def write(self, item_id: int, texts: Mapping[str, str]) -> None:
+        """Insert and commit a row with text."""
+        self.execute(
+            sql.SQL("INSERT INTO public.items (id, {}) VALUES ({}, {})").format(
+                sql.SQL(", ").join(map(sql.Identifier, texts)),
+                item_id,
+                sql.SQL(", ").join(map(sql.Literal, texts.values())),
+            )
+        )
+
 
 @contextmanager
 def scratch() -> Generator[PostgresScratch]:
@@ -220,6 +232,7 @@ def harness() -> EngineHarness:
         ),
         scratch=scratch,
         runtime=runtime_for_tests(),
+        relabel=ExpressionRule(expression=f"'{GONE}'", where=f"strpos(body, '{PAST}') > 0"),
         typed_columns=(
             ColumnRef(
                 table=TableName.of("datadouble", "public", "customer"),

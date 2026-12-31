@@ -74,6 +74,7 @@ from datadouble.spec import (
     ScrubRule,
     Selection,
     SelectorKind,
+    ShortenRule,
     Spec,
     SpecLayer,
     Strategy,
@@ -81,6 +82,8 @@ from datadouble.spec import (
     StrictLevel,
     StrictOverrides,
     Unselected,
+    anonymizes,
+    shortens,
 )
 from datadouble.strict import (
     OBJECT_KINDS,
@@ -214,6 +217,9 @@ class Capabilities(BaseModel):
     """Whether value rules read a JSON column's values as JSON text, as SQL
     engines do, so ``paths`` rules can apply to it. A document store's object
     fields are not text; rules address their nested fields by field path."""
+    set_types: tuple[str, ...] = ()
+    """The column types that hold each value once in a row, as a Redis set does,
+    so two values cut to the same text would become one."""
     limits: tuple[TypeLimit, ...] = ()
     """The text column types whose values have a most they can hold; the
     first that matches a type gives its limit. A type none matches holds any
@@ -648,7 +654,8 @@ class _Planner:
             return None
         column, rule = found
         problem = misfit(column, rule, json_text=self.capabilities.json_text)
-        return None if problem is None else f"its anonymization rule no longer fits: {problem}"
+        which = "anonymization" if anonymizes(rule) else "shorten"
+        return None if problem is None else f"its {which} rule no longer fits: {problem}"
 
     def object_breaks(self, finding: Finding, ref: ObjectRef) -> str | None:
         """What a new, changed or removed object breaks in the images, if anything."""
@@ -1136,16 +1143,23 @@ class _Planner:
                 if isinstance(modelled, FixedRule):
                     found = unfixable(column, modelled.fixed, limit)
                     self.problems.extend(f"{ref} {problem}" for problem in found)
+                self.problems.extend(
+                    f"{ref} {problem}"
+                    for problem in unshortenable(column, rule, self.capabilities.set_types)
+                )
                 planned.append(
                     PlannedRule(
                         column=ref, kind=column.kind, type=column.type, rule=modelled, limit=limit
                     )
                 )
-        self.check_derived({rule.column for rule in planned}, excluded)
+        self.check_derived({r.column for r in planned if anonymizes(r.rule)}, excluded)
         return tuple(planned)
 
     def check_derived(self, ruled: set[ColumnRef], excluded: frozenset[TableName]) -> None:
-        """Fail a column that some rows build from anonymized columns, but that keeps its values."""
+        """Fail a column that some rows build from anonymized columns, but that keeps its values.
+
+        ``ruled`` holds the columns whose rules anonymize: a shortened column keeps real text.
+        """
         for table in self.catalog.tables:
             if table.name in excluded:
                 continue
@@ -1162,7 +1176,8 @@ class _Planner:
                 if parts:
                     self.problems.append(
                         f"{table.name}.{column.name} is built from {', '.join(parts)} on some"
-                        " rows, so it holds their real values there; give it a rule too"
+                        " rows, so it holds their real values there; give it a rule that"
+                        " anonymizes too"
                     )
 
     def check_rule(
@@ -1174,11 +1189,12 @@ class _Planner:
     ) -> None:
         if ref in key_columns:
             self.problems.append(
-                f"{ref} is part of a primary or foreign key; anonymizing key columns "
+                f"{ref} is part of a primary or foreign key; "
+                f"{'anonymizing' if anonymizes(rule) else 'shortening'} key columns "
                 "is not supported"
             )
         if column.generated_from is not None:
-            self.problems.append(_generated(ref, column.generated_from))
+            self.problems.append(_generated(ref, column.generated_from, rule))
         if isinstance(rule, ExpressionRule) and not self.capabilities.expressions:
             self.problems.append(
                 f"{ref}: the {self.catalog.engine} adapter has no expression language"
@@ -1657,15 +1673,16 @@ def _declarer(group: GroupName | None) -> str:
     return "the spec" if group is None else f"group {group!r}"
 
 
-def _generated(ref: ColumnRef, sources: tuple[ColumnName, ...]) -> str:
-    """Why a rule cannot apply to a generated column, and what to anonymize instead."""
+def _generated(ref: ColumnRef, sources: tuple[ColumnName, ...], rule: Rule) -> str:
+    """Why ``rule`` cannot apply to a generated column, and which columns to change instead."""
     if not sources:
         return f"{ref} is a generated column; the engine computes it, so it takes no rules"
     named = ", ".join(str(source) for source in sources)
     which = "that column" if len(sources) == 1 else "those columns"
+    act, made = ("anonymize", "anonymized") if anonymizes(rule) else ("shorten", "shortened")
     return (
-        f"{ref} is a generated column, computed from {named}; anonymize {which} instead, "
-        "and the copy computes it from the anonymized values"
+        f"{ref} is a generated column, computed from {named}; {act} {which} instead, "
+        f"and the copy computes it from the {made} values"
     )
 
 
@@ -1703,23 +1720,65 @@ def unfixable(column: Column, value: FixedValue, limit: Limit | None) -> list[st
     return problems
 
 
+def unshortenable(column: Column, rule: Rule, set_types: tuple[str, ...]) -> list[str]:
+    """Why ``column`` can't take the cut ``rule`` makes, beyond its kind.
+
+    Two values can start the same, so a column in a unique index can't hold
+    their cut text, and one of ``set_types`` would lose one of them. The
+    rule's own kind is :func:`misfit`'s to check.
+    """
+    if not shortens(rule):
+        return []
+    if column.type in set_types:
+        return [
+            (
+                f"is a {column.type}, which holds each value once, and two values cut short can"
+                " be the same, so shortening would lose some; remove shorten, or keep fewer of"
+                " the table's rows"
+            )
+        ]
+    if not column.unique:
+        return []
+    return [
+        (
+            "is in a unique index, and two values cut short can be the same, so it can't be"
+            " shortened; remove shorten, or keep fewer of the table's rows"
+        )
+    ]
+
+
+def _refused_on_json(column: Column, rule: Rule, *, json_text: bool) -> str | None:
+    """Why a JSON column cannot take ``rule``, for the reasons that need saying."""
+    if column.kind is not ColumnKind.JSON:
+        return None
+    if shortens(rule):
+        return (
+            "is a json column, and a document cut short is not JSON, so shorten cannot"
+            " apply; use null on it, or keep fewer of the table's rows"
+        )
+    if isinstance(rule, PathsRule) and not json_text:
+        return (
+            "is a json column whose values this adapter's rules do not read as JSON "
+            "text, so paths cannot apply; on a document store, give the fields inside "
+            "it rules by field path, such as address.city"
+        )
+    return None
+
+
 def misfit(column: Column, rule: Rule, *, json_text: bool) -> str | None:
     """Why ``rule`` cannot apply to ``column``, if it cannot."""
+    refused = _refused_on_json(column, rule, json_text=json_text)
+    if refused is not None:
+        return refused
     allowed: frozenset[ColumnKind] | None
     match rule:
         case PathsRule():
             allowed = _TEXT_OR_JSON if json_text else _TEXT
-            if column.kind is ColumnKind.JSON and not json_text:
-                return (
-                    "is a json column whose values this adapter's rules do not read as JSON "
-                    "text, so paths cannot apply; on a document store, give the fields inside "
-                    "it rules by field path, such as address.city"
-                )
         case FakerRule():
             allowed = _FAKER_KINDS.get(rule.faker, _TEXT)
         case HashRule() | FormatPreservingRule():
             allowed = _TEXT_OR_INTEGER
-        case ScrubRule():
+        case ScrubRule() | ShortenRule():
             allowed = _TEXT
         case NullRule() | FixedRule(fixed=None):
             return None if column.nullable else "cannot be null, so the null rule cannot apply"

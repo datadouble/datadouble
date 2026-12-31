@@ -182,7 +182,9 @@ function needsHandling(node: TreeNode): boolean {
     return false;
   }
   if (node.level === "path") {
-    return !hasCurrent(column?.summary ?? null, "handling");
+    // Shortening a column says nothing about the personal data at its paths.
+    const whole = currentLive(column?.summary, "handling")?.choice;
+    return !hasCurrent(column?.summary, "handling") || (whole?.channel === "handling" && whole.method === "shorten");
   }
   return !node.children.some((child) => child.level === "path");
 }

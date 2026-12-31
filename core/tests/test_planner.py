@@ -918,7 +918,7 @@ def test_a_column_built_from_anonymized_columns_needs_a_rule() -> None:
         planned(body, live=live, lock=live)
     built = (
         "public.users.note is built from email on some rows, so it holds their real values"
-        " there; give it a rule too"
+        " there; give it a rule that anonymizes too"
     )
     assert caught.value.problems == (built,)
     ruled = body + "    note:\n      null: {}\n"

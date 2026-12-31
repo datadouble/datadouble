@@ -149,7 +149,7 @@ class OpenAIJudge:
             f"{self.url.rstrip('/')}/chat/completions", body, headers=self._headers()
         )
         parsed = _content(self._send(request, f"judging {brief.table}"))
-        return judged(brief, field_of(parsed, "columns"))
+        return judged(brief, field_of(parsed, "columns"), field_of(parsed, "log"))
 
     def example(
         self, brief: Brief, rows: Sequence[Row], column: str, path: str | None, kind: Judged

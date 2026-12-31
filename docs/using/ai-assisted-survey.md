@@ -118,6 +118,12 @@ generative model judges tables and can't mark where in a value a name sits. `loc
 rule: a county or a city on its own rarely identifies anyone, so
 `location` is recorded but never makes a finding on its own.
 
+In the same answer, the judge says whether the table is a log: rows the
+software adds to record what happened. That is about size, not privacy, and the
+survey uses it when it [suggests shortening long text](survey.md#logs). A judge
+that reads the table as something else stops the suggestion. Calls that disagree
+count as no answer.
+
 A wide or long table is judged in several calls, each with different rows,
 and the survey proposes a rule only from a verdict most of those calls
 gave: 2 of 3, or the only call when there is one. A kind fewer calls gave

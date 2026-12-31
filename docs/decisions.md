@@ -3394,6 +3394,27 @@ Amends [decision 181](#decision-181), and [decision 307](#decision-307): an `ant
 
 Amends [decision 185](#decision-185).
 
+### 430. Long text can be shortened, and shortening is never anonymization {#decision-430}
+
+**Decided:** A `shorten` rule keeps the first `characters` characters of a text column. The survey suggests it for tables that look like logs. [Shortening long text](anonymization.md#shorten) and [logs and long text](using/survey.md#logs) document both.
+
+- **It isn't privacy.** The text it keeps is real. Strict mode, verify's scan, the survey's findings, **Accept all**, the page's counts and a build's manifest treat a shortened column as one with no rule. Code asks whether a rule anonymizes, never whether a column has one.
+- **Text that needs both** takes `scrub` with `shorten` beside it, in one rule. The whole text is scrubbed first: cutting first could leave half an email, which no pattern finds. No other strategy takes a cut, since what they write is short already.
+- **It runs in `transform`, in the engine.** Fetching every distinct value of a huge column into the Datadouble process, only to cut it, would cost more than anything else in the stage. Each SQL engine and MongoDB cuts in the update it already runs. Elasticsearch and OpenSearch cut documents as they stream, Redis cuts values it has read already, and Salesforce's working copy cuts in SQLite. Files take no column rules.
+- **`extract` still reads the whole text.** Cutting in its `SELECT` would save that, but `scrub`, `expression` rules, hooks and references to the text need the whole value, and a changed rule would mean extracting again. Fewer rows save more: a size that seeds recent rows, or `structure_only`.
+- **Characters, not bytes,** and never part of one, on every engine. A character is a Unicode code point, which every engine can count. What a reader sees as one can be several, and a cut can separate them.
+- **Refused** on JSON columns and paths, on columns in a unique index, on keys and on generated columns. Also on the members of a Redis `set` or `zset`, where two cut to the same text would become one.
+- **The cut comes last on its table.** An `expression` whose `where` looks for something past the cut would otherwise miss the row and leave its real values. Engines whose rules see what earlier ones wrote cut in a second step, only on a table that has both a cut and an `expression`. The others read the original values in one `UPDATE`.
+- **A cut beside `scrub` splits nothing the scan would find.** Twelve digits of a card number are still personal and look like nothing. So it ends before a finding of any kind, and one that stays whole still fails `verify`.
+- **A cut never outranks privacy in a survey.** A `shorten` that came from a spec or a batch says how much text to keep, not that the text is safe, so a policy that anonymizes decides over it, and carries it into a `scrub`. A path's rule, proposal or uncleared verdict goes before a cut on its column.
+- **The survey needs several signs.** Long text fills the table and is worth at least 100 MB, and two of these agree: the name, an indexed time column, no table that refers to it, and the judge. The judge answers in the call it already makes, and its "no" stops the suggestion.
+- **The survey proposes 500 characters and never accepts it.** That is an error and its first frames, and as much as a judge reads of a value. Losing text is a choice for the people who use the copy.
+- **A `log` fact holds the evidence:** names, counts, and lengths rounded to two digits.
+
+**Why:** Logs often take most of a copy's space for text few people read. An `expression` could cut it, in each engine's own SQL, but an `expression` counts as anonymization, so a column cut that way looked safe while it held real text.
+
+Amends [decision 181](#decision-181) and [decision 185](#decision-185).
+
 ### 428. An agent may read real rows, where the operator and an owner allow it {#decision-428}
 
 **Decided:** A refine session can send real rows to an agent, for an organization that counts the agent's model as inside its boundary. It is off by default. The session enforces two controls: whoever runs it starts it with `--allow-agent-rows`, and an owner grants one agent some tables until a time. The agent's client is also meant to ask the person using it. The [refine session](using/refine.md#agent-rows) page documents it.

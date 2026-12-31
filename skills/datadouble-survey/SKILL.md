@@ -243,6 +243,11 @@ Go through it with the person in this order, and wait for answers:
 2. **Tables.** For each clutter exclusion, stale-table question and large
    table: keep its rows (cut by the seeds), keep it structure-only, or
    exclude it. Search the code first, as in step 1.
+   A table with a `log` fact looks like a log that long text fills. Say what
+   the fact says: the signs, the long text's share, and what each long
+   column's `shorten` proposal saves. Offer the alternatives too, recent rows
+   only or no rows, and name the tables that refer to it. Shortening saves
+   space and protects nothing, so never present it as handling personal data.
 3. **Each unreviewed handling decision, and each question about a column.**
    Show the finding as counts ("412 of 1,000 sampled values look like phone
    numbers"), the rule, and what it does with a made-up example ("an email

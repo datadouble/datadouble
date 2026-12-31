@@ -294,6 +294,16 @@ class FakeWorking:
         self.engine.transformations.append(transformation)
         rows = _read(source / "db.json")
         self._maybe_fail(directory)
+        for step in (s for r in transformation.tables().values() for s in transformation.steps(r)):
+            self._apply(step, rows)
+        for hook in transformation.hooks:
+            _, table, predicate = _statement(hook.sql)
+            rows[table] = [r for r in rows.get(table, []) if not evaluate_predicate(predicate, r)]
+        _write(directory / "db.json", rows)
+        return _counts(rows)
+
+    @staticmethod
+    def _apply(transformation: Transformation, rows: Rows) -> None:
         for rule in transformation.rules:
             table_rows = rows.get(_key(rule.column.table), [])
             column = rule.column.column
@@ -312,11 +322,6 @@ class FakeWorking:
                     for row in table_rows:
                         if row[column] is not None:
                             row[column] = mapping[str(row[column])]
-        for hook in transformation.hooks:
-            _, table, predicate = _statement(hook.sql)
-            rows[table] = [r for r in rows.get(table, []) if not evaluate_predicate(predicate, r)]
-        _write(directory / "db.json", rows)
-        return _counts(rows)
 
     def package(self, source: Path, image_format: ImageFormat, directory: Path) -> None:
         image = directory / f"{image_format}.json"

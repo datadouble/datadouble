@@ -13,7 +13,10 @@ import pytest
 from pydantic import JsonValue
 
 from datadouble.names import ColumnName, ColumnRef, TableName
+from datadouble.spec import ExpressionRule
 from datadouble_conformance.engine import (
+    GONE,
+    PAST,
     EngineConformance,
     EngineHarness,
     ScratchSource,
@@ -91,6 +94,14 @@ store:
       path: STORE
 """
 
+# Lua, since a condition reads only the key's name.
+RELABEL = ExpressionRule(
+    expression=(
+        f"if string.find(redis.call('HGET', KEYS[1], 'body') or '', '{PAST}', 1, true) then"
+        f" redis.call('HSET', KEYS[1], ARGV[1], '{GONE}') end"
+    )
+)
+
 _DATABASES = itertools.cycle(range(2, 16))
 
 
@@ -131,6 +142,11 @@ class RedisScratch:
         """Insert an item."""
         self.command("HSET", f"items:{item_id}", "id", item_id)
 
+    def write(self, item_id: int, texts: Mapping[str, str]) -> None:
+        """Insert an item with text fields."""
+        fields = [part for pair in texts.items() for part in pair]
+        self.command("HSET", f"items:{item_id}", "id", item_id, *fields)
+
 
 @contextmanager
 def scratch() -> Generator[ScratchSource]:
@@ -152,6 +168,7 @@ def harness() -> EngineHarness:
         sample_column=ColumnRef(table=TableName.of("db0", "user:{}"), column=ColumnName("email")),
         scratch=scratch,
         runtime=runtime_for_tests(),
+        relabel=RELABEL,
         snapshot=False,
     )
 

@@ -15,14 +15,17 @@ import pytest
 from pydantic import JsonValue
 
 from datadouble.names import ColumnName, ColumnRef, TableName
+from datadouble.spec import ExpressionRule
 from datadouble_conformance.engine import (
+    GONE,
+    PAST,
     EngineConformance,
     EngineHarness,
     ScratchSource,
     runtime_for_tests,
 )
 from datadouble_mssql import MssqlEngine, parse_url
-from datadouble_mssql.render import quote
+from datadouble_mssql.render import compose, quote
 
 pytestmark = pytest.mark.integration
 
@@ -149,7 +152,7 @@ class MssqlScratch:
         """The scratch table."""
         return TableName.of("dbo", "items")
 
-    def execute(self, statement: str, params: tuple[int, ...] | None = None) -> None:
+    def execute(self, statement: str, params: tuple[int | str, ...] | None = None) -> None:
         """Run a statement in the scratch database."""
         with connect(os.environ[self.variable]) as connection, connection.cursor() as cursor:
             cursor.execute(statement, params)
@@ -165,6 +168,15 @@ class MssqlScratch:
     def insert(self, item_id: int) -> None:
         """Insert and commit a row."""
         self.execute("INSERT INTO items (id) VALUES (%d)", (item_id,))
+
+    def write(self, item_id: int, texts: Mapping[str, str]) -> None:
+        """Insert and commit a row with text."""
+        names = ", ".join(map(quote, texts))
+        marks = ", ".join(["%s"] * len(texts))
+        self.execute(
+            compose("INSERT INTO items (id, {}) VALUES (%d, {})", names, marks),
+            (item_id, *texts.values()),
+        )
 
 
 def admin(statement: str) -> None:
@@ -206,6 +218,7 @@ def harness() -> EngineHarness:
         sample_column=ColumnRef(table=TableName.of("dbo", "customer"), column=ColumnName("email")),
         scratch=scratch,
         runtime=runtime_for_tests(),
+        relabel=ExpressionRule(expression=f"'{GONE}'", where=f"CHARINDEX('{PAST}', body) > 0"),
         typed_columns=(
             ColumnRef(table=TableName.of("dbo", "rental"), column=ColumnName("return_date")),
             ColumnRef(table=TableName.of("dbo", "payment"), column=ColumnName("amount")),

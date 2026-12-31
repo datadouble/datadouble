@@ -54,7 +54,14 @@ from datadouble.engine import (
 from datadouble.files import copy_tree, move_tree
 from datadouble.names import ColumnRef, TableName
 from datadouble.planner import Fixup, Plan, PlannedGroup, PlannedRule
-from datadouble.spec import AccountPrivileges, ExpressionRule, Hook, ImageFormat, NullRule
+from datadouble.spec import (
+    AccountPrivileges,
+    ExpressionRule,
+    Hook,
+    ImageFormat,
+    NullRule,
+    ShortenRule,
+)
 from datadouble.subset import Edge, EdgeMode
 from datadouble_mysql.errors import database_error
 from datadouble_mysql.introspect import Plugin
@@ -648,7 +655,9 @@ class MysqlWorking:
             for position, (table, rules) in enumerate(
                 progress.each("anonymizing table", tables, lambda t: t[0])
             ):
-                self._anonymize(connection, position, table, rules, transformation)
+                # A MySQL UPDATE reads what its earlier assignments wrote, so cuts come after.
+                for step in transformation.steps(rules):
+                    self._anonymize(connection, position, table, step)
             progress.step("running after_transform hooks")
             for hook in transformation.hooks:
                 _execute(connection, "an after_transform hook", hook.sql)
@@ -690,15 +699,15 @@ class MysqlWorking:
         connection: Connection,
         position: int,
         table: TableName,
-        rules: list[PlannedRule],
         transformation: Transformation,
     ) -> None:
-        """Apply every rule for one table, one chunk of its key at a time.
+        """Apply one step's rules, all for one table, one chunk of its key at a time.
 
         Each chunk is one UPDATE that sets every rule's column. The tables of
         replacements are temporary, so they last for the session, across
         chunks, and are dropped once the table is done.
         """
+        rules = transformation.rules
         joins: list[str] = []
         assignments: list[str] = []
         maps: list[str] = []
@@ -712,6 +721,11 @@ class MysqlWorking:
                     if where:
                         value = compose("CASE WHEN ({}) THEN {} ELSE {} END", where, value, column)
                     assignments.append(compose("{} = {}", column, value))
+                case ShortenRule(shorten=options):
+                    # LEFT counts characters, whatever the column's character set.
+                    assignments.append(
+                        compose("{} = LEFT({}, {})", column, column, str(options.characters))
+                    )
                 case _:
                     alias = quote(f"dd_map_{position}_{number}")
                     MysqlWorking._replacements(connection, alias, rule, transformation)
