@@ -142,10 +142,12 @@ export function describeChoice(choice: Choice, whole = true): string {
     case "sizes": {
       const seeds = Object.keys(choice.seeds ?? {}).length;
       const edges = (choice.follow ?? []).length;
+      const cleared = Object.keys(choice.on_missing ?? {}).length;
       return [
         `starts from ${plural(seeds, "table")}`,
         choice.extends ? `built on ${choice.extends}` : null,
         edges > 0 ? `follows ${plural(edges, "reference")}` : null,
+        cleared > 0 ? `has a fallback for ${plural(cleared, "reference")}` : null,
       ].filter(Boolean).join(", ");
     }
     case "policy":
@@ -278,6 +280,8 @@ export function describeFact(fact: Fact): string {
       return `synthetic example: ${fact.example} ${describeCheck(fact)}`;
     case "reference":
       return fact.declared && fact.checked === 0 ? `declared reference to ${fact.parent}` : `${fact.matched} of ${fact.checked} values match ${fact.parent}${fact.declared ? " (declared)" : ""}`;
+    case "tie":
+      return `${{ part: "each row is part of", record: "each row is a record about", mention: "each row only names", none: "it isn't a reference to" }[fact.tie]} ${fact.parent}${fact.reason ? `: ${fact.reason}` : ""}`;
     case "time":
       return `time column ${fact.column}: ${timeReasons(fact)}`;
     case "core":

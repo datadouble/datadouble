@@ -7,6 +7,7 @@
 
 export * from "../src/model/batch.ts";
 export * from "../src/model/events.ts";
+export * from "../src/model/follows.ts";
 export * from "../src/model/handling.ts";
 export * from "../src/model/keys.ts";
 export * from "../src/model/largest.ts";

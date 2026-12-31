@@ -1159,7 +1159,7 @@ class _Run:
             return f"{table.name} (excluded, not read)"
         return str(table.name)
 
-    def _skip(self, what: str, error: EngineError) -> None:
+    def skip(self, what: str, error: EngineError) -> None:
         """Record a query that failed or ran past the time limit; profiling carries on."""
         self.skipped.append(f"{what} skipped: {error}")
 
@@ -1178,7 +1178,7 @@ class _Run:
                 )
                 sampled, method = taken.rows, taken.method
             except EngineError as error:
-                self._skip(f"sampling {table.name}", error)
+                self.skip(f"sampling {table.name}", error)
         values: dict[ColumnName, list[str]] = {
             c.name: [v for row in sampled if (v := row[i]) is not None]
             for i, c in enumerate(columns)
@@ -1195,7 +1195,7 @@ class _Run:
             values[name] = [*values[name], *extra]
         time = None
         if chosen is not None and treatment is Treatment.COPIED:
-            time = self._time(profile, table.name, chosen, stats, values[chosen.name])
+            time = self.time(profile, table.name, chosen, stats, values[chosen.name])
         if treatment is Treatment.COPIED:
             self.notes[table.name] = self._notes(profile, table)
         newest = time.newest if time else None
@@ -1228,7 +1228,7 @@ class _Run:
         try:
             return profile.notes(table.name)
         except EngineError as error:
-            self._skip(f"reading the labels of {table.name}", error)
+            self.skip(f"reading the labels of {table.name}", error)
             return {}
 
     def _top_up(
@@ -1256,7 +1256,7 @@ class _Run:
             try:
                 extra = profile.present(table.name, column.name, self.options.sparse_values, rows)
             except EngineError as error:
-                self._skip(f"topping up {table.name}.{column.name}", error)
+                self.skip(f"topping up {table.name}.{column.name}", error)
                 continue
             if extra:
                 found[column.name] = list(extra)
@@ -1628,7 +1628,7 @@ class _Run:
     def _name(self) -> str:
         return repr(self.entry.name) if self.entry else "?"
 
-    def _time(
+    def time(
         self,
         profile: Profile,
         table: TableName,
@@ -1636,6 +1636,7 @@ class _Run:
         stats: TableStats | None,
         sampled: Sequence[str],
     ) -> TimeProfile:
+        """A time column's newest value and its rows by window, counted where an index allows."""
         moments = [m for m in map(parse_time, sampled) if m is not None]
         is_indexed = stats is not None and column.name in stats.indexed
         rows = stats.rows if stats else None
@@ -1644,14 +1645,14 @@ class _Run:
             try:
                 newest = profile.newest(table, column.name)
             except EngineError as error:
-                self._skip(f"the newest {table}.{column.name}", error)
+                self.skip(f"the newest {table}.{column.name}", error)
         cutoffs = tuple(self.as_of - dt.timedelta(days=days) for days in self.options.windows)
         counts: tuple[int | None, ...] = (None,) * len(cutoffs)
         if is_indexed and cutoffs:
             try:
                 counts = tuple(profile.counts_since(table, column.name, cutoffs))
             except EngineError as error:
-                self._skip(f"counting {table} by window", error)
+                self.skip(f"counting {table} by window", error)
         windows = [WindowCount(days=None, rows=rows, estimated=False)]
         for days, since, counted in zip(self.options.windows, cutoffs, counts, strict=True):
             if counted is not None:
@@ -1683,7 +1684,7 @@ class _Run:
                             table.name, column.name, parent, key, self.options.sample_rows
                         )
                     except EngineError as error:
-                        self._skip(f"checking {table.name}.{column.name} -> {parent}", error)
+                        self.skip(f"checking {table.name}.{column.name} -> {parent}", error)
                         continue
                     if measured is None or measured[0] == 0:
                         continue
@@ -1733,10 +1734,12 @@ class _Run:
                 key=lambda each: each[:3],
             )
             for *_, link, clock in timed[:CHILD_COUNTS]:
-                found.extend(self._parents(readings[by_name[link.child].source], link, clock))
+                found.extend(self.window_parents(readings[by_name[link.child].source], link, clock))
         return found
 
-    def _parents(self, reading: Profile, link: roots.Link, time: TimeProfile) -> list[ParentCount]:
+    def window_parents(
+        self, reading: Profile, link: roots.Link, time: TimeProfile
+    ) -> list[ParentCount]:
         """The parents each window of ``link``'s child refers to, or none when counting fails."""
         days = [w.days for w in time.windows if w.days is not None]
         cutoffs = tuple(self.as_of - dt.timedelta(days=each) for each in days)
@@ -1744,7 +1747,7 @@ class _Run:
         try:
             counted = reading.parents_since(table, time.column, link.column, cutoffs)
         except EngineError as error:
-            self._skip(f"counting {link.child}'s {link.parent} rows by window", error)
+            self.skip(f"counting {link.child}'s {link.parent} rows by window", error)
             return []
         return [
             ParentCount(
@@ -1846,6 +1849,41 @@ class TableProfiler:
         self._run.treatments[table.name] = Treatment.COPIED
         self._run.covered.update((table.name, column) for column in ruled)
         return self._run.table(reading, table, stats)
+
+    def windows(
+        self, reading: Profile, table: Table, column: Column, stats: TableStats | None
+    ) -> TableProfile:
+        """``table`` with only its rows by window, counted by ``column``.
+
+        A column that leads no index is sampled instead, on its own.
+        """
+        sampled: list[str] = []
+        if stats is None or column.name not in stats.indexed:
+            rows = None if stats is None else stats.rows
+            try:
+                taken = reading.sample(
+                    table.name, (column.name,), self._run.options.sample_rows, rows
+                )
+                sampled = [row[0] for row in taken.rows if row[0] is not None]
+            except EngineError as error:
+                self._run.skip(f"sampling {table.name}.{column.name}", error)
+        return TableProfile(
+            table=str(table.name),
+            source=self.source_of(table.name),
+            treatment=Treatment.COPIED,
+            rows=None if stats is None else stats.rows,
+            bytes=None if stats is None else stats.bytes,
+            written=None if stats is None else stats.written,
+            sampled=0,
+            time=self._run.time(reading, table.name, column, stats, sampled),
+            columns=(),
+            clutter=False,
+            stale=False,
+        )
+
+    def parents(self, reading: Profile, link: roots.Link, time: TimeProfile) -> list[ParentCount]:
+        """How many of a parent's rows each window of ``link``'s child refers to."""
+        return self._run.window_parents(reading, link, time)
 
     def judge(self, profiled: TableProfile) -> TableProfile | None:
         """``profiled`` with the judge's verdicts; None when the judge read it and gave none.

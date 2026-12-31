@@ -69,9 +69,9 @@ from pydantic import (
 from datadouble.catalog import Catalog
 from datadouble.classify import ClassifyError, HookReader, Judged
 from datadouble.names import ColumnName, SpecName
-from datadouble.spec import anonymizes
+from datadouble.spec import OnMissing, anonymizes
 from datadouble.survey import batch as batching
-from datadouble.survey import patterns, rights, seeding, sizing, sql
+from datadouble.survey import effects, patterns, rights, seeding, sizing, sql
 from datadouble.survey import policy as policing
 from datadouble.survey.adopt import Start, adopt, catalog_facts, table_keys
 from datadouble.survey.authority import ROWS_LAST, LockRecord
@@ -155,6 +155,7 @@ from datadouble.survey.model import (
     QuestionAsked,
     QuestionWithdrawn,
     Reasoning,
+    ReferenceEdge,
     ReferenceFact,
     Role,
     RoleGranted,
@@ -173,6 +174,7 @@ from datadouble.survey.model import (
     SubjectRenamed,
     TablePattern,
     Text,
+    TieFact,
     TimeFact,
     TriedRule,
     VerdictFact,
@@ -520,7 +522,7 @@ def _question_of(fact: Fact) -> _Question | None:
             asks = (None, None)
         case VerdictFact() | LabelFact():
             asks = (fact.model, None)
-        case ReferenceFact():
+        case ReferenceFact() | TieFact():
             asks = (str(fact.parent), None)
         case RuleTrialFact():
             asks = (fact.rule.model_dump_json(), fact.where)
@@ -531,7 +533,7 @@ def _question_of(fact: Fact) -> _Question | None:
     return (fact.fact, asks[0], asks[1])
 
 
-_RANKED_FACTS = frozenset({"volume", "reference", "time"})
+_RANKED_FACTS = frozenset({"volume", "reference", "tie", "time"})
 """The facts the ranking of core tables reads."""
 _RANKED_CHANNELS = frozenset({Channel.RELATIONS, Channel.TIME, Channel.DISPOSITION})
 """The decisions it reads."""
@@ -579,6 +581,8 @@ class AddSize(Decide):
     seeds: dict[TablePattern, Condition] = Field(default_factory=dict[TablePattern, Condition])
     follow: tuple[FollowEdge, ...] | None = None
     """The child edges the size follows down, as ``subset.follow.down`` writes them."""
+    on_missing: dict[ReferenceEdge, OnMissing] | None = None
+    """What becomes of each reference whose parent the size doesn't copy."""
 
 
 class RemoveSize(Decide):
@@ -614,6 +618,8 @@ class EstimateSize(_Request):
     choice: SizesChoice | None = None
     limit: Annotated[int, Field(ge=1)] | None = None
     """At most this many tables, the largest; every table without it."""
+    references: bool = False
+    """Whether to say too what each reference the size decides about adds or saves."""
 
     @model_validator(mode="after")
     def _names_a_size(self) -> Self:
@@ -1342,8 +1348,14 @@ class Refine:
                 case_sensitive=self.case_sensitive,
             )
             seq = self.state.seq
+            ties = effects.said(self.state, sized) if request.references else {}
         # The rest reads only what was copied out of the state, so writes needn't wait for it.
-        found = sizing.as_json(estimate(sized.graph, ruled.size), ruled, sized, limit=request.limit)
+        base = estimate(sized.graph, ruled.size)
+        found = sizing.as_json(base, ruled, sized, limit=request.limit)
+        if request.references:
+            measured = effects.effects(sized, ruled, base)
+            found["follow"] = effects.followed(ruled.size)
+            found["references"] = effects.as_json(measured, ties, sized)
         return {"size": request.size, "seq": seq, **found}
 
     @contextmanager
@@ -1894,7 +1906,12 @@ class Refine:
             if extends is not None and self.state.decision(SizeKey(extends), Channel.SIZES) is None:
                 message = f"{key} can't extend size/{extends}, which the survey doesn't have"
                 raise RefusedError(message)
-            choice = SizesChoice(extends=extends, seeds=request.seeds, follow=request.follow)
+            choice = SizesChoice(
+                extends=extends,
+                seeds=request.seeds,
+                follow=request.follow,
+                on_missing=request.on_missing,
+            )
             return self._choose(caller, key, choice, request)
 
     def remove_size(self, caller: Caller, request: RemoveSize) -> Written:
@@ -2113,8 +2130,8 @@ class Refine:
 
     def inquire(self, caller: Caller, request: Inquire) -> Written:
         """Ask an inquiry. It runs in the background; the log says how it ends."""
-        if request.inquiry is InquiryKind.SURVEY:
-            message = "only the session asks survey inquiries, in its judge pass"
+        if request.inquiry in {InquiryKind.SURVEY, InquiryKind.CONNECTIONS}:
+            message = f"only the session asks {request.inquiry} inquiries, in its judge pass"
             raise RefusedError(message)
         inquirer = self.inquirer
         if inquirer is None:

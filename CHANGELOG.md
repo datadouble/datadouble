@@ -30,6 +30,18 @@ entry here says how to move to it.
 
 ### Added
 
+- **A refine session finds the references a database doesn't declare**
+  ([#429](https://github.com/datadouble/datadouble/issues/429), decision 429).
+  Its judge pass suggests parents from column names and polymorphic type
+  columns, checks them against sampled values, and has the judge say whether
+  each row is part of its parent, a record about it, or only mentions it. It
+  then proposes the references, and sizes that follow only the rows that
+  belong, once the accepted ones show a core table. This works in a session
+  started from spec files too.
+- **Turn each reference of a size on or off, and see what it adds,** with the
+  reason for it, before you save. A size can hold fallbacks (`on_missing`),
+  which render as `subset.edges`. `POST /sizes/estimate` takes `references`
+  for the same numbers.
 - **A `shorten` rule keeps the start of long text,** so logs take less of a
   copy's space ([#430](https://github.com/datadouble/datadouble/issues/430),
   decision 430). It works the same on every engine with column rules, and it

@@ -477,6 +477,18 @@ class Sample:
     method: SampleMethod
 
 
+@dataclass(frozen=True, slots=True)
+class Typed:
+    """A polymorphic column's values for one of its parents: those whose type column says so."""
+
+    column: ColumnName
+    """The column that holds the parent's key, such as ``subject_id``."""
+    type: ColumnName
+    """The column beside it that names the parent, such as ``subject_type``."""
+    value: str
+    """What it says, such as ``Order``."""
+
+
 class Profile(Protocol):
     """Read-only, bounded queries for ``datadouble survey``, under its per-query time limit.
 
@@ -537,14 +549,20 @@ class Profile(Protocol):
         ...
 
     def matched(
-        self, child: TableName, column: ColumnName, parent: TableName, key: ColumnName, rows: int
+        self,
+        child: TableName,
+        column: ColumnName | Typed,
+        parent: TableName,
+        key: ColumnName,
+        rows: int,
     ) -> tuple[int, int] | None:
         """How many of a sample of ``child.column``'s values ``parent.key`` holds.
 
         Returns how many distinct non-null values were checked, at most
         ``rows``, and how many of them the parent has; None when the engine
         cannot join the two tables, such as PostgreSQL tables in different
-        databases.
+        databases. A :class:`Typed` column's values come only from the
+        child rows whose type column names this parent.
         """
         ...
 
@@ -552,6 +570,13 @@ class Profile(Protocol):
         """A seed condition for rows from the ``days`` days before ``:as_of``.
 
         It is written in the engine's own query language, as a spec's seeds are.
+        """
+        ...
+
+    def equals(self, typed: Typed) -> str:
+        """A condition for the rows whose type is ``typed``'s, as :meth:`since` writes one.
+
+        It becomes the ``when`` of a polymorphic reference: ``subject_type = 'Order'``.
         """
         ...
 

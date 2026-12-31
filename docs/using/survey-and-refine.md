@@ -684,8 +684,15 @@ pick is wrong, change it under **Time column** in the table's settings. The ways
 to start a size use the new column from then on. Their estimates drop until a
 new survey counts them, since profiling counted the old column.
 
-The references a size follows show under its conditions and are kept as they
-are. A size another size is built on can't be removed until that one changes.
+**Rows that come along**, under a size's conditions, lists the references it
+follows. Each has a tick box, the reason, and about how much it adds: a log that
+only records what happened to an order is left unticked, and you can see what
+ticking it would cost. A second list has the columns the copy clears where it
+lacks the row they name, such as who approved an order.
+[References and sizes](refine.md#finding-references) says how the session works
+these out.
+
+A size another size is built on can't be removed until that one changes.
 **Estimate this size** counts each starting table's rows under its condition,
 and **Find large tables with no seed** lists the tables a size copies whole,
 largest first. Both read the conditions as the size's spec file merges them,

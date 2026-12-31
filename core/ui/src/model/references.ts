@@ -26,8 +26,9 @@ export interface Reference {
 export interface ReferenceLog {
   /**
    * Whether the survey looked for references the database doesn't declare, as
-   * `datadouble survey` does. A session started from spec files records only
-   * the declared ones, so a table with none may still have some.
+   * `datadouble survey` does, and as a session's judge pass does table by
+   * table. Until every table it asked about is answered, a table with none
+   * may still have some.
    */
   looked: boolean;
   /**
@@ -54,11 +55,24 @@ export function referencesIn(events: Iterable<SurveyEvent>): ReferenceLog {
   const choices = new Map<number, { subject: string; parents: string[] }>();
   const decided = new Map<string, { id: number; parents: string[] }>();
   let looked = false;
+  let searched = false;
+  const searching = new Map<number, string>();
   let declared = false;
   for (const event of events) {
     const subject = event.subject ?? null;
     if (event.type === "session.opened") {
       looked ||= event.mode === "survey";
+    } else if (event.type === "inquiry.asked" && event.inquiry === "connections") {
+      searching.set(event.seq, subject ?? "");
+    } else if (event.type === "inquiry.ended" && typeof event.inquiry === "number") {
+      // A table stays unsearched until one is answered, so a failure doesn't read as "refers to nothing".
+      const table = searching.get(event.inquiry);
+      if (event.outcome === "answered" && table !== undefined) {
+        searched = true;
+        for (const [asked] of [...searching].filter(([, each]) => each === table)) {
+          searching.delete(asked);
+        }
+      }
     } else if (event.type === "fact.observed" && typeof event.fact === "object" && event.fact.fact === "reference" && subject !== null) {
       declared ||= event.fact.declared === true;
       facts.set(event.seq, { subject, fact: event.fact });
@@ -113,7 +127,7 @@ export function referencesIn(events: Iterable<SurveyEvent>): ReferenceLog {
       add(child, parent, true);
     }
   }
-  return { looked, declared, references: [...found.values()] };
+  return { looked: looked || (searched && searching.size === 0), declared, references: [...found.values()] };
 }
 
 export interface Neighbour {

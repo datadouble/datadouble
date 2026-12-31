@@ -600,6 +600,9 @@ class Tools:
             ),
         ] = None,
         limit: Annotated[int, Field(ge=1, description="At most this many tables.")] = 25,
+        references: Annotated[
+            bool, Field(description="Say too what each reference it decides about adds or saves.")
+        ] = False,
     ) -> dict[str, JsonValue]:
         """How big each table of a size would be, the largest first, and the size's totals.
 
@@ -613,8 +616,14 @@ class Tools:
         rely on it. "dropped" names the columns whose missing parents leave rows out.
         "unknown" lists the tables whose bytes no total includes, "problems" what a build
         may refuse, and "more" how many smaller tables were left out.
+
+        With references, "references" lists those the size decides about. "setting" is follow
+        (it copies the child rows; rows and bytes are what they add), fallback (it clears or
+        drops where it lacks the parent; what copying the parents would add) or left_out (what
+        following it would add). "tie" and "reason" say what a child row is to its parent.
+        "follow" and "on_missing" are the reference as those fields of a choice write it.
         """
-        body = _given(size=size, choice=choice, limit=limit)
+        body = _given(size=size, choice=choice, limit=limit, references=references or None)
         return self._call("/sizes/estimate", _OBJECT.validate_python(body))
 
     # Writing

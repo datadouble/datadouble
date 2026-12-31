@@ -17,10 +17,10 @@ references an estimate works on:
 :func:`rules` turns a size into the rules it follows. It merges the size over
 those it extends the way a build merges their spec files, with the specs those
 files extend that are no size. What the survey doesn't decide comes from the
-spec files the session read when it started:
-``subset.edges``, ``subset.unselected``, and ``subset.follow`` for a size whose
-decision names no edges. A session that read none takes no reference to have a
-fallback, and ``unselected`` to be ``fail``.
+spec files the session read when it started: ``subset.unselected``, and
+``subset.follow`` and ``subset.edges`` for a size whose decision says nothing
+of references to follow, or of fallbacks. A session that read none takes no
+reference to have a fallback, and ``unselected`` to be ``fail``.
 """
 
 from collections.abc import Iterable, Mapping
@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from pydantic import JsonValue, ValidationError
 
 from datadouble.planner import edge_mode
-from datadouble.spec import EdgePolicy, Unselected, merge_documents
+from datadouble.spec import EdgePolicy, OnMissing, Unselected, merge_documents
 from datadouble.subset import EdgeMode
 from datadouble.survey.estimating import (
     Counted,
@@ -53,6 +53,7 @@ from datadouble.survey.model import (
     Channel,
     CountFact,
     DecisionStatus,
+    ReferenceEdge,
     SeedFact,
     ShapeFact,
     SizesChoice,
@@ -60,7 +61,7 @@ from datadouble.survey.model import (
     VolumeFact,
 )
 from datadouble.survey.patterns import tables as named_tables
-from datadouble.survey.render import Written, lookup, strings
+from datadouble.survey.render import Written, fallback, lookup, strings
 from datadouble.survey.roots import Seeding
 from datadouble.survey.seeding import disposition_of, held, live, referring, spec_name
 from datadouble.survey.state import RefusedError, State, matches
@@ -189,8 +190,10 @@ def _merged(
             problems.append(f"the specs that size/{name} extends can't be read: {file.unread}")
         layer = dict(file.own)
         layer["seeds"] = dict(choice.seeds)
-        if choice.follow:
+        if choice.follow is not None:
             layer["follow"] = {"down": list(choice.follow)}
+        if choice.on_missing is not None:
+            layer["edges"] = _fallbacks(layer.get("edges"), choice.on_missing)
         layers += [layer, dict(file.base)]
         if choice.extends is None:
             break
@@ -207,6 +210,18 @@ def _merged(
     for layer in reversed(layers):
         merged = merge_documents(merged, layer)
     return merged
+
+
+def _fallbacks(
+    written: JsonValue, chosen: Mapping[ReferenceEdge, OnMissing]
+) -> dict[str, JsonValue]:
+    """A size's own fallbacks in place of its file's, whose ``follow: all`` entries stay."""
+    kept = {
+        text: policy
+        for text, policy in (written.items() if isinstance(written, dict) else ())
+        if text not in chosen and not fallback(policy)
+    }
+    return {**kept, **{text: {"on_missing": what.value} for text, what in chosen.items()}}
 
 
 class _Names:

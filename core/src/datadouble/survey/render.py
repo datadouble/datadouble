@@ -13,6 +13,7 @@ A survey owns only some of a spec's settings:
 - ``extends`` and ``name``, from the size;
 - ``subset.seeds``, from the size's seeds;
 - ``subset.follow.down``, from the size's child edges, when it names any;
+- the fallbacks in ``subset.edges``, from the size's, when it names any;
 - ``exclude.tables`` and ``structure_only``, from the dispositions of tables
   and of table patterns;
 - ``anonymize``, from column and JSON path handling;
@@ -64,6 +65,7 @@ from datadouble.spec import (
     Exclude,
     ExpressionRule,
     Follow,
+    OnMissing,
     PiiScan,
     Rule,
     Spec,
@@ -257,6 +259,15 @@ def allow_subject(
 def _arrow_split(text: str) -> list[str]:
     """A reference's sides, split at ``->`` with the spaces around it dropped."""
     return [side.strip() for side in text.split("->")]
+
+
+def fallback(policy: JsonValue) -> bool:
+    """Whether a ``subset.edges`` entry is a fallback, rather than ``follow: all``."""
+    return isinstance(policy, dict) and policy.get("on_missing", "") in _FALLBACKS
+
+
+_FALLBACKS = frozenset({None, *(what.value for what in OnMissing)})
+"""What a written ``on_missing`` may be; YAML reads ``null`` as None."""
 
 
 def virtual_name(child: ColumnKey, parent: ColumnKey) -> str:
@@ -741,6 +752,9 @@ class RenderedSpec:
     table_parts: int
     follow: Item | None = None
     """The child edges the size follows down; None leaves ``subset.follow`` as written."""
+    on_missing: Mapping[str, OnMissing] | None = None
+    """What becomes of references whose parent the size doesn't copy; with none,
+    ``subset.edges`` stays as written."""
     exclude: tuple[Item, ...] = ()
     structure_only: tuple[Item, ...] = ()
     anonymize: tuple[Item, ...] = ()
@@ -828,12 +842,37 @@ class RenderedSpec:
             )
         return tuple(found)
 
+    def _edged(self, document: Mapping[str, JsonValue]) -> bool:
+        """Whether the size says what its fallbacks are, and there are some to write or remove."""
+        if self.on_missing is None:
+            return False
+        written = lookup(document, ("subset", "edges"))
+        return bool(self.on_missing) or (
+            isinstance(written, dict) and any(fallback(policy) for policy in written.values())
+        )
+
+    def _edges(self, document: Mapping[str, JsonValue]) -> Item:
+        """The size's fallbacks, after the ``follow: all`` references its file already has."""
+        chosen = self.on_missing or {}
+        written = lookup(document, ("subset", "edges"))
+        kept = tuple(
+            Item(name, policy)
+            for name, policy in (written.items() if isinstance(written, dict) else ())
+            if name not in chosen and not fallback(policy)
+        )
+        ours = (
+            Item(name, {"on_missing": None if what is OnMissing.NULL else what.value})
+            for name, what in sorted(chosen.items())
+        )
+        return Item("edges", Section((*kept, *ours)))
+
     def edits(self, document: Mapping[str, JsonValue]) -> tuple[Edit, ...]:
         """What the survey sets in a spec file whose settings are ``document``."""
         root = self._root(document)
         sized: tuple[Edit, ...] = (
             *(() if self.seeds is None else ((("subset", "seeds"), self.seeds),)),
             *(() if self.follow is None else ((("subset", "follow", "down"), self.follow),)),
+            *(((("subset", "edges"), self._edges(document)),) if self._edged(document) else ()),
         )
         owned: tuple[Edit, ...] = (
             (EXCLUDE_TABLES, self._list(EXCLUDE_TABLES, self.exclude, document) if root else None),
@@ -1351,7 +1390,8 @@ def render(state: State) -> dict[SpecName, RenderedSpec]:
             extends=base,
             seeds=Item("seeds", seeds, (_line(record),), told=_told(record)),
             table_parts=state.header.table_parts,
-            follow=Item("down", list(choice.follow)) if choice.follow else None,
+            follow=Item("down", list(choice.follow)) if choice.follow is not None else None,
+            on_missing=choice.on_missing,
             exclude=dispositions[Disposition.EXCLUDE] if shared else (),
             structure_only=dispositions[Disposition.STRUCTURE_ONLY] if shared else (),
             anonymize=anonymize if shared else (),

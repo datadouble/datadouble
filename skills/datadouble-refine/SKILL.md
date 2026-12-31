@@ -172,9 +172,15 @@ a self-signed certificate, the fingerprint.
    dispositions, time columns or table names change, and a proposal resting
    on the old ranking goes stale; new row counts alone don't. A table that
    refers into the tree through a key of several columns gets no rows (the
-   way's `others`), so say so when you propose. Before you propose a size,
+   way's `others`), so say so when you propose. The judge pass looks for
+   undeclared references itself (`docs/using/refine.md#finding-references`),
+   and never proposes over yours. When the code shows one, propose it with what
+   a row is to its parent in the reasoning: part of it, a record about it, or
+   only a mention. The judge reads that, and sizes follow only parts down.
+   Before you propose a size,
    give its `choice` to `estimate_size`, which shows where its bytes go and
-   why, and writes nothing. Say in the reasoning which numbers it marks as a
+   why, and writes nothing. With `references` it also says what each reference
+   the size follows, clears or leaves out adds or saves. Say in the reasoning which numbers it marks as a
    `guess`. When a table's time column
    is wrong (an import date, say), propose a `time` decision on the table,
    citing what shows it.

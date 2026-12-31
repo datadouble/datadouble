@@ -22,7 +22,15 @@ from test_survey_serve import served
 from test_survey_session import NEW, Rows
 
 from datadouble.classify import Brief, Judged, Judgement, Row
-from datadouble.engine import Sample, SampleMethod, SampleRow, Selection, TableStats
+from datadouble.engine import (
+    EngineError,
+    Sample,
+    SampleMethod,
+    SampleRow,
+    Selection,
+    TableStats,
+    Typed,
+)
 from datadouble.names import ColumnName, TableName
 from datadouble.survey import judging
 from datadouble.survey.access import Grant
@@ -170,12 +178,23 @@ class Counted:
         return START
 
     def matched(
-        self, child: TableName, column: ColumnName, parent: TableName, key: ColumnName, rows: int
+        self,
+        child: TableName,
+        column: ColumnName | Typed,
+        parent: TableName,
+        key: ColumnName,
+        rows: int,
     ) -> tuple[int, int] | None:
+        if parent == TableName.of("crm", "locked"):
+            message = "the query ran past its time limit"
+            raise EngineError(message)
         return None if parent == TableName.of("crm", "leads") else (5, 4)
 
     def since(self, column: ColumnName, days: int) -> str:
         return f"{column} > now() - {days}"
+
+    def equals(self, typed: Typed) -> str:
+        return f"{typed.type} = {typed.value}"
 
     def count(self, table: TableName, where: str | None, as_of: dt.datetime) -> int:
         return 1000
@@ -201,7 +220,14 @@ def test_a_metered_profile_charges_the_rows_it_reads() -> None:
     assert profile.newest(table, column) == START
     assert profile.matched(table, column, table, column, 5) == (5, 4)
     assert profile.matched(table, column, TableName.of("crm", "leads"), column, 5) is None
+    # A query that fails may have read as much as one that answers.
+    before = len(charged)
+    with pytest.raises(EngineError):
+        profile.matched(table, column, TableName.of("crm", "locked"), column, 5)
+    assert charged.pop() == (Spend.ROWS, 5)
+    assert len(charged) == before
     assert profile.since(column, 3) == "email > now() - 3"
+    assert profile.equals(Typed(column, column, "a")) == "email = a"
     # A count reads rows inside the engine but returns none of them.
     assert profile.count(table, None, START) == 1000
     assert len(profile.matching(table, column, 7, Selection(as_of=START))) == 7
@@ -513,7 +539,7 @@ def test_the_pass_spends_its_own_budget_and_waits_when_it_runs_out(judged: Setup
     assert report["state"] == "done"
     assert report["judged"] == report["tables"]
     used = refine.ledger.used(SURVEY_ACTOR.id)
-    assert used[Spend.INQUIRIES] == report["tables"]
+    assert used[Spend.INQUIRIES] == report["tables"] + report["references"]
     assert used[Spend.ROWS] > 0
     assert used[Spend.JUDGE_CALLS] > 0
 

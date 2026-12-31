@@ -18,6 +18,7 @@ import { type Store, useSeen, useStore } from "../session/store.ts";
 import { type Draft, Largest } from "./Largest.tsx";
 import { Moved } from "./Notices.tsx";
 import { Asked } from "./Questions.tsx";
+import { References } from "./References.tsx";
 import { briefKey } from "../model/rows.ts";
 
 interface SizeForm {
@@ -26,7 +27,8 @@ interface SizeForm {
   extends: string;
   seeds: { id: number; table: string; condition: string }[];
   days: number | null;
-  follow: string[];
+  follow: string[] | null;
+  on_missing: Record<string, string> | null;
 }
 
 const NAME = "size/";
@@ -41,7 +43,7 @@ const seedField = (id: number): string => `seed-condition-${id}`;
 const seedsIn = (form: SizeForm): Record<string, string> => Object.fromEntries(form.seeds.filter((seed) => seed.table.trim() !== "").map((seed) => [seed.table.trim(), seed.condition.trim()]));
 
 function formOf(mode: SizeForm["mode"], name: string, choice: Omit<SizesChoice, "channel">): SizeForm {
-  return { mode, name, extends: choice.extends ?? "", seeds: rowsOf(choice.seeds ?? {}), days: windowOf(choice.seeds), follow: [...(choice.follow ?? [])] };
+  return { mode, name, extends: choice.extends ?? "", seeds: rowsOf(choice.seeds ?? {}), days: windowOf(choice.seeds), follow: choice.follow ?? null, on_missing: choice.on_missing ?? null };
 }
 
 /** The time window of a size, or that it has none. */
@@ -268,8 +270,7 @@ function SizeSettings({ start, form, onForm, focus, sizes, core, over, onClose }
       store.notify("warn", "Name the size first.");
       return;
     }
-    const seeds = seedsIn(form);
-    const more = { seeds, ...(form.extends === "" ? {} : { extends: form.extends }), ...(form.follow.length === 0 ? {} : { follow: form.follow }) };
+    const more = { ...draftChoice({ extends: form.extends, seeds: {}, follow: form.follow, on_missing: form.on_missing }), seeds: seedsIn(form) };
     const key = `${NAME}${name}`;
     const choice = { channel: "sizes", ...more };
     setBusy("save");
@@ -341,17 +342,15 @@ function SizeSettings({ start, form, onForm, focus, sizes, core, over, onClose }
             Add a table
           </Button>
         </div>
-        {form.follow.length === 0 ? null : (
-          <div className="stack tight">
-            <span className="muted small">It also copies the rows that refer to these, through:</span>
-            {form.follow.map((each) => (
-              <span key={each} className="code">
-                {each}
-              </span>
-            ))}
-          </div>
-        )}
       </section>
+      <References
+        name={form.name}
+        saved={form.mode === "edit"}
+        choice={draftChoice({ extends: form.extends, seeds: seedsIn(form), follow: form.follow, on_missing: form.on_missing })}
+        edges={{ follow: form.follow, on_missing: form.on_missing }}
+        before={Object.keys(start.on_missing ?? {})}
+        onEdges={set}
+      />
       <section className="stack" aria-label="Estimate" aria-live="polite">
         <h3>Estimate</h3>
         <p className="muted">{known === null ? "Not counted for these settings." : `${capital(known.described)}, from the survey.`}</p>
@@ -387,7 +386,7 @@ export function Sizes({ room }: { room: Room }): ReactElement {
   const tables = coreTables(core);
   const asked = store.survey?.questions ?? [];
   const edit = (next: SizeForm): void => setForm((last) => ({ turn: (last?.turn ?? 0) + 1, start: next, form: next, focus: null }));
-  const draft: Draft | null = form === null ? null : { turn: form.turn, name: form.form.name.trim(), saved: form.form.mode === "edit", choice: draftChoice({ extends: form.form.extends, seeds: seedsIn(form.form), follow: form.form.follow }) };
+  const draft: Draft | null = form === null ? null : { turn: form.turn, name: form.form.name.trim(), saved: form.form.mode === "edit", choice: draftChoice({ extends: form.form.extends, seeds: seedsIn(form.form), follow: form.form.follow, on_missing: form.form.on_missing }) };
   /** Put a table's condition in the size's settings, to type or to change, opening them if they aren't. */
   const addCondition = (name: string, table: TableInSize): void => {
     const size = sizes.find((each) => each.name === name);

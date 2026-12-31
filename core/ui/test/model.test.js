@@ -1159,8 +1159,8 @@ const inSize = (table, bytes, extra = {}) => ({
 });
 
 test("a size being edited goes to the session without the conditions nobody typed yet", () => {
-  assert.deepEqual(model.draftChoice({ extends: "", seeds: { "crm.a": "id < 9", "crm.b": "" }, follow: [] }), { seeds: { "crm.a": "id < 9" } });
-  assert.deepEqual(model.draftChoice({ extends: "all", seeds: {}, follow: ["a -> b.c"] }), { seeds: {}, extends: "all", follow: ["a -> b.c"] });
+  assert.deepEqual(model.draftChoice({ extends: "", seeds: { "crm.a": "id < 9", "crm.b": "" }, follow: null, on_missing: null }), { seeds: { "crm.a": "id < 9" } });
+  assert.deepEqual(model.draftChoice({ extends: "all", seeds: {}, follow: ["a -> b.c"], on_missing: null }), { seeds: {}, extends: "all", follow: ["a -> b.c"] });
 });
 
 test("a changed size says what it was, when that reads differently", () => {

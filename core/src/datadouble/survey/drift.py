@@ -37,6 +37,7 @@ from datadouble.spec import (
     HashRule,
     NullOptions,
     NullRule,
+    OnMissing,
     PathsRule,
     Rule,
     ScrubRule,
@@ -73,6 +74,7 @@ from datadouble.survey.render import (
     SpecFileError,
     allow_subject,
     allowed_kinds,
+    fallback,
     known_tables,
     listed,
     lookup,
@@ -281,11 +283,28 @@ class _Drift:
         owned = (
             current is not None
             and isinstance(current.choice, SizesChoice)
-            and bool(current.choice.follow)
+            and current.choice.follow is not None
         )
         down = lookup(document, ("subset", "follow", "down")) if owned else None
         follow = tuple(str(edge) for edge in down) if isinstance(down, list) else ()
-        choice = SizesChoice(extends=base, seeds=written, follow=follow or None)
+        edges = lookup(document, ("subset", "edges"))
+        # The same goes for its fallbacks.
+        cleared = (
+            current is not None
+            and isinstance(current.choice, SizesChoice)
+            and current.choice.on_missing is not None
+        )
+        on_missing = {
+            str(edge): OnMissing(str(policy["on_missing"] or OnMissing.NULL.value))
+            for edge, policy in (edges.items() if isinstance(edges, dict) else ())
+            if isinstance(policy, dict) and fallback(policy)
+        }
+        choice = SizesChoice(
+            extends=base,
+            seeds=written,
+            follow=follow if owned else None,
+            on_missing=on_missing if cleared else None,
+        )
         if current is not None and current.choice == choice:
             return
         self.propose(key, choice, f"{file} gives size {size} {_said(choice)}{_against(current)}")

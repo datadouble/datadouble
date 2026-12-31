@@ -228,6 +228,20 @@ class DecisionRecord:
         return self.review is Review.REVIEWED
 
     @property
+    def vouched(self) -> bool:
+        """Whether somebody stands behind its acceptance, and not the survey alone.
+
+        A person does, through a spec or a policy too, and so does an agent
+        somebody let decide.
+        """
+        return (
+            self.adopted
+            or self.confirmed
+            or self.policy is not None
+            or (self.decided_by is not None and self.decided_by.kind is not ActorKind.SESSION)
+        )
+
+    @property
     def policy(self) -> PolicyKey | None:
         """The policy that decided it, if one did."""
         return policy_of(self.decided_by)
@@ -388,6 +402,7 @@ _FACT_SUBJECTS: dict[str, tuple[type, ...]] = {
     "rule_trial": (ColumnKey, PathKey),
     "time": (TableKey,),
     "core": (TableKey,),
+    "tie": (ColumnKey,),
     "seed": (TableKey,),
     "log": (TableKey,),
 }
@@ -401,6 +416,7 @@ _INQUIRY_SUBJECTS: dict[InquiryKind, tuple[type, ...]] = {
     InquiryKind.TRY_RULE: (ColumnKey, PathKey),
     InquiryKind.REFERENCES: (ColumnKey,),
     InquiryKind.SURVEY: (TableKey,),
+    InquiryKind.CONNECTIONS: (TableKey,),
 }
 
 _LIVE = frozenset({DecisionStatus.PROPOSED, DecisionStatus.ACCEPTED})
