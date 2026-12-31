@@ -643,7 +643,7 @@ don't fit in a URL. The body has at least one of `size` and `choice`:
 | `references` | `true` to list too what each reference adds or saves (below) |
 
 ```json
-{"size": "contacts-30d", "seq": 212, "rows": 9100, "bytes": 2048000, "full_rows": 107000, "full_bytes": 24100000, "unknown": [], "unselected": "fail", "problems": [], "tables": [{"table": "crm.activities", "rows": 7900, "bytes": 1777000, "share": 0.8677, "full_rows": 91000, "full_bytes": 20470000, "certainty": "estimated", "why": "child", "reasons": [{"why": "child", "rows": 7900, "parent": "crm.contacts", "child": "crm.activities.contact_id"}], "condition": null, "basis": null, "needs_fallback": [], "dropped": []}], "more": 11}
+{"size": "contacts-30d", "seq": 212, "rows": 9100, "bytes": 2048000, "full_rows": 107000, "full_bytes": 24100000, "unknown": [], "unselected": "fail", "problems": [], "tables": [{"table": "crm.activities", "rows": 7900, "bytes": 1777000, "share": 0.8677, "full_rows": 91000, "full_bytes": 20470000, "certainty": "estimated", "why": "child", "reasons": [{"why": "child", "rows": 7900, "parent": "crm.contacts", "child": "crm.activities.contact_id"}], "condition": null, "basis": null, "needs_fallback": [], "dropped": [], "shortened": [], "unmeasured": []}], "more": 11}
 ```
 
 `tables` are largest first, and `more` counts those `limit` left out. `full_rows`
@@ -661,6 +661,7 @@ seeds, the estimate uses the size's own. A table's other fields are:
 | `condition`, `basis` | Its condition in this size, and what a guess rests on, when that is the condition or the table's size |
 | `needs_fallback` | The columns that refer to it and would need an `on_missing` if it had no rows |
 | `dropped` | Its columns with `on_missing: drop` that leave out some of the rows it would have |
+| `shortened`, `unmeasured` | Its columns with an accepted `shorten`: those whose saving `bytes` counts, and those it counts at full length, since the survey can't tell what theirs saves. Both are empty when the size copies none of the table's rows |
 
 With `references`, the answer has `follow`, every reference the size follows down,
 and `references`, a list of those it decides about:

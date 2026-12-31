@@ -39,7 +39,8 @@ It holds for one reference between two tables only. A message's sender and its
 recipient are two people: a size that follows the sender down has the sender of
 each message already, and the recipients come in as strangers.
 
-Bytes are the table's bytes on the source times the share of its rows, as if
+Bytes are the table's bytes on the source times the share of its rows, less
+what shortening its text saves, as if
 every row were as large as the average one.
 """
 
@@ -127,6 +128,12 @@ class Table:
     """Whether ``rows`` was counted, not read from the engine's statistics."""
     disposition: Disposition = Disposition.KEEP
     counts: tuple[Counted, ...] = ()
+    kept: float = 1.0
+    """The share of its rows' bytes a copy keeps, less than 1 when it shortens text."""
+    shortened: tuple[ColumnName, ...] = ()
+    """The columns ``kept`` leaves text out of."""
+    unmeasured: tuple[ColumnName, ...] = ()
+    """The columns a copy shortens by an amount nobody measured, which count at full length."""
 
 
 @dataclass(frozen=True, order=True, slots=True)
@@ -210,6 +217,10 @@ class TableEstimate:
     """References that would each need a fallback if the table were copied without rows."""
     dropped: tuple[Reference, ...] = ()
     """Its references with ``on_missing: drop`` that leave out some of the rows it would have."""
+    shortened: tuple[ColumnName, ...] = ()
+    """Its columns whose shortening ``bytes`` counts."""
+    unmeasured: tuple[ColumnName, ...] = ()
+    """Its shortened columns that ``bytes`` counts at full length, since nobody measured them."""
 
     @property
     def why(self) -> Why:
@@ -893,7 +904,7 @@ class _Run:
         return TableEstimate(
             table=name,
             rows=_part(table.rows, share),
-            bytes=_part(table.bytes, share),
+            bytes=_part(table.bytes, share * table.kept),
             full_rows=table.rows,
             full_bytes=table.bytes,
             certainty=self.certainty(table, share, guess=guess, assumed=assumed),
@@ -902,6 +913,8 @@ class _Run:
             basis=basis,
             needs_fallback=tuple(self.needing.get(name, ())),
             dropped=self.dropped(name),
+            shortened=table.shortened if share else (),
+            unmeasured=table.unmeasured if share else (),
         )
 
 

@@ -112,7 +112,7 @@ export function retryDelay(attempt: number): number {
 }
 
 /** Facts a size's estimate is worked out from. */
-const COUNTING = new Set(["volume", "count", "shape", "structure", "reference", "core", "seed"]);
+const COUNTING = new Set(["volume", "count", "shape", "structure", "reference", "core", "seed", "log"]);
 /** Decisions it follows. */
 const RULING = new Set(["disposition", "relations", "sizes"]);
 /** What happens to a decision without changing what a copy holds. */
@@ -138,5 +138,9 @@ export function movesEstimate(event: Pick<SurveyEvent, "type" | "subject" | "fac
     return true;
   }
   const chosen = choice === undefined ? [...channels] : [choice.channel];
+  // A column's rule can shorten its text, but only once it is accepted, or no longer is.
+  if (type !== "decision.proposed" && chosen.includes("handling")) {
+    return true;
+  }
   return chosen.length === 0 || chosen.some((channel) => RULING.has(channel));
 }

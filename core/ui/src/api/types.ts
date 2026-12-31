@@ -489,6 +489,9 @@ export interface TableInSize {
   needs_fallback: string[];
   /** The columns whose missing parents leave some of its rows out. */
   dropped: string[];
+  /** Its columns whose shortening `bytes` counts, and those it counts at full length. */
+  shortened: string[];
+  unmeasured: string[];
 }
 /** One reference a size decides about, and what its setting adds or would add. */
 export interface ReferenceInSize {

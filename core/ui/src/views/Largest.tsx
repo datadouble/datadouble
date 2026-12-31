@@ -8,7 +8,7 @@ import { App, Button, Dropdown, Input, Segmented, Select, Tooltip } from "antd";
 import { type ReactElement, useEffect, useRef, useState } from "react";
 import { post } from "../api/client.ts";
 import type { Disposition, SizeEstimate, SizesChoice, TableInSize } from "../api/types.ts";
-import { broughtBack, type Changed, changedBytes, changedRows, compareSizes, doubt, droppedWords, reasonWords, shareWords } from "../model/largest.ts";
+import { broughtBack, type Changed, changedBytes, changedRows, compareSizes, doubt, droppedWords, reasonWords, shareWords, shortenedWords } from "../model/largest.ts";
 import { DISPOSITION_WORDS, listed, plural } from "../model/words.ts";
 import { Banner } from "../parts/common.tsx";
 import { Empty, Sheet } from "../parts/layout.tsx";
@@ -152,11 +152,13 @@ function Reasons({ table, unselected, onCondition }: { table: TableInSize; unsel
   };
   const back = broughtBack(table);
   const dropped = droppedWords(table);
+  const shortened = shortenedWords(table);
   return (
     <div className="stack tight">
       {first === undefined ? null : link(first)}
       {back === null ? null : <span className="second">{back}</span>}
       {dropped === null ? null : <span className="second">{dropped}</span>}
+      {shortened === null ? null : <span className="second">{shortened}</span>}
       {others.length === 0 ? null : (
         <details className="second">
           <summary>{plural(others.length, "more reason")}</summary>

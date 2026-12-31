@@ -1646,6 +1646,11 @@ They follow the rules a build follows:
 - `on_missing: drop` leaves out the rows whose parent isn't copied, and
   everything those rows would bring. The table says so.
 - Bytes are the table's bytes times the share of its rows.
+- An accepted [`shorten`](survey.md#logs) takes off what the survey measured that
+  keeping 500 characters saves. If you keep fewer, the real saving is larger. If
+  you keep more, the estimate takes off less, by the average length. A column
+  whose saving the survey can't tell counts at full length, and the table says
+  so.
 
 The page marks a **guess**, a number that rests on something nobody counted:
 
