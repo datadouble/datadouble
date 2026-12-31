@@ -345,6 +345,17 @@ SHOTS: list[Shot] = [
         "marks": [],
     },
     {
+        "name": "shorten-suggestion.png",
+        "steps": [
+            ("open", "s=shop.public.import_log.contents&panel=review"),
+            ("wait", f"{CARD} .why"),
+        ],
+        "viewport": 1300,
+        "crop": [CARD],
+        "around": 12,
+        "marks": [],
+    },
+    {
         "name": "largest-tables.png",
         "steps": [
             ("open", "area=sizes"),

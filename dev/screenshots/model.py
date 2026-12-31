@@ -35,6 +35,7 @@ VERDICTS: Mapping[str, tuple[str, float, str]] = {
     "vendors.contact_phone": ("phone_number", 0.71, "Numbers that look like business lines"),
     "events.ip_address": ("ip_address", 0.98, "Values are IPv4 addresses"),
     "events.payload": ("none", 0.6, "A JSON document whose personal parts are its paths"),
+    "import_log.contents": ("none", 0.94, "Price lists: product codes, names and prices"),
     "events.payload$.user.ip": ("ip_address", 0.94, "Values are IPv4 addresses"),
 }
 """What the judge says, with its reason, by ``table.column`` and JSON path."""

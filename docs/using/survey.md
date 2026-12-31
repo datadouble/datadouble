@@ -491,6 +491,11 @@ tables that refer to this one, since people may look a row up from there. It
 also names what would save more: keeping only recent rows, with a
 [size](#sizes), or copying the table empty.
 
+<figure markdown="span">
+  ![A review card for import_log.contents that suggests Real, shortened to the first 500 characters: the reason names the signs of a log, says long text is most of the table and gives the space it saves](../assets/refine/shorten-suggestion.png)
+  <figcaption>The suggestion in the refine web view, on a log of the price lists a shop's suppliers sent.</figcaption>
+</figure>
+
 **The survey never accepts these proposals itself.** It accepts its other
 decisions, unreviewed, because they protect people. This one loses text, and
 only the people who use the copy know whether they need it.

@@ -91,6 +91,7 @@ of 1440 pixels, in the light color scheme.
 | `preview-inspector.png` | The Preview tab of `events`, with a `payload` cell's whole value open | The JSON document as a tree, before and after the suggested rule on `$.user.email` |
 | `preview-real-consent.gif` | The Preview tab of `customers`, switching Values to Real | The dialog with two statements to tick, then the real rows under their red bar |
 | `sizes.png` | Sizes, with the settings of `customers-30d` open | Each size with what it is built on, its window and its estimate, and the ranked tables |
+| `shorten-suggestion.png` | Review of `import_log.contents` | The survey's suggestion to keep the first 500 characters of a log's text, with its reason |
 | `largest-tables.png` | Sizes, Largest tables with **Compare sizes** | Every size side by side, with the table that keeps its full size in each |
 | `size-references.png` | Settings of the size `customers-30d`, **Rows that come along** | Which references the size follows, why, and what each adds |
 | `agent-rows.png` | Access, **Let an agent do more** filled in | The grant that lets one agent read one table's real rows for an hour |
