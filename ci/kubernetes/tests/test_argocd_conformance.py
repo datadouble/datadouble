@@ -19,6 +19,7 @@ says so in its containers' termination messages, which the suite reads.
 
 import json
 import os
+import time
 from collections.abc import Generator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -49,6 +50,10 @@ pytestmark = pytest.mark.ci_conformance
 ARGOCD = "https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.6/manifests/core-install.yaml"
 CHART = Path(__file__).resolve().parents[1] / "chart"
 CHARTS_URL = "http://charts.argocd.svc.cluster.local:8080"
+_ASK_AGAIN = 60
+"""Seconds between asking Argo CD to compare an unsynced Application again."""
+_SYNCED_WITHIN = 480
+"""Seconds an Application may take to sync, below the 600 pytest allows a whole test."""
 _OBJECT: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 
 
@@ -276,12 +281,39 @@ class ArgoCdOnKind:
             self._synced(str(metadata["name"]))
 
     def _synced(self, name: str) -> None:
-        def synced() -> bool:
-            found = self.cluster.json("--namespace", "argocd", "get", "application", name)
-            status = found.get("status")
-            return isinstance(status, dict) and _at(status, "sync", "status") == "Synced"
+        """Wait for an Application to sync, asking again every minute.
 
-        wait(synced, f"Argo CD to sync {name}", 600)
+        Argo CD keeps a failed comparison, such as one made before the chart's
+        repository answered, and retries it only every few minutes.
+        """
+        asked = time.monotonic()
+        status: JsonValue = None
+
+        def synced() -> bool:
+            nonlocal asked, status
+            status = self.cluster.json("--namespace", "argocd", "get", "application", name).get(
+                "status"
+            )
+            if _at(status, "sync", "status") == "Synced":
+                return True
+            if time.monotonic() - asked > _ASK_AGAIN:
+                self._ask(name)
+                asked = time.monotonic()
+            return False
+
+        try:
+            wait(synced, f"Argo CD to sync {name}", _SYNCED_WITHIN)
+        except TimeoutError as error:
+            why = [_at(status, "conditions"), _at(status, "operationState", "message")]
+            message = f"{error}: {json.dumps(why)}"
+            raise TimeoutError(message) from None
+
+    def _ask(self, name: str) -> None:
+        """Have Argo CD compare an Application with its source now, from scratch."""
+        self.cluster.kubectl(
+            "--namespace", "argocd", "annotate", "application", name, "--overwrite",
+            "argocd.argoproj.io/refresh=hard",
+        )  # fmt: skip
 
     def run(self, repository: Path, job: str, event: Event, context: RunContext) -> JobRun:
         world = self._world(repository)
@@ -345,10 +377,7 @@ class ArgoCdOnKind:
             "--namespace", "argocd", "patch", "application", name, "--type", "merge",
             "--patch", json.dumps(patch),
         )  # fmt: skip
-        self.cluster.kubectl(
-            "--namespace", "argocd", "annotate", "application", name, "--overwrite",
-            "argocd.argoproj.io/refresh=hard",
-        )  # fmt: skip
+        self._ask(name)
         self._synced(name)
         world = self._world(repository)
         self._current(world.namespace, release, spec, bool(lock.exists()))
