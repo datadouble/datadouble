@@ -51,6 +51,7 @@ import json
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from pathlib import Path, PurePosixPath
 from typing import Final, override
 
 import yaml
@@ -66,8 +67,11 @@ from datadouble.spec import (
     PiiScan,
     Rule,
     Spec,
+    SpecError,
     Subset,
     Verify,
+    merge_documents,
+    read_layers,
 )
 from datadouble.survey.keys import (
     GLOB,
@@ -403,6 +407,61 @@ def lookup(document: Mapping[str, JsonValue], path: Sequence[str]) -> JsonValue:
     for key in path:
         value = value.get(key) if isinstance(value, dict) else None
     return value
+
+
+@dataclass(frozen=True, slots=True)
+class Written:
+    """What a size's spec file says under ``subset``."""
+
+    own: Mapping[str, JsonValue]
+    """The file's own ``subset``."""
+    base: Mapping[str, JsonValue]
+    """The ``subset`` of the specs it extends that aren't sizes, merged as a build merges them."""
+    unread: str | None = None
+    """Why the files it extends couldn't be read, or None if they could."""
+
+
+def subsets(pipeline: str, files: Mapping[str, str], directory: Path) -> dict[str, Written]:
+    """What each size's spec file says under ``subset``, by the size's name.
+
+    ``files`` maps the name of each of the pipeline's files in ``directory``
+    to its text. A file drift can't read, since its name doesn't fit the spec
+    it holds, is left out. A size may extend another size, whose rules the
+    survey decides, and specs that are no size of their own, whose rules only
+    their files hold.
+    """
+    sizes: dict[str, str] = {}
+    documents: dict[str, dict[str, JsonValue]] = {}
+    for file, text in files.items():
+        document = read_document(text, file)
+        size = size_of(pipeline, document.get("name"))
+        if size is not None and misnamed(pipeline, file, document) is None:
+            sizes[file] = size
+            documents[file] = document
+    layers: dict[str, dict[PurePosixPath, dict[str, JsonValue]]] = {}
+    unread: dict[str, str] = {}
+    for file in sizes:
+        try:
+            layers[file] = read_layers(directory / file)
+        except SpecError as error:
+            unread[file] = str(error)
+    found: dict[str, Written] = {}
+    for file, size in sizes.items():
+        chain = layers.get(file, {})
+        extended = [str(path) for path in chain if str(path) in sizes and str(path) != file]
+        # A spec that a size it extends extends too is merged with that size.
+        theirs = {path for each in extended for path in layers.get(each, {})}
+        base: dict[str, JsonValue] = {}
+        for path, document in chain.items():
+            if str(path) != file and str(path) not in sizes and path not in theirs:
+                base = merge_documents(base, _subset(document))
+        found[size] = Written(_subset(documents[file]), base, unread.get(file))
+    return found
+
+
+def _subset(document: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
+    subset = document.get("subset")
+    return subset if isinstance(subset, dict) else {}
 
 
 def strings(value: JsonValue) -> list[str]:

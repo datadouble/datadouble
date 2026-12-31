@@ -27,7 +27,7 @@ those a ``sizes`` choice.
 """
 
 import datetime as dt
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
 from pydantic import JsonValue
@@ -81,7 +81,7 @@ def spec_name(key: TableKey) -> str:
     return ".".join(key.parts)
 
 
-def _live[F](state: State, key: TableKey | ColumnKey, kind: type[F]) -> list[tuple[int, F]]:
+def live[F](state: State, key: TableKey | ColumnKey, kind: type[F]) -> list[tuple[int, F]]:
     """The facts of ``kind`` about ``key`` that still hold, oldest first, with their ids."""
     record = state.subjects.get(key)
     found = [
@@ -97,15 +97,21 @@ def time_column(state: State, key: TableKey) -> ColumnName | None:
     decision = state.decision(key, Channel.TIME)
     if decision is not None and isinstance(decision.choice, TimeChoice):
         return decision.choice.column
-    facts = _live(state, key, TimeFact)
+    facts = live(state, key, TimeFact)
     return facts[-1][1].column if facts else None
 
 
-def _left_out(state: State, key: TableKey, *, case_sensitive: bool) -> bool:
+def disposition_of(state: State, key: TableKey, *, case_sensitive: bool) -> Disposition:
+    """What a copy does with a table: its own accepted decision, or else a table pattern's."""
     decision = state.decision(key, Channel.DISPOSITION)
     if decision is not None and isinstance(decision.choice, DispositionChoice):
-        return decision.choice.disposition in _LEFT_OUT
-    return state.covering(key, case_sensitive=case_sensitive) is not None
+        return decision.choice.disposition
+    covering = state.covering(key, case_sensitive=case_sensitive)
+    return Disposition.KEEP if covering is None else covering.disposition
+
+
+def _left_out(state: State, key: TableKey, *, case_sensitive: bool) -> bool:
+    return disposition_of(state, key, case_sensitive=case_sensitive) in _LEFT_OUT
 
 
 def graph(state: State, *, case_sensitive: bool) -> Graph:
@@ -113,11 +119,11 @@ def graph(state: State, *, case_sensitive: bool) -> Graph:
     nodes: list[roots.Node] = []
     keys: dict[str, TableKey] = {}
     for key in sorted(k for k in state.subjects if isinstance(k, TableKey)):
-        volumes = _live(state, key, VolumeFact)
+        volumes = live(state, key, VolumeFact)
         if not volumes or _left_out(state, key, case_sensitive=case_sensitive):
             continue
         seq, volume = volumes[-1]
-        times = _live(state, key, TimeFact)
+        times = live(state, key, TimeFact)
         newest = times[-1][1].newest if times else None
         moments = [m for m in (volume.written, newest) if m is not None]
         name = spec_name(key)
@@ -135,9 +141,19 @@ def graph(state: State, *, case_sensitive: bool) -> Graph:
     return Graph(tuple(nodes), tuple(links), keys, tuple(attached))
 
 
-def _links(state: State, keys: Mapping[str, TableKey]) -> tuple[list[roots.Link], list[roots.Link]]:
-    """The references a copy follows, and the declared ones it can't follow down."""
-    kept = set(keys.values())
+@dataclass(frozen=True, slots=True)
+class Referring:
+    """What one column refers to: by its accepted ``relations`` decision, or else as declared."""
+
+    column: ColumnKey
+    parents: tuple[tuple[TableKey, str | None], ...]
+    """The tables a copy can follow it down from, each with the condition that picks its rows."""
+    unfollowed: tuple[TableKey, ...]
+    """The tables a declared reference names that a copy can't follow down to it."""
+
+
+def referring(state: State, kept: Collection[TableKey]) -> Iterator[Referring]:
+    """Each column of the ``kept`` tables that refers to something, in the survey's order."""
     renamed = {
         old: new
         for old, new in state.aliases.items()
@@ -148,25 +164,30 @@ def _links(state: State, keys: Mapping[str, TableKey]) -> tuple[list[roots.Link]
         """The table a column belongs to, by its current name."""
         return renamed.get(column.table, column.table)
 
-    found: list[roots.Link] = []
-    attached: list[roots.Link] = []
     for subject in state.subjects:
         if not isinstance(subject, ColumnKey) or subject.table not in kept:
             continue
         decision = state.decision(subject, Channel.RELATIONS)
-        declared = [fact for _, fact in _live(state, subject, ReferenceFact) if fact.declared]
-        parents: list[TableKey]
+        declared = [fact for _, fact in live(state, subject, ReferenceFact) if fact.declared]
+        parents: list[tuple[TableKey, str | None]]
         if decision is not None and isinstance(decision.choice, RelationsChoice):
-            parents = [table_of(parent) for parent, _ in decision.choice.references]
+            parents = [(table_of(parent), when) for parent, when in decision.choice.references]
         else:
-            parents = [table_of(fact.parent) for fact in declared if not fact.composite]
-        unfollowed = {table_of(fact.parent) for fact in declared} - set(parents)
+            parents = [(table_of(fact.parent), None) for fact in declared if not fact.composite]
+        unfollowed = {table_of(fact.parent) for fact in declared} - {table for table, _ in parents}
+        if parents or unfollowed:
+            yield Referring(subject, tuple(parents), tuple(sorted(unfollowed)))
 
-        def link(parent: TableKey, subject: ColumnKey = subject) -> roots.Link:
-            return roots.Link(spec_name(parent), spec_name(subject.table), subject.column)
 
-        found.extend(link(parent) for parent in parents if parent in kept)
-        attached.extend(link(parent) for parent in sorted(unfollowed) if parent in kept)
+def _links(state: State, keys: Mapping[str, TableKey]) -> tuple[list[roots.Link], list[roots.Link]]:
+    """The references a copy follows, and the declared ones it can't follow down."""
+    kept = set(keys.values())
+    found: list[roots.Link] = []
+    attached: list[roots.Link] = []
+    for each in referring(state, kept):
+        child = (spec_name(each.column.table), each.column.column)
+        found.extend(roots.Link(spec_name(p), *child) for p, _ in each.parents if p in kept)
+        attached.extend(roots.Link(spec_name(p), *child) for p in each.unfollowed if p in kept)
     return found, attached
 
 
@@ -206,7 +227,7 @@ def held(state: State) -> dict[TableKey, tuple[int, CoreFact]]:
     for key in state.subjects:
         # A renamed table's old name files nothing of its own.
         if isinstance(key, TableKey) and state.resolve(key) == key:
-            facts = _live(state, key, CoreFact)
+            facts = live(state, key, CoreFact)
             if facts:
                 found[key] = facts[-1]
     return found
@@ -324,7 +345,7 @@ def _windows(
 ) -> tuple[Window, ...]:
     """The windows the survey estimated a way for; a changed time column drops the counts."""
     found: dict[int, Window] = {}
-    for seq, fact in _live(state, root, SeedFact):
+    for seq, fact in live(state, root, SeedFact):
         if fact.seeding is not seeding or fact.table != table:
             continue
         if fact.column == column:

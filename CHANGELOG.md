@@ -39,6 +39,13 @@ entry here says how to move to it.
   long text, with the reasons and the estimated saving (decision 430). It never
   accepts the suggestion itself. The web view shows it in the table's settings,
   and offers **Keep real, shortened** in a column's.
+- **See which tables take the most space in a size, as you edit its rules**
+  ([#431](https://github.com/datadouble/datadouble/issues/431), decision 431).
+  **Largest tables** in the Sizes area shows each table's estimated bytes and
+  rows, why it has them, and what they were before the edit. It compares sizes
+  side by side, and marks each guess. It uses what the survey counted, so it
+  asks the source nothing. `POST /sizes/estimate` and the `estimate_size` tool
+  give the same numbers.
 - **The judge says what a column is for before it names its kind**
   ([#427](https://github.com/datadouble/datadouble/issues/427), decision 427).
   Published text, text users publish and values the software makes have kinds

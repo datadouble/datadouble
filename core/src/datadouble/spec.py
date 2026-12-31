@@ -2257,6 +2257,18 @@ class _Layers:
         return merged
 
 
+def read_layers(path: Path) -> dict[PurePosixPath, dict[str, JsonValue]]:
+    """Each file :func:`read_spec` would merge, in that order, with its own settings as written.
+
+    Nothing checks the settings, which may be only part of a spec. The files
+    are named by their paths from the directory of ``path``.
+    """
+    lexical = _lexical(path)
+    reader = _Layers(lexical.parent)
+    reader.place(_Layer(path=lexical, real=lexical.resolve()), ())
+    return {placed.layer.path: placed.document for placed in reader.placed.values()}
+
+
 def read_spec(path: Path) -> LoadedSpec:
     """Read a spec file, merged with the specs it extends, and validate the result once.
 

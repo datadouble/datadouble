@@ -659,6 +659,14 @@ with a condition. The window box rewrites every condition's window at once, so
 `customers-30d` can become a 14-day copy in one step. The name stays the same.
 To keep both, press **Duplicate** first.
 
+**Largest tables** shows where a size's bytes go, largest table first, and why
+each table has rows. It follows a size's settings as you edit them, so you see
+"About 4.1 GB, was 11.8 GB" before you save. Start with the top rows. A log that
+nobody needs can be copied empty from its row's menu, and a big table can get a
+condition there. The numbers are estimates from what the survey counted, and a
+**Guess** mark shows where it had no count.
+[Largest tables](refine.md#largest-tables) says how they are worked out.
+
 **Tables that set the size** lists each ranked table: the core tables first,
 then other candidates, then lookups, small tables many others refer to, which
 every size copies whole. **Start a size here** offers the ways to start from
