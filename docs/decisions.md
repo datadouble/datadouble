@@ -2598,7 +2598,7 @@ Amends [decisions 177](#decision-177) and [179](#decision-179).
 
 *Built in [#248](https://github.com/datadouble/datadouble/issues/248), except `verify`'s use of a model ([decision 183](#decision-183)).*
 
-*Amended by [decisions 185](#decision-185) and [188](#decision-188).*
+*Amended by [decisions 185](#decision-185), [188](#decision-188) and [428](#decision-428).*
 
 **Decided:** Finding personal data with a model happens in two lanes, and Datadouble enforces the line between them.
 
@@ -2656,6 +2656,8 @@ Amends [decision 160](#decision-160): the skill writes the spec or a diff of it,
 **Why:** Span replacement keeps the text's structure, length and meaning, runs on a CPU, and catches names that regular expressions can't. It is also slow: about 6,000 characters a second in a Linux container, or some 20 hours for 100,000 rows of 2 KB in one process. So the model kinds are opt-in, and `discover` suggests them only for columns where its labels found names or addresses. It misses identifying context that isn't a span, such as "the only orthodontist in a town of 1,200 people", which only a rewrite fixes, at one model call per row. Three prompt forms cover a fixed instruction, the row's own facts and facts from related rows. A query that returns one row of lists is the most general of them, and it can pass the row's own columns through. Reading after the other rules means the model never sees a real value from a related row, so it can't copy one into the rewrite.
 
 ### 185. With a generative model, `discover` judges whole tables from a spread sample {#decision-185}
+
+*Amended by [decision 427](#decision-427): new kinds, and what they lead to.*
 
 **Decided:** `discover` works in one of two ways, depending on the model the machine lists and the spec chooses.
 
@@ -2945,6 +2947,8 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 
 ### 220. A refine session reads hooks with sqlglot, and proposes constant updates as rules {#decision-220}
 
+*Amended by [decision 426](#decision-426): the parser reads only hooks.*
+
 **Decided:** A refine session parses the spec files' hooks with [sqlglot](https://github.com/tobymao/sqlglot) in the source engine's dialect, checks each `after_transform` hook against its `rewrites`, and proposes a column rule for each statement that sets one column of one table to one constant. The [refine session](using/refine.md#hooks) page documents it.
 
 - **sqlglot, a pure Python parser.** It reads the dialects Datadouble's SQL engines speak (PostgreSQL, MySQL, SQL Server and Oracle), has no native code and no dependencies of its own, and gives a syntax tree to walk for the tables and columns a statement writes and uses. Each engine names its dialect as a capability, `sql_dialect`.
@@ -2958,6 +2962,8 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 **Why:** A hook is SQL Datadouble runs without seeing into, and its `rewrites` list is taken on trust. A parser that knows the dialects can check that list cheaply and point people at what it can't read, instead of at every hook. A constant update in a hook is a column rule written where `verify` and the survey can't see it; proposing the rule moves it into the open without anyone rewriting the spec by hand. Writing the parser ourselves would mean a grammar per dialect; sqlglot is maintained, pure Python and covers them.
 
 ### 221. A code base is added by location, and the session scans it {#decision-221}
+
+*Superseded by [decision 426](#decision-426).*
 
 **Decided:** An owner adds a code base to a refine session by git URL or by a directory on the session's server, with an optional ref, paths and the name of an environment variable holding a token. The session clones or reads it, finds the SQL in it, and records each table and column use as a `code_use` fact. The [refine session](using/refine.md#code) page documents it.
 
@@ -2984,6 +2990,8 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 **Why:** People refine a survey by changing their minds, and a log that only lets them accept or reject what someone else proposed makes them write a proposal just to accept it. Taking a decision back by deleting events would break the hash chain and the audit trail it protects, so undo has to be new events that a reader can follow. Treating adopted decisions as reviewed hid the difference between "the owner wrote this in a spec once" and "someone looked at it in this survey", which is the difference a reviewer of the specs' pull request needs to see.
 
 ### 240. A row preview shows stand-ins by default, and real values only to a consenting owner, on record {#decision-240}
+
+*Amended by [decision 428](#decision-428): an agent may read real rows through an endpoint of its own.*
 
 **Decided:** A refine session previews a table's rows, sampled inside the boundary, under no rules, the spec's rules, or the spec's rules with open proposals on top. By default every value that would be real is a stand-in. Real values are an exception to "drivers never see real values", off unless the session is started with `--allow-real-preview`. The [refine session](using/refine.md#web-preview) page documents it, and the [API](using/refine-api.md#get-preview) the endpoint.
 
@@ -3027,6 +3035,8 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 
 ### 307. The assistant plans in the session, and the browser acts {#decision-307}
 
+*Amended by [decision 420](#decision-420): the web view has no assistant panel.*
+
 **Decided:** A refine session has an assistant. A person types a request in plain words, and the session's judge model turns it into a plan of the API's ordinary writes. The session only plans, and the browser sends each write once the person confirms the plan. The [API](using/refine-api.md#post-assistant) documents it.
 
 - **The judge model plans, inside the boundary.** Only a generative `openai` judge plans, the model the session already runs for verdicts and examples. A session without one answers `503`, and no model outside the boundary is asked.
@@ -3038,6 +3048,8 @@ Amends [decision 189](#decision-189) and [decision 191](#decision-191).
 **Why:** Refining a large survey takes many small, similar writes, and finding the right button and rule for each is slow for someone new to the survey. A model can turn "fake these like `customers.email`" into those writes, but a model that wrote by itself would need rights no person granted it, and would skip the checks every write passes. Planning in the session and acting in the browser keeps the model's part a suggestion, keeps every write the act of the person who confirmed it, and needs no new rules about what the assistant may do.
 
 ### 336. A survey finds the core table and proposes sizes seeded from it {#decision-336}
+
+*Amended by [decision 429](#decision-429): a session's sizes follow down only the rows that belong to the core table.*
 
 **Decided:** A survey ranks candidate core tables from its facts and decisions, writes only the size `all`, and proposes smaller sizes seeded from each core table for a person to accept. [Sizes](using/survey.md#sizes) documents it.
 
@@ -3294,6 +3306,152 @@ An `exclude` entry that matches nothing passes because sources change under a sp
 Bare strings and second names for a kind (`schemas` for `namespaces`) were both left out. With one shape and one name, a spec reads the same way everywhere and an error can show the exact entry to add.
 
 Amends [decisions 9](#decision-9), [107](#decision-107), [129](#decision-129) and [131](#decision-131).
+
+### 420. The refine web view is a React page built on Ant Design {#decision-420}
+
+**Decided:** The refine session's web view is rewritten as React components on Ant Design, in strict TypeScript, with a build step. [The refine web view's design](refine-ui.md) holds the whole design: its words, layout, screens, flows, visual values and build.
+
+- **The design lives in the repository.** That page and its pictures are the record. Nobody needs the drawing file they came from.
+- **The page is all that changes.** The API, the spec, the event log and the command line keep their behaviour and their terms. The session only learns to serve font files. The page has plainer words of its own, and the design maps each to the spec's.
+- **The security policy stays.** The page still loads only the session's own files, with no inline script or style. Ant Design's styles are extracted to a file when the page is built, and a browser test fails on any style the policy blocks.
+- **Vite builds the page into the wheel.** Building the Python package builds the page. The output is not committed. `make check` lints, type-checks and tests it, so developing the page needs Node and npm. Installing Datadouble from a package needs neither.
+- **The status and count rules stay plain modules,** with no React in them and their own tests.
+- **The assistant panel leaves the page.** `POST /assistant` stays for other clients.
+
+**Why:** The page had grown to about 6,000 lines of hand-written modules, and the redesign replaces almost all of its views. Ant Design supplies the tables, trees, forms and dialogs, with keyboard and screen reader support that would otherwise be written by hand. Components keep each part of the page small enough to change alone.
+
+Hand-written components with the new look were the alternative. They would have kept the page free of npm packages and a build, at the cost of writing and maintaining every control. A nonce in the policy was the fallback for Ant Design's styles. A trial showed it isn't needed.
+
+After a judge pass, every column has a verdict and a suggestion, so the assistant panel had little left to do.
+
+Amends [decision 307](#decision-307).
+
+### 426. Agents read the application's code, and sessions don't {#decision-426}
+
+**Decided:** A refine session no longer adds, scans or lists code bases. A coding agent reads the application's code where it is checked out, and proposes what it finds through the MCP server or the API. [What the application's code says](using/refine.md#code) documents it.
+
+- **A citation needs no registration.** Evidence names a repository, a commit, a path and a line. The session records it and can't check it, and a reviewer can open it.
+- **A `relations` choice can hold several parents.** Each has the `when` condition that picks its rows, so one decision holds a whole polymorphic reference. Two proposals on one column would compete, since a subject has one decision a channel. A single parent keeps its old form.
+- **Older surveys still open.** `code.*` events and `code_use` facts stay valid in a log and replay as before. A session writes no new ones, and they aren't changes anyone can undo.
+- **The skill carries the method.** `datadouble-refine` tells an agent how to find references in code, check them with an inquiry, and say which code it read.
+
+**Why:** The scan read only plain SQL, so it missed what an ORM does, which is most of what an application does. No model read the code. A polymorphic reference is declared in a model class, and the scan could never find one. A coding agent already has the repository, its history and the tools to search it, and the person's leave to read it. The session would need its own clone, its own credentials and a model able to read code, all inside the privacy boundary.
+
+What is lost is a repeatable scan. An agent may miss things, so it says which code it covered, and a person still decides.
+
+Supersedes [decision 221](#decision-221). Amends [decision 220](#decision-220), whose parser now reads only hooks, and the roles of [decision 199](#decision-199).
+
+### 431. The session estimates each table of a size from what the survey counted {#decision-431}
+
+**Decided:** `POST /sizes/estimate` says about how many rows and bytes of each table a size would copy, and why, for rules that are saved or still being typed. The Sizes area shows it as [Largest tables](using/refine.md#largest-tables), and agents have it as `estimate_size`.
+
+- **It asks the source nothing and writes nothing.** It uses the row counts, table sizes and window counts the survey holds, so it can follow each keystroke. **Estimate this size** still counts on the source.
+- **It follows a build's rules.** Followed references bring children, every other reference brings parents, and a row that a table's own condition leaves out counts when a reference brings it back. `on_missing`, `follow: all` and `unselected` count too.
+- **It never passes off a guess as a count.** Each number is counted, estimated, a guess or unknown. A condition nobody counted is judged by the nearest counted window, or else taken as every row. A column nobody sampled makes a guess too, unless the schema says it can't be null. A table the survey has no size for has no bytes, and the answer names it.
+- **Rows that hang from the same row are taken to refer to each other.** An order's items name the order's own customer, so they bring in no more customers. This holds for one reference between two tables only: a message's sender and recipient are two people. A number that rests on it is an estimate, never a count.
+- **Dropped rows bring nothing.** The arithmetic starts from no rows and grows, as a build's selection does, so `on_missing: drop` also takes out what the dropped rows would have brought. The answer names the reference that dropped them.
+- **What a build refuses is a problem, not a silent choice.** Two spellings of one table, a reference that fits two columns and an extended spec that can't be read are each listed.
+- **The arithmetic is a plain function** of tables, references and rules (`datadouble.survey.estimating`), with no survey in it. Comparing two sets of rules is calling it twice.
+
+**Why:** People found out what filled a copy by building it. The total alone, which the survey already gave, doesn't say which table to change. The surprise is usually a table whose condition is `FALSE` and that a reference fills again.
+
+Counting every table on the source was the alternative. It is exact, but it costs a query with joins for each table on each edit, against production. Taking every reference as random was tried in the arithmetic: in a schema whose tables repeat their customer's key, each step brought in strangers, and the estimate grew to the whole database. The rule about rows that hang together prevents that. The cost is an estimate that is too low where rows do refer outside their own tree.
+
+Taking a column of the same name on a parent and its child as the same key was tried as well. It is right for an item's `customer_id` and wrong for a comment's `user_id`, which names somebody other than the post's author. A name can't tell the two apart, so the estimate doesn't use it.
+
+Amends [decision 420](#decision-420), whose page added no endpoint.
+
+### 432. A Claude model can judge through the Claude API {#decision-432}
+
+**Decided:** The models file takes `kind: anthropic`, a judge that calls the Claude API's `POST /v1/messages`. [Choosing the models](using/choosing-models.md#anthropic) documents it.
+
+- **One set of questions.** The prompts, schemas and reading of answers are in one module that both generative judges use, so a verdict means the same from either.
+- **Refused or cut off is unreadable.** Neither counts as a verdict of `none`. The survey doesn't fall back to another model by itself, since a verdict records which model gave it.
+- **An answer with no verdict in it is unreadable too**, whichever judge gave it, and a progress line counts the columns an answer left out.
+- **Checked before any row leaves.** The judge asks the API for the model first, so a wrong key or model id fails with nothing sent.
+- **Streamed.** A long answer keeps the connection busy, so no network drops it as idle, and a lost call is noticed in two minutes.
+- **The same HTTP client as every model.** It uses the retries, waits and value-free errors the other clients have. Anthropic's SDK would add a dependency, and a second set of retries, to the process that reads production.
+
+**Why:** An organization whose agreements cover the Claude API had to run a translating proxy to use it. The `openai` client can't call it directly, since current Claude models refuse the `temperature` it sends.
+
+Amends [decision 181](#decision-181), and [decision 307](#decision-307): an `anthropic` judge plans too.
+
+### 427. The judge says what a column is for before it names its kind {#decision-427}
+
+**Decided:** A generative judge describes the table, then says of each column what it holds, who writes it and who can read it, and only then gives a kind. [The kinds](using/ai-assisted-survey.md#kinds) tell prose apart by those answers.
+
+- **New kinds.** `public_text` and `generated` clear a column as `none` does. `user_text` and `unclear` ask a person, and suggest no rule unless detectors matched values or the judge is sure of a JSON path inside. `free_text` now means private prose with personal data in it.
+- **The new kinds that clear must be earned.** `public_text` counts only when the same answer says the organization writes the text and anyone can open it, and `generated` only when it says software writes the values. Both need every call to agree and be sure. Otherwise they become `unclear`. Text about particular people, and a slug or file name built from a person's name, is neither.
+- **Calls that disagree settle on the costliest kind to miss:** personal, then `unclear`, `user_text`, `location`, and the kinds that clear a column.
+- **An empty column isn't judged,** and gets no rule. One whose name suggests personal data is asked about, since it may be filled in later. A column counts as empty only when the sample was the whole table or a second sample looked for values and found none.
+- **Every verdict is recorded,** those that clear a column too, so a person can read why.
+- **A detector that disagrees with a sure judge raises a question,** not a rule.
+- **The judge sees counts:** rows read, empty values, different values and a typical length.
+- **A driver can say how the application uses a column** (`usage` on a `verdict` inquiry). It is recorded, the verdict says one was given, and the judge is told it can't make personal data in the rows harmless.
+- **`dev/judging/measure.py` measures a judge** on invented tables: personal columns it missed, and rules it would propose for nothing. Run it before and after changing the prompt.
+
+**Why:** Every kind of prose became `free_text`, so a published disclaimer got the same rule as a support note, and so did a column with no values. People had to check every suggestion, which is the work the judge should save.
+
+Amends [decision 185](#decision-185).
+
+### 430. Long text can be shortened, and shortening is never anonymization {#decision-430}
+
+**Decided:** A `shorten` rule keeps the first `characters` characters of a text column. The survey suggests it for tables that look like logs. [Shortening long text](anonymization.md#shorten) and [logs and long text](using/survey.md#logs) document both.
+
+- **It isn't privacy.** The text it keeps is real. Strict mode, verify's scan, the survey's findings, **Accept all**, the page's counts and a build's manifest treat a shortened column as one with no rule. Code asks whether a rule anonymizes, never whether a column has one.
+- **Text that needs both** takes `scrub` with `shorten` beside it, in one rule. The whole text is scrubbed first: cutting first could leave half an email, which no pattern finds. No other strategy takes a cut, since what they write is short already.
+- **It runs in `transform`, in the engine.** Fetching every distinct value of a huge column into the Datadouble process, only to cut it, would cost more than anything else in the stage. Each SQL engine and MongoDB cuts in the update it already runs. Elasticsearch and OpenSearch cut documents as they stream, Redis cuts values it has read already, and Salesforce's working copy cuts in SQLite. Files take no column rules.
+- **`extract` still reads the whole text.** Cutting in its `SELECT` would save that, but `scrub`, `expression` rules, hooks and references to the text need the whole value, and a changed rule would mean extracting again. Fewer rows save more: a size that seeds recent rows, or `structure_only`.
+- **Characters, not bytes,** and never part of one, on every engine. A character is a Unicode code point, which every engine can count. What a reader sees as one can be several, and a cut can separate them.
+- **Refused** on JSON columns and paths, on columns in a unique index, on keys and on generated columns. Also on the members of a Redis `set` or `zset`, where two cut to the same text would become one.
+- **The cut comes last on its table.** An `expression` whose `where` looks for something past the cut would otherwise miss the row and leave its real values. Engines whose rules see what earlier ones wrote cut in a second step, only on a table that has both a cut and an `expression`. The others read the original values in one `UPDATE`.
+- **A cut beside `scrub` splits nothing the scan would find.** Twelve digits of a card number are still personal and look like nothing. So it ends before a finding of any kind, and one that stays whole still fails `verify`.
+- **A cut never outranks privacy in a survey.** A `shorten` that came from a spec or a batch says how much text to keep, not that the text is safe, so a policy that anonymizes decides over it, and carries it into a `scrub`. A path's rule, proposal or uncleared verdict goes before a cut on its column.
+- **The survey needs several signs.** Long text fills the table and is worth at least 100 MB, and two of these agree: the name, an indexed time column, no table that refers to it, and the judge. The judge answers in the call it already makes, and its "no" stops the suggestion.
+- **The survey proposes 500 characters and never accepts it.** That is an error and its first frames, and as much as a judge reads of a value. Losing text is a choice for the people who use the copy.
+- **A `log` fact holds the evidence:** names, counts, and lengths rounded to two digits.
+- **A size's estimate counts the cut.** It takes off what the `log` fact says a cut saves, and never more than the real saving: a shorter cut counts as the measured one, and a longer one by what it takes off the average value. A shortened column whose saving the survey can't tell counts at full length, and the estimate names it, since a size that looks too large is safer than one that looks too small.
+
+**Why:** Logs often take most of a copy's space for text few people read. An `expression` could cut it, in each engine's own SQL, but an `expression` counts as anonymization, so a column cut that way looked safe while it held real text.
+
+Amends [decision 181](#decision-181) and [decision 185](#decision-185).
+
+### 428. An agent may read real rows, where the operator and an owner allow it {#decision-428}
+
+**Decided:** A refine session can send real rows to an agent, for an organization that counts the agent's model as inside its boundary. It is off by default. The session enforces two controls: whoever runs it starts it with `--allow-agent-rows`, and an owner grants one agent some tables until a time. The agent's client is also meant to ask the person using it. The [refine session](using/refine.md#agent-rows) page documents it.
+
+- **The client's approval is a report, not a control.** `refine mcp` asks the person through MCP's elicitation, one question at a time, and a yes holds until they answer no or the server stops. A client that can't ask needs `--allow-rows`, which the person sets when starting the server. The question holds none of the model's words. This binds only an agent that can't use the session's token itself. An agent that can read the token, or start programs, can call `POST /rows` directly and report whatever it likes. So the log's field is `client_reported`, and nothing says that a person approved.
+- **A grant ends within 7 days, or when the session is closed.** It is an `agent.granted` event with `rows_until`, listed and revoked like any other. Replaying a log caps the time at 7 days from the grant and ends it at the next `session.closed`. A restart without a close keeps it. A session without the option refuses it.
+- **A separate endpoint and tool,** `POST /rows` and `read_rows`. Inquiries and synthetic previews still never return a value, so an agent can't get one by mistake.
+- **Some values are withheld whatever anyone grants:** binary columns, columns whose name, or a key inside whose values, is on a [list](using/refine.md#agent-rows-withheld) of names for credentials, payment details and national IDs, columns with such a verdict, and single values that look like a card or social security number. This is a backstop, not a guarantee: a secret under a name the list doesn't know is sent.
+- **Every read is recorded before it is answered,** as `rows.read`, with columns and counts and no value.
+- **The session refuses an agent's text that quotes a value directly.** It remembers in memory what it sent: emails, long numbers and codes, full names, runs of five words, and whole values of personal columns. It checks what the agent submits, the name of a new subject included, and not what the session writes itself, such as an inquiry's answer. Common words, dates, short categories and names from the catalog pass, since refusing them would stop ordinary work. It doesn't catch a paraphrase, and the page lists its other gaps.
+
+**Why:** Judging what a column is for sometimes takes its values and the application's code together, and only the agent has the code. Pointing it at production directly would give it everything, with no record. Datadouble can't tell where a client's model runs, or who answered for it, so the rule rests on the two people the session can hold to their word: one who runs it and one who owns the survey. Asking an owner to confirm each read would add no information the grant lacks. The survey is committed and shared, which is why the check on quotes is worth having although it catches only direct ones.
+
+Amends [decision 181](#decision-181) and [decision 240](#decision-240).
+
+### 429. Every refine session looks for undeclared references, and follows down only what belongs {#decision-429}
+
+**Decided:** The judge pass looks for undeclared references in every table the survey keeps, however the session started. It proposes [references and then sizes](using/refine.md#finding-references), each with a reason, and accepts none.
+
+- **A name first, then the values.** A name suggests a parent, or the judge does, and sampled values confirm it. Values alone suggest nothing, since keys that count up from 1 match each other in any two tables.
+- **The type column's values name the parents** of a polymorphic pair. The pass reads the different values, and each proposal's `when` quotes only those that are a class or table name from end to end. A module in front, such as `Shop::`, counts only when the schema or database is called that, web frameworks use it (`App\Models`), or two different tables are named with it. When a type names a table and can't be quoted, the session asks which tables the column refers to, since a reference without a condition would point rows of other types at the wrong table. Two rows with one value prove nothing, since a person can have two rows. Any other value is counted and never written, since a type column can hold anything.
+- **Four ties.** A child row is `part` of its parent, a `record` about it, a `mention` of it, or `none`. The judge says which from names, types and counts, and sees no value. Without its word, only plain names settle one, in `datadouble survey` too. A reference accepted later, even during the first run, is weighed before the tables are ranked. The pass doesn't measure it again, since new counts would mark the decisions that rest on the old ones as stale.
+- **Sizes follow down only parts.** Following a log down brings in most of the database. A mention that can be null is cleared where the copy lacks the row, since bringing the row in would bring back the people a smaller size left out.
+- **The judge can doubt the survey, not a person.** It never overrules a reference the schema declares, or one that a person, their spec or policy, or an agent allowed to decide accepted, even if it said otherwise first. It can call one that only `datadouble survey` accepted a coincidence. No size follows that one down, and the session asks the owner.
+- **What an agent found in the code outranks a name.** The judge reads an agent's proposal as evidence, and the pass never proposes over it.
+- **Rankings wait for quiet.** The pass ranks tables again 20 seconds after the last change, so a person who accepts ten references doesn't get ten sets of sizes. They wait five minutes at most, then go by what is decided and are replaced later. A column that needs judging goes first. It replaces only proposals of its own that nobody decided.
+- **Each setting shows its effect.** An estimate can say what each reference adds or saves, by estimating the size with that one setting the other way.
+- **A size owns its fallbacks** (`on_missing`), as it owns the edges it follows. They render as `subset.edges`, and drift reads them back. An empty one says there are none, and a size without the field leaves the file's alone. The same goes for `follow`.
+
+**Why:** Applications often keep their references in code. Without them, a size either copies whole tables or misses rows that belong, and a session started from specs proposed no sizes at all. Following every reference down is no better: one audit log refers to everything.
+
+A proposal says when some values name a row that is gone, and leaves what to do to a person. Clearing them in every size was considered. A size that clears a reference no longer brings in the rows it names, so a size that starts from orders would lose its customers.
+
+Showing the judge sampled keys was considered. They say nothing that the count of matches doesn't, and they are real values.
+
+Amends [decision 336](#decision-336), whose sizes followed every reference down, and [decision 431](#decision-431), whose estimate gains the effects.
 
 ## Open
 

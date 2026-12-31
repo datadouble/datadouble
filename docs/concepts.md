@@ -109,6 +109,7 @@ method:
 | `expression` | Replaces each value with an engine-native expression over the row, perhaps only where a condition holds | `CONCAT('user-', id, '@example.com')` |
 | `scrub` | Replaces the personal data found inside text, and keeps the rest | Support notes, review text |
 | `paths` | Applies a rule to each value a JSON path finds inside a JSON document | `$.user.email` |
+| `shorten` | Keeps the start of long text, to save space. It doesn't anonymize | Stack traces in a log |
 
 Fakes are deterministic: the same email becomes the same fake email in every
 table, so joins on it still match. A `fixed` value works on every engine
@@ -123,7 +124,8 @@ runs before load or after the rules, and it declares the columns it
 rewrites under `rewrites`, so the build knows they are handled.
 
 Some columns keep their real values on purpose. A spec says so by giving
-them no rule. In a [survey](#surveys), each such column has a decision that
+them no rule, or only a `shorten` rule, which keeps the start of the real text.
+In a [survey](#surveys), each such column has a decision that
 says why:
 
 - `keep_real` keeps real values on purpose, such as staff notes written by
@@ -283,7 +285,7 @@ a fact or decision it rests on changes, it is flagged **stale**, and its
 decider is asked to look again. Agents propose, and people decide. A
 decision the session accepted itself is **unreviewed** until a person
 accepts it, and a decision taken from a hand-written spec is **adopted**,
-shown as From spec, until a person confirms it.
+shown as **From the settings file**, until a person confirms it.
 
 `datadouble survey` starts a pipeline's survey. It profiles the source
 with small, read-only queries, has a judge model inside the boundary say
@@ -330,24 +332,20 @@ accept. An owner can let an agent accept named kinds of decision, such as a
 fake for an email column, and those acceptances show as unreviewed by a
 person.
 
-The **web view** is the page a session serves for people. It has a tab for
-each kind of thing a survey decides: the schema, sources, sizes, table
-patterns, code bases and hooks. Each table and column has one status, such
-as Question, Proposed or Unreviewed, and its row says what a build will do
-with it and who said so. A person who decides there accepts, rejects,
+The **web view** is the page a session serves for people. It has an area
+for each kind of thing a survey decides: schemas, table patterns, sizes,
+sources and hooks. Each table and column has one status, such
+as Question, Suggested or Not reviewed, and the page says what a copy will
+hold and who decided it. A person who decides there accepts, rejects,
 changes or confirms a decision, and can undo their own changes. A table's
 **row preview** shows sampled rows with the rules applied, with every real
-value replaced by a made-up one in the same shape unless the owner turns on
+value replaced by a synthetic one in the same shape unless the owner turns on
 real values. [What you're looking at](using/survey-and-refine.md#web-view)
 names every part of the page.
 
-The web view's **assistant** answers questions about the subject in view:
-it proposes a handling for a column with the judge's one-sentence reason, shows
-synthetic values, tries a rule on the sample, or says how the code uses a
-column. A person can also ask it in plain words, and it answers with a plan
-of the same calls, which runs only when they say so. Each question runs as
-an inquiry inside the boundary, for the signed-in person, and its answer
-arrives as facts and proposals in the log, like an agent's.
+A person can ask the judge about a column there, or try a rule on the sample.
+Each request runs as an inquiry inside the boundary, for the signed-in person,
+and its answer arrives as facts and proposals in the log, like an agent's.
 
 Several people and agents work on one survey at once, so a session keeps
 them out of each other's way:

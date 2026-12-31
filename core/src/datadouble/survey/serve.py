@@ -18,8 +18,8 @@ It also sends the live work claims, as a ``claims`` message with no id,
 whenever they change.
 
 The session also serves its web view: ``GET /`` and ``GET /ui/{name}`` send
-the static files in the ``ui`` directory beside this module, a page and the
-modules it loads, which read and write through the same API.
+the page built from ``core/ui`` and the files it loads, which read and write
+through the same API.
 """
 
 import asyncio
@@ -81,24 +81,22 @@ from datadouble.survey.model import (
     ActorKind,
     Batch,
     Channel,
-    CodeUseFact,
     DecisionStatus,
-    Disposition,
-    DispositionChoice,
     Event,
     HookEvidence,
     KeyContext,
     Role,
+    ShapeFact,
     VerdictFact,
 )
 from datadouble.survey.oidc import Oidc, OidcError, Settings
 from datadouble.survey.patterns import Matched, preview
 from datadouble.survey.preview import Previews, Values, asked
 from datadouble.survey.render import RenderError, SpecFileError
+from datadouble.survey.rows import ReadRows, answer, verdicts
 from datadouble.survey.session import (
     SURVEY_ACTOR,
     AcceptBatch,
-    AddCode,
     AddPattern,
     AddSize,
     Amend,
@@ -108,6 +106,8 @@ from datadouble.survey.session import (
     ClaimSubject,
     ClosedError,
     Decide,
+    EstimateSize,
+    ForbiddenRowsError,
     GrantAgent,
     GrantRole,
     Inquire,
@@ -119,15 +119,14 @@ from datadouble.survey.session import (
     Pull,
     QueueFullError,
     ReadingKey,
-    RecordUses,
     Refine,
     ReleaseClaim,
     RemovePattern,
     RemoveSize,
     Reply,
-    Rescanned,
     SessionError,
     SetBudget,
+    SourceUnreachableError,
     StaleVersionError,
     Supersede,
     Written,
@@ -416,6 +415,7 @@ def _agent_grant(record: AgentRecord) -> JsonValue:
         "agent": record.agent,
         "accept": [str(kind) for kind in record.accept],
         "lock": record.lock,
+        "rows_until": None if record.rows_until is None else record.rows_until.isoformat(),
         "within": list(record.within),
         "by": _dump(record.by),
         "at": record.at.isoformat(),
@@ -474,6 +474,21 @@ def _judged(state: State, record: SubjectRecord) -> JsonValue:
         if found.contradicted is None and isinstance(found.fact, VerdictFact)
     ]
     return str(kinds[-1]) if kinds else None
+
+
+def _empty(state: State, record: SubjectRecord) -> int:
+    """How many values the subject's newest shape that still holds read, if all were empty; else 0.
+
+    0 too when a second sample found values, since the judge had those to read.
+    """
+    shapes = [
+        found.fact
+        for found in (state.facts[seq] for seq in sorted(record.facts))
+        if found.contradicted is None and isinstance(found.fact, ShapeFact)
+    ]
+    if not shapes or shapes[-1].topped_up:
+        return 0
+    return shapes[-1].sampled if shapes[-1].sampled == shapes[-1].nulls + shapes[-1].blank else 0
 
 
 def _brief(record: DecisionRecord, at: str) -> JsonValue:
@@ -552,6 +567,7 @@ def _summary(
         "inquiries": [seq for seq in record.inquiries if state.inquiries[seq].outcome is None],
         "unresolved": _unresolved(state, record),
         "judged": _judged(state, record),
+        "empty": _empty(state, record),
         "live": [_brief(d, when(d.version)) for d in decisions if d.status in _LIVE],
         "locks": [lock.id for lock in state.authority.locks_at(state, record.key)],
         "rewritten_by": _rewritten_by(record.key, rewritten),
@@ -613,6 +629,7 @@ def _unrecorded(key: SubjectKey, rewritten: _Rewritten) -> JsonValue:
         "inquiries": [],
         "unresolved": False,
         "judged": None,
+        "empty": False,
         "live": [],
         "locks": [],
         "rewritten_by": _rewritten_by(key, rewritten),
@@ -651,7 +668,7 @@ def state_document(state: State, last: str) -> bytes:
     """``state.json``: what a survey's log says now, for readers and diffs.
 
     It holds the header, the last event and the hash of its line (``last``),
-    the open session, the counts of what is unresolved, code revisions and
+    the open session, the counts of what is unresolved, the
     renderings, and for each subject its facts that aren't contradicted, its
     proposed and accepted decisions, and its open questions. Keys are sorted
     and lists are in log order, so the same log always gives the same bytes.
@@ -682,7 +699,6 @@ def state_document(state: State, last: str) -> bytes:
             "unreviewed": unresolved.unreviewed,
             "adopted": unresolved.adopted,
         },
-        "code": dict(sorted(state.code.items())),
         "rendered": {
             str(name): {"event": event.seq, "digest": event.digest}
             for name, event in state.rendered.items()
@@ -773,70 +789,6 @@ def _hook_state(state: State, statement: str, column: ColumnKey) -> str:
     return "open" if waiting else "kept"
 
 
-def _code_bases(state: State, *, case_sensitive: bool) -> JsonValue:
-    """Every code base, its live uses, and the tables whose disposition its uses question."""
-    uses: dict[str, list[JsonValue]] = {name: [] for name in state.bases}
-    used: dict[TableKey | None, set[str]] = {}
-    for record in state.facts.values():
-        fact = record.fact
-        # A removed code base's uses are all contradicted, so every live use's base is here.
-        if not isinstance(fact, CodeUseFact) or record.contradicted is not None:
-            continue
-        uses[fact.code.name].append(
-            {
-                "fact": record.id,
-                "subject": str(record.subject),
-                "path": fact.path,
-                "line": fact.line,
-                "use": str(fact.use),
-            }
-        )
-        used.setdefault(_table_of(record.subject), set()).add(fact.code.name)
-    bases: list[JsonValue] = []
-    for name, base in sorted(state.bases.items()):
-        added = base.added
-        bases.append(
-            {
-                "name": name,
-                "key": str(base.key),
-                "revision": base.key.revision,
-                "pinned": None if added.pinned is None else str(added.pinned),
-                "location": added.location,
-                "ref": added.ref,
-                "paths": list(added.paths),
-                "credentials": added.credentials,
-                "added": added.seq,
-                "scanned": base.scanned.isoformat(),
-                "uses": uses[name],
-            }
-        )
-    unread: list[JsonValue] = []
-    excluded: list[JsonValue] = []
-    tables = sorted((key for key in state.subjects if isinstance(key, TableKey)), key=str)
-    for table in tables if state.bases else ():
-        disposition = _disposition(state, table, case_sensitive=case_sensitive)
-        if disposition is Disposition.KEEP and table not in used:
-            unread.append(str(table))
-        if disposition is Disposition.EXCLUDE and table in used:
-            names: list[JsonValue] = [*sorted(used[table])]
-            excluded.append({"table": str(table), "code": names})
-    return {"code": bases, "coverage": {"unread": unread, "excluded_used": excluded}}
-
-
-def _disposition(state: State, table: TableKey, *, case_sensitive: bool) -> Disposition | None:
-    record = state.decision(table, Channel.DISPOSITION)
-    if record is not None and isinstance(record.choice, DispositionChoice):
-        return record.choice.disposition
-    covered = state.covering(table, case_sensitive=case_sensitive)
-    return None if covered is None else covered.disposition
-
-
-def _rescanned(refine: Refine, result: Written | Rescanned) -> JsonValue:
-    if isinstance(result, Written):
-        return _written(refine, result)
-    return {"event": None, "also": [], "version": result.version, "key": str(result.key)}
-
-
 def _error(status: int, code: str, message: str, **more: JsonValue) -> JSONResponse:
     return JSONResponse({"error": code, "message": message, **more}, status_code=status)
 
@@ -849,9 +801,11 @@ def _sse(event: Event) -> str:
 _FAILURES: tuple[tuple[type[Exception], int, str], ...] = (
     (rights.ForbiddenError, 403, "forbidden"),
     (rights.LockedError, 423, "locked"),
+    (ForbiddenRowsError, 403, "forbidden"),
     (NotFoundError, 404, "not_found"),
     (ClosedError, 410, "closed"),
     (NoSourceError, 503, "no_source"),
+    (SourceUnreachableError, 503, "source_unreachable"),
     (NoPlannerError, 503, "no_model"),
     (PlanFailedError, 502, "model"),
     (QueueFullError, 429, "too_many_inquiries"),
@@ -944,6 +898,8 @@ _MEDIA = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8",
+    ".woff2": "font/woff2",
+    ".txt": "text/plain; charset=utf-8",
 }
 
 
@@ -957,9 +913,16 @@ class Asset:
 
 
 def ui_assets() -> dict[str, Asset]:
-    """The web view's files by name, from the ``ui`` directory in the package."""
+    """The web view's files by name, from the ``page`` directory in the package.
+
+    ``make page`` builds them from ``core/ui``, and every released package has
+    them. A checkout nobody built them in has none.
+    """
     found: dict[str, Asset] = {}
-    for entry in files("datadouble.survey").joinpath("ui").iterdir():
+    page = files("datadouble.survey").joinpath("page")
+    if not page.is_dir():
+        return found
+    for entry in page.iterdir():
         media = _MEDIA.get(Path(entry.name).suffix)
         if media is not None and entry.is_file():
             body = entry.read_bytes()
@@ -1070,7 +1033,11 @@ class _Api:
                 wanted = name or request.path_params["name"]
                 asset = self.assets.get(wanted)
                 if asset is None:
-                    message = f"the web view has no file {wanted!r}"
+                    message = (
+                        f"the web view has no file {wanted!r}"
+                        if self.assets
+                        else "this checkout has no web view yet: build it with `make page`"
+                    )
                     raise NotFoundError(message)
                 return _served(request, asset)
             except _EXPLAINED as error:
@@ -1277,8 +1244,10 @@ class _Api:
                     "unreviewed": unresolved.unreviewed,
                     "adopted": unresolved.adopted,
                 },
+                "questions": [
+                    _question(record) for record in state.open_questions() if record.subject is None
+                ],
                 "subjects": len(state.subjects),
-                "code": dict(sorted(state.code.items())),
                 "rendered": {
                     str(name): {"event": event.seq, "digest": event.digest}
                     for name, event in sorted(state.rendered.items())
@@ -1439,6 +1408,7 @@ class _Api:
         sent = since
         quiet = 0
         claimed = "[]"
+        pulled = None
         try:
             while True:
                 wake.clear()
@@ -1459,6 +1429,13 @@ class _Api:
                 if claims != claimed:
                     yield f'event: claims\ndata: {{"claims":{claims}}}\n\n'
                     claimed = claims
+                # Nor is a pull an event of the survey: it only reads. A new stream starts with
+                # the last one, which may have come after its reader read the survey.
+                last = self.refine.last_pull
+                if last != pulled:
+                    pulled = last
+                    said = json.dumps(_pulled(pulled), separators=(",", ":"))
+                    yield f'event: pulled\ndata: {{"pulled":{said}}}\n\n'
                 if ending:
                     return
                 try:
@@ -1493,8 +1470,8 @@ class _Api:
 
     async def release(self, request: Request, caller: Caller) -> Response:
         body = await self._body(request, ReleaseClaim)
-        grant: Grant = request.state.grant
-        anyone = grant.role.covers(Role.OWNER)
+        with self.refine.reading() as state:
+            anyone = rights.role_at(state, caller, None).covers(Role.OWNER)
         released = await run_in_threadpool(lambda: self.refine.release(caller, body, anyone=anyone))
         return JSONResponse({"released": _claim(released)})
 
@@ -1530,6 +1507,31 @@ class _Api:
         # Recorded before a real value leaves the session; a closed session sends none.
         await run_in_threadpool(self.refine.viewed, caller, wanted.table, wanted.rules, shown.rows)
         return JSONResponse(shown.body, headers=_NOT_KEPT)
+
+    async def read_rows(self, request: Request, caller: Caller) -> Response:
+        body = await self._body(request, ReadRows)
+        found = await run_in_threadpool(self._read_rows, caller, body)
+        return JSONResponse(found, headers=_NOT_KEPT)
+
+    def _read_rows(self, caller: Caller, asked: ReadRows) -> JsonValue:
+        table = asked.subject
+        if not isinstance(table, TableKey):
+            message = f"only a table has rows to read, not {table}"
+            raise RefusedError(message)
+        # One name throughout: the grant's, the verdicts' and the source's.
+        current = self.refine.reading_rows(caller, table)
+        sample = self.previews.take(current)
+        names = {column.name for column in sample.columns}
+        unknown = [name for name in asked.columns if name not in names]
+        if unknown:
+            message = f"{table} has no column {unknown[0]}"
+            raise RefusedError(message)
+        with self.refine.reading() as state:
+            judged = verdicts(state, current)
+        read = answer(current, sample.columns, sample.rows, asked, judged)
+        # Recorded and remembered before a real value leaves the session.
+        self.refine.read_rows(caller, current, read, asked.client_reported)
+        return read.body
 
     async def render(self, request: Request, caller: Caller) -> Response:
         del caller
@@ -1607,16 +1609,6 @@ class _Api:
         del request, caller
         return JSONResponse(_hooks(self.refine))
 
-    async def code_bases(self, request: Request, caller: Caller) -> Response:
-        del request, caller
-        with self.refine.reading() as state:
-            body = _code_bases(state, case_sensitive=self.refine.case_sensitive)
-        return JSONResponse(body)
-
-    async def add_code(self, request: Request, caller: Caller) -> Response:
-        body = await self._body(request, AddCode)
-        return await self._wrote(lambda: self.refine.add_code(caller, body))
-
     # Changes, sizes and table patterns
 
     async def choose(self, request: Request, caller: Caller) -> Response:
@@ -1640,6 +1632,12 @@ class _Api:
         with self.refine.reading() as state:
             body = seeding.as_json(state)
         return JSONResponse(body)
+
+    async def estimate_size(self, request: Request, caller: Caller) -> Response:
+        """A POST only because a size's rules don't fit a URL: it writes nothing."""
+        del caller
+        body = await self._body(request, EstimateSize)
+        return JSONResponse(await run_in_threadpool(self.refine.estimate_size, body))
 
     async def add_size(self, request: Request, caller: Caller) -> Response:
         body = await self._body(request, AddSize)
@@ -1707,21 +1705,6 @@ class _Api:
         seq = self._number(request, "id")
         body = await self._body(request, Note)
         return await self._wrote(lambda: self.refine.lift(caller, seq, body))
-
-    async def rescan(self, request: Request, caller: Caller) -> Response:
-        name = request.path_params["name"]
-        body = await self._body(request, Note)
-        result = await run_in_threadpool(self.refine.rescan_code, caller, name, body)
-        return JSONResponse(_rescanned(self.refine, result))
-
-    async def remove_code(self, request: Request, caller: Caller) -> Response:
-        name = request.path_params["name"]
-        body = await self._body(request, Note)
-        return await self._wrote(lambda: self.refine.remove_code(caller, name, body))
-
-    async def uses(self, request: Request, caller: Caller) -> Response:
-        body = await self._body(request, RecordUses)
-        return await self._wrote(lambda: self.refine.record_code_uses(caller, body))
 
     async def close(self, request: Request, caller: Caller) -> Response:
         body = await self._body(request, Note)
@@ -1813,19 +1796,15 @@ def _batch_change(state: State, change: Change, batch: Batch) -> JsonValue:
 def _change(state: State, change: Change, why: str | None) -> JsonValue:
     """A change in ``GET /changes``: what it did, what it replaced, and whether it can be undone.
 
-    A code base's change names the code base at the revision it added or
-    removed, with no channel, decision or choice. A batch names its scope,
-    with what it did to each subject under ``batch``.
+    A batch names its scope, with what it did to each subject under ``batch``.
     """
     replaced = None if change.replaced is None else state.decisions[change.replaced]
     batch: JsonValue = None
     if change.batch is not None:
         subject, channel, decision, choice = change.batch.scope, None, None, None
         batch = _batch_change(state, change, change.batch)
-    elif change.decision is None:
-        subject, channel, decision, choice = str(change.code), None, None, None
     else:
-        record = state.decisions[change.decision]
+        record = state.decisions[change.id if change.decision is None else change.decision]
         subject, channel = str(record.subject), str(record.channel)
         decision, choice = record.id, _dump(record.choice)
     return {
@@ -1946,14 +1925,10 @@ def application(
         route("/budgets", api.budgets, get),
         route("/budgets", api.set_budget, post, owner),
         route("/hooks", api.hooks, get),
-        route("/code", api.code_bases, get),
-        route("/code", api.add_code, post, owner),
-        route("/code/uses", api.uses, post),
-        route("/code/{name}/rescan", api.rescan, post),
-        route("/code/{name}/remove", api.remove_code, post, owner),
         route("/render", api.render, post),
         route("/assistant", api.assistant, post),
         route("/preview/{key:path}", api.preview, get),
+        route("/rows", api.read_rows, post),
         route("/access", api.access, get),
         route("/grants/roles", api.grant_role, post, owner),
         route("/grants/agents", api.grant_agent, post, owner),
@@ -1967,6 +1942,7 @@ def application(
         route("/sizes", api.add_size, post),
         route("/core", api.core, get),
         route("/sizes/remove", api.remove_size, post),
+        route("/sizes/estimate", api.estimate_size, post),
         route("/patterns", api.add_pattern, post),
         route("/patterns/remove", api.remove_pattern, post),
         route("/patterns/preview", api.pattern_preview, get),

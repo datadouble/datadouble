@@ -18,7 +18,7 @@ that no person has looked at. :func:`plan` works out, for a scope, what one
   that would replace a decision, and columns that need a handling chosen.
 
 A scope is a database, schema or table key, or a glob of keys, and holds
-every subject it names and everything inside them. Like the Schema tree, a
+every subject it names and everything inside them. Like the schema tree, a
 batch sees only what the view shows: the name filter, the statuses shown,
 and what changed since the session opened or the last pull. Its
 :attr:`Plan.digest` names what it would write, so a write can refuse once
@@ -34,9 +34,11 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from datadouble.classify import CLEARED
 from datadouble.survey import rights
 from datadouble.survey.keys import GLOB, ColumnKey, DataKey, PathKey, SubjectKey, TableKey, parent
 from datadouble.survey.model import (
+    KEEPS_REAL,
     ActorKind,
     Channel,
     Choice,
@@ -49,10 +51,14 @@ from datadouble.survey.model import (
     Role,
     VerdictFact,
 )
-from datadouble.survey.state import DecisionRecord, QuestionStatus, RefusedError, Review, State
-
-_KEEPS_REAL = frozenset({Method.KEEP_REAL, Method.PUBLIC_DATA})
-"""Handling methods that copy a column's real values."""
+from datadouble.survey.state import (
+    DecisionRecord,
+    QuestionStatus,
+    RefusedError,
+    Review,
+    State,
+    shortening,
+)
 
 _WITHOUT_ROWS = frozenset({Disposition.EXCLUDE, Disposition.STRUCTURE_ONLY})
 
@@ -124,7 +130,7 @@ class Item:
     @property
     def keeps_real(self) -> bool:
         """Whether the decision copies a column's real values."""
-        return isinstance(self.choice, HandlingChoice) and self.choice.method in _KEEPS_REAL
+        return isinstance(self.choice, HandlingChoice) and self.choice.method in KEEPS_REAL
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,7 +188,7 @@ class Asked:
     """The columns a hook declares it rewrites, which so need no handling."""
     check: Check
     show: frozenset[str] | None = None
-    """The statuses the view shows, as the Schema tree names them; None shows every one."""
+    """The statuses the view shows, as the schema tree names them; None shows every one."""
     since: int | None = None
     """Only subjects that changed after this event, when the view asks for that."""
 
@@ -227,7 +233,7 @@ def _cuts(text: str) -> list[int]:
 
 
 def name_matches(wanted: str, key: str) -> bool:
-    """Whether the web view's name filter matches a key, as the Schema tree matches it.
+    """Whether the web view's name filter matches a key, as the schema tree matches it.
 
     A filter without ``*`` or ``?`` matches any key that holds it; one with
     them must match a whole key, or the end of one from a part boundary.
@@ -244,7 +250,7 @@ def name_matches(wanted: str, key: str) -> bool:
 
 
 def _subjects(state: State) -> list[DataKey]:
-    """Every table, column and JSON path the Schema tree shows, with tables only columns name."""
+    """Every table, column and JSON path the schema tree shows, with tables only columns name."""
     found: set[DataKey] = set()
     for record in state.walk():
         key: SubjectKey | None = record.key
@@ -305,7 +311,7 @@ def plan(state: State, asked: Asked) -> Plan:
 
 
 def _changed(state: State, asked: Asked, key: SubjectKey) -> bool:
-    """Whether the subject changed when the view asks, as the Schema tree's filter reads it."""
+    """Whether the subject changed when the view asks, as the schema tree's filter reads it."""
     if asked.since is None:
         return True
     record = state.subject(key)
@@ -313,7 +319,7 @@ def _changed(state: State, asked: Asked, key: SubjectKey) -> bool:
 
 
 def _status(*, question: bool, stale: bool, proposed: bool, unreviewed: bool) -> str | None:
-    """The subject's status in the Schema tree, among those a batch acts on; None for others."""
+    """The subject's status in the schema tree, among those a batch acts on; None for others."""
     for status, applies in (
         ("question", question),
         ("stale", stale),
@@ -361,7 +367,7 @@ def _plan_subject(
         proposed=bool(proposed),
         unreviewed=bool(unreviewed) or kept is not None,
     )
-    # What waits inside an excluded table reads as excluded, as the Schema tree shows it.
+    # What waits inside an excluded table reads as excluded, as the schema tree shows it.
     status = "excluded" if _excluded(state, asked, _table_of(key)) else waits
     if waits is None or (asked.show is not None and status not in asked.show):
         return
@@ -371,13 +377,22 @@ def _plan_subject(
         return
     for decisions in proposed.values():
         _plan_proposal(state, asked, key, decisions, found)
-    found.unreviewed.extend(
-        Item(key, Action.CONFIRM, decision.choice, decision.id) for decision in unreviewed
-    )
+    _plan_confirmations(state, key, unreviewed, found)
     if isinstance(kept, Skipped):
         found.skipped.append(kept)
     elif kept is not None:
         _plan_keep(state, asked, kept, found)
+
+
+def _plan_confirmations(
+    state: State, key: DataKey, unreviewed: list[DecisionRecord], found: Plan
+) -> None:
+    for decision in unreviewed:
+        refused = _unprotected(state, key, decision.choice)
+        if refused is not None:
+            found.skipped.append(refused)
+        else:
+            found.unreviewed.append(Item(key, Action.CONFIRM, decision.choice, decision.id))
 
 
 def _skip(
@@ -413,11 +428,57 @@ def _plan_proposal(
         reason = f"the proposal would replace its accepted {channel} decision; decide it on its own"
         found.skipped.append(Skipped(key, Skip.DECIDED, reason))
         return
-    refused = _refused(state, asked, key, decision.choice) or _nested(found, key, decision.choice)
+    refused = (
+        _unprotected(state, key, decision.choice)
+        or _refused(state, asked, key, decision.choice)
+        or _nested(found, key, decision.choice)
+    )
     if refused is not None:
         found.skipped.append(refused)
         return
     found.proposals.append(Item(key, Action.ACCEPT, decision.choice, decision.id))
+
+
+def _unprotected(state: State, key: SubjectKey, choice: Choice) -> Skipped | None:
+    """Why a batch leaves a ``shorten`` alone, unless the judge cleared its column.
+
+    Shortened text is real text. A person who accepts everything at once saw no
+    warning about this one column, so it waits as an undecided column would. A
+    JSON path inside it that may need a rule goes first: a column takes a cut
+    or rules for its paths, never both.
+    """
+    if not shortening(choice):
+        return None
+    inside = _path_to_protect(state, key)
+    if inside is not None:
+        path, needs = inside
+        reason = f"shortening it would leave no room for a rule at {path}, and {needs}"
+        return Skipped(key, Skip.NEEDS_HANDLING, f"{reason}; decide it on its own")
+    judged = _judged(state, key)
+    if judged is not None and judged[0] in CLEARED:
+        return None
+    why = (
+        "nobody has judged it"
+        if judged is None
+        else f"the judge read it as {judged[0].replace('_', ' ')}"
+    )
+    reason = f"shortening it keeps real text, and {why}; decide it on its own"
+    return Skipped(key, Skip.NEEDS_HANDLING, reason)
+
+
+def _path_to_protect(state: State, column: SubjectKey) -> tuple[str, str] | None:
+    """A JSON path inside ``column`` that has a rule or may need one, and why."""
+    paths = [key for key in state.subjects if isinstance(key, PathKey) and key.column == column]
+    for key in sorted(paths, key=str):
+        live, _, _ = _open(state, key)
+        if any(_ruled(decision.choice) for decision in live):
+            return key.path, "it has one, or a suggestion of one"
+        judged = _judged(state, key)
+        # A person who keeps the path's real values has answered what the judge asked.
+        kept = state.decision(key, Channel.HANDLING)
+        if judged is not None and judged[0] not in CLEARED and not (kept and kept.reviewed):
+            return key.path, f"the judge read it as {judged[0].replace('_', ' ')}"
+    return None
 
 
 def _ruled(choice: Choice) -> bool:
@@ -503,7 +564,7 @@ def _kept(
     if not _needs_handling(state, asked, key, paths) or Channel.HANDLING in proposed:
         return None
     judged = _judged(state, key)
-    if judged is not None and judged[0] == "none":
+    if judged is not None and judged[0] in CLEARED:
         return Item(key, Action.KEEP, HandlingChoice(method=Method.KEEP_REAL), None, (judged[1],))
     reason = (
         "nobody has judged it; choose a handling"
@@ -523,14 +584,18 @@ def _needs_handling(
     if state.decision(key, Channel.HANDLING) is not None:
         return False
     if isinstance(key, PathKey):
-        return state.decision(column, Channel.HANDLING) is None
+        whole = state.decision(column, Channel.HANDLING)
+        # Shortening a column says nothing about the personal data at its paths.
+        return whole is None or (
+            isinstance(whole.choice, HandlingChoice) and whole.choice.method is Method.SHORTEN
+        )
     return column not in paths
 
 
 def _excluded(state: State, asked: Asked, table: TableKey) -> bool:
     """Whether a build leaves the table out: its own decision or a table pattern excludes it.
 
-    The Schema tree shows such a table, and everything in it, as excluded,
+    The schema tree shows such a table, and everything in it, as excluded,
     whatever waits there, so a view that hides excluded tables leaves them
     out of its batch too.
     """

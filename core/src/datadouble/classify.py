@@ -39,6 +39,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field, replace
@@ -58,7 +59,7 @@ DEFAULT_MODEL = "knowledgator/gliner-pii-base-v1.0"
 """The built-in span model: Apache-2.0 weights, training data not disclosed (decision 181)."""
 DEFAULT_IMAGE = "ghcr.io/datadouble/span-model:latest"
 """The span-model server image a ``builtin`` entry starts when it names none."""
-JUDGES = frozenset({"openai"})
+JUDGES = frozenset({"openai", "anthropic"})
 """Classifier kinds that judge whole tables (decision 185) and can't mark spans in text."""
 _PORT = 8080
 _TIMEOUT = 600
@@ -103,7 +104,8 @@ class ModelEntry(BaseModel):
     image: str = DEFAULT_IMAGE
     """The server image ``builtin`` starts when there is no ``url``."""
     key: SecretRef | None = None
-    """For ``openai``: the API key, as ``{env: NAME}`` or ``{file: PATH}``, never the key itself."""
+    """For ``openai`` and ``anthropic``: the API key, as ``{env: NAME}`` or ``{file: PATH}``,
+    never the key itself."""
     concurrency: int = Field(default=1, ge=1, le=32)
     """How many calls its server takes at once; a survey judges that many tables together."""
     retries: int = Field(default=5, ge=0, le=20)
@@ -245,12 +247,43 @@ class Judged(StrEnum):
     CREDENTIAL = "credential"
     """A password, password hash, token or key."""
     FREE_TEXT = "free_text"
-    """Prose with personal data somewhere inside it."""
+    """Private prose with personal data somewhere inside it."""
+    PUBLIC_TEXT = "public_text"
+    """Prose the organization writes for anyone to read, such as a disclaimer (decision 427)."""
+    USER_TEXT = "user_text"
+    """Prose its users write for anyone to read, such as a review."""
+    GENERATED = "generated"
+    """Values the software makes, such as slugs, checksums and status messages."""
+    UNCLEAR = "unclear"
+    """The judge can't tell from what it saw."""
     NONE = "none"
 
 
-PERSONAL = frozenset(Judged) - {Judged.LOCATION, Judged.NONE}
-"""Kinds that make an unruled column a gap."""
+CLEARED = frozenset({Judged.NONE, Judged.GENERATED, Judged.PUBLIC_TEXT})
+"""Kinds that say real values can stay."""
+
+ASKED = frozenset({Judged.USER_TEXT, Judged.UNCLEAR})
+"""Kinds a person decides about: they make an unruled column a gap, and suggest no rule."""
+
+PERSONAL = frozenset(Judged) - CLEARED - ASKED - {Judged.LOCATION}
+"""Kinds that say a column holds personal data, so an unruled one is a gap."""
+
+
+class Author(StrEnum):
+    """Who writes a column's values, which a judge says before it gives a kind."""
+
+    ORGANIZATION = "organization"
+    USERS = "users"
+    SOFTWARE = "software"
+    UNKNOWN = "unknown"
+
+
+class Audience(StrEnum):
+    """Who can read a column's values, which a judge says before it gives a kind."""
+
+    EVERYONE = "everyone"
+    RESTRICTED = "restricted"
+    UNKNOWN = "unknown"
 
 
 @dataclass(frozen=True, slots=True)
@@ -268,6 +301,33 @@ class BriefColumn:
     label: str | None = None
     description: str | None = None
     values: tuple[str, ...] = ()
+    seen: "Seen | None" = None
+
+
+@dataclass(frozen=True, slots=True)
+class Seen:
+    """What was read of a column, as counts, so a judge knows how much its verdict rests on."""
+
+    read: int
+    """Rows read."""
+    empty: int
+    """Of those, how many hold no value, or only spaces."""
+    distinct: int
+    """Different values among the rest."""
+    typical_length: int
+    """The middle length of the rest, in characters."""
+
+    @classmethod
+    def of(cls, values: "Sequence[str | None]") -> "Seen":
+        """What some sampled values show; a value of only spaces counts as empty."""
+        held = [value for value in values if value is not None and value.strip()]
+        lengths = sorted(map(len, held))
+        return cls(
+            read=len(values),
+            empty=len(values) - len(held),
+            distinct=len(set(held)),
+            typical_length=lengths[len(lengths) // 2] if lengths else 0,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -279,6 +339,8 @@ class Brief:
     primary_key: tuple[str, ...] = ()
     references: tuple[str, ...] = ()
     """Each foreign key, as ``column -> table.column``."""
+    usage: str | None = None
+    """How the application uses the values asked about, in the words of whoever read its code."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -301,6 +363,8 @@ class Judgement:
     dropped: int = 0
     unreadable: bool = False
     """Whether the answer as a whole couldn't be read, so no verdicts came of it."""
+    log: bool | None = None
+    """Whether the judge read the table as a log of what happened; None when it didn't say."""
 
 
 type Row = Mapping[str, str | None]
@@ -349,24 +413,31 @@ type ClassifierFactory = Callable[
 ]
 
 
-def judged(brief: Brief, raw: object) -> Judgement:
+def judged(brief: Brief, raw: object, log: object = None) -> Judgement:
     """``raw``, a judge's list of verdicts, kept only where it names the brief's columns and paths.
 
     ``path`` is empty for the column's own values. A column the table doesn't
     have, a path profiling didn't find in it, a kind outside :class:`Judged` or a
-    confidence outside 0 to 1 is dropped and counted.
+    confidence outside 0 to 1 is dropped and counted. A column's name matches
+    whatever its capitals, unless two columns differ only by them. An answer with
+    no verdict left in it is unreadable: it never means nothing is personal.
+    ``log`` is the answer to whether the table is a log, kept only when it is a boolean.
     """
     items = _as_list(raw)
     if items is None:
         return Judgement(verdicts=[], dropped=1, unreadable=True)
     paths = {c.name: frozenset(c.paths) for c in brief.columns}
-    answer = Judgement(verdicts=[])
+    folded = Counter(name.casefold() for name in paths)
+    names = {n.casefold(): n for n in paths if folded[n.casefold()] == 1}
+    names.update({n: n for n in paths})
+    answer = Judgement(verdicts=[], log=log if isinstance(log, bool) else None)
     for item in items:
-        verdict = _verdict(item, paths)
+        verdict = _verdict(item, paths, names)
         if verdict is None:
             answer.dropped += 1
         else:
             answer.verdicts.append(verdict)
+    answer.unreadable = bool(brief.columns) and not answer.verdicts
     return answer
 
 
@@ -380,6 +451,19 @@ class _RawVerdict(BaseModel):
     confidence: float = Field(ge=0, le=1)
     reason: str = ""
     """Left out by a judge that gives none."""
+    author: Author = Field(default=Author.UNKNOWN, strict=False)
+    audience: Audience = Field(default=Audience.UNKNOWN, strict=False)
+
+    def settled(self) -> Judged:
+        """The kind, or ``unclear`` when it clears a column that the judge's own answers don't."""
+        match self.kind:
+            case Judged.PUBLIC_TEXT:
+                holds = self.author is Author.ORGANIZATION and self.audience is Audience.EVERYONE
+            case Judged.GENERATED:
+                holds = self.author is Author.SOFTWARE
+            case _:
+                holds = True
+        return self.kind if holds else Judged.UNCLEAR
 
 
 REASON_LENGTH = 300
@@ -393,18 +477,20 @@ def _reason(text: str) -> str | None:
     return reason or None
 
 
-def _verdict(item: object, paths: Mapping[str, frozenset[str]]) -> Verdict | None:
+def _verdict(
+    item: object, paths: Mapping[str, frozenset[str]], names: Mapping[str, str]
+) -> Verdict | None:
     try:
         raw = _RawVerdict.model_validate(item)
     except ValidationError:
         return None
-    known = paths.get(raw.column)
-    if known is None or (raw.path and raw.path not in known):
+    column = names.get(raw.column) or names.get(raw.column.casefold())
+    if column is None or (raw.path and raw.path not in paths[column]):
         return None
     return Verdict(
-        column=raw.column,
+        column=column,
         path=raw.path or None,
-        kind=raw.kind,
+        kind=raw.settled(),
         confidence=raw.confidence,
         reason=_reason(raw.reason),
     )
@@ -444,6 +530,7 @@ def unquoted(
         ],
         dropped=judgement.dropped,
         unreadable=judgement.unreadable,
+        log=judgement.log,
     )
 
 
@@ -515,6 +602,11 @@ def http_request(
     )
 
 
+def parsed(body: bytes) -> object:
+    """A body of JSON, parsed; ``ValueError`` when it isn't JSON."""
+    return json.loads(body)
+
+
 class _Readable(Protocol):
     def read(self) -> bytes: ...
 
@@ -522,7 +614,7 @@ class _Readable(Protocol):
 type Opener = Callable[..., AbstractContextManager[_Readable]]
 
 
-_RETRIED_STATUS = frozenset({408, 429, 500, 502, 503, 504})
+_RETRIED_STATUS = frozenset({408, 429, 500, 502, 503, 504, 529})
 _RETRY_AFTER_STATUS = frozenset({429, 503})
 
 
@@ -547,10 +639,17 @@ class Retry:
         """The retry settings a model entry gives."""
         return cls(retries=entry.retries, wait=entry.retry_wait, wait_max=entry.retry_wait_max)
 
-    def send(
-        self, opener: "Opener", request: urllib.request.Request, timeout: int, what: str
-    ) -> object:
-        """The parsed JSON answer; ``what`` names the call in progress lines, never a value.
+    def send[T](
+        self,
+        opener: "Opener",
+        request: urllib.request.Request,
+        timeout: int,
+        what: str,
+        read: Callable[[bytes], T],
+    ) -> T:
+        """The answer as ``read`` parses it; ``what`` names the call in progress, never a value.
+
+        ``read`` raises :class:`ValueError` for a body it can't parse.
 
         A body that isn't JSON, or one the connection cut short, came from something
         between here and the model, such as a proxy's HTML error page, so it is tried
@@ -560,7 +659,7 @@ class Retry:
         while True:
             try:
                 with opener(request, timeout=timeout) as response:
-                    return json.loads(response.read())
+                    return read(response.read())
             except (OSError, ValueError, http.client.HTTPException) as error:
                 if tried >= self.retries or not _transient(error):
                     raise
@@ -634,7 +733,7 @@ class HttpClassifier:
         body = json.dumps({"texts": list(texts), "kinds": [k.value for k in kinds]}).encode()
         request = http_request(f"{self.url.rstrip('/')}/classify", body)
         try:
-            raw = self.retry.send(self.opener, request, self.timeout, "classifying a batch")
+            raw = self.retry.send(self.opener, request, self.timeout, "classifying a batch", parsed)
         except (OSError, ValueError, http.client.HTTPException) as error:
             # Never the request or the answer: either could hold a value.
             message = f"the span-model server at {self.url} failed: {type(error).__name__}"

@@ -33,6 +33,7 @@ describe it:
 | `extends`, `name` | the size |
 | `subset.seeds` | the size's seeds |
 | `subset.follow.down` | the size's edges, when its decision has any |
+| `subset.edges` | the size's fallbacks, when its decision has any. `follow: all` entries stay as written |
 | `exclude.tables`, `structure_only` | the dispositions of tables and table patterns |
 | `anonymize` | column and JSON path handling |
 | `verify.pii_scan.allow` | false alarms and public data that a PII scan finding backs |
@@ -68,7 +69,10 @@ same tables and keep the rest. A size whose decision has edges, as a size
 seeded from a [core table](using/survey.md#sizes) does, renders them as
 `subset.follow.down`, in the decision's order. A size without edges leaves
 `subset.follow` to the spec file, so edges written by hand stay as they
-are. Sizes can extend in a chain, such as `micro`
+are. In the same way, a size's fallbacks (`on_missing`) become `subset.edges`
+entries. They replace the fallbacks written there, and leave each `follow: all`
+entry alone. A decision with an empty list of edges or fallbacks removes those in
+the file. Sizes can extend in a chain, such as `micro`
 extending `dev` extending `qa`. A size that extends one with no accepted
 decision, or a chain that comes back to where it started, fails to render
 and names the sizes.
@@ -114,6 +118,8 @@ spelling takes the decided rule and the second goes. A column can have a rule fo
 whole column or rules for paths inside it, not both, and a survey that has
 both fails to render.
 
+A `shorten` decision renders its rule, which keeps the start of the real
+values.
 `keep_real`, `public_data` and `false_alarm` decisions keep the column's
 real values, so they render no rule. Each renders a comment instead, where
 the rule would be, so a reader of the spec sees that the column was looked
@@ -357,7 +363,8 @@ Drift reads each difference this way:
 
 - A size's `extends` and seeds that differ from its decision propose a new
   sizes decision. So do its `subset.follow.down` edges, when its decision
-  has edges.
+  says which edges it follows, and its fallbacks in `subset.edges`, when its
+  decision says what they are.
 - A table or table pattern in `exclude.tables` or `structure_only` proposes that
   disposition. A table or pattern the survey excludes or keeps without rows,
   and no spec lists, proposes `keep`. One in both lists is excluded. So a

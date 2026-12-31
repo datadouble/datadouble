@@ -13,6 +13,7 @@ A survey owns only some of a spec's settings:
 - ``extends`` and ``name``, from the size;
 - ``subset.seeds``, from the size's seeds;
 - ``subset.follow.down``, from the size's child edges, when it names any;
+- the fallbacks in ``subset.edges``, from the size's, when it names any;
 - ``exclude.tables`` and ``structure_only``, from the dispositions of tables
   and of table patterns;
 - ``anonymize``, from column and JSON path handling;
@@ -51,6 +52,7 @@ import json
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from pathlib import Path, PurePosixPath
 from typing import Final, override
 
 import yaml
@@ -63,11 +65,15 @@ from datadouble.spec import (
     Exclude,
     ExpressionRule,
     Follow,
+    OnMissing,
     PiiScan,
     Rule,
     Spec,
+    SpecError,
     Subset,
     Verify,
+    merge_documents,
+    read_layers,
 )
 from datadouble.survey.keys import (
     GLOB,
@@ -255,6 +261,15 @@ def _arrow_split(text: str) -> list[str]:
     return [side.strip() for side in text.split("->")]
 
 
+def fallback(policy: JsonValue) -> bool:
+    """Whether a ``subset.edges`` entry is a fallback, rather than ``follow: all``."""
+    return isinstance(policy, dict) and policy.get("on_missing", "") in _FALLBACKS
+
+
+_FALLBACKS = frozenset({None, *(what.value for what in OnMissing)})
+"""What a written ``on_missing`` may be; YAML reads ``null`` as None."""
+
+
 def virtual_name(child: ColumnKey, parent: ColumnKey) -> str:
     """A reference as ``subset.virtual_fks`` names it: ``child.column -> parent.column``."""
     return f"{table_name(child.table)}.{child.column} -> {table_name(parent.table)}.{parent.column}"
@@ -403,6 +418,61 @@ def lookup(document: Mapping[str, JsonValue], path: Sequence[str]) -> JsonValue:
     for key in path:
         value = value.get(key) if isinstance(value, dict) else None
     return value
+
+
+@dataclass(frozen=True, slots=True)
+class Written:
+    """What a size's spec file says under ``subset``."""
+
+    own: Mapping[str, JsonValue]
+    """The file's own ``subset``."""
+    base: Mapping[str, JsonValue]
+    """The ``subset`` of the specs it extends that aren't sizes, merged as a build merges them."""
+    unread: str | None = None
+    """Why the files it extends couldn't be read, or None if they could."""
+
+
+def subsets(pipeline: str, files: Mapping[str, str], directory: Path) -> dict[str, Written]:
+    """What each size's spec file says under ``subset``, by the size's name.
+
+    ``files`` maps the name of each of the pipeline's files in ``directory``
+    to its text. A file drift can't read, since its name doesn't fit the spec
+    it holds, is left out. A size may extend another size, whose rules the
+    survey decides, and specs that are no size of their own, whose rules only
+    their files hold.
+    """
+    sizes: dict[str, str] = {}
+    documents: dict[str, dict[str, JsonValue]] = {}
+    for file, text in files.items():
+        document = read_document(text, file)
+        size = size_of(pipeline, document.get("name"))
+        if size is not None and misnamed(pipeline, file, document) is None:
+            sizes[file] = size
+            documents[file] = document
+    layers: dict[str, dict[PurePosixPath, dict[str, JsonValue]]] = {}
+    unread: dict[str, str] = {}
+    for file in sizes:
+        try:
+            layers[file] = read_layers(directory / file)
+        except SpecError as error:
+            unread[file] = str(error)
+    found: dict[str, Written] = {}
+    for file, size in sizes.items():
+        chain = layers.get(file, {})
+        extended = [str(path) for path in chain if str(path) in sizes and str(path) != file]
+        # A spec that a size it extends extends too is merged with that size.
+        theirs = {path for each in extended for path in layers.get(each, {})}
+        base: dict[str, JsonValue] = {}
+        for path, document in chain.items():
+            if str(path) != file and str(path) not in sizes and path not in theirs:
+                base = merge_documents(base, _subset(document))
+        found[size] = Written(_subset(documents[file]), base, unread.get(file))
+    return found
+
+
+def _subset(document: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
+    subset = document.get("subset")
+    return subset if isinstance(subset, dict) else {}
 
 
 def strings(value: JsonValue) -> list[str]:
@@ -682,6 +752,9 @@ class RenderedSpec:
     table_parts: int
     follow: Item | None = None
     """The child edges the size follows down; None leaves ``subset.follow`` as written."""
+    on_missing: Mapping[str, OnMissing] | None = None
+    """What becomes of references whose parent the size doesn't copy; with none,
+    ``subset.edges`` stays as written."""
     exclude: tuple[Item, ...] = ()
     structure_only: tuple[Item, ...] = ()
     anonymize: tuple[Item, ...] = ()
@@ -769,12 +842,37 @@ class RenderedSpec:
             )
         return tuple(found)
 
+    def _edged(self, document: Mapping[str, JsonValue]) -> bool:
+        """Whether the size says what its fallbacks are, and there are some to write or remove."""
+        if self.on_missing is None:
+            return False
+        written = lookup(document, ("subset", "edges"))
+        return bool(self.on_missing) or (
+            isinstance(written, dict) and any(fallback(policy) for policy in written.values())
+        )
+
+    def _edges(self, document: Mapping[str, JsonValue]) -> Item:
+        """The size's fallbacks, after the ``follow: all`` references its file already has."""
+        chosen = self.on_missing or {}
+        written = lookup(document, ("subset", "edges"))
+        kept = tuple(
+            Item(name, policy)
+            for name, policy in (written.items() if isinstance(written, dict) else ())
+            if name not in chosen and not fallback(policy)
+        )
+        ours = (
+            Item(name, {"on_missing": None if what is OnMissing.NULL else what.value})
+            for name, what in sorted(chosen.items())
+        )
+        return Item("edges", Section((*kept, *ours)))
+
     def edits(self, document: Mapping[str, JsonValue]) -> tuple[Edit, ...]:
         """What the survey sets in a spec file whose settings are ``document``."""
         root = self._root(document)
         sized: tuple[Edit, ...] = (
             *(() if self.seeds is None else ((("subset", "seeds"), self.seeds),)),
             *(() if self.follow is None else ((("subset", "follow", "down"), self.follow),)),
+            *(((("subset", "edges"), self._edges(document)),) if self._edged(document) else ()),
         )
         owned: tuple[Edit, ...] = (
             (EXCLUDE_TABLES, self._list(EXCLUDE_TABLES, self.exclude, document) if root else None),
@@ -1292,7 +1390,8 @@ def render(state: State) -> dict[SpecName, RenderedSpec]:
             extends=base,
             seeds=Item("seeds", seeds, (_line(record),), told=_told(record)),
             table_parts=state.header.table_parts,
-            follow=Item("down", list(choice.follow)) if choice.follow else None,
+            follow=Item("down", list(choice.follow)) if choice.follow is not None else None,
+            on_missing=choice.on_missing,
             exclude=dispositions[Disposition.EXCLUDE] if shared else (),
             structure_only=dispositions[Disposition.STRUCTURE_ONLY] if shared else (),
             anonymize=anonymize if shared else (),
@@ -1373,18 +1472,18 @@ def _listed_name(subject: TableKey | PatternKey) -> str:
 
 
 def _relations(state: State) -> tuple[Item, ...]:
-    items: list[Item] = []
-    for record in state.accepted(Channel.RELATIONS):
-        subject, choice = record.subject, record.choice
-        if (
-            not isinstance(subject, ColumnKey)
-            or not isinstance(choice, RelationsChoice)
-            or choice.parent is None
-        ):
-            continue
-        value: dict[str, JsonValue] = {} if choice.when is None else {"when": choice.when}
-        name = virtual_name(subject, choice.parent)
-        items.append(Item(name, value, (_line(record),), subject, told=_told(record)))
+    items = [
+        Item(
+            virtual_name(record.subject, target),
+            {} if when is None else {"when": when},
+            (_line(record),),
+            record.subject,
+            told=_told(record),
+        )
+        for record in state.accepted(Channel.RELATIONS)
+        if isinstance(record.subject, ColumnKey) and isinstance(record.choice, RelationsChoice)
+        for target, when in record.choice.references
+    ]
     return tuple(sorted(items, key=lambda item: str(item.key)))
 
 
@@ -1434,8 +1533,8 @@ def _column(
     if record is not None and whole is not None:
         if rules:
             message = (
-                f"{record.named} anonymizes all of {column}, and {rules[0][1].named}"
-                " a JSON path inside it; supersede one of them"
+                f"{record.named} gives all of {column} a rule, and {rules[0][1].named}"
+                " one to a JSON path inside it; supersede one of them"
             )
             raise RenderError(message)
         return [*notes, Item(column.column, whole, (_line(record),), told=_told(record))]

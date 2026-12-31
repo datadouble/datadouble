@@ -26,14 +26,14 @@ from datadouble.names import ColumnName
 from datadouble.spec import parse_spec
 from datadouble.survey import session as sessions
 from datadouble.survey.access import Grant
-from datadouble.survey.assistant import Assist, brief
-from datadouble.survey.changes import changes as listed_changes
 from datadouble.survey.keys import CodeKey, ColumnKey, PathKey, TableKey
 from datadouble.survey.log import replay
 from datadouble.survey.model import (
     Actor,
     Channel,
     CodeAdded,
+    CodeUse,
+    CodeUseFact,
     DecisionAccepted,
     DecisionConfirmed,
     DecisionProposed,
@@ -592,6 +592,11 @@ def test_a_pattern_preview_matches_as_a_build_does(client: httpx.Client, refine:
     )
     call(client, "/sizes", "size/qa", name="qa", seeds={"CRM.Contacts": "1 = 1"})
     choose(client, "crm.leads.email", FAKE)
+    choose(
+        client,
+        "crm.leads.notes",
+        {"channel": "handling", "method": "shorten", "rule": {"shorten": {"characters": 80}}},
+    )
     choose(client, "crm.tmp_keep", KEEP)
     proposal = propose(client, "crm.tmp_old", KEEP)
     refine.record(
@@ -604,7 +609,10 @@ def test_a_pattern_preview_matches_as_a_build_does(client: httpx.Client, refine:
     assert list(tables) == ["crm.contacts", "crm.leads", "crm.tmp_keep", "crm.tmp_old"]
     assert tables["crm.contacts"]["named"] == ["size/qa seeds it"]
     assert tables["crm.contacts"]["written"] == written.isoformat()
-    assert tables["crm.leads"]["named"] == ["a rule anonymizes crm.leads.email"]
+    assert tables["crm.leads"]["named"] == [
+        "a rule anonymizes crm.leads.email",
+        "a rule shortens crm.leads.notes",
+    ]
     assert tables["crm.leads"]["written"] is None
     assert tables["crm.tmp_keep"]["named"][0].startswith("a person accepted keeping it")
     assert tables["crm.tmp_keep"]["disposition"] == "keep"
@@ -670,6 +678,19 @@ def test_a_summary_says_what_the_newest_verdict_judged(
     assert judged() == "none"
 
 
+def test_a_summary_says_when_every_value_read_was_empty(
+    client: httpx.Client, refine: Refine
+) -> None:
+    for shape, empty in (
+        (ShapeFact(sampled=0, nulls=0), 0),
+        (ShapeFact(sampled=3, nulls=1, blank=1), 0),
+        (ShapeFact(sampled=3, nulls=1, blank=2), 3),
+        (ShapeFact(sampled=3, nulls=1, blank=2, topped_up=5), 0),
+    ):
+        refine.record(FactObserved(actor=ACTOR, subject=column(EMAIL), fact=shape))
+        assert read(client, f"/subjects/{EMAIL}")["empty"].value == empty
+
+
 def test_a_table_summary_names_the_source_that_holds_it(
     client: httpx.Client, refine: Refine
 ) -> None:
@@ -731,33 +752,19 @@ def test_a_change_with_no_reason_renders_saying_so(client: httpx.Client) -> None
     assert f"no reason given (decision {made})" in rendered[0]["text"]
 
 
-def test_a_code_base_change_is_listed_and_undone_through_the_api(
+def test_an_older_surveys_code_scans_still_open_and_arent_changes(
     client: httpx.Client, refine: Refine
 ) -> None:
     key = CodeKey("jobs", "1a2b")
-    added = refine.survey.append(CodeAdded(actor=refine.owner, subject=key, reasoning="r"))
-    (listed,) = changes(client)
-    assert v(listed["kind"], listed["subject"], listed["channel"]) == ("add_code", str(key), None)
-    assert v(listed["decision"], listed["choice"], listed["before"]) == (None, None, "absent")
-    assert v(listed["events"], listed["can_undo"]) == ([added.seq], True)
-    with refine.reading() as state:
-        found = listed_changes(state, refine.survey.events)
-        read = json.loads(
-            brief(state, Caller(refine.owner), Role.OWNER, Assist(request="hi"), found)
+    refine.survey.append(CodeAdded(actor=refine.owner, subject=key, reasoning="r"))
+    refine.survey.append(
+        FactObserved(
+            actor=refine.owner,
+            subject=ColumnKey(TableKey(("crm", "contacts")), ColumnName("email")),
+            fact=CodeUseFact(code=key, path="a.rb", use=CodeUse.READ),
         )
-    assert read["your_changes"] == [
-        {
-            "id": added.seq,
-            "kind": "add_code",
-            "subject": str(key),
-            "channel": None,
-            "choice": None,
-            "undone": False,
-        }
-    ]
-    undone = undo(client, added.seq, str(key))
-    assert types(undone) == ["code.removed"]
-    assert refine.state.code == {}
+    )
+    assert changes(client) == []
     same_on_replay(refine)
 
 
@@ -998,6 +1005,28 @@ def test_a_person_s_pick_answers_a_question_that_offers_choices(
     # Questions people asked stay open.
     assert refine.state.questions[person].answer is None
     assert refine.state.questions[plain].answer is None
+    same_on_replay(refine)
+
+
+def test_shortening_a_column_leaves_the_questions_about_its_paths_open(
+    client: httpx.Client, refine: Refine
+) -> None:
+    column = ColumnKey(TableKey(("crm", "contacts")), ColumnName("payload"))
+    path = PathKey(column, "$.note")
+    asked = {
+        key: refine.record(
+            QuestionAsked(actor=sessions.SURVEY_ACTOR, subject=key, question="what is it?")
+        ).seq
+        for key in (column, path)
+    }
+    cut: dict[str, JsonValue] = {"shorten": {"characters": 80}}
+    choose(client, str(column), {"channel": "handling", "method": "shorten", "rule": cut})
+    # The person decided the column, and said nothing of the personal data at its path.
+    assert refine.state.questions[asked[column]].answer is not None
+    assert refine.state.questions[asked[path]].answer is None
+    both: dict[str, JsonValue] = {"scrub": ["email"], **cut}
+    choose(client, str(column), {"channel": "handling", "method": "scrub", "rule": both})
+    assert refine.state.questions[asked[path]].answer is not None
     same_on_replay(refine)
 
 

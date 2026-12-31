@@ -139,8 +139,8 @@ class Phones:
     """Whether a national number, of any length, is one the plan assigns."""
     fictional: Callable[[str], bool]
     """Whether a valid national number is in a range set aside for fiction."""
-    in_text: Callable[[str], Iterable[str]]
-    """The formatted numbers in text that are outside the fictional ranges."""
+    in_text: Callable[[str], Iterable["Span"]]
+    """Where text holds formatted numbers that are outside the fictional ranges."""
     scrub: re.Pattern[str]
     """The numbers the ``scrub`` strategy finds in text and replaces."""
     fake: Callable[[random.Random], str]

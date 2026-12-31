@@ -33,6 +33,7 @@ from datadouble.engine import (
     SampleMethod,
     SampleRow,
     TableStats,
+    Typed,
     utc,
 )
 from datadouble.names import ColumnName, TableName
@@ -256,10 +257,19 @@ class SalesforceProfile:
         return None
 
     def matched(
-        self, child: TableName, column: ColumnName, parent: TableName, key: ColumnName, rows: int
+        self,
+        child: TableName,
+        column: ColumnName | Typed,
+        parent: TableName,
+        key: ColumnName,
+        rows: int,
     ) -> tuple[int, int] | None:
         """How many of a sample of the child's values the parent's key holds."""
-        soql = f"SELECT {column} FROM {child.name} WHERE {column} != null LIMIT {rows * _READ}"
+        typed, column = (column, column.column) if isinstance(column, Typed) else (None, column)
+        chosen = "" if typed is None else f" AND {self.equals(typed)}"
+        soql = (
+            f"SELECT {column} FROM {child.name} WHERE {column} != null{chosen} LIMIT {rows * _READ}"
+        )
         values: list[str] = []
         for record in self.org.query(soql):
             value = text(record.get(column))
@@ -284,6 +294,11 @@ class SalesforceProfile:
     def since(self, column: ColumnName, days: int) -> str:
         """``CreatedDate >= :as_of - 30 days``, which the adapter turns into a literal."""
         return f"{column} >= :as_of - {days} days"
+
+    def equals(self, typed: Typed) -> str:
+        """``Type__c = 'Order'``."""
+        value = typed.value.replace("\\", "\\\\").replace("'", "\\'")
+        return f"{typed.type} = '{value}'"
 
     def notes(self, table: TableName) -> Mapping[ColumnName, ColumnNotes]:
         """Each field's label, help text and active picklist values."""

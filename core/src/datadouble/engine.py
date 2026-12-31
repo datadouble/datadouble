@@ -23,7 +23,7 @@ import fnmatch
 import math
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
@@ -35,7 +35,17 @@ from datadouble.catalog import Catalog, Requirement
 from datadouble.names import ColumnName, ColumnRef, EngineName, GroupName, TableName
 from datadouble.planner import Capabilities, Plan, PlannedGroup, PlannedRule
 from datadouble.runtime import ContainerRuntime, identity
-from datadouble.spec import CHUNK_ROWS, AccountPrivileges, Hook, ImageFormat, TransformHook
+from datadouble.spec import (
+    CHUNK_ROWS,
+    AccountPrivileges,
+    ExpressionRule,
+    Hook,
+    ImageFormat,
+    ScrubRule,
+    ShortenRule,
+    TransformHook,
+    shortens,
+)
 from datadouble.subset import Condition, Edge, KeyReader
 
 
@@ -148,6 +158,57 @@ class Transformation:
         for rule in self.rules:
             by_table.setdefault(rule.column.table, []).append(rule)
         return by_table
+
+    def steps(self, rules: Sequence[PlannedRule]) -> Iterator["Transformation"]:
+        """One table's ``rules`` as steps to apply in turn, each finished before the next is asked.
+
+        An engine whose rules see what earlier ones wrote applies these, so an
+        expression, or its ``where``, never reads text a cut has shortened: a
+        condition that looks for something past the cut would miss the row and
+        leave its real values. The cuts are a second step, after every other
+        rule. Text that is scrubbed and cut is scrubbed whole in the first, so
+        an expression reads what it would without the cut. A table with no
+        expression, or no cut, takes one step.
+        """
+        cutting = [rule for rule in rules if shortens(rule.rule)]
+        if not cutting or not any(isinstance(rule.rule, ExpressionRule) for rule in rules):
+            yield replace(self, rules=tuple(rules))
+            return
+        full = {rule.column: rule for rule in cutting}
+        cuts: dict[ColumnRef, dict[str, str]] = {}
+
+        def whole(rule: PlannedRule, values: Iterable[str]) -> Mapping[str, str]:
+            if rule.column not in full:
+                return self.mapper(rule, values)
+            values = tuple(values)
+            scrubbed = self.mapper(rule, values)
+            cut = self.mapper(full[rule.column], values)
+            cuts[rule.column] = {scrubbed[value]: cut[value] for value in values}
+            return scrubbed
+
+        def shortened(rule: PlannedRule, values: Iterable[str]) -> Mapping[str, str]:
+            if isinstance(rule.rule, ShortenRule):
+                return self.mapper(rule, values)
+            known = cuts[rule.column]
+            values = tuple(values)
+            if not known.keys() >= set(values):
+                message = (
+                    f"{rule.column}: the text changed after it was scrubbed, by an expression on"
+                    " another column or as the engine stored it, so it can't be shortened;"
+                    " remove shorten from the rule"
+                )
+                raise EngineError(message)
+            return {value: known[value] for value in values}
+
+        first = tuple(
+            rule.model_copy(update={"rule": rule.rule.model_copy(update={"shorten": None})})
+            if isinstance(rule.rule, ScrubRule)
+            else rule
+            for rule in rules
+            if not isinstance(rule.rule, ShortenRule)
+        )
+        yield replace(self, rules=first, mapper=whole)
+        yield replace(self, rules=tuple(cutting), mapper=shortened)
 
 
 type KeyRange = tuple[int | None, int | None]
@@ -416,6 +477,18 @@ class Sample:
     method: SampleMethod
 
 
+@dataclass(frozen=True, slots=True)
+class Typed:
+    """A polymorphic column's values for one of its parents: those whose type column says so."""
+
+    column: ColumnName
+    """The column that holds the parent's key, such as ``subject_id``."""
+    type: ColumnName
+    """The column beside it that names the parent, such as ``subject_type``."""
+    value: str
+    """What it says, such as ``Order``."""
+
+
 class Profile(Protocol):
     """Read-only, bounded queries for ``datadouble survey``, under its per-query time limit.
 
@@ -476,14 +549,20 @@ class Profile(Protocol):
         ...
 
     def matched(
-        self, child: TableName, column: ColumnName, parent: TableName, key: ColumnName, rows: int
+        self,
+        child: TableName,
+        column: ColumnName | Typed,
+        parent: TableName,
+        key: ColumnName,
+        rows: int,
     ) -> tuple[int, int] | None:
         """How many of a sample of ``child.column``'s values ``parent.key`` holds.
 
         Returns how many distinct non-null values were checked, at most
         ``rows``, and how many of them the parent has; None when the engine
         cannot join the two tables, such as PostgreSQL tables in different
-        databases.
+        databases. A :class:`Typed` column's values come only from the
+        child rows whose type column names this parent.
         """
         ...
 
@@ -491,6 +570,13 @@ class Profile(Protocol):
         """A seed condition for rows from the ``days`` days before ``:as_of``.
 
         It is written in the engine's own query language, as a spec's seeds are.
+        """
+        ...
+
+    def equals(self, typed: Typed) -> str:
+        """A condition for the rows whose type is ``typed``'s, as :meth:`since` writes one.
+
+        It becomes the ``when`` of a polymorphic reference: ``subject_type = 'Order'``.
         """
         ...
 

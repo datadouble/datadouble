@@ -267,7 +267,8 @@ Serve a refine session's HTTP API on a survey, until a person closes the session
 | `--allow-host` `NAME` | Another host name clients reach the session by, such as a proxy's or a tunnel's; a request whose Host the session doesn't answer to is refused. Repeat for more. |
 | `--restart-help` `FILE` | A Markdown file with this deployment's own steps to restart the session, which the web view shows wherever a source's connection variable needs setting. |
 | `--new-owner-token` | Replace the owner's token, revoking the old one, and print the new owner URL. |
-| `--allow-real-preview` | Let the session's owner preview a table's real rows in the web view, each view recorded in the survey; the browser must count as inside the privacy boundary. |
+| `--allow-real-preview` | Let the session's owner preview a table's real rows in the web view, each view recorded in the survey; the owner confirms first that the browser may show personal data. |
+| `--allow-agent-rows` | Let an owner allow a named agent to read real rows of some tables for up to 7 days; they go to whichever model the agent uses, so use this only when your organization allows that model to see the data; each read is recorded in the survey. |
 | `--oidc` `FILE` | A sign-in file that lets people sign in through the organization's OpenID Connect provider: its issuer, the client id, the environment variable holding the client secret, and who may sign in, with their actors and roles. |
 | `--owner` `OWNER` | The person starting the session, as a login or address (default: the operating-system user). |
 | `--workers` `N` | Inquiries that run at once (default: 2). |
@@ -293,7 +294,8 @@ Start a refine session from a committed survey, then serve it as serve does.
 | `--allow-host` `NAME` | Another host name clients reach the session by, such as a proxy's or a tunnel's; a request whose Host the session doesn't answer to is refused. Repeat for more. |
 | `--restart-help` `FILE` | A Markdown file with this deployment's own steps to restart the session, which the web view shows wherever a source's connection variable needs setting. |
 | `--new-owner-token` | Replace the owner's token, revoking the old one, and print the new owner URL. |
-| `--allow-real-preview` | Let the session's owner preview a table's real rows in the web view, each view recorded in the survey; the browser must count as inside the privacy boundary. |
+| `--allow-real-preview` | Let the session's owner preview a table's real rows in the web view, each view recorded in the survey; the owner confirms first that the browser may show personal data. |
+| `--allow-agent-rows` | Let an owner allow a named agent to read real rows of some tables for up to 7 days; they go to whichever model the agent uses, so use this only when your organization allows that model to see the data; each read is recorded in the survey. |
 | `--oidc` `FILE` | A sign-in file that lets people sign in through the organization's OpenID Connect provider: its issuer, the client id, the environment variable holding the client secret, and who may sign in, with their actors and roles. |
 | `--owner` `OWNER` | The person starting the session, as a login or address (default: the operating-system user). |
 | `--workers` `N` | Inquiries that run at once (default: 2). |
@@ -322,6 +324,7 @@ Serve an MCP server on standard input and output whose tools call a refine sessi
 | `--url` `URL` | The session's URL, such as http://127.0.0.1:8750 (default: the DATADOUBLE_REFINE_URL environment variable). |
 | `--token` `TOKEN` | The token to call the session with (default: the DATADOUBLE_REFINE_TOKEN environment variable). |
 | `--fingerprint` `SHA256` | The SHA-256 fingerprint of the session's TLS certificate, as the session printed it, to trust that certificate and only it, such as a self-signed one (default: the DATADOUBLE_REFINE_FINGERPRINT environment variable). |
+| `--allow-rows` | Approve of this client's model seeing real rows, where an owner lets the agent read them; without it, the server asks you through the client. |
 
 ## `datadouble api`
 

@@ -16,9 +16,10 @@ path or a key pattern instead. This page covers, in order:
 2. expressions, the strategy that runs inside the engine, and how each engine
    supports it;
 3. hooks, for changes that don't fit one column;
-4. values you keep real on purpose, and how verification's personal data scan
+4. shortening long text, which saves space and anonymizes nothing;
+5. values you keep real on purpose, and how verification's personal data scan
    treats them;
-5. locale packs, which hold what the scan and the fakers know about each
+6. locale packs, which hold what the scan and the fakers know about each
    country's data.
 
 The examples use the online shop from
@@ -38,6 +39,9 @@ Each rule picks one strategy:
 | expression | Replace with an engine-native expression over the row, optionally only where a condition holds | `CONCAT('user-', id, '@example.com')` |
 | scrub | Replace the emails, phone numbers, card numbers, national IDs, and on request names and addresses, found inside text, and keep the rest | Support notes, survey answers |
 | paths | Apply a rule to each value a JSON path finds inside a JSON document | `$.Email`, `$.Contacts[*].Phone` |
+
+One more rule, [`shorten`](#shorten), goes in the same place in the spec, and
+is not in this table because it doesn't anonymize.
 
 Here are rules for the shop's `customers` table:
 
@@ -70,7 +74,7 @@ The plan checks that each rule fits its column:
   column, and a value of that kind the column can store (see
   [one value in every row](#fixed));
 - `null` needs a column that can be null;
-- `scrub` needs a text column;
+- `scrub` and `shorten` need a text column;
 - `paths` needs a text column, or a JSON column on the SQL engines that
   support it (see [values inside JSON documents](#json-paths)).
 
@@ -104,7 +108,7 @@ person account's `Name` is built from `FirstName` and `LastName`. The copy
 never rebuilds it, so on those rows it keeps the real name whatever rules
 the parts have. The catalog records such a column's parts (`derived_from`).
 A plan that anonymizes any of them fails unless the column has a rule of its
-own.
+own that anonymizes it too.
 
 ### Faker values are deterministic
 
@@ -635,7 +639,7 @@ explains the list, the order and the errors. The plan fails when:
 - the machine's list has no entries;
 - the rule, or `survey.model`, names an entry the list doesn't hold.
   Datadouble never falls back to another model;
-- the entry is a generative model (kind `openai`), which can't mark where a
+- the entry is a generative model (kind `openai` or `anthropic`), which can't mark where a
   name sits in the text.
 
 The build starts each model once and sends it every distinct value of the
@@ -781,7 +785,8 @@ differ:
   `SET label = 'done', changed = changed`.
 - MySQL applies a table's assignments in order. So an expression that reads
   another rule's column sees that column's new value. On PostgreSQL, it sees
-  the original.
+  the original. A [`shorten`](#shorten) is made in an `UPDATE` of its own, after
+  the others, so an expression never sees shortened text.
 
 The plan refuses rules on generated columns (see
 [strategies](#strategies)), but a hook is SQL as written. A hook that assigns a
@@ -921,6 +926,127 @@ to one that doesn't. MongoDB, Elasticsearch, OpenSearch, Redis and Salesforce
 don't. For MongoDB, decision 68 gives the reason: its column rules cover what
 hooks would, and a script language there would be a second anonymizer that
 Datadouble cannot see into.
+
+## Shortening long text {#shorten}
+
+The rules so far protect people. This one saves space. Request bodies, stack
+traces, message bodies and old versions of a record often take most of a
+copy's size, and few people who use the copy need them whole. A `shorten` rule
+keeps the start of each value:
+
+```yaml
+anonymize:
+  request_log:
+    trace:
+      shorten:
+        characters: 500
+```
+
+`characters` counts characters, not bytes, on every engine, and a cut never
+splits one. A character here is a Unicode code point, which is not always what
+a reader sees as one. An accented letter written as a letter and a combining
+mark is two, so a cut can drop the accent. An emoji made of several joined
+together, such as a family, can lose some of them. Shorter values and nulls
+stay as they are.
+
+The cut comes after every other rule on the table. So an `expression`, and its
+`where`, read the text from before the cut, wherever the `shorten` rule stands
+in the spec. An `after_transform` hook runs later still, and reads the
+shortened text.
+
+### It doesn't anonymize {#shorten-privacy}
+
+The text a `shorten` rule keeps is real. Everything that asks whether a
+column's personal data is handled treats the column as one with no rule:
+
+- [strict mode](excludes-and-strict-mode.md) asks about a new or changed column
+  that has a `shorten` rule as it does about any other;
+- the [personal data scan](#values-kept-on-purpose) reads the shortened text,
+  and fails the build if it finds something;
+- a [survey](using/survey.md) still reports personal data in the column and
+  suggests a rule for it, and counts the column among those that keep real
+  values;
+- a build's `transform` manifest lists the column under `shortened`, not under
+  `rules`.
+
+A cut can leave part of an email address or a phone number at the end of a
+value, which the scan may not recognize. So never shorten text to hide
+something in it.
+
+### Text that needs both {#shorten-scrub}
+
+When long text can hold personal data, write `shorten` beside `scrub`, in one
+rule:
+
+```yaml
+anonymize:
+  request_log:
+    body:
+      scrub: [email, phone_number]
+      shorten:
+        characters: 500
+```
+
+`scrub` cleans the whole text first, and the cut comes after. So no personal
+data hides from `scrub` by being cut in half. This rule anonymizes, and counts
+as a `scrub` rule everywhere.
+
+The cut never splits a fake, or anything the
+[personal data scan](#values-kept-on-purpose) finds in the whole text of a kind
+the rule doesn't list. It ends before one, so the text can be shorter than
+`characters`. Say the rule above meets a card number that starts before
+character 500 and ends after it: the text ends where the card number starts.
+Twelve of its digits would still be personal, and the scan wouldn't know them.
+
+A finding the cut removes whole is gone, and doesn't fail the build. One that
+stays whole is still there for `verify` to find, and fails it. Add its kind to
+`scrub`.
+
+`shorten` stands beside no other strategy. The others replace the whole value,
+and what they write is short already.
+
+### Columns that can't be shortened {#shorten-refused}
+
+The plan refuses a cut, alone or beside `scrub`, on these columns:
+
+- **A JSON column, or a JSON path.** A document missing its end isn't JSON. Use
+  `null`, or keep fewer of the table's rows.
+- **A column in a unique index**, where the catalog records them (PostgreSQL and
+  MySQL). Two values can start the same.
+- **A key or a generated column**, as for every rule.
+- **The members of a Redis `set` or `zset`.** Each holds a member once, so two
+  members cut to the same text would become one. The build also stops if it
+  meets a set that the catalog's sample of keys missed.
+
+A text column that holds JSON or XML takes the rule, since the plan sees only
+the column's type. The shortened values won't parse. Leave the column whole if
+the application reads it.
+
+### Where the cut is made {#shorten-engines}
+
+The `transform` stage cuts the text, in the working database. On most engines
+the engine cuts it itself, so no value travels to the Datadouble process:
+
+| Engine | How it cuts |
+|---|---|
+| PostgreSQL | `left()`, in the table's `UPDATE` |
+| MySQL | `LEFT()`, in the table's `UPDATE`, or in a second one when the table also has an `expression` |
+| SQL Server | `LEFT()`, under a collation that counts an emoji as one character |
+| Oracle | `SUBSTR4()`. In a `CLOB` or `NCLOB`, `SUBSTR()`, which counts a character outside the Basic Multilingual Plane, such as an emoji, as two. One that the cut would split stays whole |
+| MongoDB | `$substrCP`, in an update pipeline, on fields that hold a string |
+| Elasticsearch, OpenSearch | In the Datadouble process, as it writes the documents |
+| Redis | In the Datadouble process, with the values it reads for every rule |
+| Salesforce | `substr()`, in the working copy, which is SQLite |
+| Files (`files:`) | Not offered; `files.cleanup` can cut a file with a shell command |
+
+Beside `scrub`, the cut runs in the Datadouble process, as `scrub` does. On
+Oracle, `scrub` takes no value over 4,000 bytes, so a long `CLOB` can be
+shortened, but not scrubbed and shortened.
+
+A cut makes the image smaller, and every later copy of it. It doesn't make
+`extract` faster: the whole text still leaves the source and is loaded once.
+Where that is what hurts, keep fewer rows. A [size](using/survey.md#sizes) can
+seed a log by its recent rows, and `structure_only` copies the table empty.
 
 ## Values kept on purpose
 

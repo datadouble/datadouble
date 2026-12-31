@@ -18,7 +18,7 @@ from datadouble.catalog import Catalog, ColumnKind
 from datadouble.engine import TableStats
 from datadouble.names import ColumnName, SpecName
 from datadouble.registry import Registry
-from datadouble.spec import parse_spec
+from datadouble.spec import OnMissing, parse_spec
 from datadouble.survey import profiling, render, roots, seeding
 from datadouble.survey.drift import drift
 from datadouble.survey.keys import ColumnKey, SizeKey, SubjectKeyError, TableKey, table_key
@@ -710,6 +710,43 @@ def test_a_seeded_size_extends_all_and_renders_its_edges(refine: Refine) -> None
             for d in drift(state, {**files, "shop-qa.yml": hand})
             if isinstance(d, DecisionProposed)
         ] == []
+
+
+def test_a_sizes_fallbacks_render_and_read_back(refine: Refine) -> None:
+    shop(refine)
+    refine.add_size(ANA, AddSize(name="all", seeds={"*": "TRUE"}, if_version=0))
+    edge = "shop.orders.approver_id -> shop.customers"
+    size = AddSize(name="qa", extends="all", on_missing={edge: OnMissing.NULL}, if_version=0)
+    refine.add_size(ANA, size)
+    # A person's ``follow: all`` stays, and a fallback the size doesn't have goes.
+    hand = """\
+extends: shop-all.yml
+name: shop-qa
+subset:
+  edges:
+    a.b -> c:
+      follow: all
+    d.e -> f:
+      on_missing: drop
+"""
+    with refine.reading() as state:
+        rendered = render.render(state)
+        text = rendered[SpecName("shop-qa")].text(hand)
+        files = {
+            "shop-all.yml": rendered[SpecName("shop-all")].text("name: shop-all\nsources: {}\n"),
+            "shop-qa.yml": text,
+        }
+        assert drift(state, files) == []
+        assert yaml.safe_load(text)["subset"]["edges"] == {
+            "a.b -> c": {"follow": "all"},
+            edge: {"on_missing": None},
+        }
+        edited = text.replace("on_missing: null", "on_missing: drop")
+        assert edited != text
+        found = drift(state, {**files, "shop-qa.yml": edited})
+    [proposal] = [each for each in found if isinstance(each, DecisionProposed)]
+    assert isinstance(proposal.choice, SizesChoice)
+    assert proposal.choice.on_missing == {edge: OnMissing.DROP}
 
 
 def test_new_facts_and_choices_read_back_from_the_log(tmp_path: Path) -> None:

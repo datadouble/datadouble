@@ -7,6 +7,7 @@ import datetime as dt
 import json
 import uuid
 from collections.abc import Iterator
+from contextlib import AbstractContextManager
 from pathlib import Path
 
 import httpx
@@ -19,6 +20,7 @@ from test_survey_session import ANA, BEN, MAPPER, NEW, Rows, accept, propose
 
 from datadouble.anonymize import AnonymizeError, Anonymizer
 from datadouble.catalog import ColumnKind
+from datadouble.engine import EngineError
 from datadouble.names import ColumnName
 from datadouble.spec import (
     ExpressionRule,
@@ -36,7 +38,8 @@ from datadouble.spec import (
 )
 from datadouble.survey import preview as previewing
 from datadouble.survey.access import Grant
-from datadouble.survey.keys import ColumnKey, PathKey, PatternKey, TableKey
+from datadouble.survey.inquiries import Inside
+from datadouble.survey.keys import ColumnKey, PathKey, PatternKey, SubjectKey, TableKey
 from datadouble.survey.model import (
     DecisionAccepted,
     Disposition,
@@ -204,6 +207,7 @@ def test_the_spec_and_proposals_rules(refine: Refine, client: httpx.Client) -> N
     accept(refine, propose(refine, col("nickname"), handling(Method.HASH, {"hash": {}})))
     accept(refine, propose(refine, col("short"), handling(Method.KEEP_REAL)))
     accept(refine, propose(refine, col("account_id"), handling(Method.FALSE_ALARM)))
+    accept(refine, propose(refine, col("name"), handling(Method.FIXED, {"fixed": "Someone"})))
     phones = PathKey(col("profile"), "$.contact.phones[*]")
     accept(refine, propose(refine, phones, handling(Method.FAKE, {"faker": "phone_number"})))
     propose(refine, col("city"), handling(Method.FORMAT_PRESERVING, {"format_preserving": {}}))
@@ -218,6 +222,7 @@ def test_the_spec_and_proposals_rules(refine: Refine, client: httpx.Client) -> N
     assert header(spec, "email")["method"] == "fake"
     assert all("stand_in" not in c and "@" in str(c["value"]) for c in cells(spec, "email"))
     assert values(spec, "notes") == [None] * 5
+    assert cells(spec, "name") == [{"value": "Someone"}] * 5  # nothing stands in for a real value
     assert all(len(str(v)) == HashOptions().length for v in values(spec, "nickname"))
     assert header(spec, "short")["rule"] == "keep real"
     assert all(c["stand_in"] is True for c in cells(spec, "short"))
@@ -247,6 +252,17 @@ def test_the_spec_and_proposals_rules(refine: Refine, client: httpx.Client) -> N
     none = preview(client, rules="none", sample=spec["sample"])
     assert none["disposition"] is None
     assert header(none, "email")["rule"] == "no rule"
+
+
+def test_shortened_text_stays_marked_as_standing_in_for_real_text(
+    refine: Refine, client: httpx.Client
+) -> None:
+    cut = handling(Method.SHORTEN, {"shorten": {"characters": 2}})
+    accept(refine, propose(refine, col("city"), cut))
+    body = preview(client)
+    assert leaks(body) == []
+    assert header(body, "city")["rule"] == "shorten to 2 characters, not anonymized"
+    assert all(c["stand_in"] is True and len(str(c["value"])) <= 2 for c in cells(body, "city"))
 
 
 def test_a_pattern_gives_a_table_its_disposition(refine: Refine, client: httpx.Client) -> None:
@@ -388,7 +404,7 @@ def test_a_real_view_replays_and_is_refused_from_anyone_but_a_person(
                     rows=1,
                 )
             )
-        with pytest.raises(RefusedError, match="only a table is previewed"):
+        with pytest.raises(RefusedError, match="only a table has rows"):
             reopened.state.check(
                 PreviewViewed(
                     seq=reopened.state.seq + 1,
@@ -425,6 +441,22 @@ def test_a_failed_sample_quotes_nothing(tmp_path: Path) -> None:
         with served(application(refine, AsOwner(refine))) as client:
             body = preview(client, status=422)
             assert body["message"] == ("sampling crm.contacts failed or ran past the time limit")
+    finally:
+        refine.stop()
+
+
+def test_a_source_that_cannot_be_reached_says_only_that(tmp_path: Path) -> None:
+    class Away:
+        def inside(self, subject: SubjectKey) -> AbstractContextManager[Inside]:
+            message = f"no route to db.internal.example for {subject}"
+            raise EngineError(message)
+
+    refine = Refine.start(tmp_path / "state", NEW, Away())
+    try:
+        with served(application(refine, AsOwner(refine))) as client:
+            body = preview(client, status=503)
+            assert body["error"] == "source_unreachable"
+            assert body["message"] == "the source that holds crm.contacts can't be reached"
     finally:
         refine.stop()
 

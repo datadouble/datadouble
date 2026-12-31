@@ -68,6 +68,8 @@ _KINDS: dict[str, tuple[ColumnKind, str]] = {
     "set": (ColumnKind.TEXT, "set"),
     "zset": (ColumnKind.TEXT, "zset"),
 }
+SETS = ("set", "zset")
+"""The kinds that hold each member once, so members cut to the same text would merge."""
 
 
 class Layout(BaseModel):

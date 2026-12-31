@@ -10,6 +10,115 @@ entry here says how to move to it.
 
 ## [Unreleased]
 
+### Changed
+
+- **The refine web view has a new design**
+  ([#420](https://github.com/datadouble/datadouble/issues/420), decision
+  420). An area list and the schema tree sit beside the open table, which has
+  tabs for its rules, a row preview and its references. A review panel walks
+  through what waits. The page uses plainer words than the spec, and
+  [its design](https://datadouble.tightlinesoftware.com/refine-ui/) maps
+  each to the spec's. The spec and the event log are unchanged.
+  Links to the old page open the new one, but not at the same place.
+- **Coding agents read the application's code, and refine sessions don't**
+  ([#426](https://github.com/datadouble/datadouble/issues/426), decision 426).
+  An agent proposes what it finds through the MCP server, and cites a
+  repository, commit, path and line that nobody has to register first. The
+  `datadouble-refine` skill says what to look for.
+- **A git checkout builds the web view with `make page`,** which needs Node.js
+  22.18 or later and npm. Released packages and images include it.
+
+### Added
+
+- **A refine session finds the references a database doesn't declare**
+  ([#429](https://github.com/datadouble/datadouble/issues/429), decision 429).
+  Its judge pass suggests parents from column names and polymorphic type
+  columns, checks them against sampled values, and has the judge say whether
+  each row is part of its parent, a record about it, or only mentions it. It
+  then proposes the references, and sizes that follow only the rows that
+  belong, once the accepted ones show a core table. This works in a session
+  started from spec files too.
+- **Turn each reference of a size on or off, and see what it adds,** with the
+  reason for it, before you save. A size can hold fallbacks (`on_missing`),
+  which render as `subset.edges`. `POST /sizes/estimate` takes `references`
+  for the same numbers.
+- **A `shorten` rule keeps the start of long text,** so logs take less of a
+  copy's space ([#430](https://github.com/datadouble/datadouble/issues/430),
+  decision 430). It works the same on every engine with column rules, and it
+  doesn't anonymize: a shortened column still counts as one with no rule. Write
+  `shorten` beside `scrub` for text that needs both.
+- **The survey finds tables that look like logs** and suggests shortening their
+  long text, with the reasons and the estimated saving (decision 430). It never
+  accepts the suggestion itself. The web view shows it in the table's settings,
+  and offers **Keep real, shortened** in a column's. A size's estimate counts
+  what an accepted cut saves
+  ([#448](https://github.com/datadouble/datadouble/issues/448)).
+- **See which tables take the most space in a size, as you edit its rules**
+  ([#431](https://github.com/datadouble/datadouble/issues/431), decision 431).
+  **Largest tables** in the Sizes area shows each table's estimated bytes and
+  rows, why it has them, and what they were before the edit. It compares sizes
+  side by side, and marks each guess. It uses what the survey counted, so it
+  asks the source nothing. `POST /sizes/estimate` and the `estimate_size` tool
+  give the same numbers.
+- **The judge says what a column is for before it names its kind**
+  ([#427](https://github.com/datadouble/datadouble/issues/427), decision 427).
+  Published text, text users publish and values the software makes have kinds
+  of their own, and the judge can answer that it can't tell. Empty columns get
+  no verdict and no rule. A `verdict` inquiry takes `usage`, what the
+  application's code says about the column.
+- **An agent can read a few real rows,** for an organization that lets the
+  agent's model see them
+  ([#428](https://github.com/datadouble/datadouble/issues/428), decision 428).
+  It is off by default. The session needs `--allow-agent-rows`, and an owner
+  grants one agent some tables for up to 7 days or until the session is closed.
+  The agent's client also asks the person using it, and the log records what the
+  client reported. Columns named for credentials, payment details and national
+  IDs are withheld, each read is recorded, and the session refuses an agent's
+  text that quotes a value directly.
+- **A Claude model can judge a survey** through the Claude API, with a
+  `kind: anthropic` entry in the models file
+  ([#432](https://github.com/datadouble/datadouble/issues/432), decision 432).
+  A call the API is too busy for (status 529) is tried again.
+- **Connections**, a diagram of the tables a table refers to and those that
+  refer to it.
+- **Public data or False alarm for a whole table**, as one policy, from the
+  table's settings.
+- **A column can refer to several tables.** A `relations` decision takes
+  `parents`, each with a `when` condition, for a polymorphic reference. It
+  renders as one `subset.virtual_fks` entry for each, and `datadouble` reads
+  such entries back from a spec as one decision.
+- `GET /events/stream` sends a `pulled` message when someone pulls the survey,
+  and a preview whose source can't be connected to answers `503
+  source_unreachable`.
+
+### Fixed
+
+- **The web view no longer saves over a decision made while a form was open.**
+  It says what changed and asks before it goes on. A reason typed to reject one
+  suggestion no longer goes to a newer one.
+- **An outdated or unreviewed Public data decision can be accepted** from the
+  web view. The page sent no reason, so the session refused it.
+- **Accept all works with a reason** when a suggestion needs one.
+- **Lock this decision locks that decision only,** not everything about the
+  column.
+- **The survey's own question about sizes shows in the web view,** at the top of
+  Sizes. `GET /survey` lists the open questions about the whole survey.
+- A preview no longer marks a `fixed` value as synthetic.
+- A batch's plan counts False alarm among the choices that keep real values.
+- **A session started from spec files shows the tables' connections.** It records
+  the foreign keys the source declares, in a survey it started earlier too. The
+  Connections tab used to be empty in such a session, with a message that
+  didn't say why. It now says that nobody searched for undeclared ones.
+
+### Removed
+
+- **The assistant panel.** Try on sample and Ask the judge are in a column's
+  settings. `POST /assistant` stays in the API.
+- **Code bases in refine sessions** (decision 426): the Code area, `GET /code`
+  and `POST /code*`, `code` in `GET /survey` and `state.json`, and the MCP tools
+  `list_code_bases`, `record_code_uses` and `rescan_code`. A survey that holds
+  scanned code bases still opens.
+
 ## [0.4.1] - 2026-12-28
 
 ### Changed
@@ -626,7 +735,7 @@ rest together in a refine session's web view before pulling the specs.
   It proposes a handling with the judge's one-sentence reason, shows
   checked synthetic examples, tries a rule on the sample, and turns a
   request in plain words into a plan that runs only when you confirm. See
-  [asking the assistant](https://datadouble.tightlinesoftware.com/using/survey-and-refine/#assistant).
+  [asking the assistant](https://datadouble.tightlinesoftware.com/using/refine-api/#post-assistant).
 - **`datadouble refine open` and `pull`** ([#295](https://github.com/datadouble/datadouble/issues/295),
   decision 198). A committed survey lives beside its specs, and a pull
   writes the survey and the specs it renders into a checkout. See

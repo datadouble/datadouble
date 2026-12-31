@@ -110,8 +110,8 @@ The survey as a whole:
 | `session` | The open session: `opened` (its event), `owner`, `mode` and `at`; null when none is open. |
 | `closed` | Whether a person has closed this process's session. |
 | `unresolved` | How many decisions are `proposed`, `stale`, `unreviewed` and `adopted`, and how many `questions` are open. |
+| `questions` | The open questions about the survey as a whole, such as which sizes to keep, each as `GET /subjects/{key}` gives a subject's. |
 | `subjects` | How many subjects have history. |
-| `code` | Each code base's current revision. |
 | `rendered` | Each spec's last `spec.rendered` event and digest. |
 | `inquiries` | The inquiries still running. |
 | `claims` | Every live [work claim](#claims), as `GET /claims` lists them. |
@@ -146,7 +146,8 @@ its `current` decision on each channel, the ids of its `proposed`, `stale`,
 the most choices any of them offers (0 when none offers any), its running `inquiries`,
 whether it is `unresolved`, the kind the newest verdict that still holds
 gives it as `judged` (such as `email`, or `none` when the judge found
-nothing personal; `null` before any verdict), the hooks that rewrite it as `rewritten_by`,
+nothing personal; `null` before any verdict), how many values were read when
+every one was `empty` (otherwise 0), the hooks that rewrite it as `rewritten_by`,
 for a table the `source` that holds it, and its `live` decisions, the
 proposed and accepted ones, in brief:
 
@@ -259,13 +260,13 @@ withheld.
 
 The values say what a person may see. With `synthetic`, no real value
 leaves the session. A value no rule replaces whole is swapped for a
-stand-in: a made-up value in the same shape, chosen from the value's class
+stand-in: an invented value in the same shape, chosen from the value's class
 as the survey's profiling classes it. An email gets a fake email from the
 locale pack, a date a valid date, short text a fake the column's name
 suggests when it suggests one, and other text the same characters with each
 letter and digit replaced. A JSON document keeps its structure and its
 keys, except keys that look like data, and gets a stand-in for every value
-in it. `scrub` and `paths` rules then run on the stand-in, since they leave
+in it. `scrub`, `shorten` and `paths` rules then run on the stand-in, since they leave
 part of what they read in place. `faker`, `hash` and `null` rules read the
 real value, as a build does, because nothing of it is left. A value keeps
 its stand-in across pages and rule modes.
@@ -307,6 +308,33 @@ true`, with no cells, so paging carries on past it.
 The session keeps the 16 samples used most recently. Asking for an older
 one, or for a sample of another table, gets 404, and the client takes a
 new sample.
+### `POST /rows` {#post-rows}
+
+A few real rows of a table, for an agent an owner [lets read
+them](refine.md#agent-rows). Nobody else may call it, and it answers 403
+without a live grant, or in a session started without `--allow-agent-rows`.
+
+```json
+{"subject": "crm.contacts", "columns": ["title", "notes"], "rows": 10, "client_reported": "asked"}
+```
+
+`columns` leaves out nothing when it is missing, and `rows` is 1 to 50, 20 by
+default. `client_reported` says how the client got its user's approval:
+`asked`, when it asked them, or `option`, when its server was started with
+`--allow-rows`. The session records what it is told and can't check it. Any
+holder of the agent's token can send either, so the controls that hold are the
+owner's grant and the operator's `--allow-agent-rows`.
+
+The answer has the `table`, the `columns` sent, the `rows`, each a list of
+values as text in that order, the columns `withheld`, and how many values were
+`cut` at 500 characters. A single value that looks like a card or social
+security number comes back as `[withheld]`. An answer holds at most 256 KiB of
+rows. A `rows.read` event is written first, and the response carries
+`Cache-Control: no-store`.
+
+From then on, a write by an agent that quotes one of those values
+[directly](refine.md#agent-rows-quotes) is refused with 422.
+
 ### `GET /hooks` {#get-hooks}
 
 Every hook of the session's spec files, in file order and then in the order
@@ -327,19 +355,6 @@ it. `judge` is the judge model's reading of an `unanalyzed` hook: its
 `state` is `reading` while the model reads, then `read`, with the `columns`
 the model thinks the script rewrites, or `failed`; `model` names the model.
 `judge` is `null` for a hook the model hasn't been asked about.
-
-### `GET /code` {#get-code}
-
-Every [code base](refine.md#code) and its live uses:
-
-```json
-{"code": [{"name": "web-app", "key": "code/web-app@4f2a1c9e0b7d", "revision": "4f2a1c9e0b7d", "pinned": "commit", "location": "https://git.example.com/shop/web-app.git", "ref": "main", "paths": ["app/", "!spec/"], "credentials": "WEB_APP_GIT_TOKEN", "added": 31, "scanned": "2026-12-11T09:14:03+00:00", "uses": [{"fact": 33, "subject": "crm.contacts.email", "path": "app/models/contact.rb", "line": 12, "use": "read"}]}], "coverage": {"unread": ["crm.audit_log"], "excluded_used": [{"table": "crm.sessions", "code": ["web-app"]}]}}
-```
-
-`credentials` is the name of the variable that holds the token, never the
-token. `coverage.unread` lists the kept tables no code base uses, and
-`coverage.excluded_used` the excluded tables some code base uses. Both are
-empty while the survey has no code base.
 
 ### `GET /core` {#get-core}
 
@@ -389,7 +404,16 @@ data: {"claims":[{"subject":"crm.contacts","actor":{"id":"survey-agent","kind":"
 ```
 
 It sends none until there is a claim, and an empty list once the last one
-goes. The stream ends after `session.closed`, and when
+goes. When someone [pulls the survey](refine.md#pull), the stream says so in
+the same way, as `GET /survey` does under `pulled`. A stream opened after a
+pull starts with the last one:
+
+```text
+event: pulled
+data: {"pulled":{"at":"2026-12-12T09:20:00+00:00","seq":63,"by":"ana@example.com"}}
+```
+
+The stream ends after `session.closed`, and when
 the session stops.
 
 ## Writing {#writing}
@@ -411,23 +435,19 @@ optional where the body column says so; everywhere else it is required.
 | `POST /questions/{id}/withdraw` | | `question.withdrawn` | the question's subject, or the survey |
 | `POST /inquiries` | `subject`, `inquiry`, and the kind's parameters | `inquiry.asked` | the subject |
 | `POST /budgets` | optional `holder` and `budget` | `budget.set` | the survey |
-| `POST /code` | `name`, `location`, optional `ref`, `paths` and `credentials` | `code.added`, then a fact for each use the scan found | the code key it gets, `code/{name}@{revision}`, so 0 for a new one |
-| `POST /code/{name}/rescan` | | `code.updated`, the new uses, and contradictions of the old ones, or nothing | the code key |
-| `POST /code/{name}/remove` | | `code.removed`, then contradictions of every use | the code key |
-| `POST /code/uses` | `subject` (the code key at its current revision), `uses` | a fact for each use | the code key |
 | `POST /close` | | `session.closed` | the survey |
 | `POST /changes` | `subject`, `choice`, optional `reasoning`, `rests_on` and `evidence` | `decision.proposed`, `decision.superseded` if the subject had a decision, `decision.accepted`, and for a person, `decision.rejected` for each other open proposal on its channel | the subject |
 | `POST /changes/{id}/undo` | optional `reasoning` | the events that put back what change `id` replaced | the change's subject |
-| `POST /sizes` | `name`, optional `extends`, `seeds`, `follow` and `reasoning` | as `POST /changes`, for `size/NAME` | the size |
+| `POST /sizes` | `name`, optional `extends`, `seeds`, `follow`, `on_missing` and `reasoning` | as `POST /changes`, for `size/NAME` | the size |
 | `POST /sizes/remove` | `name`, optional `reasoning` | `decision.superseded` | the size |
 | `POST /patterns` | `glob`, `disposition` (`exclude.tables` or `structure_only`), optional `reasoning` | as `POST /changes`, for `pattern/GLOB` | the pattern |
 | `POST /patterns/remove` | `glob`, optional `reasoning` | `decision.superseded`, and a `question.asked` on each table the pattern leaves with no disposition | the pattern |
 
 A contributor may propose, amend, ask, answer, withdraw, inquire, claim and
-release subjects, rescan code bases, record code uses, render and ask the assistant. Accepting, rejecting, superseding,
+release subjects, render and ask the assistant. Accepting, rejecting, superseding,
 confirming and changing a decision, adding or removing a size or a table
 pattern, and undoing one's own change take a decider's role at the subject.
-Setting a budget, adding or removing a code base, and closing take the
+Setting a budget and closing take the
 owner's role. An agent may accept a
 decision of a kind an owner's grant names, within the grant's subjects
 ([agents' grants](#post-grants-agents)), and never does the rest. A question
@@ -459,7 +479,9 @@ writes nothing either. Its parameters are those of the
 | Kind | Parameters |
 | --- | --- |
 | `count` | optional `condition` |
-| `shape`, `distinct`, `verdict`, `references` | none |
+| `shape`, `distinct` | none |
+| `verdict` | optional `usage`, how the application uses the subject |
+| `references` | optional `parents`, the columns to check |
 | `example` | `judged`, the kind of value to invent |
 | `try_rule` | `rule`, and optional `where` and `parents` |
 
@@ -512,8 +534,8 @@ Accepts what waits inside a table, schema or database at once, as one
 | Field | Holds |
 | --- | --- |
 | `scope` | A database (`crm`), schema (`crm.public`) or table key, or a glob of keys such as `crm.public.order*`. It holds every subject it names and everything inside them. |
-| `filter` | Optional: the web view's name filter, which narrows the batch to the keys it matches, as the Schema tree matches them. |
-| `show` | Optional: the statuses the Schema tree shows, such as `["proposed", "unreviewed"]`. The batch takes only subjects whose status is one of them. Default: every status. |
+| `filter` | Optional: the web view's search, which narrows the batch to the keys it matches, as the tree matches them. |
+| `show` | Optional: the statuses the web view's tree shows, such as `["proposed", "unreviewed"]`. The batch takes only subjects whose status is one of them. Default: every status. |
 | `changed` | Optional: the tree's "changed since" filter, `all` (the default), `session` (since the session opened) or `pull` (since the last pull). The batch takes only subjects that changed since then. |
 | `proposals` | Accept each open proposal. Default false. |
 | `unreviewed` | Confirm each decision the session or an agent accepted, and keep each undecided table, and each column the judge found nothing personal in, as a build would. Default false. |
@@ -551,16 +573,15 @@ The changes the caller made in the open session, newest first. With
 `everyone=true`, every person's. A change is one request in which a person
 decided something: `change` (a `POST /changes`, size or pattern added),
 `accept`, `reject`, `supersede` (or a size or pattern removed), `confirm`,
-`add_code` and `remove_code`, a code base added or removed, and `batch`, a
-[`POST /accept`](#post-accept). The session
+and `batch`, a [`POST /accept`](#post-accept). The session
 reads them from the log, so a restart keeps them.
 
 | Field | Holds |
 | --- | --- |
 | `id` | The change's number: the sequence number of its first event. |
 | `kind`, `actor`, `at` | What the change did, who made it and when. |
-| `subject`, `channel`, `decision`, `choice` | The decision it acted on, and that decision's choice. For a change, the new decision. A code base's change has the code base at the revision it added or removed as its `subject`, and null for the rest. |
-| `before` | What there was before: `unresolved`, `proposed`, `accepted`, `adopted` or `unreviewed`; for a code base, `absent` or `present`; for a batch, `waiting`. |
+| `subject`, `channel`, `decision`, `choice` | The decision it acted on, and that decision's choice. For a change, the new decision. |
+| `before` | What there was before: `unresolved`, `proposed`, `accepted`, `adopted` or `unreviewed`; for a batch, `waiting`. |
 | `replaced` | For a change that replaced a decision, that decision's id and choice; otherwise null. |
 | `events` | The sequence numbers of the events it wrote. |
 | `undone_by` | The first event of its undo, once it is undone; otherwise null. |
@@ -580,8 +601,6 @@ carrying `undoes`, the change's number, that put back what was there:
 | a supersession | `decision.accepted`, which makes the decision current again |
 | a confirmation | `decision.unconfirmed`, so the decision reads as `adopted`, or `unreviewed`, again |
 | a batch | the undo of each acceptance, confirmation and keep in it, all at once |
-| a code base added | `code.removed`, with its uses contradicted and its clone deleted, as `POST /code/{name}/remove` does |
-| a code base removed | `code.added` at the revision it left, read from where it was before, and each use the removal contradicted observed again |
 
 A decision accepted again by an undo comes back as it was: whoever accepted
 it, adopted or reviewed, confirmed or not. Only the person who made a
@@ -597,13 +616,6 @@ nothing to put back. A batch is undone whole: its undo checks no
 `if_version`, since it is about many subjects, and is refused instead while
 anything in it has moved on.
 
-A code base's change is undone by an owner only, as only an owner makes
-one; locks don't bind it. A later change to the same code base blocks it,
-as does the code base having left the survey, or come back, some other way.
-A code base put back is at the revision it left, not the newest one: rescan
-it to move it on. A decision its removal flagged stale stays flagged, since
-the uses observed again are new facts; accept it again once you've looked.
-
 ### `GET /patterns/preview?glob=GLOB` {#get-pattern-preview}
 
 The survey's tables a table pattern would match, as a person types it,
@@ -616,25 +628,65 @@ its columns, or a person accepted keeping it. `kept_by_name` lists those
 tables, since a pattern that excludes one takes it out of the copy all the
 same. A glob that isn't a table pattern, such as a plain name, is refused.
 
-### Code bases and closing {#code-and-close}
+### `POST /sizes/estimate` {#post-sizes-estimate}
 
-`POST /code` adds a [code base](refine.md#code) and scans it before it
-answers, so it takes as long as a clone. Its `location` is a git URL or a
-directory on the session's server, and `credentials` names an environment
-variable on the server that holds a token for an HTTPS URL. A location the
-session can't read safely, a ref the repository doesn't have, or a git that
-fails answers `422` and writes nothing. A name already in the survey is
-refused: rescan it, or remove it first.
+About how many rows and bytes of each table a size would copy, worked out from
+what the survey recorded. It asks the source nothing and writes nothing, so it
+takes no `reasoning` or `if_version`. It is a `POST` because a size's rules
+don't fit in a URL. The body has at least one of `size` and `choice`:
 
-`POST /code/{name}/rescan` answers like any write when the revision moved.
-When it didn't, it writes nothing and answers `{"event": null, "also": [],
-"version": V, "key": "code/web-app@4f2a1c9e0b7d"}`. A code base an agent
-recorded by revision alone has no location, so it can't be rescanned.
+| Field | Meaning |
+|---|---|
+| `size` | The name of a size. Alone, it estimates the size's decision, or its newest proposal when it has none |
+| `choice` | A size's rules, saved or not: `extends`, `seeds`, `follow` and `on_missing`, as `POST /sizes` takes them. An empty `follow` or `on_missing` says there are none, and leaving it out keeps what the size's spec file says. With `size`, it stands in for that size's own |
+| `limit` | The most tables to list. The totals still count every table |
+| `references` | `true` to list too what each reference adds or saves (below) |
 
-Each of `POST /code/uses`'s `uses` is a place in the code that uses a table,
-column or JSON path:
-`{"subject": "crm.contacts.email", "path": "app/models/contact.rb", "line": 12, "use": "read"}`.
-The session writes each use as a `code_use` fact.
+```json
+{"size": "contacts-30d", "seq": 212, "rows": 9100, "bytes": 2048000, "full_rows": 107000, "full_bytes": 24100000, "unknown": [], "unselected": "fail", "problems": [], "tables": [{"table": "crm.activities", "rows": 7900, "bytes": 1777000, "share": 0.8677, "full_rows": 91000, "full_bytes": 20470000, "certainty": "estimated", "why": "child", "reasons": [{"why": "child", "rows": 7900, "parent": "crm.contacts", "child": "crm.activities.contact_id"}], "condition": null, "basis": null, "needs_fallback": [], "dropped": [], "shortened": [], "unmeasured": []}], "more": 11}
+```
+
+`tables` are largest first, and `more` counts those `limit` left out. `full_rows`
+and `full_bytes` are the source's. A number the survey doesn't have is `null`.
+`unknown` lists the tables whose bytes no total includes, since the survey has no
+size for them. `problems` lists what a build may refuse, or the estimate can't
+follow: a seed for a table the survey doesn't know, two seeds for one table, a
+reference that fits several columns, or a spec file that can't be read. Of two
+seeds, the estimate uses the size's own. A table's other fields are:
+
+| Field | Meaning |
+|---|---|
+| `certainty` | `counted`, `estimated` from counts, `guess` when something it rests on was never counted, or `unknown` |
+| `why`, `reasons` | What gives it rows, the reason with the most first: `whole`, `condition`, `child` (it comes with the parent), `parent` (the child refers to it), `unselected`, `empty` or `left_out` |
+| `condition`, `basis` | Its condition in this size, and what a guess rests on, when that is the condition or the table's size |
+| `needs_fallback` | The columns that refer to it and would need an `on_missing` if it had no rows |
+| `dropped` | Its columns with `on_missing: drop` that leave out some of the rows it would have |
+| `shortened`, `unmeasured` | Its columns with an accepted `shorten`: those whose saving `bytes` counts, and those it counts at full length, since the survey can't tell what theirs saves. Both are empty when the size copies none of the table's rows |
+
+With `references`, the answer has `follow`, every reference the size follows down,
+and `references`, a list of those it decides about:
+
+```json
+{"follow": "crm.contacts -> crm.activities.contact_id", "on_missing": "crm.activities.contact_id -> crm.contacts", "parent": "crm.contacts", "child": "crm.activities.contact_id", "setting": "follow", "tie": "part", "reason": "An activity is one contact's.", "fact": 188, "rows": 7900, "bytes": 1777000}
+```
+
+| Field | Meaning |
+|---|---|
+| `follow`, `on_missing` | The reference as those two fields of a size's choice write it |
+| `setting` | `follow` when the size copies the child rows, `fallback` when it doesn't bring in the parent rows, or `left_out` when it could follow the reference and doesn't |
+| `tie`, `reason`, `fact` | [What a child row is to its parent](refine.md#finding-references), why, and the `tie` fact that says so. `null` when nothing does |
+| `rows`, `bytes` | What the followed rows add to the size, or what the size would gain without the fallback, or by following the reference |
+
+It lists at most 60, followed ones first, and stops estimating after 3 seconds. The
+rest then have `null` for `rows` and `bytes`. Two references that bring in the same
+rows each count them only when the other doesn't, so the numbers don't add up to
+the total.
+
+[How it estimates](refine.md#largest-tables) says what it assumes. An unknown
+size answers `404`. A body with neither field, a base size the survey doesn't
+have, and a size whose spec file uses a Jailer model answer `422`.
+
+### Closing {#close}
 
 `POST /close` ends the session. Only a person can close it, and the process
 exits once it answers. Since nothing can pull the survey after that,
@@ -664,14 +716,14 @@ each spec is rendered into its file. It takes no `reasoning` or
 ### `POST /assistant` {#post-assistant}
 
 A person can ask for something in plain words, such as "show me an example of
-what this column holds" or "fake these the same way as
-`crm.contacts.email`". The session asks its judge model, which runs inside
-the privacy boundary, to turn the request into a plan: the writes above that
-would carry it out. The endpoint only plans. It writes nothing and runs
-nothing, so like `POST /render` it takes no `reasoning` or `if_version`. The
-web view shows the plan, and once the person confirms it, the browser sends
-each step itself with the person's own sign-in. Their role, locks, grants
-and budget then apply to every step, as if they had clicked the buttons.
+what this column holds" or "fake these the same way as `crm.contacts.email`".
+The session asks its judge model, which runs inside the privacy boundary, to
+turn the request into a plan: the writes above that would carry it out. The
+endpoint only plans, and the web view doesn't use it. It writes nothing and
+runs nothing, so like `POST /render` it takes no `reasoning` or `if_version`. A
+client shows the plan, and once the person confirms it, sends each step itself
+with the person's own sign-in. Their role, locks, grants and budget then apply
+to every step, as if they had clicked the buttons.
 
 The body holds the `request`, up to 2,000 characters, and optionally the
 `subject` the person has in view:
@@ -712,7 +764,7 @@ Each request spends one of the caller's judge calls from their
 [budget](#budgets), and one made while any limit of that budget is used up
 gets `429 over_budget`. A session with no judge model that can plan answers
 `503 no_model`: one started without a spec, or whose judge isn't a
-generative `openai` model. A model that fails answers `502 model`, whose
+generative model. A model that fails answers `502 model`, whose
 message quotes neither the request nor the answer. Any role may ask, and so
 may agents, since the endpoint writes nothing.
 
@@ -776,7 +828,7 @@ the survey into every later session.
 | Endpoint | Body | Writes | Version of |
 | --- | --- | --- | --- |
 | `POST /grants/roles` | `holder`, `role`, optional `within` | `role.granted` | the survey |
-| `POST /grants/agents` | `agent`, `accept`, `lock`, optional `within` | `agent.granted` | the survey |
+| `POST /grants/agents` | `agent`, `accept`, `lock`, `rows_until`, optional `within` | `agent.granted` | the survey |
 | `POST /grants/{id}/revoke` | | `grant.revoked` | the survey |
 | `POST /locks` | `decision`, `subject` or `policy` | `lock.placed` | the subject, or the survey for a policy |
 | `POST /locks/{id}/lift` | | `lock.lifted` | the lock's subject, or the survey |
@@ -812,6 +864,11 @@ Owner only. Lets an agent accept the decision kinds `accept` names, and with
 `relations`, or a channel and a method or disposition, such as
 `handling/false_alarm` or `disposition/exclude`. What the agent accepts names
 it as `decided_by` and stays unreviewed until a person accepts it again.
+
+`rows_until`, a time with its offset at most 7 days ahead, lets the agent read
+[real rows](#post-rows) of those tables until then, or until the session is
+closed. `GET /access` then shows it as null. A session started without
+`--allow-agent-rows` refuses it. A grant gives at least one of the three.
 
 ```json
 {"agent": "survey-agent", "accept": ["handling/false_alarm"], "within": ["crm.contacts"], "reasoning": "Its name-hint calls on contacts were right every time.", "if_version": 90}
@@ -952,7 +1009,8 @@ that explains it:
 | 502 | `provider` | Signing in through the organization's provider, which couldn't be reached or answered with something the session can't use. |
 | 502 | `model` | A request to the assistant, whose judge model failed. The message quotes neither the request nor the model's answer. |
 | 503 | `no_source` | An inquiry or a preview, in a session started without a spec. |
-| 503 | `no_model` | A request to the assistant, in a session with no judge model that can plan: one started without a spec, or whose judge isn't a generative `openai` model. |
+| 503 | `source_unreachable` | A preview of rows whose source can't be connected to. |
+| 503 | `no_model` | A request to the assistant, in a session with no judge model that can plan: one started without a spec, or whose judge isn't a generative model. |
 
 A 409 is not a failure to report: the caller reads the missed events, decides
 again whether the write still makes sense, and retries it with the new

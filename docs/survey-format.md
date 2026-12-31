@@ -79,7 +79,8 @@ names that thing in a form a person can read and type.
 
 A size is one of the specs the survey renders, such as the `qa` size of the
 `crm` pipeline. A code base is a repository whose code uses the source, at
-one revision. A table pattern is a glob a spec's `exclude.tables` or
+one revision. A decision's evidence cites it, and it needn't be recorded
+anywhere first. A table pattern is a glob a spec's `exclude.tables` or
 `structure_only` lists, such as `"tmp_*"` or `"TABLE *"`, written after the
 prefix exactly as the spec writes it, spaces and all. It matches tables as a
 build matches them, part by part from the right, and with the spec's
@@ -125,8 +126,7 @@ use it again: after `crm.contacts` becomes `crm.people`, `crm.people` can
 become `crm.contacts` once more. Renaming to a key ends every alias at that
 key or inside it. So if the column `crm.people.x` became `crm.users.z`, and
 then the table `crm.old` becomes `crm.people`, the key `crm.people.x` names
-the column that came from `crm.old.x`, not `crm.users.z`. A code base doesn't take renames; it moves to a new revision with
-`code.updated`.
+the column that came from `crm.old.x`, not `crm.users.z`. A code base doesn't take renames.
 
 ## Events {#events}
 
@@ -150,7 +150,7 @@ The envelope has these fields:
   to the choice itself; the API still asks a proposal made on its own for
   one.
 - `evidence`, a list of what supports it: another event (`{"event": 40}`), a
-  place in a code base (`{"code": "code/web-app@4f2a1c", "path":
+  place in a repository at a commit (`{"code": "code/web-app@4f2a1c", "path":
   "app/models/contact.rb", "line": 12}`), a PII scan finding (`{"scan":
   "email", "found": 3}`), which names the detector and how many values it
   matched, never the values, or a statement of a hook in the spec files
@@ -212,9 +212,9 @@ decisions, and only the ones its policy makes.
 | `question.asked` | `question`, `to`, `about` | A question, perhaps for one actor, perhaps about facts and decisions. |
 | `question.answered` | `question`, `answer` | An open question's answer. |
 | `question.withdrawn` | `question` | An open question no longer needed. |
-| `code.added` | `location`, `ref`, `paths`, `credentials`, `pinned` | A code base at the subject's revision, and where it lives. |
-| `code.updated` | `previous` | A code base moved from revision `previous` to the subject's. |
-| `code.removed` | | A code base taken out of the survey, at the subject's revision. |
+| `code.added` | `location`, `ref`, `paths`, `credentials`, `pinned` | Earlier versions only: a code base a session scanned, at the subject's revision, and where it lives. |
+| `code.updated` | `previous` | Earlier versions only: a code base moved from revision `previous` to the subject's. |
+| `code.removed` | | Earlier versions only: a code base taken out of the survey, at the subject's revision. |
 | `inquiry.asked` | `inquiry` and its parameters | An [inquiry](inquiries.md) about the subject, started. |
 | `inquiry.ended` | `inquiry`, `outcome`, `facts`, `error` | An inquiry `answered` with `facts`, `failed` with an `error`, or `interrupted`. |
 | `session.opened` | `mode`, `owner` | A session of mode `survey` or `refine`, and the person who started it. |
@@ -223,22 +223,21 @@ decisions, and only the ones its policy makes.
 | `spec.adopted` | `file`, `digest` | A spec file a new survey started from, by its name, and its hash. Only a person adopts a spec. |
 | `budget.set` | `holder`, `budget` | An actor's [inquiry budget](using/refine.md#budgets), or with no `holder` the default; with no `budget`, the budget goes. Only a person sets one, and it has no subject. |
 | `preview.viewed` | `rules`, `rows` | A person saw `rows` real rows of the subject table in a [row preview](using/refine.md#web-preview), with the rules `none`, `spec` or `proposals`. |
+| `rows.read` | `columns`, `rows`, `grant`, `client_reported` | An agent was sent `rows` [real rows](using/refine.md#agent-rows) of the subject table, in those columns, under that grant. `client_reported` is how the agent's client says its user approved, `asked` or `option`, which the session can't check. |
 | `role.granted` | `holder`, `role`, `within` | A person given a role, in the whole survey or within some subjects. |
-| `agent.granted` | `agent`, `accept`, `lock`, `within` | An agent allowed to accept some kinds of decision, or to place locks, within some subjects. |
+| `agent.granted` | `agent`, `accept`, `lock`, `rows_until`, `within` | An agent allowed to accept some kinds of decision, to place locks, or to read real rows until a time, within some subjects. |
 | `grant.revoked` | `grant` | A role or an agent's grant that no longer holds. |
 | `lock.placed` | `decision`, `policy` | A decision, a subject and all inside it, or a policy, settled. |
 | `lock.lifted` | `lock` | A lock that no longer holds. |
 
-A code base's `location` is a git URL or a directory on the session's server.
-`ref` is the branch, tag or commit a scan reads, and `paths` the
-directories it reads, with a leading `!` to leave one out, as in
-`["app/", "lib/", "!spec/"]`. `credentials` is the *name* of an environment
-variable on the server that holds a token for the URL, never the token.
-`pinned` says what the revision is: `commit`, a git commit, or `files`, a
-hash of the files of a directory that isn't a git checkout. All five are
-missing from a code base an agent recorded by revision alone, which a
-session can't scan. Only the current revision of a code base can be
-removed, and once removed, the name can be added again.
+Sessions up to version 0.4 scanned the application's code and wrote the
+`code.*` events and `code_use` facts. Newer sessions read them in older surveys
+and write none ([decision 426](decisions.md#decision-426)). In those events,
+`location` is a git URL or a directory on the session's server, `ref` the
+branch, tag or commit a scan read, and `paths` the directories it read.
+`credentials` is the *name* of an environment variable that held a token, never
+the token. `pinned` says what the revision is: `commit`, a git commit, or
+`files`, a hash of the files.
 
 Facts, decisions and questions are named by the sequence number of the event
 that created them. So `rests_on: [40, 51]` points at whatever events 40 and 51
@@ -256,7 +255,8 @@ so whatever ends a session first ends its inquiries as `interrupted`.
 A `survey` inquiry is one table's turn in a refine session's
 [judge pass](using/refine.md#judge-pass). Only the session asks one, as
 `session/survey`, and it takes no parameters. Its answer is the facts its
-`inquiry.ended` lists, and it has no answer of its own.
+`inquiry.ended` lists, and it has no answer of its own. A `connections`
+inquiry is the same for a table's [references](using/refine.md#finding-references).
 
 Budgets are settings rather than findings, but the log is the survey's only
 durable store, so a `budget.set` event keeps each one. Work claims, by
@@ -267,7 +267,8 @@ A `preview.viewed` event records that real values left the session, for a
 person who agreed to see them. It names the table, the rule mode and how
 many rows were shown, and never a value. Only a person writes one, and only
 about a table. It doesn't change the table's version, so a preview never
-makes anyone's write about the table stale.
+makes anyone's write about the table stale. A `rows.read` event does the same
+for rows sent to an agent. Only an agent writes one.
 
 A survey started from hand-written specs begins with a `spec.adopted` event
 for each spec file, written by the session's owner. The owner's
@@ -290,16 +291,18 @@ which kind it is:
 | `count` | table | Rows, perhaps matching a `condition`, and whether the number is an estimate. |
 | `volume` | table | Rows and bytes on the source, and the last write time. |
 | `structure` | column | The column's kind, its type as the catalog spells it, and whether it takes null. |
-| `shape` | column, JSON path | Values read, nulls, counts per value class and per PII detector, shortest and longest length, and how many read as prose. |
+| `shape` | column, JSON path | Values read, nulls, how many of the rest were `blank`, how many non-empty values a second sample found (`topped_up`), counts per value class and per PII detector, shortest and longest length, and how many read as prose. |
 | `distinct` | column, JSON path | Distinct values, and how often the most common occur, never which they are. |
-| `verdict` | column, JSON path | A judge model's kind, confidence, how many calls agreed, and its `reason`, one sentence on why, when it gave one. |
+| `verdict` | column, JSON path | A judge model's kind, confidence, how many calls agreed, and its `reason`, a sentence or two on why, when it gave one. `usage` says it also weighed an asker's note on how the application uses the column. |
 | `label` | column, JSON path | What a span model found: kind, values checked, hits and scores. |
 | `example` | column, JSON path | A synthetic example a judge model wrote to explain a verdict, how many sampled values it was `checked` against, and how many examples were `rejected` first as too close to one. |
 | `reference` | column | Another column, and how many sampled values matched it. A `declared` reference is a foreign key the catalog holds; when nothing was `checked`, the catalog is the only evidence. A `composite` one is a key of several columns, recorded on its first column. |
+| `tie` | column | What a row is to the row of `parent` it refers to: `part`, `record`, `mention` or `none` ([what each means](using/refine.md#finding-references)), with the judge's `model` and `reason`. Without a `model`, names alone settled it. |
 | `time` | table | The table's time column: whether it is `indexed`, whether it is `named` like a time, and its `newest` value. |
-| `core` | table | The table's `role` in the core-table ranking (`root`, `candidate`, `lookup` or `none`), its `rank`, the `tables` and `rows` that descend from it and their `share` of all rows, how many tables refer to a lookup (`referenced_by`), the child edges it follows `down`, its `busiest` child with a time column, and the tables `attached` to its tree through references a copy can't follow down. |
+| `core` | table | The table's `role` in the core-table ranking (`root`, `candidate`, `lookup` or `none`), its `rank`, the `tables` and `rows` that descend from it and their `share` of all rows, how many tables refer to a lookup (`referenced_by`), the child edges it follows `down`, its `busiest` child with a time column, the tables `attached` to its tree through references a copy doesn't follow down, and the references that are `mentions` of its rows, which a size clears. |
 | `seed` | table | An estimate of a size seeded from the subject, a core table: how it is seeded (`own` or `child`), the seeded `table`, its time `column`, the window in `days` and its `condition`, the core-table rows it `selected`, the `rows` and `bytes` of the whole copy, and whether the numbers are `estimated`. |
-| `code_use` | table, column, JSON path | A place in a code base that reads, writes, filters on or joins on the subject. |
+| `log` | table | Why the table looks like a log that long text fills: its `rows` and `bytes`, how many rows were `sampled`, the long columns' `share` of the bytes, and for each of the `columns` its average `characters`, rounded to two digits, the bytes a copy saves (`saving`) if it keeps the first `kept` characters, and whether it holds JSON `documents`. The signs are whether its name says so (`named`), its `time` column when that leads an index, the tables it is `referenced_by`, and what the judge said (`judged`). |
+| `code_use` | table, column, JSON path | Earlier versions only: a place in a code base that reads, writes, filters on or joins on the subject. |
 | `rule_trial` | column, JSON path | A rule tried on sampled values without a build, and the problems it would hit, as counts: errors by kind, PII scan findings left, outputs too long, of the wrong type or with characters the column's character set can't store. |
 
 The value classes, detectors and verdict kinds are the ones
@@ -321,10 +324,10 @@ current decision.
 
 | Channel | Subject | Choice |
 | --- | --- | --- |
-| `sizes` | size | The size's `seeds`, the size it `extends`, if it only narrows another, and the edges it `follow`s down, if any. |
+| `sizes` | size | The size's `seeds`, the size it `extends`, if it only narrows another, the edges it `follow`s down, if any, and its fallbacks (`on_missing`): `null`, `stub` or `drop` for each reference whose parent rows it doesn't bring in. An empty `follow` or `on_missing` says there are none. Without the field, the spec file decides. |
 | `disposition` | table, table pattern | `keep`, `structure_only` or `exclude`. A pattern's `keep` means no spec lists it. |
 | `handling` | column, JSON path | A `method`, its `rule`, and an optional `where` condition. |
-| `relations` | column | The column it references, and an optional `when` condition; or none. |
+| `relations` | column | The column it references as `parent`, and an optional `when` condition; or `parents`, two or more of them for a polymorphic column, each with its `when`; or none. |
 | `time` | table | The table's time `column`, which seeded sizes select rows by; or none. |
 | `policy` | policy | A `statement` in plain words, a `selector`, and the handling or disposition it `decides`. |
 
@@ -342,6 +345,13 @@ goes in the decision's `where`, not inside its rule. Only an `expression`
 takes a `where`: a spec can limit no other rule to some rows, and the methods
 that keep real values render no rule at all, so the survey refuses a `where`
 on any other method.
+
+`shorten` is a method with a rule, the spec's
+[`shorten` rule](anonymization.md#shorten), but it keeps the start of the real
+text. So it counts as keeping real values, beside `keep_real`, `public_data` and
+`false_alarm`, wherever the survey asks whether personal data is handled. It
+applies to whole columns only. Text that needs both takes the method `scrub`,
+whose rule can hold a `shorten` too.
 
 A `public_data` decision's reasoning says why the values are public, in
 the actor's own words. Rendering writes it into the spec on one line, with
@@ -461,10 +471,13 @@ A policy leaves some subjects alone:
   accepted, so a person's word always wins over a rule. The exception is a
   `keep_real` handling or a `keep` disposition that the `unknown` actor
   proposed: drift and adoption write those for what a spec's silence says,
-  and a policy may decide what nobody wrote a rule for;
+  and a policy may decide what nobody wrote a rule for. A `shorten` handling
+  that the `unknown` actor proposed, or a batch accepted, is a second
+  exception, for a policy whose rule anonymizes. If that rule is a `scrub`, the
+  policy's decision holds the `scrub` with the column's `shorten` in it;
 - one another policy decided while that policy is still current, so two
   policies that overlap don't take a subject from each other. The first to
-  decide keeps it.
+  decide keeps it, unless it only shortens and the other anonymizes.
 
 A policy keeps working after it is accepted. When a new fact arrives about
 a subject, such as the catalog's structure of a new column or a verdict from
@@ -507,7 +520,10 @@ the columns only. Scopes match a subject's current key.
 An `agent.granted` event names an agent and what it may do there: `accept`
 lists **decision kinds**, each a channel such as `relations`, or a channel
 and a method or disposition, such as `handling/false_alarm` or
-`disposition/exclude`; `lock` lets it place locks. An agent's acceptance
+`disposition/exclude`; `lock` lets it place locks; `rows_until` lets it read
+real rows until that time, or until 7 days after the grant if that is sooner.
+A `session.closed` event ends the reading of real rows for every grant before
+it, and leaves the rest of the grant. An agent's acceptance
 names the agent as `decided_by`, so it stays unreviewed until a person
 accepts the decision again. `grant.revoked` ends either kind of grant.
 
@@ -543,7 +559,7 @@ written. The state holds:
 - the open questions, the stale decisions, and counts of what is unresolved:
   proposed decisions, stale decisions, open questions, unreviewed decisions
   and adopted decisions nobody has confirmed;
-- each code base's current revision, the open session, and the last
+- each code base's last revision, in an older survey, the open session, and the last
   rendering of each spec;
 - the role grants, agents' grants and locks, with those revoked or lifted.
 

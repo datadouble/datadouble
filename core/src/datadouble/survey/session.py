@@ -44,7 +44,6 @@ import dataclasses
 import datetime as dt
 import fcntl
 import getpass
-import itertools
 import json
 import os
 import queue
@@ -55,23 +54,30 @@ from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import IO, TYPE_CHECKING, Annotated, Literal, Protocol, Self
+from typing import IO, TYPE_CHECKING, Annotated, Final, Literal, Protocol, Self
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    ValidationError,
+    model_validator,
+)
 
 from datadouble.catalog import Catalog
 from datadouble.classify import ClassifyError, HookReader, Judged
 from datadouble.names import ColumnName, SpecName
+from datadouble.spec import OnMissing, anonymizes
 from datadouble.survey import batch as batching
-from datadouble.survey import code as coding
-from datadouble.survey import patterns, rights, seeding, sql
+from datadouble.survey import effects, patterns, rights, seeding, sizing, sql
 from datadouble.survey import policy as policing
 from datadouble.survey.adopt import Start, adopt, catalog_facts, table_keys
-from datadouble.survey.authority import LockRecord
+from datadouble.survey.authority import ROWS_LAST, LockRecord
 from datadouble.survey.budgets import Ledger, Spend, charging, metered
 from datadouble.survey.changes import (
     Change,
-    ChangeKind,
     changes,
     extending,
     slot,
@@ -80,10 +86,10 @@ from datadouble.survey.changes import (
 )
 from datadouble.survey.claims import Claim, Claims
 from datadouble.survey.drift import drift
+from datadouble.survey.estimating import estimate
 from datadouble.survey.hooks import AFTER_TRANSFORM, HookCheck, HookEntry, read_hooks, suspects
 from datadouble.survey.inquiries import Answer, InquiryError, Inside, ask, events
 from datadouble.survey.keys import (
-    CodeKey,
     ColumnKey,
     PathKey,
     PatternKey,
@@ -104,14 +110,7 @@ from datadouble.survey.model import (
     BudgetSet,
     Channel,
     Choice,
-    CodeAdded,
-    CodePath,
-    CodePattern,
-    CodeRef,
-    CodeRemoved,
-    CodeUpdated,
-    CodeUse,
-    CodeUseFact,
+    ClientReport,
     ColumnRef,
     Condition,
     CoreFact,
@@ -129,7 +128,6 @@ from datadouble.survey.model import (
     Disposition,
     DispositionChoice,
     DistinctFact,
-    EnvName,
     Event,
     EventEvidence,
     Evidence,
@@ -137,7 +135,6 @@ from datadouble.survey.model import (
     FactContradicted,
     FactObserved,
     FollowEdge,
-    GitRef,
     GrantRevoked,
     HandlingChoice,
     HookEvidence,
@@ -147,9 +144,9 @@ from datadouble.survey.model import (
     InquiryOutcome,
     KindRef,
     LabelFact,
-    Location,
     LockLifted,
     LockPlaced,
+    LogFact,
     Method,
     PolicyRef,
     PreviewRules,
@@ -158,9 +155,11 @@ from datadouble.survey.model import (
     QuestionAsked,
     QuestionWithdrawn,
     Reasoning,
+    ReferenceEdge,
     ReferenceFact,
     Role,
     RoleGranted,
+    RowsRead,
     RuleTrialFact,
     Scope,
     SeedFact,
@@ -175,13 +174,16 @@ from datadouble.survey.model import (
     SubjectRenamed,
     TablePattern,
     Text,
+    TieFact,
     TimeFact,
     TriedRule,
     VerdictFact,
     public_reason,
     when,
 )
-from datadouble.survey.render import render, spec_file
+from datadouble.survey.quotes import Sent, key_words
+from datadouble.survey.render import render, spec_file, subsets
+from datadouble.survey.rows import Answered
 from datadouble.survey.state import (
     DecisionRecord,
     FactRecord,
@@ -191,6 +193,8 @@ from datadouble.survey.state import (
     SurveyError,
     matches,
     policy_actor,
+    protects,
+    shortening,
 )
 
 if TYPE_CHECKING:
@@ -283,6 +287,10 @@ class NoSourceError(SessionError):
     """An inquiry asked of a session that has no source to ask."""
 
 
+class SourceUnreachableError(SessionError):
+    """A preview of a source that can't be connected to."""
+
+
 class QueueFullError(SessionError):
     """An inquiry asked while as many are running or waiting as the session takes."""
 
@@ -353,7 +361,7 @@ class Options:
     """Whether the spec matches table and column names case-sensitively."""
     dialect: str | None = None
     """The SQL dialect the source's engine speaks, as sqlglot names it, such as ``postgres``;
-    None for sqlglot's own. Hooks and code bases are read in it."""
+    None for sqlglot's own. Hooks are read in it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -374,14 +382,6 @@ class Reading:
     columns: tuple[ColumnKey, ...] = ()
     """The columns the model says the hook writes."""
     model: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class Rescanned:
-    """A rescan that found the code base at the revision it was already at, so wrote nothing."""
-
-    key: CodeKey
-    version: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -518,11 +518,11 @@ def _question_of(fact: Fact) -> _Question | None:
     match fact:
         case CountFact():
             asks = (fact.condition, None)
-        case ShapeFact() | DistinctFact() | TimeFact() | CoreFact():
+        case ShapeFact() | DistinctFact() | TimeFact() | CoreFact() | LogFact():
             asks = (None, None)
         case VerdictFact() | LabelFact():
             asks = (fact.model, None)
-        case ReferenceFact():
+        case ReferenceFact() | TieFact():
             asks = (str(fact.parent), None)
         case RuleTrialFact():
             asks = (fact.rule.model_dump_json(), fact.where)
@@ -533,7 +533,7 @@ def _question_of(fact: Fact) -> _Question | None:
     return (fact.fact, asks[0], asks[1])
 
 
-_RANKED_FACTS = frozenset({"volume", "reference", "time"})
+_RANKED_FACTS = frozenset({"volume", "reference", "tie", "time"})
 """The facts the ranking of core tables reads."""
 _RANKED_CHANNELS = frozenset({Channel.RELATIONS, Channel.TIME, Channel.DISPOSITION})
 """The decisions it reads."""
@@ -581,6 +581,8 @@ class AddSize(Decide):
     seeds: dict[TablePattern, Condition] = Field(default_factory=dict[TablePattern, Condition])
     follow: tuple[FollowEdge, ...] | None = None
     """The child edges the size follows down, as ``subset.follow.down`` writes them."""
+    on_missing: dict[ReferenceEdge, OnMissing] | None = None
+    """What becomes of each reference whose parent the size doesn't copy."""
 
 
 class RemoveSize(Decide):
@@ -604,6 +606,27 @@ class RemovePattern(Decide):
     """A table pattern to remove. ``if_version`` is the pattern's."""
 
     glob: Glob
+
+
+class EstimateSize(_Request):
+    """A size to estimate: one the survey has, by name, or a choice nobody saved yet.
+
+    With both, the choice is estimated as what the size would become.
+    """
+
+    size: SizeName | None = None
+    choice: SizesChoice | None = None
+    limit: Annotated[int, Field(ge=1)] | None = None
+    """At most this many tables, the largest; every table without it."""
+    references: bool = False
+    """Whether to say too what each reference the size decides about adds or saves."""
+
+    @model_validator(mode="after")
+    def _names_a_size(self) -> Self:
+        if self.size is None and self.choice is None:
+            message = "give a size the survey has, a choice to estimate, or both"
+            raise ValueError(message)
+        return self
 
 
 REASONED: frozenset[Method] = frozenset({Method.PUBLIC_DATA})
@@ -648,7 +671,7 @@ def _same_choice(current: DecisionRecord, choice: Choice, reasoning: str | None)
 type ViewStatus = Literal[
     "question", "stale", "proposed", "unresolved", "unreviewed", "accepted", "adopted", "excluded"
 ]
-"""A status the Schema tree can show, as the web view names it."""
+"""A status the schema tree can show, as the web view names it."""
 
 type Changed = Literal["all", "session", "pull"]
 """The web view's "changed since" filter: any time, since the session opened, or the last pull."""
@@ -660,7 +683,7 @@ class AcceptBatch(_Request):
     ``scope`` is a database, schema or table key, or a glob of keys;
     ``filter`` is the web view's name filter, ``show`` the statuses it shows
     and ``changed`` its "changed since" filter, which narrow it as they narrow
-    the Schema tree. ``dry_run`` only says what the batch would do. A database
+    the schema tree. ``dry_run`` only says what the batch would do. A database
     scope needs ``confirm`` set to the database's name. ``digest`` is the
     preview's: the batch is refused if what it would write is no longer what
     the preview showed.
@@ -739,15 +762,7 @@ class Inquire(Note):
     rule: TriedRule | None = None
     where: Condition | None = None
     parents: tuple[ColumnRef, ...] = ()
-
-
-class CodeUseFound(_Request):
-    """A place where a code base uses a table, column or JSON path."""
-
-    subject: Subject
-    path: CodePath
-    line: Annotated[int, Field(ge=1)] | None = None
-    use: CodeUse
+    usage: Text | None = None
 
 
 class SetBudget(Note):
@@ -771,31 +786,6 @@ class ReleaseClaim(_Request):
     """A claimed subject to release."""
 
     subject: Subject
-
-
-CodeName = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,62}$")]
-"""A code base's name, as its key writes it, such as ``web-app``."""
-
-
-class AddCode(Note):
-    """A code base to scan: its name, where it lives, and how to read it.
-
-    ``if_version`` is the version of the key the scan gives it, 0 unless the
-    survey had the code base at that revision before.
-    """
-
-    name: CodeName
-    location: Location
-    ref: GitRef | None = None
-    paths: tuple[CodePattern, ...] = ()
-    credentials: EnvName | None = None
-
-
-class RecordUses(Note):
-    """Uses a driver found in a code base, at its current revision, the subject."""
-
-    subject: CodeRef
-    uses: tuple[CodeUseFound, ...] = Field(min_length=1)
 
 
 def _reading_key(entry: HookEntry) -> ReadingKey:
@@ -850,15 +840,6 @@ class _Names:
         """The columns the survey has in ``table``."""
         return [key for (owner, _), key in self.known.items() if owner == table]
 
-    def subject(self, reference: sql.Reference) -> SubjectKey | None:
-        """The table or column a statement uses, when the survey has it and it is one only."""
-        tables = [table for name in reference.tables if (table := self.table(name)) is not None]
-        if reference.column is None:
-            return tables[0] if len(tables) == 1 else None
-        name = self._fold(reference.column)
-        holders = [self.known[table, name] for table in tables if (table, name) in self.known]
-        return holders[0] if len(holders) == 1 else None
-
 
 class GrantRole(Note):
     """A role to give a person, in the whole survey or within some subjects."""
@@ -868,12 +849,23 @@ class GrantRole(Note):
     within: tuple[Scope, ...] = ()
 
 
+NO_AGENT_ROWS: Final = (
+    "this session sends agents no real rows; its operator starts it with --allow-agent-rows"
+)
+"""Why a session started without the option refuses."""
+
+
+class ForbiddenRowsError(SurveyError):
+    """An agent asked for real rows nobody lets it read."""
+
+
 class GrantAgent(Note):
-    """Kinds of decision an agent may accept, and whether it may lock, within some subjects."""
+    """What an agent may accept, whether it may lock, and until when it may read real rows."""
 
     agent: ActorId
     accept: tuple[KindRef, ...] = ()
     lock: bool = False
+    rows_until: AwareDatetime | None = None
     within: tuple[Scope, ...] = ()
 
 
@@ -986,6 +978,12 @@ class Refine:
 
     table_sources: Mapping[TableKey, str] = MappingProxyType({})
     """The source that holds each table, once the session has read its sources' catalogs."""
+    subsets: sizing.Subsets = MappingProxyType({})
+    """What each size's spec file said under ``subset`` when the session started, by size."""
+    background: Background | None = None
+    """The session's own work in the background, such as its judge pass, if it has any."""
+    agent_rows: bool = False
+    """Whether an owner may let an agent read real rows (``--allow-agent-rows``)."""
 
     def __init__(
         self,
@@ -1021,14 +1019,14 @@ class Refine:
         self._catalog = options.catalog
         self.case_sensitive = options.case_sensitive
         """Whether the spec matches names case-sensitively, as its table patterns do."""
-        self.background: Background | None = None
-        """The session's own work in the background, such as its judge pass, if it has any."""
         self.ledger = Ledger()
         """What each actor's inquiries used in the last hour, in memory only."""
         self.claims = Claims()
         """Who is working on which subject, in memory only."""
         self.real_preview = False
         """Whether the owner may preview a table's real rows (``--allow-real-preview``)."""
+        self.sent = Sent()
+        """The values sent to agents, which no agent may write into the survey."""
         self.variables: Mapping[str, tuple[str, ...]] = {}
         """Each source's connection variables, by the source's name, never their values."""
         self.restart_help: str | None = None
@@ -1096,7 +1094,7 @@ class Refine:
             try:
                 refine = cls((directory, survey, lock), inquirer, options, log)
                 files = {} if options.specs is None else spec_files(options.specs, survey)
-                refine._begin(owner, files)
+                refine._begin(owner, files, options.specs)
             except BaseException as error:
                 survey.close()
                 if options.mode is SessionMode.SURVEY and isinstance(error, Exception):
@@ -1107,7 +1105,7 @@ class Refine:
             raise
         return refine
 
-    def _begin(self, owner: str, specs: Mapping[str, str]) -> None:
+    def _begin(self, owner: str, specs: Mapping[str, str], directory: Path | None) -> None:
         with self._mutex:
             if self.survey.dropped is not None:
                 self.log(self.survey.dropped)
@@ -1147,6 +1145,8 @@ class Refine:
                 for found in drift(self.state, specs):
                     self._append(found)
             self._check_hooks(specs)
+            if directory is not None:
+                self.subsets = subsets(self.state.header.pipeline, specs, directory)
             # A new survey reaches the disk only now, whole: a process that stopped before
             # this point left nothing, and the next one starts the survey over.
             self.survey.commit()
@@ -1330,6 +1330,34 @@ class Refine:
 
     # Reading
 
+    def estimate_size(self, request: EstimateSize) -> dict[str, JsonValue]:
+        """What each table of a size would hold, from what the survey has. It writes nothing."""
+        with self._mutex:
+            choice = request.choice
+            if choice is None and request.size is not None:
+                choice = sizing.saved(self.state, request.size)
+            if choice is None:
+                message = f"the survey has no size/{request.size}"
+                raise NotFoundError(message)
+            sized = sizing.graph(self.state, case_sensitive=self.case_sensitive)
+            ruled = sizing.rules(
+                self.state,
+                sized,
+                (request.size, choice),
+                self.subsets,
+                case_sensitive=self.case_sensitive,
+            )
+            seq = self.state.seq
+            ties = effects.said(self.state, sized) if request.references else {}
+        # The rest reads only what was copied out of the state, so writes needn't wait for it.
+        base = estimate(sized.graph, ruled.size)
+        found = sizing.as_json(base, ruled, sized, limit=request.limit)
+        if request.references:
+            measured = effects.effects(sized, ruled, base)
+            found["follow"] = effects.followed(ruled.size)
+            found["references"] = effects.as_json(measured, ties, sized)
+        return {"size": request.size, "seq": seq, **found}
+
     @contextmanager
     def reading(self) -> Generator[State]:
         """Hold the state still while reading it."""
@@ -1377,6 +1405,7 @@ class Refine:
             if record:
                 at = dt.datetime.now(dt.UTC)
                 self.last_pull = Pull(at=at, seq=self.state.seq, by=caller.actor.id)
+                self._notify()
         return data
 
     def budget_of(self, actor: str) -> Budget | None:
@@ -1877,7 +1906,12 @@ class Refine:
             if extends is not None and self.state.decision(SizeKey(extends), Channel.SIZES) is None:
                 message = f"{key} can't extend size/{extends}, which the survey doesn't have"
                 raise RefusedError(message)
-            choice = SizesChoice(extends=extends, seeds=request.seeds, follow=request.follow)
+            choice = SizesChoice(
+                extends=extends,
+                seeds=request.seeds,
+                follow=request.follow,
+                on_missing=request.on_missing,
+            )
             return self._choose(caller, key, choice, request)
 
     def remove_size(self, caller: Caller, request: RemoveSize) -> Written:
@@ -1966,9 +2000,6 @@ class Refine:
         if change.items:
             return
         subject, channel = slot(self.state, change)
-        if channel is None:
-            rights.require(self.state, caller, None, Role.OWNER, "undo a code base's change")
-            return
         if caller.actor.id != self.owner.id:
             rights.require(self.state, caller, subject, Role.DECIDER, "undo a change")
         rights.unlocked(self.state, caller, subject, channel, "undo a change")
@@ -2014,8 +2045,6 @@ class Refine:
             if reason is not None:
                 message = f"the change can't be undone: {reason}"
                 raise RefusedError(message)
-            if change.code is not None:
-                return self._undo_code(caller, change, change.code, request.reasoning)
             self._check_undone(undoing(self.state, change, caller.actor, request.reasoning))
             before = len(self.survey.events)
             current = set(self.state.current.values())
@@ -2032,75 +2061,6 @@ class Refine:
                     ):
                         self._flag(event.decision)
             return Written(self.survey.events[before], tuple(self.survey.events[before + 1 :]))
-
-    def _undo_code(
-        self, caller: Caller, change: Change, code: CodeKey, reasoning: str | None
-    ) -> Written:
-        """Take back a code base's addition, or put back the code base a removal took out.
-
-        A code base put back is at the revision it left, with the uses its
-        removal contradicted observed again; a rescan moves it on.
-        """
-        before = len(self.survey.events)
-        with self.batched():
-            if change.kind is ChangeKind.ADD_CODE:
-                current = self._base(code.name)
-                self._append(
-                    CodeRemoved(
-                        actor=caller.actor, subject=current, undoes=change.id, reasoning=reasoning
-                    )
-                )
-                self._retire(
-                    code.name,
-                    [],
-                    f"undoing {change.actor.id}'s change at {when(change.at)} took code base out",
-                )
-                coding.forget(self._cache(code.name))
-            else:
-                self._append(self._readded(caller, change, code, reasoning))
-                for record in self._removed_uses(change.id):
-                    self._append(
-                        FactObserved(
-                            actor=caller.actor,
-                            subject=record.subject,
-                            fact=record.fact,
-                            reasoning=reasoning,
-                        )
-                    )
-        return Written(self.survey.events[before], tuple(self.survey.events[before + 1 :]))
-
-    def _readded(
-        self, caller: Caller, change: Change, code: CodeKey, reasoning: str | None
-    ) -> CodeAdded:
-        """The code base a removal took out, added again where and as it was read."""
-        added = next(
-            event
-            for event in reversed(self.survey.events[: change.id])
-            if isinstance(event, CodeAdded)
-            and isinstance(event.subject, CodeKey)
-            and event.subject.name == code.name
-        )
-        return CodeAdded(
-            actor=caller.actor,
-            subject=code,
-            location=added.location,
-            ref=added.ref,
-            paths=added.paths,
-            credentials=added.credentials,
-            pinned=added.pinned,
-            undoes=change.id,
-            reasoning=reasoning,
-        )
-
-    def _removed_uses(self, removal: int) -> list[FactRecord]:
-        """The uses a code base's removal, event ``removal``, contradicted right after it."""
-        after = itertools.takewhile(
-            lambda event: isinstance(event, FactContradicted) and event.actor == self.actor,
-            self.survey.events[removal:],
-        )
-        return [
-            self.state.facts[event.fact] for event in after if isinstance(event, FactContradicted)
-        ]
 
     def reject(self, caller: Caller, decision: int, request: Note) -> Written:
         """Reject a proposed decision."""
@@ -2170,8 +2130,8 @@ class Refine:
 
     def inquire(self, caller: Caller, request: Inquire) -> Written:
         """Ask an inquiry. It runs in the background; the log says how it ends."""
-        if request.inquiry is InquiryKind.SURVEY:
-            message = "only the session asks survey inquiries, in its judge pass"
+        if request.inquiry in {InquiryKind.SURVEY, InquiryKind.CONNECTIONS}:
+            message = f"only the session asks {request.inquiry} inquiries, in its judge pass"
             raise RefusedError(message)
         inquirer = self.inquirer
         if inquirer is None:
@@ -2190,6 +2150,7 @@ class Refine:
             rule=request.rule,
             where=request.where,
             parents=request.parents,
+            usage=request.usage,
         )
         with self._mutex:
             # Checked and charged under the session's lock, so two asks can't both slip under.
@@ -2219,212 +2180,6 @@ class Refine:
                 PreviewViewed(actor=caller.actor, subject=table, rules=rules, rows=rows)
             )
 
-    # Code bases
-
-    def _cache(self, name: str) -> Path:
-        """Where the bare clone of a code base at a git URL is kept between scans."""
-        return self.directory / "code" / f"{name}.git"
-
-    def _scan(self, name: str, where: coding.Where) -> tuple[coding.Snapshot, list[coding.Found]]:
-        """A code base's files at the revision its ref names now, and the SQL uses in them.
-
-        It reads git and the files outside the session's lock, so other
-        requests go on while it runs.
-        """
-        found = coding.snapshot(where, self._cache(name))
-        return found, coding.references(found.files, self.dialect)
-
-    def add_code(self, caller: Caller, request: AddCode) -> Written:
-        """Scan a code base at a git URL or a directory on the server, and add it with its uses."""
-        where = coding.Where(request.location, request.ref, request.paths, request.credentials)
-        with self._mutex:
-            self._writable()
-            rights.require(self.state, caller, None, Role.OWNER, "add a code base")
-            self._absent(request.name)
-            coding.check(where)
-        snapshot, found = self._scan(request.name, where)
-        with self._mutex:
-            self._absent(request.name)
-            key = CodeKey(request.name, snapshot.revision)
-            self._writable()
-            self._check_version(key, request.if_version)
-            added = self._append(
-                CodeAdded(
-                    actor=caller.actor,
-                    subject=key,
-                    location=request.location,
-                    ref=request.ref,
-                    paths=request.paths,
-                    credentials=request.credentials,
-                    pinned=snapshot.pinned,
-                    reasoning=request.reasoning,
-                )
-            )
-            uses = self._record_uses(caller, key, self._found(found), request.reasoning)
-            return Written(added, uses)
-
-    def _absent(self, name: str) -> None:
-        current = self.state.code.get(name)
-        if current is not None:
-            message = f"code base {name} is already in the survey, at {current}; rescan it instead"
-            raise RefusedError(message)
-
-    def _base(self, name: str) -> CodeKey:
-        record = self.state.bases.get(name)
-        if record is None:
-            message = f"{name} is not a code base in the survey"
-            raise NotFoundError(message)
-        return record.key
-
-    def rescan_code(self, caller: Caller, name: str, request: Note) -> Written | Rescanned:
-        """Scan a code base again at the newest commit its ref names, and move it there.
-
-        Uses the new revision still has stay; the code base's other uses no
-        longer hold and are contradicted, which flags decisions resting on
-        them stale. At the same revision, nothing is written.
-        """
-        with self._mutex:
-            self._writable()
-            rights.require(self.state, caller, None, Role.CONTRIBUTOR, "rescan a code base")
-            key = self._base(name)
-            added = self.state.bases[name].added
-            if added.location is None:
-                message = (
-                    f"code base {name} was added at a revision an agent read, with no location"
-                    " to scan; remove it and add it again by its git URL or path"
-                )
-                raise RefusedError(message)
-            where = coding.Where(added.location, added.ref, added.paths, added.credentials)
-        snapshot, found = self._scan(name, where)
-        with self._mutex:
-            current = self._base(name)
-            self._writable()
-            self._check_version(current, request.if_version)
-            if snapshot.revision == current.revision:
-                return Rescanned(current, self.version(current))
-            new = CodeKey(name, snapshot.revision)
-            moved = self._append(
-                CodeUpdated(
-                    actor=caller.actor,
-                    subject=new,
-                    previous=key.revision,
-                    reasoning=request.reasoning,
-                )
-            )
-            before = len(self.survey.events)
-            uses = self._found(found)
-            kept = self._retire(name, uses, f"code base {name} moved to {new.revision}")
-            fresh = [use for use in uses if (use[0], use[1].path, use[1].reference.use) not in kept]
-            self._record_uses(caller, new, fresh, request.reasoning)
-            return Written(moved, tuple(self.survey.events[before:]))
-
-    def remove_code(self, caller: Caller, name: str, request: Note) -> Written:
-        """Take a code base out of the survey: its uses no longer hold, and its clone goes."""
-        with self._mutex:
-            self._writable()
-            rights.require(self.state, caller, None, Role.OWNER, "remove a code base")
-            key = self._base(name)
-            self._check_version(key, request.if_version)
-            removed = self._append(
-                CodeRemoved(actor=caller.actor, subject=key, reasoning=request.reasoning)
-            )
-            before = len(self.survey.events)
-            self._retire(name, [], f"code base {name} left the survey")
-            coding.forget(self._cache(name))
-            return Written(removed, tuple(self.survey.events[before:]))
-
-    def record_code_uses(self, caller: Caller, request: RecordUses) -> Written:
-        """Record uses a driver found in a code base, at its current revision."""
-        code = request.subject
-        with self._mutex:
-            rights.require(self.state, caller, None, Role.CONTRIBUTOR, "record code uses")
-            current = self._base(code.name)
-            if current != code:
-                message = (
-                    f"code base {code.name} is at {current.revision}, not {code.revision}; record"
-                    " the uses you find at that revision"
-                )
-                raise RefusedError(message)
-            for use in request.uses:
-                if not self.state.takes_fact(use.subject, "code_use"):
-                    message = f"a code use is about a table, column or JSON path, not {use.subject}"
-                    raise RefusedError(message)
-            self._writable()
-            self._check_version(code, request.if_version)
-            facts = [
-                FactObserved(
-                    actor=caller.actor,
-                    subject=use.subject,
-                    fact=CodeUseFact(code=code, path=use.path, line=use.line, use=use.use),
-                    reasoning=request.reasoning,
-                )
-                for use in request.uses
-            ]
-            first, *rest = [self._append(fact) for fact in facts]
-            return Written(first, tuple(rest))
-
-    def _found(self, found: Sequence[coding.Found]) -> list[tuple[SubjectKey, coding.Found]]:
-        """Each use a scan found, on the survey's table or column, once each; others dropped."""
-        names = self._names()
-        seen: set[tuple[SubjectKey, str, int, CodeUse]] = set()
-        uses: list[tuple[SubjectKey, coding.Found]] = []
-        for item in found:
-            subject = names.subject(item.reference)
-            if subject is None:
-                continue
-            mark = (subject, item.path, item.line, item.reference.use)
-            if mark not in seen:
-                seen.add(mark)
-                uses.append((subject, item))
-        return uses
-
-    def _record_uses(
-        self,
-        caller: Caller,
-        code: CodeKey,
-        uses: Sequence[tuple[SubjectKey, coding.Found]],
-        reasoning: str,
-    ) -> tuple[Event, ...]:
-        return tuple(
-            self._append(
-                FactObserved(
-                    actor=caller.actor,
-                    subject=subject,
-                    fact=CodeUseFact(
-                        code=code, path=item.path, line=item.line, use=item.reference.use
-                    ),
-                    reasoning=reasoning,
-                )
-            )
-            for subject, item in uses
-        )
-
-    def _retire(
-        self, name: str, uses: Sequence[tuple[SubjectKey, coding.Found]], why: str
-    ) -> set[tuple[SubjectKey, str, CodeUse]]:
-        """Contradict the code base's live uses that ``uses`` doesn't hold; return those it does."""
-        again = {(subject, item.path, item.reference.use) for subject, item in uses}
-        kept: set[tuple[SubjectKey, str, CodeUse]] = set()
-        live: list[tuple[FactRecord, CodeUseFact]] = [
-            (record, fact)
-            for record in self.state.facts.values()
-            if isinstance(fact := record.fact, CodeUseFact)
-            and fact.code.name == name
-            and record.contradicted is None
-        ]
-        for record, fact in live:
-            mark = (record.subject, fact.path, fact.use)
-            if mark in again:
-                kept.add(mark)
-                continue
-            self._append(
-                FactContradicted(
-                    actor=self.actor, subject=record.subject, fact=record.id, reasoning=why
-                )
-            )
-            self._flag(record.id)
-        return kept
-
     def set_budget(self, caller: Caller, request: SetBudget) -> Written:
         """Set an actor's budget, or the default; a survey-wide write, so a person's."""
         event = BudgetSet(
@@ -2439,6 +2194,7 @@ class Refine:
         """Claim a subject for the caller, or renew their claim; see :mod:`.claims`."""
         with self._mutex:
             self._writable()
+            self._check_quotes(caller.actor, request.subject, request.note)
             key = self.state.resolve(request.subject)
             claim = self.claims.claim(caller.actor, key, request.note)
             self._notify()
@@ -2473,15 +2229,73 @@ class Refine:
         """Let an agent accept some kinds of decision, or lock, in some subjects; owners only."""
         with self._mutex:
             rights.require(self.state, caller, None, Role.OWNER, "grant agents rights")
+            self._check_rows_until(request.rows_until)
             event = AgentGranted(
                 actor=caller.actor,
                 agent=request.agent,
                 accept=request.accept,
                 lock=request.lock,
+                rows_until=request.rows_until,
                 within=request.within,
                 reasoning=request.reasoning,
             )
             return self._write(None, request.if_version, event)
+
+    def _check_rows_until(self, until: dt.datetime | None) -> None:
+        """Refuse a grant of real rows this session can't honour, or one that lasts too long."""
+        if until is None:
+            return
+        if not self.agent_rows:
+            raise RefusedError(NO_AGENT_ROWS)
+        now = dt.datetime.now(dt.UTC)
+        if not now < until <= now + ROWS_LAST:
+            message = f"an agent may read real rows for {ROWS_LAST.days} days at most, from now"
+            raise RefusedError(message)
+
+    def _may_read(self, caller: Caller, table: TableKey) -> int:
+        """The grant that lets ``caller`` read real rows of ``table`` now."""
+        now = dt.datetime.now(dt.UTC)
+        grant = self.state.authority.reading(caller.actor.id, table, now)
+        if caller.actor.kind is not ActorKind.AGENT or grant is None:
+            message = (
+                f"no owner lets {caller.actor.id} read real rows of {table} now; only an"
+                " owner can, in the Access area"
+            )
+            raise ForbiddenRowsError(message)
+        return grant.id
+
+    def reading_rows(self, caller: Caller, table: TableKey) -> TableKey:
+        """``table`` by its current name, if ``caller`` may read real rows of it, charged now."""
+        if not self.agent_rows:
+            raise ForbiddenRowsError(NO_AGENT_ROWS)
+        with self._mutex:
+            self._writable()
+            current = self.state.resolve(table)
+            found = current if isinstance(current, TableKey) else table
+            self._may_read(caller, found)
+            refused = self.ledger.over(caller.actor.id, self.budget_of(caller.actor.id))
+            if refused is not None:
+                raise refused
+            self.ledger.charge(caller.actor.id, Spend.INQUIRIES)
+            return found
+
+    def read_rows(
+        self, caller: Caller, table: TableKey, read: Answered, reported: ClientReport
+    ) -> Event:
+        """Record that ``caller`` is about to be sent real rows, if a grant still lets it."""
+        with self._mutex:
+            self._writable()
+            event = RowsRead(
+                actor=caller.actor,
+                subject=table,
+                columns=read.columns,
+                rows=read.rows,
+                grant=self._may_read(caller, table),
+                client_reported=reported,
+            )
+            written = self._append(event)
+            self.sent.add(read.quotes)
+            return written
 
     def revoke_grant(self, caller: Caller, grant: int, request: Note) -> Written:
         """Revoke a role or an agent's grant; owners only."""
@@ -2643,10 +2457,20 @@ class Refine:
             None if subject is None else self.state.resolve(subject), current, given, missed
         )
 
-    def _write(self, subject: SubjectKey | None, if_version: int, event: Event) -> Written:
+    def _write(
+        self,
+        subject: SubjectKey | None,
+        if_version: int,
+        event: Event,
+        submitted: BaseModel | None = None,
+    ) -> Written:
+        """Write what a caller asked for: ``event``, or ``submitted`` if that holds more."""
         with self._mutex:
             self._writable()
             self._check_version(subject, if_version)
+            if event.actor.kind is ActorKind.AGENT:
+                said = event if submitted is None else submitted
+                self._check_quotes(event.actor, event.subject, said.model_dump(mode="json"))
             before = len(self.survey.events)
             written = self._append(event)
             match written:
@@ -2674,6 +2498,33 @@ class Refine:
         if self.mode is not SessionMode.SURVEY and self._ranks(written):
             self._rank(written)
         return written
+
+    def _check_quotes(self, actor: Actor, subject: SubjectKey | None, said: JsonValue) -> None:
+        """Refuse what an agent asks to write when it quotes a value the session sent an agent.
+
+        A subject with no history yet is part of what it writes. What the
+        session writes itself isn't checked, such as an inquiry's answer.
+        """
+        if actor.kind is not ActorKind.AGENT:
+            return
+        new = subject is not None and self.state.subject(subject) is None
+        column = self.sent.quoted([said, str(subject)] if new else said, self._known_names)
+        if column is not None:
+            message = (
+                f"this quotes a value read from {column}; say what kind of value it is instead,"
+                " since the survey is shared"
+            )
+            raise RefusedError(message)
+
+    def _known_names(self) -> frozenset[str]:
+        """The names the survey holds: its tables, columns and actors, as texts spell them."""
+        found: set[str] = {event.actor.id for event in self.survey.events}
+        for key in self.state.subjects:
+            if isinstance(key, TableKey):
+                found |= {*key.parts, ".".join(key.parts)}
+            elif isinstance(key, ColumnKey):
+                found.add(key.column)
+        return frozenset(key_words(name) for name in found)
 
     def _ranks(self, event: Event) -> bool:
         """Whether ``event`` changes what the ranking of core tables reads."""
@@ -2798,7 +2649,8 @@ class Refine:
             reasoning=request.reasoning,
             evidence=request.evidence,
         )
-        return self._write(request.subject, request.if_version, event)
+        # The question quotes the lock's reasoning too, which isn't the caller's to answer for.
+        return self._write(request.subject, request.if_version, event, request)
 
     # Stale flags
 
@@ -2950,7 +2802,13 @@ class Refine:
             return
         what = f"{_in_words(choice)} ({record.named})"
         settles = [(subject, f"{event.actor.id} decided its {channel}: {what}")]
-        if isinstance(subject, ColumnKey) and isinstance(choice, HandlingChoice) and choice.rule:
+        # A shortened column's paths keep their personal data, so their questions stay open.
+        if (
+            isinstance(subject, ColumnKey)
+            and isinstance(choice, HandlingChoice)
+            and choice.rule is not None
+            and anonymizes(choice.rule)
+        ):
             whole = f"{event.actor.id} decided all of {subject}: {what}"
             settles += [
                 (key, whole)
@@ -3047,20 +2905,38 @@ class Refine:
         """
         rule, choice = policing.rule_of(policy)
         key, channel = found.subject, policing.channel_of(choice)
-        if policing.held(self.state, key, channel, rule) is not None:
-            return
-        try:
-            # A spec gives a column a rule or rules for its paths, never both.
-            self._check_nesting(key, choice.decides)
-        except RefusedError:
+        if policing.held(self.state, key, choice, rule) is not None:
             return
         actor = policy_actor(rule)
+        over = self._shortened_over(key, choice.decides)
+        if over is None:
+            try:
+                # A spec gives a column a rule or rules for its paths, never both.
+                self._check_nesting(key, choice.decides)
+            except RefusedError:
+                return
+        else:
+            # A cut keeps real text, so it never holds off a rule for a path inside it.
+            self._append(
+                DecisionSuperseded(
+                    actor=actor,
+                    subject=over.subject,
+                    decision=over.id,
+                    reasoning=(
+                        f"{rule} gives {key} a rule, and a column can't have both a rule for"
+                        " its paths and one that shortens it"
+                    ),
+                )
+            )
+            self._flag(over.id)
         rests_on = (policy.id, *found.grounds)
         current_id = self.state.current.get((key, channel))
         current = None if current_id is None else self.state.decisions[current_id]
+        decides = policing.decided(self.state, choice, current)
+        kept = "" if decides == choice.decides else "; it keeps the length the text was cut to"
         if (
             current is not None
-            and current.choice == choice.decides
+            and current.choice == decides
             and current.rests_on[:1] == (policy.id,)
             and not current.stale
         ):
@@ -3083,10 +2959,10 @@ class Refine:
                 DecisionProposed(
                     actor=actor,
                     subject=key,
-                    choice=choice.decides,
+                    choice=decides,
                     rests_on=rests_on,
                     evidence=(EventEvidence(event=policy.id),),
-                    reasoning=choice.statement,
+                    reasoning=choice.statement + kept,
                 )
             ).seq
         )
@@ -3112,6 +2988,15 @@ class Refine:
                 ),
             )
         )
+
+    def _shortened_over(self, key: SubjectKey, choice: Choice) -> DecisionRecord | None:
+        """The cut on a JSON path's whole column that a policy's rule for the path replaces."""
+        if not isinstance(key, PathKey) or not protects(choice):
+            return None
+        whole = self.state.decision(key.column, Channel.HANDLING)
+        if whole is None or not shortening(whole.choice) or whole.binds(choice):
+            return None
+        return whole
 
     # Inquiries
 

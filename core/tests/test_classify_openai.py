@@ -128,7 +128,7 @@ def test_the_judge_sends_the_schema_and_rows_and_keeps_kinds() -> None:
     (sent,) = llm.bodies
     body = json.loads(sent)
     assert (body["model"], body["temperature"]) == (MODEL, 0)
-    assert body["max_completion_tokens"] == 512 + 128 * 4  # three columns and one JSON path
+    assert body["max_completion_tokens"] == 512 + 192 * 4  # three columns and one JSON path
     question = json.loads(body["messages"][1]["content"])
     assert question["table"] == "crm.contacts"
     assert question["primary_key"] == ["id"]
@@ -148,8 +148,19 @@ def test_the_judge_sends_the_schema_and_rows_and_keeps_kinds() -> None:
     # Each verdict gives one sentence of reason, which the prompt forbids from quoting the rows.
     assert "reason" in item["required"]
     assert item["properties"]["reason"]["maxLength"] == REASON_LENGTH
-    assert "never quote a value from the rows" in body["messages"][0]["content"]
+    assert "never quote\n   a value from the rows" in body["messages"][0]["content"]
     assert llm.keys == ["Bearer sk-test"]
+
+
+def test_the_answer_says_whether_the_table_is_a_log() -> None:
+    assert _judge(Llm()).judge(BRIEF, ROWS, {}).log is None
+
+    llm = Llm(answer=lambda _: {"log": True, "columns": []})
+    assert _judge(llm).judge(BRIEF, ROWS, {}).log is True
+    schema = json.loads(llm.bodies[0])["response_format"]["json_schema"]["schema"]
+    # The table's purpose comes first, so the model says it before it answers.
+    assert list(schema["properties"]) == ["table", "log", "columns"]
+    assert "log" in schema["required"]
 
 
 def test_the_question_carries_column_notes_when_there_are_any() -> None:

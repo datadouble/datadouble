@@ -14,7 +14,10 @@ from pydantic import JsonValue
 from pymongo import MongoClient
 
 from datadouble.names import ColumnName, ColumnRef, TableName
+from datadouble.spec import ExpressionRule
 from datadouble_conformance.engine import (
+    GONE,
+    PAST,
     EngineConformance,
     EngineHarness,
     ScratchSource,
@@ -120,12 +123,19 @@ class MongoScratch:
     def add_column(self, column: str) -> None:
         """Give an item a new field."""
         with self.client() as client:
-            client[self.database]["items"].insert_one({"_id": -1, "id": -1, column: "x"})
+            client[self.database]["items"].update_one(
+                {"_id": -1}, {"$set": {"id": -1, column: "x"}}, upsert=True
+            )
 
     def insert(self, item_id: int) -> None:
         """Insert an item."""
         with self.client() as client:
             client[self.database]["items"].insert_one({"_id": item_id, "id": item_id})
+
+    def write(self, item_id: int, texts: Mapping[str, str]) -> None:
+        """Insert an item with text fields."""
+        with self.client() as client:
+            client[self.database]["items"].insert_one({"_id": item_id, "id": item_id, **texts})
 
 
 @contextmanager
@@ -152,6 +162,7 @@ def harness() -> EngineHarness:
         sample_column=ColumnRef(table=TableName.of("cinema", "users"), column=ColumnName("email")),
         scratch=scratch,
         runtime=runtime_for_tests(),
+        relabel=ExpressionRule(expression=f'"{GONE}"', where=f'{{"body": {{"$regex": "{PAST}"}}}}'),
         typed_columns=(
             ColumnRef(table=TableName.of("cinema", "comments"), column=ColumnName("posted")),
         ),

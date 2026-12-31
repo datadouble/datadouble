@@ -33,7 +33,7 @@ A complete spec, which describes one pipeline.
 | `case_sensitive` | boolean | `false` | Whether table and column names match case-sensitively. |
 | `strict` | [Strict](#strict) | see type | How strict mode treats differences from the catalog lock, as a mapping of levels per kind. `data` takes `off`, `tables` or `columns`. `functions`, `views`, `triggers`, `types`, `sequences` and `events` take `off`, `warn` or `fail`. Kinds left out take their defaults. |
 | `subset` | [Subset](#subset) | see type | Which rows to copy: seeds, the references to follow, and what to do with the references not followed. |
-| `anonymize` | map of map of [Rule](#rule) |  | Anonymization rules, by table and then by column. Each rule uses one strategy: `faker`, `hash`, `null`, `format_preserving`, `fixed`, `expression`, `scrub` or `paths`. |
+| `anonymize` | map of map of [Rule](#rule) |  | Rules, by table and then by column. Each rule uses one strategy: `faker`, `hash`, `null`, `format_preserving`, `fixed`, `expression`, `scrub` or `paths`, which anonymize, or `shorten`, which only makes the copy smaller. |
 | `transform` | [Transform](#transform) | see type | How `transform` applies the anonymization rules: the rows each statement changes at most, as `chunk_rows`. |
 | `hooks` | [Hooks](#hooks) | see type | Native scripts run before load and after transform. |
 | `files` | [Files](#files) |  | A file tree copied with the rows, as a second source. |
@@ -546,7 +546,7 @@ With `keep_older_servers` false, a line also loses every generation that an olde
 
 ### Rule
 
-One column's anonymization rule. It names exactly one strategy: `faker`, `hash`, `null`, `format_preserving`, `fixed`, `expression`, `scrub` or `paths`.
+One column's rule. It names exactly one strategy: `faker`, `hash`, `null`, `format_preserving`, `fixed`, `expression`, `scrub`, `paths` or `shorten`. All of them anonymize except `shorten`, which keeps the start of the real text. `scrub` can have a `shorten` beside it.
 
 ### ScrubKind
 
@@ -558,12 +558,13 @@ One of `email` or `phone_number` or `credit_card` or `national_id` or `person` o
 
 Replace the personal data found inside text, and keep the rest of it.
 
-Patterns find emails, phone numbers, card numbers and national IDs. A span model, from the machine's model list, finds people's names and addresses, and runs only when the rule lists `person` or `address`. Each value found gets the fake its faker kind gives the same value in a column of its own, from the locale pack whose format it has. Emails are found as the PII scan finds them. Text that comes out longer than its column holds is cut to fit, keeping its start and ending before any fake the cut would split.
+Patterns find emails, phone numbers, card numbers and national IDs. A span model, from the machine's model list, finds people's names and addresses, and runs only when the rule lists `person` or `address`. Each value found gets the fake its faker kind gives the same value in a column of its own, from the locale pack whose format it has. Emails are found as the PII scan finds them. Text that comes out longer than its column holds is cut to fit, keeping its start and ending before any fake the cut would split. With `shorten` beside it, the rule also makes the copy smaller.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `scrub` (required) | list of [ScrubKind](#scrubkind) |  | What to find and replace: any of `email`, `phone_number`, `credit_card`, `national_id`, `person` and `address`. Phone numbers are found in the formats of every pack in `verify.pii_scan.locales`. Card numbers and national IDs are found with the PII scan's own detectors for those packs. Each of those gets a fake from the pack whose format it has. `person` and `address` are found by a span model and get fictional names and street addresses from the first pack. The model reads about 6,000 characters a second on a CPU, so list them only for columns that hold names or addresses. |
 | `model` | string |  | The name of the model, in the machine's model list, that finds `person` and `address`. By default the one `survey.model` names, or else the list's first entry. It must be a span model, such as one of kind `builtin`. A name the machine doesn't list fails the plan; Datadouble never falls back to another model. Only a rule that lists `person` or `address` can name one. |
+| `shorten` | [ShortenOptions](#shortenoptions) |  | How many characters of the scrubbed text to keep, as `characters`. The whole text is scrubbed before it is cut, so a cut never hides personal data from `scrub`. It ends before any fake it would split, and before personal data of a kind `scrub` doesn't list. Without it, the whole text stays. |
 
 ### SecretRef
 
@@ -593,6 +594,26 @@ Each kind lists globs matched from the right, part by part. A pattern may leave 
 | `types` | list of string |  | User-defined types. |
 | `sequences` | list of string |  | Sequences. |
 | `events` | list of string |  | Scheduled events. |
+
+### ShortenOptions
+
+How much of a text to keep.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `characters` (required) | integer |  | How many characters to keep from the start of each value, such as `500`. They are characters, not bytes, so a cut never splits one. Each is a Unicode code point, so a cut can part a letter from its combining accent, or the emoji joined to make one. |
+
+### ShortenRule
+
+Keep the start of long text and drop the rest.
+
+It makes a copy smaller, and **it doesn't anonymize**: the text it keeps is real. Strict mode, the PII scan and the survey treat the column as one with no anonymization rule. If the text can hold personal data, use `scrub` with `shorten` beside it instead.
+
+It applies to text columns. A `json` column can't take it, since a document cut short is not JSON. Neither can a column in a unique index, or the members of a Redis set, since two values can start the same. The cut comes after every other rule on the table, so an `expression` reads the whole text.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `shorten` (required) | [ShortenOptions](#shortenoptions) |  | How much to keep. |
 
 ### Signing
 

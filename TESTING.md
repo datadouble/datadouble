@@ -8,7 +8,7 @@ How Datadouble is checked, locally and in CI. Every pull request must pass
 - [uv](https://docs.astral.sh/uv/) (it installs Python and every tool)
 - Docker Engine with the Compose and Buildx plugins
 - GNU `make`
-- [Node.js](https://nodejs.org/) 20.19 or later, for `make test-js` (no npm)
+- [Node.js](https://nodejs.org/) 22.18 or later with npm, for `make page` and `make test-js`
 - [actionlint](https://github.com/rhysd/actionlint), for `make lint-workflows`
 - [act](https://github.com/nektos/act), for `make test-ci SYSTEM=github-actions`
 
@@ -16,13 +16,14 @@ How Datadouble is checked, locally and in CI. Every pull request must pass
 
 | Command | What it runs | Where |
 |---|---|---|
-| `make check` | Everything below except the integration suite and the docs | Host |
+| `make check` | Everything below except the browser test, the integration suite and the docs | Host |
 | `make lint` | `ruff format --check`, `ruff check`, `scripts/check_source.py` (copyright and SPDX headers, suppression reasons and budget), `scripts/format_yaml.py --check` (YAML mappings in block style, decision 137) and `scripts/reference.py check` (the generated references are current) | Host |
 | `make lint-workflows` | `actionlint` and `zizmor` over `.github/workflows`, `scripts/check_workflows.py` (every job sets `timeout-minutes`), `actionlint` over the workflows the GitHub Actions adapter writes (its golden files), and `scripts/nightly.py check` (the nightly run's generated workflows are current) | Host |
 | `make typecheck` | `mypy --strict` and `pyright` in strict mode | Host |
 | `make test` | Unit tests, with the 100% branch coverage gate on the core, the CI/CD adapters and scripts | Host |
-| `make test-js` | The refine session's web view: its pure JavaScript modules, with Node's built-in test runner and no packages, including a 5,000-column survey that must build and show fast | Host |
-| `make test-js-coverage` | The same tests, writing their coverage to `lcov.info` for SonarQube Cloud, which leaves out `app.js`, the page wiring with no unit tests | Host, and CI's `sonar` job |
+| `make page` | Builds the refine session's web view from `core/ui` into the Python package, which a session on a checkout needs | Host |
+| `make test-js` | Builds the web view, lints it with ESLint, type-checks it, and runs the tests of its logic with Vitest, including a 5,000-column survey that must build and show fast | Host |
+| `make test-page` | Opens every part of the built web view in a browser, on a refine session over an invented shop, and fails on an error or on anything the page's security policy blocks | Host and containers |
 | `make test-integration` | The whole suite, integration and conformance tests included: every integration group in turn, then their combined coverage with the 100% gate on every package | Containers |
 | `make test-group GROUP=<name>` | One integration group, as its CI job runs it (`DOCKER=host` uses the host's Docker daemon) | Containers |
 | `make test-k8s`, `make test-btrfs` | The Kubernetes and btrfs adapters against k3s and a real btrfs filesystem (privileged) | Containers |

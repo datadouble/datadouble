@@ -103,8 +103,10 @@ from datadouble.spec import (
     ImageFormat,
     PathsRule,
     ScrubRule,
+    ShortenRule,
     Spec,
     Strict,
+    anonymizes,
 )
 from datadouble.storage import Store
 from datadouble.subset import (
@@ -231,7 +233,15 @@ _MANIFEST = "manifest.json"
 _PATHS = "paths.json"
 """The extract's file of the values of ``files.paths_from`` for the chosen rows."""
 _PATH_LIST: TypeAdapter[list[str]] = TypeAdapter(list[str])
-_VALUE_RULES = (FakerRule, HashRule, FormatPreservingRule, FixedRule, ScrubRule, PathsRule)
+_VALUE_RULES = (
+    FakerRule,
+    HashRule,
+    FormatPreservingRule,
+    FixedRule,
+    ScrubRule,
+    PathsRule,
+    ShortenRule,
+)
 
 
 def fingerprint(value: object) -> str:
@@ -274,7 +284,8 @@ def value_mapper(anonymizer: Anonymizer, cut: dict[ColumnRef, int] | None = None
     """Replacements for value rules; other rules are applied by the engine.
 
     Replacements are cut to fit their column's limit, and ``cut`` counts, by
-    column, the values that were.
+    column, the values that were, the last time a column was asked about: a
+    ``scrub`` rule that shortens is asked for the whole text first.
     """
 
     def mapper(rule: PlannedRule, values: Iterable[str]) -> dict[str, str]:
@@ -290,8 +301,8 @@ def value_mapper(anonymizer: Anonymizer, cut: dict[ColumnRef, int] | None = None
         except AnonymizeError as error:
             message = f"{rule.column}: {error}"
             raise AnonymizeError(message) from None
-        if found.cut and cut is not None:
-            cut[rule.column] = cut.get(rule.column, 0) + found.cut
+        if cut is not None:
+            cut[rule.column] = found.cut
         return found.values
 
     return mapper
@@ -866,9 +877,15 @@ class Run:
             )
             return {
                 "counts": _counts(counts),
-                "rules": {str(r.column): fingerprint(r.rule) for r in rules},
+                "rules": {str(r.column): fingerprint(r.rule) for r in rules if anonymizes(r.rule)},
+                # Apart from the rules, so nobody takes a shortened column for an anonymized one.
+                "shortened": {
+                    str(r.column): r.rule.shorten.characters
+                    for r in rules
+                    if isinstance(r.rule, ShortenRule)
+                },
                 "rewrites": [str(c) for c in planned.rewrites if c.table in members],
-                "cut": {str(column): count for column, count in cut.items()},
+                "cut": {str(column): count for column, count in cut.items() if count},
             }
 
         manifest = self._stage(Stage.TRANSFORM, group.name, inputs, work)

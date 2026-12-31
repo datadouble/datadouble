@@ -113,7 +113,7 @@ the reviewed survey and specs into your repository.
 [Writing a spec with survey and refine](docs/using/survey-and-refine.md)
 walks through it from nothing to a built image.
 
-![The refine web view on an invented online shop, its regions numbered: header, tabs, toolbar, the tree of tables and columns with a status on each row, the detail pane and the assistant](docs/assets/refine/regions.png)
+![The refine web view on an invented online shop, its regions numbered: the areas, the tree of tables and columns, the tabs, a table's rules, the review panel, the tools and the status bar](docs/assets/refine/regions.png)
 
 ## AI-assisted surveys
 
@@ -125,7 +125,7 @@ companies from one that holds people.
 
 `datadouble survey` can hand that search to a generative model inside your
 privacy boundary, such as a Llama or Qwen model behind an OpenAI-compatible
-API. The survey shows it each table's schema and a sample spread across the
+API, or a Claude model your data agreements cover. The survey shows it each table's schema and a sample spread across the
 table, and the model says which columns hold personal data, of what kind,
 and how sure it is. The survey turns that into first decisions, each one
 unreviewed until a person accepts it. A reviewer checks a judged list

@@ -7,6 +7,7 @@ import time
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TypedDict
 
 import pytest
@@ -41,6 +42,7 @@ from datadouble.survey.model import (
     InquiryKind,
     InquiryOutcome,
     Method,
+    ReferenceFact,
     ShapeFact,
     StructureFact,
     VerdictFact,
@@ -104,6 +106,7 @@ class Setup:
             self.refine, source, entry=entry, options=options, log=self.notes.append
         )
         found.backoff = (0.01, 0.02)
+        found.quiet = judging.Quiet(0)
         self.refine.background = found
         return found
 
@@ -156,6 +159,8 @@ class Report(TypedDict):
     failed: int
     columns: int
     columns_judged: int
+    references: int
+    references_found: int
     model: str | None
     skipped: int
     errors: list[str]
@@ -178,7 +183,7 @@ def ended(refine: Refine) -> dict[str, InquiryOutcome]:
 
 
 def test_a_new_survey_has_a_judge_pass(setup: Setup) -> None:
-    assert judging.wanted(setup.refine.state)
+    assert judging.wanted(setup.refine.state, case_sensitive=True)
 
 
 def test_the_pass_judges_each_kept_table_and_proposes_on_top(setup: Setup) -> None:
@@ -191,6 +196,8 @@ def test_the_pass_judges_each_kept_table_and_proposes_on_top(setup: Setup) -> No
         "failed": 0,
         "columns": 0,
         "columns_judged": 0,
+        "references": 0,
+        "references_found": 0,
         "model": "llm",
         "skipped": 0,
         "errors": [],
@@ -269,6 +276,57 @@ def test_tables_already_judged_are_skipped_and_a_finished_pass_does_nothing(
         assert again.refine.state.seq == seq
     finally:
         again.refine.stop()
+
+
+def references(refine: Refine) -> list[tuple[str, str, bool]]:
+    return [
+        (str(e.subject), str(e.fact.parent), e.fact.declared)
+        for e in refine.survey.events
+        if isinstance(e, FactObserved) and isinstance(e.fact, ReferenceFact)
+    ]
+
+
+def test_the_pass_records_the_foreign_keys_the_source_declares(setup: Setup) -> None:
+    assert references(setup.refine) == []
+    run(setup.judge_pass(None))
+    assert ("crm.activities.id", "crm.contacts.id", True) in references(setup.refine)
+    assert any("foreign keys the source declares" in note for note in setup.notes)
+
+
+def test_a_survey_judged_before_it_recorded_foreign_keys_gets_them_once(
+    tmp_path: Path, specs: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def nothing(*_: object) -> None:
+        pass
+
+    state = tmp_path / "state"
+    with monkeypatch.context() as older:
+        older.setattr(judging.JudgePass, "_record_declared", nothing)
+        first = start(state, specs, engine_of())
+        run(first.judge_pass(None))
+        assert not any(declared for _, _, declared in references(first.refine))
+        first.refine.stop()
+    found: list[list[tuple[str, str, bool]]] = []
+    for _ in range(2):
+        again = start(state, specs, engine_of())
+        try:
+            run(again.judge_pass(None))
+            found.append(references(again.refine))
+        finally:
+            again.refine.stop()
+    assert found[0]
+    assert found[1] == found[0]
+
+
+def test_a_session_that_closes_first_records_no_foreign_keys(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def closing(*_: object, **__: object) -> None:
+        raise ClosedError
+
+    monkeypatch.setattr(setup.refine, "record", closing)
+    run(setup.judge_pass(None))
+    assert references(setup.refine) == []
 
 
 def test_a_failed_table_is_tried_again_on_the_next_start(tmp_path: Path, specs: Path) -> None:
@@ -371,7 +429,11 @@ def test_a_table_whose_own_calls_fail_ends_after_three_tries(setup: Setup) -> No
     assert judge.failed == ["crm.contacts"] * 3
     assert report["judged"] == report["tables"] - 1
     # The inquiry it began on its first turn is the one that ends.
-    contacts_inquiries = [r for r in setup.refine.state.inquiries.values() if r.subject == CONTACTS]
+    contacts_inquiries = [
+        r
+        for r in setup.refine.state.inquiries.values()
+        if r.subject == CONTACTS and r.kind is InquiryKind.SURVEY
+    ]
     assert [r.outcome for r in contacts_inquiries] == [InquiryOutcome.FAILED]
 
 
@@ -388,6 +450,24 @@ def test_a_pass_waiting_for_the_judge_says_so_and_stops_with_the_session(setup: 
     thread.join(timeout=10)
     assert not thread.is_alive()
     assert REPORT.validate_python(judge_pass.report())["state"] == "stopped"
+
+
+def test_a_turn_waiting_for_the_judge_ends_when_the_session_stops(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The test above may stop the session before any turn waits. This one stops it during a wait.
+    waited: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        waited.append(seconds)
+        setup.refine.stop()
+
+    monkeypatch.setattr(judging, "time", SimpleNamespace(monotonic=time.monotonic, sleep=sleep))
+    judge = Outage(answers=ANSWERS, failures=1_000_000)
+    judge_pass = setup.judge_pass(judge, ModelEntry(name="llm", kind="judge", model="m"))
+    judge_pass.backoff = (30.0,)
+    assert run(judge_pass)["state"] == "stopped"
+    assert waited
 
 
 def test_without_a_judge_the_detectors_still_run(setup: Setup) -> None:
@@ -476,11 +556,11 @@ def test_several_tables_are_judged_at_once_leaving_a_slot_for_people(setup: Setu
     assert judge.peak == ENTRY.concurrency - 1
 
 
-def test_a_survey_with_no_adopted_specs_has_no_pass(tmp_path: Path, specs: Path) -> None:
-    plain = Options(owner="ana", pipeline=SpecName("crm"), table_parts=2, specs=specs)
+def test_a_survey_with_no_tables_has_no_pass(tmp_path: Path) -> None:
+    plain = Options(owner="ana", pipeline=SpecName("crm"), table_parts=2)
     refine = Refine.start(tmp_path / "state", plain, None)
     try:
-        assert not judging.wanted(refine.state)
+        assert not judging.wanted(refine.state, case_sensitive=True)
     finally:
         refine.stop()
 
@@ -595,7 +675,9 @@ def test_a_table_cut_off_while_writing_its_answer_writes_no_fact_twice(
         answered = [
             e
             for e in again.refine.survey.events
-            if isinstance(e, InquiryEnded) and e.outcome is InquiryOutcome.ANSWERED
+            if isinstance(e, InquiryEnded)
+            and e.outcome is InquiryOutcome.ANSWERED
+            and again.refine.state.inquiries[e.inquiry].kind is InquiryKind.SURVEY
         ]
         assert answered
         assert all(not e.facts for e in answered)

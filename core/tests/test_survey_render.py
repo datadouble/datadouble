@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from pydantic import JsonValue
+from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from datadouble.locales import Detector
 from datadouble.names import ColumnName, SpecName
@@ -25,6 +25,8 @@ from datadouble.spec import (
     NullRule,
     ScrubKind,
     ScrubRule,
+    ShortenOptions,
+    ShortenRule,
     Spec,
     read_spec,
 )
@@ -46,6 +48,7 @@ from datadouble.survey.model import (
     HandlingChoice,
     Method,
     QuestionAsked,
+    RelationParent,
     RelationsChoice,
     ScanEvidence,
     SessionMode,
@@ -447,7 +450,10 @@ def test_a_column_rule_and_a_path_rule_inside_it_conflict(survey: Survey) -> Non
     decide(survey, PHONE, HASHED)
     with pytest.raises(
         RenderError,
-        match=r"all of crm\.leads\.payload, and the handling decision on crm\.leads\.payload:",
+        match=(
+            r"gives all of crm\.leads\.payload a rule,"
+            r" and the handling decision on crm\.leads\.payload:"
+        ),
     ):
         render(survey.state)
 
@@ -1492,6 +1498,50 @@ def test_which_virtual_fks_a_survey_holds(
         assert found[0] == OWNER_ID
 
 
+def test_a_polymorphic_column_refers_to_several_tables(survey: Survey) -> None:
+    sized(survey)
+    subject = ColumnKey(TableKey(("crm", "notes")), ColumnName("subject_id"))
+    lead = RelationParent(parent=ColumnKey(LEADS, ColumnName("id")), when="subject_type = 'Lead'")
+    user = RelationParent(parent=USER_ID, when="subject_type = 'User'")
+    choice = RelationsChoice(parents=(user, lead))
+    assert choice == RelationsChoice(parents=(lead, user))
+    decide(survey, subject, choice, "the note model's polymorphic subject")
+    text = render(survey.state)[CRM_QA].text()
+    assert yaml.safe_load(text)["subset"]["virtual_fks"] == {
+        "crm.notes.subject_id -> crm.leads.id": {"when": "subject_type = 'Lead'"},
+        "crm.notes.subject_id -> crm.users.id": {"when": "subject_type = 'User'"},
+    }
+    # The rendered spec reads back as the same decision, so drift finds nothing.
+    assert [e for e in drift(survey.state, {"crm-qa.yml": text}) if e.subject == subject] == []
+    # One parent for every row and another for some can't both be right.
+    unclear = text.replace("crm.users.id:\n      when: subject_type = 'User'", "crm.users.id: {}")
+    assert unclear != text
+    (asked,) = [e for e in drift(survey.state, {"crm-qa.yml": unclear}) if e.subject == subject]
+    assert isinstance(asked, QuestionAsked)
+    assert "refers to several columns" in asked.question
+
+
+@pytest.mark.parametrize(
+    ("given", "message"),
+    [
+        ({"parent": "a.b", "parents": [("a.b", "1"), ("a.c", "2")]}, "not both"),
+        ({"parents": [("a.b", "1")]}, "two or more"),
+        ({"parents": [("a.b", "1"), ("a.b", "2")]}, "names a column twice"),
+    ],
+)
+def test_several_parents_are_each_named_once(given: dict[str, object], message: str) -> None:
+    named = TypeAdapter(list[tuple[str, str]]).validate_python(given["parents"])
+    parents = [{"parent": parent, "when": when} for parent, when in named]
+    with pytest.raises(ValidationError, match=message):
+        RelationsChoice.model_validate_json(json.dumps({**given, "parents": parents}))
+
+
+def test_a_choice_with_one_parent_is_written_as_it_always_was() -> None:
+    one = RelationsChoice(parent=USER_ID)
+    assert "parents" not in one.model_dump(mode="json")
+    assert "parents" not in json.loads(one.model_dump_json(exclude_none=True))
+
+
 def test_written_virtual_fks_wait_while_a_proposal_is_open(survey: Survey) -> None:
     sized(survey)
     decide(survey, OWNER_ID, RelationsChoice(parent=USER_ID))
@@ -1637,3 +1687,28 @@ def test_an_empty_survey_takes_a_spec_with_nothing_to_say(tmp_path: Path) -> Non
     assert [(str(event.subject), type(event)) for event in events] == [
         ("size/qa", DecisionProposed)
     ]
+
+
+def test_a_cut_renders_as_it_was_chosen_and_drift_reads_it_back(survey: Survey) -> None:
+    sized(survey)
+    cut = ShortenRule(shorten=ShortenOptions(characters=80))
+    decide(survey, EMAIL, HandlingChoice(method=Method.SHORTEN, rule=cut))
+    both = ScrubRule(scrub=(ScrubKind.EMAIL,), shorten=ShortenOptions(characters=80))
+    decide(survey, NOTES, HandlingChoice(method=Method.SCRUB, rule=both))
+    files = {f"{name}.yml": spec.text(None) for name, spec in render(survey.state).items()}
+    (text,) = [each for each in files.values() if "shorten" in each]
+    rules = yaml.safe_load(text)["anonymize"]["crm.contacts"]
+    assert rules["email"] == {"shorten": {"characters": 80}}
+    assert rules["notes"] == {"scrub": ["email"], "shorten": {"characters": 80}}
+    assert drift(survey.state, files) == []
+
+
+def test_drift_says_a_cut_beside_an_allow_entry_shortens(survey: Survey) -> None:
+    spec = (
+        "name: crm-qa\nanonymize:\n  crm.contacts:\n    email:\n      shorten:\n"
+        "        characters: 80\nverify:\n  pii_scan:\n    allow:\n"
+        '      crm.contacts.email:\n        email: ["%"]\n'
+    )
+    asked = [e for e in drift(survey.state, {"crm-qa.yml": spec}) if isinstance(e, QuestionAsked)]
+    (question,) = asked
+    assert question.question.startswith("crm-qa.yml shortens crm.contacts.email and also allows")

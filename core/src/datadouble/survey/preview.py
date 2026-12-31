@@ -54,12 +54,14 @@ from datadouble.spec import (
     ExpressionRule,
     FakerKind,
     FakerRule,
+    FixedRule,
     FormatPreservingRule,
     HashRule,
     Locale,
     NullRule,
     PathRule,
     PathsRule,
+    ShortenRule,
 )
 from datadouble.survey.inquiries import (
     InquiryError,
@@ -87,7 +89,12 @@ from datadouble.survey.profiling import (
     json_key,
 )
 from datadouble.survey.profiling import value_class as class_of
-from datadouble.survey.session import NoSourceError, NotFoundError, Refine
+from datadouble.survey.session import (
+    NoSourceError,
+    NotFoundError,
+    Refine,
+    SourceUnreachableError,
+)
 from datadouble.survey.state import RefusedError, State
 
 PAGE = 5
@@ -399,9 +406,9 @@ _WHOLE = (FakerRule, HashRule, NullRule)
 """Rules that replace a whole value with one made from it: a synthetic preview runs
 them on the real value, as a build does, since nothing of it is left."""
 
-_MADE = (*_WHOLE, FormatPreservingRule)
+_MADE = (*_WHOLE, FixedRule, FormatPreservingRule)
 """Rules whose output holds nothing of what they read. Others leave some of a stand-in in
-place (``scrub``, ``paths``), or all of it (no rule), so their cells are marked."""
+place (``scrub``, ``paths``, ``shorten``), or all of it (no rule), so their cells are marked."""
 
 
 def _handling(choices: Mapping[SubjectKey, HandlingChoice], column: ColumnKey) -> Handling:
@@ -419,7 +426,7 @@ def _handling(choices: Mapping[SubjectKey, HandlingChoice], column: ColumnKey) -
         if isinstance(subject, PathKey)
         and subject.column == column
         and choice.rule is not None
-        and not isinstance(choice.rule, ExpressionRule)
+        and not isinstance(choice.rule, ExpressionRule | ShortenRule)
     }
     if paths:
         return Handling("paths", PathsRule(paths=paths))
@@ -670,14 +677,15 @@ class Previews:
                     raise NotFoundError(message)
                 self._samples.move_to_end(found.id)
                 return found
-        taken = self._take(request.table)
+        taken = self.take(request.table)
         with self._lock:
             self._samples[taken.id] = taken
             while len(self._samples) > KEPT:
                 self._samples.popitem(last=False)
         return taken
 
-    def _take(self, table: TableKey) -> _Sample:
+    def take(self, table: TableKey) -> _Sample:
+        """A new sample of a table's rows, which nothing keeps."""
         inquirer = self.refine.inquirer
         if inquirer is None:
             message = (
@@ -707,6 +715,11 @@ class Previews:
                 )
         except InquiryError as error:
             raise RefusedError(str(error)) from None
+        except EngineError:
+            # Sampling is caught above, so this is connecting or reading the catalog. The
+            # engine's message can name the host.
+            message = f"the source that holds {table} can't be reached"
+            raise SourceUnreachableError(message) from None
 
 
 def _table(inside: Inside, key: TableKey) -> Table:

@@ -25,6 +25,7 @@ from datadouble.engine import (
     SampleRow,
     SourceSession,
     TableStats,
+    Typed,
     utc,
 )
 from datadouble.names import ColumnName, TableName
@@ -309,8 +310,15 @@ class ScriptedProfile:
         return self.script.newest.get(table)
 
     def matched(
-        self, child: TableName, column: ColumnName, parent: TableName, key: ColumnName, rows: int
+        self,
+        child: TableName,
+        column: ColumnName | Typed,
+        parent: TableName,
+        key: ColumnName,
+        rows: int,
     ) -> tuple[int, int] | None:
+        named = f"{column.column} {column.value}" if isinstance(column, Typed) else column
+        self.script.asked.append(f"match {child}.{named} {parent}")
         answer = self.script.matched.get((child, parent), (0, 0))
         if answer == "slow":
             slow("matching")
@@ -319,6 +327,9 @@ class ScriptedProfile:
 
     def since(self, column: ColumnName, days: int) -> str:
         return f"{column} >= :as_of - {days}d"
+
+    def equals(self, typed: Typed) -> str:
+        return f"{typed.type} = '{typed.value}'"
 
 
 @dataclass

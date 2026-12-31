@@ -55,7 +55,7 @@ from datadouble.engine import (
 from datadouble.files import copy_tree, move_tree
 from datadouble.names import ColumnRef, TableName
 from datadouble.planner import Fixup, Plan, PlannedGroup, PlannedRule
-from datadouble.spec import ExpressionRule, Hook, ImageFormat, NullRule
+from datadouble.spec import ExpressionRule, Hook, ImageFormat, NullRule, ShortenRule
 from datadouble.subset import AllRows, Edge, EdgeMode
 from datadouble_mssql.errors import database_error
 from datadouble_mssql.introspect import Physical, introspect
@@ -102,6 +102,9 @@ _EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
 _EXACT = "Latin1_General_100_BIN2"
 """Compares text by code point, so values a case-insensitive database treats as
 equal stay distinct."""
+_WHOLE_CHARACTERS = "Latin1_General_100_CI_AS_SC"
+"""Counts a character outside the basic plane, such as an emoji, as one, so
+``LEFT`` never splits its surrogate pair. Other collations count two."""
 
 
 class DatabaseInfo(BaseModel):
@@ -533,6 +536,16 @@ class _Anonymizer:
                     if where:
                         value = compose("CASE WHEN ({}) THEN {} ELSE {} END", where, value, column)
                     assignments.append(compose("{} = {}", column, value))
+                case ShortenRule(shorten=options):
+                    assignments.append(
+                        compose(
+                            "{} = LEFT({} COLLATE {}, {})",
+                            column,
+                            as_text(column, system_type),
+                            _WHOLE_CHARACTERS,
+                            str(options.characters),
+                        )
+                    )
                 case _:
                     mapped = quote(f"m{number}")
                     temporary = quote(f"#dd_map_{position}_{number}")

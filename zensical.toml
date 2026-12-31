@@ -52,6 +52,7 @@ nav = [
     { "Jailer compatibility" = "jailer.md" },
     { "CI/CD integration" = "ci-cd.md" },
     { "Agent skills" = "agent-skills.md" },
+    { "The refine web view's design" = "refine-ui.md" },
     { "Prior art" = "prior-art.md" },
   ] },
   { "Project" = [

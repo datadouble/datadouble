@@ -27,14 +27,16 @@ those a ``sizes`` choice.
 """
 
 import datetime as dt
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
 from pydantic import JsonValue
 
 from datadouble.names import ColumnName, check_name
+from datadouble.spec import OnMissing
 from datadouble.survey import roots
 from datadouble.survey.keys import ColumnKey, SizeKey, TableKey
+from datadouble.survey.linking import tie_of
 from datadouble.survey.model import (
     Channel,
     CoreFact,
@@ -45,6 +47,9 @@ from datadouble.survey.model import (
     RelationsChoice,
     SeedFact,
     SizesChoice,
+    StructureFact,
+    Tie,
+    TieFact,
     TimeChoice,
     TimeFact,
     VolumeFact,
@@ -73,7 +78,9 @@ class Graph:
     keys: Mapping[str, TableKey]
     """Each table by the name the graph gives it, which is the name a spec writes."""
     attached: tuple[roots.Link, ...] = ()
-    """Declared references a copy can't follow down."""
+    """References a copy doesn't follow down: ones it can't, and records about the parent."""
+    mentions: tuple[roots.Link, ...] = ()
+    """References that only mention the parent, and can be cleared where it isn't copied."""
 
 
 def spec_name(key: TableKey) -> str:
@@ -81,7 +88,7 @@ def spec_name(key: TableKey) -> str:
     return ".".join(key.parts)
 
 
-def _live[F](state: State, key: TableKey | ColumnKey, kind: type[F]) -> list[tuple[int, F]]:
+def live[F](state: State, key: TableKey | ColumnKey, kind: type[F]) -> list[tuple[int, F]]:
     """The facts of ``kind`` about ``key`` that still hold, oldest first, with their ids."""
     record = state.subjects.get(key)
     found = [
@@ -97,15 +104,26 @@ def time_column(state: State, key: TableKey) -> ColumnName | None:
     decision = state.decision(key, Channel.TIME)
     if decision is not None and isinstance(decision.choice, TimeChoice):
         return decision.choice.column
-    facts = _live(state, key, TimeFact)
+    facts = live(state, key, TimeFact)
     return facts[-1][1].column if facts else None
 
 
-def _left_out(state: State, key: TableKey, *, case_sensitive: bool) -> bool:
+def sized(state: State, key: TableKey) -> bool:
+    """Whether the survey knows how big a table is."""
+    return bool(live(state, key, VolumeFact))
+
+
+def disposition_of(state: State, key: TableKey, *, case_sensitive: bool) -> Disposition:
+    """What a copy does with a table: its own accepted decision, or else a table pattern's."""
     decision = state.decision(key, Channel.DISPOSITION)
     if decision is not None and isinstance(decision.choice, DispositionChoice):
-        return decision.choice.disposition in _LEFT_OUT
-    return state.covering(key, case_sensitive=case_sensitive) is not None
+        return decision.choice.disposition
+    covering = state.covering(key, case_sensitive=case_sensitive)
+    return Disposition.KEEP if covering is None else covering.disposition
+
+
+def _left_out(state: State, key: TableKey, *, case_sensitive: bool) -> bool:
+    return disposition_of(state, key, case_sensitive=case_sensitive) in _LEFT_OUT
 
 
 def graph(state: State, *, case_sensitive: bool) -> Graph:
@@ -113,11 +131,11 @@ def graph(state: State, *, case_sensitive: bool) -> Graph:
     nodes: list[roots.Node] = []
     keys: dict[str, TableKey] = {}
     for key in sorted(k for k in state.subjects if isinstance(k, TableKey)):
-        volumes = _live(state, key, VolumeFact)
+        volumes = live(state, key, VolumeFact)
         if not volumes or _left_out(state, key, case_sensitive=case_sensitive):
             continue
         seq, volume = volumes[-1]
-        times = _live(state, key, TimeFact)
+        times = live(state, key, TimeFact)
         newest = times[-1][1].newest if times else None
         moments = [m for m in (volume.written, newest) if m is not None]
         name = spec_name(key)
@@ -131,50 +149,109 @@ def graph(state: State, *, case_sensitive: bool) -> Graph:
                 stale=bool(moments) and max(moments) < state.facts[seq].at - _RECENT,
             )
         )
-    links, attached = _links(state, keys)
-    return Graph(tuple(nodes), tuple(links), keys, tuple(attached))
+    links, attached, mentions = _links(state, keys)
+    return Graph(tuple(nodes), tuple(links), keys, tuple(attached), tuple(mentions))
 
 
-def _links(state: State, keys: Mapping[str, TableKey]) -> tuple[list[roots.Link], list[roots.Link]]:
-    """The references a copy follows, and the declared ones it can't follow down."""
-    kept = set(keys.values())
-    renamed = {
-        old: new
-        for old, new in state.aliases.items()
-        if isinstance(old, TableKey) and isinstance(new, TableKey)
-    }
+@dataclass(frozen=True, slots=True)
+class Referring:
+    """What one column refers to: by its accepted ``relations`` decision, or else as declared."""
 
-    def table_of(column: ColumnKey) -> TableKey:
-        """The table a column belongs to, by its current name."""
-        return renamed.get(column.table, column.table)
+    column: ColumnKey
+    parents: tuple[tuple[TableKey, str | None], ...]
+    """The tables a copy can follow it down from, each with the condition that picks its rows."""
+    unfollowed: tuple[TableKey, ...]
+    """The tables a declared reference names that a copy can't follow down to it."""
 
-    found: list[roots.Link] = []
-    attached: list[roots.Link] = []
+
+def referring(state: State, kept: Collection[TableKey]) -> Iterator[Referring]:
+    """Each column of the ``kept`` tables that refers to something, in the survey's order."""
     for subject in state.subjects:
         if not isinstance(subject, ColumnKey) or subject.table not in kept:
             continue
         decision = state.decision(subject, Channel.RELATIONS)
-        declared = [fact for _, fact in _live(state, subject, ReferenceFact) if fact.declared]
-        parents: list[TableKey]
+        declared = [fact for _, fact in live(state, subject, ReferenceFact) if fact.declared]
+        parents: list[tuple[TableKey, str | None]]
         if decision is not None and isinstance(decision.choice, RelationsChoice):
-            parent = decision.choice.parent
-            parents = [] if parent is None else [table_of(parent)]
+            parents = [(_table(state, p), when) for p, when in decision.choice.references]
         else:
-            parents = [table_of(fact.parent) for fact in declared if not fact.composite]
-        unfollowed = {table_of(fact.parent) for fact in declared} - set(parents)
+            parents = [
+                (_table(state, fact.parent), None) for fact in declared if not fact.composite
+            ]
+        unfollowed = {_table(state, fact.parent) for fact in declared} - {
+            table for table, _ in parents
+        }
+        if parents or unfollowed:
+            yield Referring(subject, tuple(parents), tuple(sorted(unfollowed)))
 
-        def link(parent: TableKey, subject: ColumnKey = subject) -> roots.Link:
-            return roots.Link(spec_name(parent), spec_name(subject.table), subject.column)
 
-        found.extend(link(parent) for parent in parents if parent in kept)
-        attached.extend(link(parent) for parent in sorted(unfollowed) if parent in kept)
-    return found, attached
+def ties(state: State, subject: ColumnKey) -> dict[TableKey, tuple[int, TieFact]]:
+    """What a column's rows are to each table it refers to, with the fact that says so."""
+    return {_table(state, fact.parent): (seq, fact) for seq, fact in live(state, subject, TieFact)}
+
+
+def weighed(state: State, subject: ColumnKey) -> dict[TableKey, tuple[int, TieFact]]:
+    """The ties that count: a judge's ``none`` doesn't, once somebody vouches for the reference."""
+    current = state.decision(subject, Channel.RELATIONS)
+    vouched = current is not None and current.vouched
+    return {
+        parent: (seq, fact)
+        for parent, (seq, fact) in ties(state, subject).items()
+        if not (vouched and fact.tie is Tie.NONE)
+    }
+
+
+def _table(state: State, column: ColumnKey) -> TableKey:
+    """The table a column belongs to, by its current name."""
+    found = state.resolve(column.table)
+    return found if isinstance(found, TableKey) else column.table
+
+
+def _nullable(state: State, subject: ColumnKey) -> bool:
+    """Whether a column is known to take null, so a size can clear it."""
+    facts = live(state, subject, StructureFact)
+    return bool(facts) and facts[-1][1].nullable
+
+
+def _links(
+    state: State, keys: Mapping[str, TableKey]
+) -> tuple[list[roots.Link], list[roots.Link], list[roots.Link]]:
+    """The references a copy follows, those it doesn't follow down, and mere mentions.
+
+    A reference whose child rows are records about the parent is not followed
+    down, and nor is a mention, or one the judge calls a coincidence. A
+    mention in a column that can't be null can't be cleared, so its table is
+    attached instead: it gets rows only where the copy needs them.
+    """
+    kept = set(keys.values())
+    found: list[roots.Link] = []
+    attached: list[roots.Link] = []
+    mentions: list[roots.Link] = []
+    for each in referring(state, kept):
+        child = (spec_name(each.column.table), each.column.column)
+        said = {parent: fact.tie for parent, (_, fact) in weighed(state, each.column).items()}
+        for parent in (table for table, _ in each.parents if table in kept):
+            link = roots.Link(spec_name(parent), *child)
+            # Nobody weighed it, so its names say, and otherwise its rows may be needed.
+            tie = (
+                said.get(parent)
+                or tie_of(each.column.table.parts[-1], each.column.column)
+                or Tie.PART
+            )
+            if tie is Tie.MENTION and _nullable(state, each.column):
+                mentions.append(link)
+            elif tie is not Tie.PART:
+                attached.append(link)
+            else:
+                found.append(link)
+        attached.extend(roots.Link(spec_name(p), *child) for p in each.unfollowed if p in kept)
+    return found, attached, mentions
 
 
 def ranking(state: State, *, case_sensitive: bool) -> tuple[Graph, tuple[roots.Ranked, ...]]:
     """The survey's graph, and its tables ranked as core tables."""
     found = graph(state, case_sensitive=case_sensitive)
-    return found, roots.rank(found.nodes, found.links, found.attached)
+    return found, roots.rank(found.nodes, found.links, found.attached, found.mentions)
 
 
 def core_facts(found: Graph, ranked: Sequence[roots.Ranked]) -> dict[TableKey, CoreFact]:
@@ -196,6 +273,10 @@ def core_facts(found: Graph, ranked: Sequence[roots.Ranked]) -> dict[TableKey, C
             if each.busiest is None
             else ColumnKey(keys[each.busiest.child], each.busiest.column),
             attached=tuple(keys[table] for table in each.attached),
+            mentions=tuple(
+                Down(parent=keys[link.parent], child=ColumnKey(keys[link.child], link.column))
+                for link in each.mentions
+            ),
         )
         for each in ranked
     }
@@ -207,7 +288,7 @@ def held(state: State) -> dict[TableKey, tuple[int, CoreFact]]:
     for key in state.subjects:
         # A renamed table's old name files nothing of its own.
         if isinstance(key, TableKey) and state.resolve(key) == key:
-            facts = _live(state, key, CoreFact)
+            facts = live(state, key, CoreFact)
             if facts:
                 found[key] = facts[-1]
     return found
@@ -217,7 +298,8 @@ def changed(state: State, *, case_sensitive: bool) -> dict[TableKey, CoreFact]:
     """The ``core`` facts a ranking now gives that differ from those that hold.
 
     Only the shape of the ranking counts: a table's role and rank, the edges
-    a copy seeded from it follows, its busiest child and its attached tables.
+    a copy seeded from it follows, its busiest child, its attached tables and its
+    mentions.
     New row counts alone, as a judge pass's volumes bring, change nothing, so
     the sizes that rest on a fact don't go stale for them. A table whose fact
     ranks it no longer gets one with the role ``none``. Nothing when the
@@ -240,7 +322,7 @@ def changed(state: State, *, case_sensitive: bool) -> dict[TableKey, CoreFact]:
 
 def _shape(fact: CoreFact) -> tuple[object, ...]:
     """What of a ``core`` fact a size seeded from its table depends on."""
-    return (fact.role, fact.rank, fact.down, fact.busiest, fact.attached)
+    return (fact.role, fact.rank, fact.down, fact.busiest, fact.attached, fact.mentions)
 
 
 # The ways to seed a size from a core table
@@ -278,7 +360,10 @@ class Way:
     core: int
     """The ``core`` fact the way rests on."""
     attached: tuple[TableKey, ...] = ()
-    """Tables that refer into the tree through references a copy can't follow down."""
+    """Tables that refer into the tree through references a copy doesn't follow down."""
+    cleared: tuple[str, ...] = ()
+    """Mentions of the tree's rows that the size clears where it lacks the row, as
+    ``subset.edges`` writes them."""
 
 
 def choices(state: State) -> list[Way]:
@@ -315,6 +400,13 @@ def choices(state: State) -> list[Way]:
                     others=tuple(sorted(tree - {table})),
                     core=seq,
                     attached=fact.attached,
+                    cleared=tuple(
+                        sorted(
+                            f"{spec_name(edge.child.table)}.{edge.child.column}"
+                            f" -> {spec_name(edge.parent)}"
+                            for edge in fact.mentions
+                        )
+                    ),
                 )
             )
     return found
@@ -325,7 +417,7 @@ def _windows(
 ) -> tuple[Window, ...]:
     """The windows the survey estimated a way for; a changed time column drops the counts."""
     found: dict[int, Window] = {}
-    for seq, fact in _live(state, root, SeedFact):
+    for seq, fact in live(state, root, SeedFact):
         if fact.seeding is not seeding or fact.table != table:
             continue
         if fact.column == column:
@@ -397,7 +489,10 @@ def proposal(state: State, way: Way, window: Window) -> SizesChoice:
     if base is None:
         seeds = {"*": "TRUE", **seeds}
     return SizesChoice(
-        extends=None if base is None else ALL, seeds=seeds, follow=way.follow or None
+        extends=None if base is None else ALL,
+        seeds=seeds,
+        follow=way.follow or None,
+        on_missing=dict.fromkeys(way.cleared, OnMissing.NULL) or None,
     )
 
 
@@ -417,8 +512,13 @@ def described(way: Way, window: Window) -> str:
     if way.attached:
         names = ", ".join(str(table) for table in way.attached)
         what += (
-            f", and no rows of {names}, which refer to them through references a copy can't"
-            " follow down"
+            f", and no rows of {names}, which refer to them through references this copy"
+            " doesn't follow down"
+        )
+    if way.cleared:
+        what += (
+            f"; it clears {counted(len(way.cleared), 'reference')} that only"
+            f" {'mentions' if len(way.cleared) == 1 else 'mention'} a row it doesn't copy"
         )
     if window.rows is None:
         return f"{what} (not estimated)"

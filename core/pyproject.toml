@@ -56,6 +56,7 @@ filesystem = "datadouble.replicate:filesystem_replicator"
 [project.entry-points."datadouble.classifiers"]
 builtin = "datadouble.classify:builtin_classifier"
 openai = "datadouble.classify_openai:openai_judge"
+anthropic = "datadouble.classify_anthropic:anthropic_judge"
 
 [project.entry-points."datadouble.announcers"]
 dotenv = "datadouble.announce:dotenv_announcer"
@@ -77,6 +78,10 @@ raw-options = { search_parent_directories = true }
 # Reinstall when the commit or tags change, so the installed version follows.
 [tool.uv]
 cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
+
+# The refine session's built web view, which git ignores (`make page`).
+[tool.hatch.build]
+artifacts = ["src/datadouble/survey/page/*"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/datadouble"]

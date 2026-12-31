@@ -198,6 +198,7 @@ and closes itself. Each finding becomes survey events this way:
 | A rule that fits a column that looks personal | A `handling` decision on the column, or on each JSON path of a `paths` rule |
 | A column that looks personal with no rule that fits | A question about the column |
 | A table nothing is known to have written to for a year | A question about the table |
+| A table that [looks like a log](#logs) its long text fills | A `log` fact on the table, and a proposal to shorten each long column, or a question about its rows |
 | The core-table ranking | A `core` fact on each ranked table and each lookup |
 | A seeded size's estimate at each window | A `seed` fact on the core table |
 | The sizes | An accepted `sizes` decision for `all`, a proposed one for each way to seed from each core table, and a question about them |
@@ -211,7 +212,8 @@ column's facts too. So when an [inquiry](../inquiries.md) later finds something
 different, the decision is flagged stale and its decider asked about it.
 
 The session accepts each decision it proposes, so the specs render with
-them. Every one stays **unreviewed** until a person accepts it again, and a
+them. Two kinds wait for a person instead: the seeded sizes, and proposals to
+shorten text. Every accepted one stays **unreviewed** until a person accepts it again, and a
 refine session lists them that way. The survey's own decisions are a first
 pass, not a review.
 
@@ -284,6 +286,13 @@ subset:
       - crm.public.contacts -> crm.public.activities.contact_id
 ```
 
+Not every table that refers to a core table belongs to it. An audit log only
+records what happened to it, and a column such as `approved_by_id` only names a
+person. `datadouble survey` knows these by plain names only: a table called
+`audit_log`, or a column called `created_by`. It follows every other reference
+down. A [refine session](refine.md#finding-references) asks the judge model too, so
+its sizes leave out records and mentions whatever they are called.
+
 The survey estimates each way at each `--windows` window: how many rows of
 the core table it selects, and the rows and bytes of the copy its seeds
 make, with the tree copied in proportion and attached tables empty. For the
@@ -300,7 +309,7 @@ more, named `<core>-<n>d` or `<core>-by-<child>-<n>d`, such as
 
 The survey accepts none of them. Which table a copy starts from, and how
 far back, is for the people who use it. So the survey asks one question
-about the core tables, with each proposal and its estimate. The Sizes tab
+about the core tables, with each proposal and its estimate. The Sizes area
 of a [refine session](survey-and-refine.md#sizes) shows the ranking and
 every way at every window, ready to accept, move to another window, or add
 for another core table.
@@ -396,7 +405,7 @@ the model the machine lists. [AI-assisted surveys](ai-assisted-survey.md)
 explains why a generative model is worth listing, and [Choosing the models
 survey and verify use](choosing-models.md) how to list one.
 
-**With a generative model** (kind `openai`), the survey judges each copied
+**With a generative model** (kind `openai` or `anthropic`), the survey judges each copied
 table whole. After the last query, it sends the model the table's schema
 (column names, types, keys and references, and, where the engine records
 them, each column's label, help text and allowed values), its sampled rows, with each
@@ -404,8 +413,9 @@ value cut to 500 characters, and more values of its sparse columns (see
 [Load on the source](#load)). The model answers for each column, and each
 JSON path in one, with a kind (`person`, `email`, `phone_number`, `address`,
 `location`, `national_id`, `payment_card`, `date_of_birth`, `ip_address`,
-`credential`, `free_text` or `none`), a confidence and a reason, one
-sentence in its own words that quotes no value (the survey drops one that
+`credential`, `free_text`, `public_text`, `user_text`, `generated`,
+`unclear` or `none`; [what each means](ai-assisted-survey.md#kinds)), a
+confidence and a reason, a sentence or two in its own words that quotes no value (the survey drops one that
 does; see [verdict](../inquiries.md#verdict)). A table whose rows
 run past about 100,000 characters is judged in up to three calls, each with
 different rows, and the answers are merged: if any call says a column is
@@ -419,9 +429,20 @@ personal, it is, and `agreed` says how many calls gave that kind.
   `person` and `address` when the span model found names or addresses in
   it. When neither found anything, the survey asks whether to scrub names
   and addresses, or to null or rewrite the column.
-- A `none` verdict with confidence of at least 0.8 that every call agreed on
-  clears a column flagged only by its name. Values the detectors matched
-  still make a column a finding, whatever the model says.
+- A `none`, `public_text` or `generated` verdict with confidence of at least
+  0.8 that every call agreed on clears a column flagged only by its name.
+  Values the detectors matched still make the column a finding, whatever the
+  model says, but the survey then asks about it and suggests no rule.
+- `user_text` and `unclear` make a column a `review` finding, and the survey
+  asks a person what to do. It suggests a rule only when the detectors matched
+  values too.
+- `public_text` and `generated` become `unclear` when the model isn't at least
+  0.8 confident, or a call didn't clear the column.
+- What the model says of a whole JSON document doesn't change the rules for the
+  paths inside it.
+- A column with no values, in the whole table or after the survey looked for
+  more, isn't sent to the model. If its name suggests personal data, the survey
+  asks about it and suggests no rule.
 - `location` never makes a finding on its own.
 
 **Without one**, the findings are best effort. If the machine has the span
@@ -439,6 +460,68 @@ Either way, the model gets values only inside the boundary and returns only
 kinds and scores. If it can't start, or fails partway, the survey warns,
 lists it among the skipped queries, and carries on with the detectors.
 
+### Logs and long text {#logs}
+
+A few tables often take most of a copy's space: request logs, audit trails,
+message bodies, old versions of a page. Their size is in a few columns of long
+text. The survey looks for them and suggests keeping only the start of that
+text, with a [`shorten` rule](../anonymization.md#shorten).
+
+It measures the lengths of the values it sampled anyway, so nothing extra is
+read. No single sign is enough. Long text has to fill the table:
+
+- columns of long text hold at least half of the table's bytes;
+- keeping the first 500 characters of each value would save at least 100 MB.
+
+And at least two of these have to hold:
+
+- the table's name says so, such as `request_log`, `billing_events`,
+  `page_versions`, `audits` or `order_history`;
+- its [time column](#windows) leads an index;
+- no table is known to refer to it;
+- the judge read it as a log.
+
+A judge that read the table as something else has the last word, and the survey
+then suggests nothing.
+
+What it found becomes a `log` fact on the table, which holds sizes, counts and
+names, and never a value. Then each long column gets a proposal to keep its
+first 500 characters. Its reason gives the signs, the estimated saving, and any
+tables that refer to this one, since people may look a row up from there. It
+also names what would save more: keeping only recent rows, with a
+[size](#sizes), or copying the table empty.
+
+<figure markdown="span">
+  ![A review card for import_log.contents that suggests Real, shortened to the first 500 characters: the reason names the signs of a log, says long text is most of the table and gives the space it saves](../assets/refine/shorten-suggestion.png)
+  <figcaption>The suggestion in the refine web view, on a log of the price lists a shop's suppliers sent.</figcaption>
+</figure>
+
+**The survey never accepts these proposals itself.** It accepts its other
+decisions, unreviewed, because they protect people. This one loses text, and
+only the people who use the copy know whether they need it.
+
+**Shortening protects nothing,** and the survey keeps the two questions apart:
+
+- A column that looks personal gets no proposal to shorten it alone. When its
+  rule is a `scrub`, the proposal is that rule with a `shorten` in it, which
+  cleans the whole text before cutting it.
+- A column with an open question, on it or on a path inside it, gets no
+  proposal to shorten it alone until somebody answers.
+- A column a spec or a policy already shortens is still judged, still counts as one that
+  keeps real values, and still gets a suggestion if it holds personal data.
+- **Accept all** skips a proposal to shorten a column unless the judge cleared
+  it, as `none`, `public_text` or `generated`. It skips one too if a path inside
+  the column has a rule, a proposal of one, or a verdict that may need one.
+
+A JSON column can't be cut short and stay JSON, and the members of a Redis set
+can't be cut without losing some. When a log's long text is all in
+columns that can't be cut, the survey asks a question about the table's rows
+instead.
+
+The 500 characters hold an error's message and the first frames of its trace, or
+the start of a request. They are also what a judge reads of a value. A person can
+choose another number.
+
 ### Time columns and windows {#windows}
 
 Each table's time column is the survey's best guess at when a row was
@@ -446,7 +529,7 @@ written. An indexed date or timestamp column comes first, then names:
 `created`, `inserted` and `added` before `date`, `time`, `_at` and `_on`,
 and those before `updated` and `modified`. The survey records its pick as
 a `time` fact: the column, whether it is indexed, whether its name says it
-is a time, and its newest value. The table's detail pane shows it. When the
+is a time, and its newest value. The table's settings show it. When the
 pick is wrong, such as an import date that says nothing about when a row
 was made, a person changes it with a `time` decision on the table. Seeded
 sizes and their estimates use the decision from then on.
@@ -491,7 +574,7 @@ checkout, for you to commit.
 
 The work in that session runs in this order:
 
-1. Answer the core-table question in the Sizes tab: accept a proposed size,
+1. Answer the core-table question in the Sizes area: accept a proposed size,
    change its window, or pick another core table.
 2. Read the application's code for the tables it queries, and decide what
    to do with tables nothing reads. Code can prove a table is used, but not

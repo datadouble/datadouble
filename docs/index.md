@@ -170,19 +170,19 @@ first draft for you and helps you review it:
    column says what a build will do with it and who said so, and the ones
    that wait for a person are marked.
 3. You confirm what is right, change what isn't, and answer what the
-   survey couldn't decide, with an assistant that proposes rules and a
-   preview of the rows that shows no real values.
+   survey couldn't decide, with the judge's reason beside each
+   suggestion and a preview of the rows that shows no real values.
 4. `datadouble refine pull` writes the reviewed specs, and the survey
    behind them, into your repository.
 
 <figure markdown="span">
-  ![The refine web view on an invented online shop: the tabs along the top, the tree of tables and columns on the left with a status on each row, and a column's handling and the assistant on the right](assets/refine/regions.png)
-  <figcaption>The refine web view, its regions numbered. The tree on the left says what a build does with each table and column; the pane on the right is where you decide.</figcaption>
+  ![The refine web view on an invented online shop: the areas and the tree of tables and columns on the left, a table's rules in the middle and one column's review card on the right](assets/refine/regions.png)
+  <figcaption>The refine web view, its regions numbered. The tree says what waits in each table, the middle says what the copy will hold, and the panel on the right is where you decide.</figcaption>
 </figure>
 
 <figure markdown="span">
-  ![The handling form for customers.email: facts as chips, the survey's fake email rule with a Confirm button, and the ten handling methods as cards with Fake outlined as the judge's suggestion](assets/refine/column-detail.png)
-  <figcaption>Deciding one column: the facts the survey found, its first-pass rule with Confirm, and the judge's suggestion outlined among the choices.</figcaption>
+  ![Column settings for customers.email: Fake chosen with its kind and language, the other methods in three groups, and the reason under Why](assets/refine/column-settings.png)
+  <figcaption>Deciding one column: the rule the survey chose, what the judge read, and the other choices.</figcaption>
 </figure>
 
 [Writing a spec with survey and refine](using/survey-and-refine.md) walks

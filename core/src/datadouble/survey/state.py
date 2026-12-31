@@ -19,7 +19,14 @@ from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from datadouble.resolve import ends_with
-from datadouble.spec import ExpressionRule, FakerRule
+from datadouble.spec import (
+    ExpressionRule,
+    FakerRule,
+    ScrubRule,
+    ShortenOptions,
+    anonymizes,
+    shortens,
+)
 from datadouble.survey.authority import Authority, AuthorityError
 from datadouble.survey.keys import (
     CodeKey,
@@ -45,7 +52,6 @@ from datadouble.survey.model import (
     Channel,
     Choice,
     CodeAdded,
-    CodeEvidence,
     CodeRemoved,
     CodeUpdated,
     CodeUseFact,
@@ -85,6 +91,7 @@ from datadouble.survey.model import (
     QuestionAsked,
     QuestionWithdrawn,
     RoleGranted,
+    RowsRead,
     SessionClosed,
     SessionMode,
     SessionOpened,
@@ -112,18 +119,6 @@ class QuestionStatus(StrEnum):
     OPEN = "open"
     ANSWERED = "answered"
     WITHDRAWN = "withdrawn"
-
-
-@dataclass(slots=True)
-class CodeRecord:
-    """A code base in the survey: where it lives, how it is read, and its current revision."""
-
-    added: CodeAdded
-    """The event that added it, which says where it lives and how to scan it."""
-    key: CodeKey
-    """Its current revision."""
-    scanned: dt.datetime
-    """When it moved to that revision: when it was added, or last moved."""
 
 
 @dataclass(slots=True)
@@ -233,6 +228,20 @@ class DecisionRecord:
         return self.review is Review.REVIEWED
 
     @property
+    def vouched(self) -> bool:
+        """Whether somebody stands behind its acceptance, and not the survey alone.
+
+        A person does, through a spec or a policy too, and so does an agent
+        somebody let decide.
+        """
+        return (
+            self.adopted
+            or self.confirmed
+            or self.policy is not None
+            or (self.decided_by is not None and self.decided_by.kind is not ActorKind.SESSION)
+        )
+
+    @property
     def policy(self) -> PolicyKey | None:
         """The policy that decided it, if one did."""
         return policy_of(self.decided_by)
@@ -245,13 +254,33 @@ class DecisionRecord:
         silence says, ``keep_real`` or ``keep``, is not binding when drift or
         adoption proposed it, or a batch made it a person's, even though a
         person accepted it: a policy may decide what nobody wrote a rule for.
+        Neither is such a ``shorten``: it says how much text to keep, and
+        nothing about the personal data in it.
         """
-        personal = self.confirmed or ActorKind.HUMAN in {
+        return self._personal and not (
+            self._silent and (self.choice in _SILENCE or shortening(self.choice))
+        )
+
+    @property
+    def _personal(self) -> bool:
+        """Whether a person proposed, decided or confirmed it."""
+        return self.confirmed or ActorKind.HUMAN in {
             self.proposed_by.kind,
             None if self.decided_by is None else self.decided_by.kind,
         }
-        silent = self.proposed_by.kind is ActorKind.UNKNOWN or self.batched
-        return personal and not (silent and self.choice in _SILENCE)
+
+    @property
+    def _silent(self) -> bool:
+        """Whether a spec file or a batch gave it, rather than somebody looking at the subject."""
+        return self.proposed_by.kind is ActorKind.UNKNOWN or self.batched
+
+    def binds(self, choice: Choice) -> bool:
+        """Whether a policy that decides ``choice`` must leave it alone.
+
+        A ``shorten`` that a person agreed with gives way only to a rule that
+        anonymizes: a policy that keeps real values has no reason to undo it.
+        """
+        return self.binding or (self._personal and shortening(self.choice) and not protects(choice))
 
 
 @dataclass(slots=True)
@@ -373,7 +402,9 @@ _FACT_SUBJECTS: dict[str, tuple[type, ...]] = {
     "rule_trial": (ColumnKey, PathKey),
     "time": (TableKey,),
     "core": (TableKey,),
+    "tie": (ColumnKey,),
     "seed": (TableKey,),
+    "log": (TableKey,),
 }
 
 _INQUIRY_SUBJECTS: dict[InquiryKind, tuple[type, ...]] = {
@@ -385,6 +416,7 @@ _INQUIRY_SUBJECTS: dict[InquiryKind, tuple[type, ...]] = {
     InquiryKind.TRY_RULE: (ColumnKey, PathKey),
     InquiryKind.REFERENCES: (ColumnKey,),
     InquiryKind.SURVEY: (TableKey,),
+    InquiryKind.CONNECTIONS: (TableKey,),
 }
 
 _LIVE = frozenset({DecisionStatus.PROPOSED, DecisionStatus.ACCEPTED})
@@ -396,6 +428,38 @@ _SILENCE: tuple[Choice, ...] = (
     DispositionChoice(disposition=Disposition.KEEP),
 )
 """What a spec says about a column or table it doesn't name."""
+
+
+def shortening(choice: Choice) -> bool:
+    """Whether a choice only shortens a column, and so keeps real text."""
+    return isinstance(choice, HandlingChoice) and choice.method is Method.SHORTEN
+
+
+def protects(choice: Choice) -> bool:
+    """Whether a choice gives its subject a rule that anonymizes."""
+    return (
+        isinstance(choice, HandlingChoice) and choice.rule is not None and anonymizes(choice.rule)
+    )
+
+
+def carries(decides: Choice, choice: Choice) -> bool:
+    """Whether ``choice`` is what a policy decides: its own choice, or its scrub with a cut kept."""
+    if choice == decides:
+        return True
+    return (
+        isinstance(decides, HandlingChoice)
+        and isinstance(choice, HandlingChoice)
+        and isinstance(decides.rule, ScrubRule)
+        and isinstance(choice.rule, ScrubRule)
+        and decides.rule.shorten is None
+        and with_cut(decides, decides.rule, choice.rule.shorten) == choice
+    )
+
+
+def with_cut(choice: HandlingChoice, rule: ScrubRule, cut: ShortenOptions | None) -> HandlingChoice:
+    """``choice``, whose rule is ``rule``, also making ``cut``."""
+    return choice.model_copy(update={"rule": rule.model_copy(update={"shorten": cut})})
+
 
 type _Change = Callable[[], None]
 
@@ -495,8 +559,6 @@ class State:
         """Each code base's current revision."""
         self.revisions: set[CodeKey] = set()
         """Every code base revision the survey has known."""
-        self.bases: dict[str, CodeRecord] = {}
-        """Each code base in the survey, by name."""
         self.session: SessionRecord | None = None
         self.rendered: dict[SpecName, SpecRendered] = {}
         """The last rendering of each spec."""
@@ -577,10 +639,6 @@ class State:
             record for record in self.questions.values() if record.status is QuestionStatus.OPEN
         ]
 
-    def takes_fact(self, subject: SubjectKey, kind: str) -> bool:
-        """Whether a fact of ``kind``, such as ``code_use``, can be about ``subject``."""
-        return isinstance(self.resolve(subject), _FACT_SUBJECTS[kind])
-
     def running(self) -> list[InquiryRecord]:
         """Inquiries asked and not yet ended, oldest first."""
         return [record for record in self.inquiries.values() if record.outcome is None]
@@ -647,7 +705,9 @@ class State:
         def applied() -> None:
             change()
             self.seq = event.seq
-            if subject is not None and not isinstance(event, SubjectRenamed | PreviewViewed):
+            if subject is not None and not isinstance(
+                event, SubjectRenamed | PreviewViewed | RowsRead
+            ):
                 self._touch(self.resolve(subject), event.seq)
 
         return applied
@@ -675,6 +735,7 @@ class State:
                 | SpecAdopted()
                 | BudgetSet()
                 | PreviewViewed()
+                | RowsRead()
                 | RoleGranted()
                 | AgentGranted()
                 | GrantRevoked()
@@ -706,6 +767,7 @@ class State:
         | SpecAdopted
         | BudgetSet
         | PreviewViewed
+        | RowsRead
         | RoleGranted
         | AgentGranted
         | GrantRevoked
@@ -717,16 +779,20 @@ class State:
             return self._kept(event)
         if isinstance(event, BudgetSet):
             return self._budget(event)
-        if isinstance(event, PreviewViewed):
+        if isinstance(event, PreviewViewed | RowsRead):
             return self._viewed(event)
         return self._spec(event)
 
     @staticmethod
-    def _viewed(event: PreviewViewed) -> _Change:
+    def _viewed(event: PreviewViewed | RowsRead) -> _Change:
         if not isinstance(event.subject, TableKey):
-            message = f"only a table is previewed, not {event.subject}"
+            message = f"only a table has rows to read, not {event.subject}"
             raise RefusedError(message)
-        if event.actor.kind is not ActorKind.HUMAN:
+        if isinstance(event, RowsRead):
+            if event.actor.kind is not ActorKind.AGENT:
+                message = f"only an agent reads rows on a grant, not {event.actor.id}"
+                raise RefusedError(message)
+        elif event.actor.kind is not ActorKind.HUMAN:
             message = f"only a person views real rows, not {event.actor.id}"
             raise RefusedError(message)
         return _unchanged
@@ -811,8 +877,6 @@ class State:
             if isinstance(item, EventEvidence) and item.event > self.seq:
                 message = "the evidence cites an event that isn't in the log yet"
                 raise RefusedError(message)
-            if isinstance(item, CodeEvidence):
-                self._check_code(item.code)
 
     def _check_code(self, code: CodeKey) -> None:
         if code not in self.revisions:
@@ -959,6 +1023,9 @@ class State:
             if isinstance(choice.rule, FakerRule) and choice.rule.unique:
                 message = "unique applies to whole columns, not JSON paths"
                 raise RefusedError(message)
+            if shortens(choice.rule):
+                message = "shorten applies to whole columns, not JSON paths"
+                raise RefusedError(message)
 
     def _check_rests_on(self, rests_on: tuple[int, ...]) -> None:
         for seq in rests_on:
@@ -1046,12 +1113,17 @@ class State:
         return change
 
     def _check_policy(self, event: Event, choice: Choice, rests_on: tuple[int, ...]) -> None:
-        """A policy's decision rests on the policy's current decision, and makes its choice."""
+        """A policy's decision rests on the policy's current decision, and makes its choice.
+
+        A ``scrub`` it decides can keep the cut its column already had.
+        """
         key = policy_of(event.actor)
         current = None if key is None else self.current.get((key, Channel.POLICY))
         policy = None if current is None else self.decisions[current].choice
         if not (
-            current in rests_on and isinstance(policy, PolicyChoice) and policy.decides == choice
+            current in rests_on
+            and isinstance(policy, PolicyChoice)
+            and carries(policy.decides, choice)
         ):
             message = (
                 f"{event.actor.id} decides only what its accepted policy"
@@ -1326,7 +1398,7 @@ class State:
 
         return ended
 
-    # Code
+    # Code bases, which sessions up to version 0.4 scanned (decision 426)
 
     def _code(self, event: CodeAdded | CodeUpdated | CodeRemoved) -> _Change:
         key = event.subject
@@ -1351,19 +1423,12 @@ class State:
 
             def removed() -> None:
                 del self.code[key.name]
-                del self.bases[key.name]
 
             return removed
-        added = event
 
         def change() -> None:
             self.code[key.name] = key.revision
             self.revisions.add(key)
-            if isinstance(added, CodeAdded):
-                self.bases[key.name] = CodeRecord(added, key, added.at)
-            else:
-                record = self.bases[key.name]
-                record.key, record.scanned = key, added.at
 
         return change
 
@@ -1398,7 +1463,12 @@ class State:
                 f"{running[0].named} is still running; end every inquiry before the session closes"
             )
             raise RefusedError(message)
-        return lambda: setattr(self, "session", None)
+
+        def closed() -> None:
+            self.session = None
+            self.authority.end_rows()
+
+        return closed
 
     def walk(self) -> Iterator[SubjectRecord]:
         """Every subject with history, in key order."""

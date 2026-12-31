@@ -65,6 +65,18 @@ CREATE TABLE events (
     created_at timestamptz NOT NULL
 );
 
+-- The price lists the shop's suppliers sent, each kept whole. Its text fills
+-- the database, so the survey suggests shortening it. The text is stored as it
+-- is, since PostgreSQL would compress the repeated lines to almost nothing.
+CREATE TABLE import_log (
+    id integer PRIMARY KEY,
+    file_name text NOT NULL,
+    contents text,
+    imported_at timestamptz NOT NULL
+);
+ALTER TABLE import_log ALTER COLUMN contents SET STORAGE EXTERNAL;
+CREATE INDEX import_log_imported_at ON import_log (imported_at);
+
 CREATE TABLE orders_backup_2023 (LIKE orders);
 
 CREATE TABLE tmp_import_0412 (
@@ -183,6 +195,14 @@ SELECT
     now() - make_interval(days => i % 400, mins => i)
 FROM generate_series(1, 1200) AS i
 JOIN first_names AS f ON f.n = 1 + i % 20;
+
+INSERT INTO import_log
+SELECT
+    i,
+    'price-list-' || i || '.csv',
+    'sku,product,price' || repeat(E'\n' || (1000 + i % 60) || ',Teapot ' || i || ',19.50', 9000),
+    now() - make_interval(days => i % 400, mins => i)
+FROM generate_series(1, 600) AS i;
 
 INSERT INTO orders_backup_2023
 SELECT * FROM orders WHERE id <= 200;

@@ -17,7 +17,6 @@ import io
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -38,11 +37,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 IMAGE = "postgres:18-trixie@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42"
 OWNER = "ana"
-WIDTH = 1280
-HEIGHT = 800
-CODE_HOME = Path("/tmp/datadouble-demo")
-"""Where the demo's code base is, a short path the Code tab shows; emptied before and after."""
-
+WIDTH = 1440
+HEIGHT = 900
 SPEC = """\
 name: shop
 sources:
@@ -62,33 +58,13 @@ hooks:
       rewrites: [shop.public.events.user_agent]
 """
 
-CODE = {
-    "app/store.py": '''\
-"""The shop's queries."""
-
-CUSTOMER = "SELECT id, name, email FROM customers WHERE id = %s"
-ORDERS = """
-    SELECT o.id, o.status, o.created_at, i.quantity
-    FROM orders o JOIN order_items i ON i.order_id = o.id
-    WHERE o.customer_id = %s
-"""
-CATALOG = """
-    SELECT p.name, p.description, c.name
-    FROM products p JOIN categories c ON c.id = p.category_id
-"""
-REVIEW = "INSERT INTO reviews (product_id, customer_id, body) VALUES (%s, %s, %s)"
-''',
-    "jobs/import.sql": """\
-INSERT INTO orders (id, customer_id, status, created_at)
-SELECT line, line, 'placed', now() FROM tmp_import_0412;
-""",
-}
-
 # Colors of annotations: one strong accent, with white behind label text.
 ACCENT = (217, 70, 239)
 LABEL_TEXT = (255, 255, 255)
 PAD = 4
 GUTTER = 14
+SETTLES = 300
+"""The most seconds the judge pass may take on the demo."""
 
 
 # Services
@@ -159,19 +135,6 @@ def database() -> Iterator[str]:
         subprocess.run(["docker", "rm", "-f", name], check=False, capture_output=True)
 
 
-def code_base(path: Path) -> None:
-    """A small git repository of the shop's application, committed at a fixed time."""
-    for name, text in CODE.items():
-        (path / name).parent.mkdir(parents=True, exist_ok=True)
-        (path / name).write_text(text)
-    when = "2026-01-01T00:00:00+00:00"
-    env = {**os.environ, "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when}
-    git = ("git", "-C", str(path), "-c", "user.name=Demo", "-c", "user.email=demo@example.com")
-    run(*git, "init", "-q", "-b", "main")
-    run(*git, "add", ".")
-    run(*git, "commit", "-q", "-m", "The shop's queries", env=env)
-
-
 @dataclass
 class Session:
     """A refine session the generator started, and how to reach it."""
@@ -203,10 +166,36 @@ class Session:
         """A subject's version, for ``if_version``."""
         return int(str(self.call("GET", f"/subjects/{key}")["version"]))
 
+    def settle(self, seconds: float) -> None:
+        """Wait until the judge pass is done and the survey hasn't changed for ``seconds``.
+
+        The pass works beside the people here, and an image has to show the
+        same survey every time.
+        """
+        ends = time.monotonic() + SETTLES
+        seen, since = -1, time.monotonic()
+        while time.monotonic() < ends:
+            survey = self.call("GET", "/survey")
+            judging = survey["judge_pass"]
+            busy = isinstance(judging, dict) and judging["state"] not in {"done", "failed"}
+            if busy or survey["seq"] != seen:
+                seen, since = int(str(survey["seq"])), time.monotonic()
+            elif time.monotonic() - since >= seconds:
+                return
+            time.sleep(0.5)
+        sys.exit("the judge pass never finished")
+
+    def current(self, key: str) -> str | None:
+        """The method of a column's handling now, or None when nobody decided it."""
+        for decision in self.call("GET", f"/subjects/{key}")["decisions"]:
+            if decision["status"] == "accepted" and decision["channel"] == "handling":
+                return decision["choice"]["method"]
+        return None
+
 
 @contextlib.contextmanager
 def session(work: Path, env: Mapping[str, str]) -> Iterator[Session]:
-    """``datadouble refine serve`` on the survey, with real preview allowed."""
+    """``datadouble refine serve`` on the survey, with real preview and agents' rows allowed."""
     process = subprocess.Popen(
         [
             datadouble(),
@@ -219,6 +208,7 @@ def session(work: Path, env: Mapping[str, str]) -> Iterator[Session]:
             "--listen",
             "127.0.0.1:0",
             "--allow-real-preview",
+            "--allow-agent-rows",
             "--owner",
             OWNER,
         ],
@@ -250,19 +240,8 @@ def datadouble() -> str:
 # What happened since the survey
 
 
-def seed(s: Session, code: str) -> None:
-    """Add a code base, an agent's proposals, and some changes by the owner."""
-    s.call(
-        "POST",
-        "/code",
-        {
-            "name": "shop-web",
-            "location": code,
-            "paths": ["app/", "jobs/"],
-            "if_version": 0,
-            "reasoning": "the shop's web application and its import job",
-        },
-    )
+def seed(s: Session) -> None:
+    """Add an agent's proposals, and some changes by the owner."""
     agent = s.call("POST", "/tokens", {"holder": "helper", "kind": "agent", "model": model.MODEL})[
         "token"
     ]
@@ -325,7 +304,7 @@ def act(page: Page, step: tuple[str, ...], base: str) -> None:
         case ("open", where):
             page.goto("about:blank")
             page.goto(f"{base}/#{where}")
-            page.wait_for_selector("#tabs [role=tab]")
+            page.wait_for_selector(".shell")
         case ("click", selector):
             page.locator(selector).first.click()
         case ("fill", selector, text):
@@ -479,7 +458,9 @@ def label(
 
 def cut(page: Page, shot: shots.Shot, *, snap: bool = True) -> Box:
     """The part of the page a shot keeps, as it is now; with ``snap``, ending on a whole row."""
-    crop = union([box_of(page, selector) for selector in shot["crop"]])
+    left, top, right, low = union([box_of(page, selector) for selector in shot["crop"]])
+    around = shot.get("around", 0)
+    crop = (left - around, top - around, right + around, low + around)
     viewport = page.viewport_size or {"width": WIDTH, "height": HEIGHT}
     height = shot.get("height")
     bottom = min(crop[3] if height is None else crop[1] + height, viewport["height"])
@@ -553,31 +534,39 @@ def take(page: Page, shot: shots.Shot, base: str, out: Path) -> None:
     )
 
 
-def shoot(s: Session, out: Path, only: set[str]) -> None:
-    """Every shot, or the ones named, each in a fresh page signed in as the owner."""
+@contextlib.contextmanager
+def signed_in(s: Session) -> Iterator[Page]:
+    """A browser page signed in as the owner.
+
+    ``PLAYWRIGHT_SERVER`` names a Playwright server to use instead of a
+    browser on this machine, for a machine that lacks a browser's libraries.
+    """
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
+        server = os.environ.get("PLAYWRIGHT_SERVER")
+        browser = playwright.chromium.connect(server) if server else playwright.chromium.launch()
         context = browser.new_context(
             viewport={"width": WIDTH, "height": HEIGHT}, color_scheme="light", device_scale_factor=1
         )
         page = context.new_page()
         page.goto(f"{s.url}/?token={s.token}")
-        page.wait_for_selector("#tabs [role=tab]")
+        page.wait_for_selector(".shell")
+        yield page
+        browser.close()
+
+
+def shoot(s: Session, out: Path, only: set[str]) -> None:
+    """Every shot, or the ones named, on one page signed in as the owner."""
+    with signed_in(s) as page:
         for shot in shots.SHOTS:
             if only and shot["name"] not in only:
                 continue
             print(f"screenshots: {shot['name']}", flush=True)
             take(page, shot, s.url, out)
-        browser.close()
 
 
-def main() -> None:
-    """Build the demo, serve it, and write the screenshots."""
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--out", type=Path, default=ROOT / "docs/assets/refine")
-    parser.add_argument("names", nargs="*", help="only these shots, by file name")
-    args = parser.parse_args()
-    args.out.mkdir(parents=True, exist_ok=True)
+@contextlib.contextmanager
+def demo() -> Iterator[Session]:
+    """A refine session over a survey of the invented shop, with what happened since."""
     judge, url = model.serve()
     with tempfile.TemporaryDirectory(prefix="datadouble-screenshots-") as temp, database() as dsn:
         work = Path(temp)
@@ -586,11 +575,12 @@ def main() -> None:
         (work / "models.yml").write_text(
             f"- name: demo-judge\n  kind: openai\n  url: {url}\n  model: {model.MODEL}\n"
         )
-        shutil.rmtree(CODE_HOME, ignore_errors=True)
-        (CODE_HOME / "shop-web").mkdir(parents=True)
-        code_base(CODE_HOME / "shop-web")
+        # A clean environment, as the nightly run gives its own runner: datadouble refuses
+        # to survey on a CI vendor's machine, to keep production data off it, and the only
+        # source this reads is the invented shop in the container started above.
         env = {
-            **os.environ,
+            "HOME": os.environ["HOME"],
+            "PATH": os.environ["PATH"],
             "SHOP_DSN": dsn,
             "DATADOUBLE_BOUNDARY": "inside",
             "DATADOUBLE_MODELS": str(work / "models.yml"),
@@ -611,10 +601,23 @@ def main() -> None:
             env=env,
         )
         with session(work, env) as s:
-            seed(s, str(CODE_HOME / "shop-web"))
-            shoot(s, args.out, set(args.names))
+            s.settle(3)
+            seed(s)
+            # The pass ranks the tables again 20 seconds after the last decision.
+            s.settle(25)
+            yield s
     judge.shutdown()
-    shutil.rmtree(CODE_HOME, ignore_errors=True)
+
+
+def main() -> None:
+    """Build the demo, serve it, and write the screenshots."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--out", type=Path, default=ROOT / "docs/assets/refine")
+    parser.add_argument("names", nargs="*", help="only these shots, by file name")
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    with demo() as s:
+        shoot(s, args.out, set(args.names))
 
 
 if __name__ == "__main__":

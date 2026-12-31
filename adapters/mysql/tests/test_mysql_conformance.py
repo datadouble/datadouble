@@ -16,14 +16,17 @@ import pytest
 from pydantic import JsonValue
 
 from datadouble.names import ColumnName, ColumnRef, TableName
+from datadouble.spec import ExpressionRule
 from datadouble_conformance.engine import (
+    GONE,
+    PAST,
     EngineConformance,
     EngineHarness,
     ScratchSource,
     runtime_for_tests,
 )
 from datadouble_mysql import MysqlEngine, parse_url
-from datadouble_mysql.render import quote
+from datadouble_mysql.render import compose, quote
 
 pytestmark = pytest.mark.integration
 
@@ -173,6 +176,15 @@ class MysqlScratch:
         """Insert and commit a row."""
         self.execute("INSERT INTO items (id) VALUES (%s)", [item_id])
 
+    def write(self, item_id: int, texts: Mapping[str, str]) -> None:
+        """Insert and commit a row with text."""
+        names = ", ".join(map(quote, texts))
+        marks = ", ".join(["%s"] * len(texts))
+        self.execute(
+            compose("INSERT INTO items (id, {}) VALUES (%s, {})", names, marks),
+            [item_id, *texts.values()],
+        )
+
 
 def admin(*statements: str) -> None:
     """Run statements, in order, on one administrative connection."""
@@ -219,6 +231,7 @@ def harness() -> EngineHarness:
         ),
         scratch=scratch,
         runtime=runtime_for_tests(),
+        relabel=ExpressionRule(expression=f"'{GONE}'", where=f"LOCATE('{PAST}', body) > 0"),
         typed_columns=(
             ColumnRef(table=TableName.of("sakila", "rental"), column=ColumnName("return_date")),
             ColumnRef(table=TableName.of("sakila", "payment"), column=ColumnName("amount")),

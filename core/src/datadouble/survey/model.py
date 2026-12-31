@@ -32,6 +32,7 @@ from pydantic import (
     PlainSerializer,
     PlainValidator,
     ValidationInfo,
+    field_validator,
     model_validator,
 )
 
@@ -46,7 +47,9 @@ from datadouble.spec import (
     FormatPreservingRule,
     HashRule,
     NullRule,
+    OnMissing,
     ScrubRule,
+    ShortenRule,
 )
 from datadouble.survey.keys import (
     CodeKey,
@@ -185,6 +188,9 @@ TablePattern = Annotated[str, Field(min_length=1, max_length=500, pattern=r"^\S+
 
 FollowEdge = Annotated[str, Field(min_length=1, max_length=1000, pattern=r"^[^\r\n]+$")]
 """A child edge as ``subset.follow.down`` writes it: ``parent -> child.column``."""
+
+ReferenceEdge = Annotated[str, Field(min_length=1, max_length=1000, pattern=r"^[^\r\n]+$")]
+"""A reference as ``subset.edges`` writes it: ``child.column -> parent``."""
 
 ModelName = Annotated[str, Field(pattern=r"^[A-Za-z0-9._:/@+-]{1,200}$")]
 """A model's name, as the machine's model list gives it."""
@@ -331,7 +337,10 @@ class EventEvidence(_Model):
 
 
 class CodeEvidence(_Model):
-    """A place in a code base."""
+    """A place in a repository at a commit, which whoever cites it read.
+
+    The survey needn't have recorded the repository, and can't check the place.
+    """
 
     code: CodeRef
     path: CodePath
@@ -426,6 +435,10 @@ class ShapeFact(_Model):
     longest: Count | None = None
     prose: Count = 0
     """Values that read as free text."""
+    blank: Count = 0
+    """Values that aren't null and are empty or only spaces; 0 in a survey from before 0.5."""
+    topped_up: Count = 0
+    """Non-empty values a second sample of the column found, counted nowhere else here."""
 
 
 class DistinctFact(_Model):
@@ -451,6 +464,8 @@ class VerdictFact(_Model):
     reason: Reason | None = None
     """Why, in one sentence of the judge's own words. The session drops a reason that
     contains a value the judge read, so it may be left out."""
+    usage: bool = False
+    """Whether the judge also weighed an asker's note on how the application uses it."""
 
 
 class LabelFact(_Model):
@@ -493,6 +508,34 @@ class ReferenceFact(_Model):
     A copy takes the parents of the rows it copies through such a reference,
     but can't follow it down from a parent to its children.
     """
+
+
+class Tie(StrEnum):
+    """What a child row is to the parent row its column refers to.
+
+    A copy follows a reference down only to rows that are part of the parent.
+    """
+
+    PART = "part"
+    """Part of it: an order's items."""
+    RECORD = "record"
+    """A record about it: an audit row, a log line, an old version."""
+    MENTION = "mention"
+    """It belongs to something else, and names the parent: who last edited it."""
+    NONE = "none"
+    """The column doesn't refer to the parent, whatever its values match."""
+
+
+class TieFact(_Model):
+    """What the subject column's rows are to the rows it refers to, from names or a judge."""
+
+    fact: Literal["tie"] = "tie"
+    parent: ColumnRef
+    tie: Tie
+    model: ModelName | None = None
+    """The judge model that said so; None when the names alone did."""
+    reason: Reason | None = None
+    """Why, in the judge's words. It saw names, types and counts, never a value."""
 
 
 class TimeFact(_Model):
@@ -540,7 +583,11 @@ class CoreFact(_Model):
     busiest: ColumnRef | None = None
     """The column of its largest time-stamped child that references it."""
     attached: tuple[TableRef, ...] = ()
-    """Tables outside its tree that refer into it through references a copy can't follow down."""
+    """Tables outside its tree that refer into it through references a copy doesn't follow down:
+    ones it can't, and ones whose rows are only records about the tree or mentions of it."""
+    mentions: Annotated[tuple[Down, ...], Field(exclude_if=lambda value: not value)] = ()
+    """References from tables the copy keeps that only mention a row of the tree. A size clears
+    one whose parent it doesn't copy, so a mention brings no more of the tree back."""
 
 
 class SeedFact(_Model):
@@ -561,6 +608,46 @@ class SeedFact(_Model):
     bytes: Count
     estimated: bool = False
     """Whether ``selected`` was estimated rather than counted."""
+
+
+class LongColumn(_Model):
+    """A column of long text in a table that looks like a log."""
+
+    column: ColumnName
+    characters: Count
+    """The average length of the sampled values, rounded to two digits: no one row's length."""
+    saving: Count = 0
+    """Roughly the bytes a copy saves when it keeps only the first characters."""
+    documents: bool = False
+    """Whether it holds JSON documents, which can't be cut short and stay JSON."""
+
+
+class LogFact(_Model):
+    """Why a table looks like a log whose long text fills it, and what shortening saves.
+
+    Every field is a name from the catalog, a count or an estimate from the
+    sampled lengths, never a value. No sign is enough by itself: long text
+    fills the table, and at least two of the others hold.
+    """
+
+    fact: Literal["log"] = "log"
+    rows: Count
+    bytes: Count
+    """The table's size: the engine's figure, or an estimate from the sample."""
+    sampled: Count
+    share: Share
+    """The long columns' share of the table's bytes."""
+    kept: Annotated[int, Field(ge=1)]
+    """The characters each shortened value would keep."""
+    columns: tuple[LongColumn, ...]
+    named: bool = False
+    """Whether its name says it is a log, such as ``request_log`` or ``page_versions``."""
+    time: ColumnName | None = None
+    """Its time column, when that leads an index."""
+    referenced_by: tuple[TableRef, ...] = ()
+    """Other tables that refer to it."""
+    judged: bool | None = None
+    """Whether the judge read it as a log; None when no judge said."""
 
 
 class CodeUseFact(_Model):
@@ -598,7 +685,14 @@ class RuleError(StrEnum):
 
 
 type TriedRule = Annotated[
-    FakerRule | HashRule | NullRule | FormatPreservingRule | FixedRule | ExpressionRule | ScrubRule,
+    FakerRule
+    | HashRule
+    | NullRule
+    | FormatPreservingRule
+    | FixedRule
+    | ExpressionRule
+    | ScrubRule
+    | ShortenRule,
     Field(union_mode="left_to_right"),
 ]
 """A rule as a handling decision gives it."""
@@ -647,11 +741,13 @@ type Fact = Annotated[
     | LabelFact
     | ExampleFact
     | ReferenceFact
+    | TieFact
     | CodeUseFact
     | RuleTrialFact
     | TimeFact
     | CoreFact
-    | SeedFact,
+    | SeedFact
+    | LogFact,
     Field(discriminator="fact"),
 ]
 
@@ -685,7 +781,9 @@ class Method(StrEnum):
     for it. ``keep_real`` keeps real values on purpose; ``public_data`` keeps
     real values that are public, such as the names a product lists, and its
     decision's reasoning says why; ``false_alarm`` says a finding was wrong and there
-    is nothing to anonymize.
+    is nothing to anonymize. ``shorten`` has a rule too, but only makes the copy
+    smaller: the start of the real text stays, so it handles no personal data. Text
+    that needs both is ``scrub``, whose rule can hold a ``shorten``.
     """
 
     FAKE = "fake"
@@ -698,7 +796,12 @@ class Method(StrEnum):
     KEEP_REAL = "keep_real"
     PUBLIC_DATA = "public_data"
     FALSE_ALARM = "false_alarm"
+    SHORTEN = "shorten"
 
+
+KEEPS_REAL = frozenset({Method.KEEP_REAL, Method.PUBLIC_DATA, Method.FALSE_ALARM, Method.SHORTEN})
+"""The methods that copy real values, or part of them. Ask this, not whether a handling has
+a rule, wherever a rule counts as the column's privacy."""
 
 _RULES: dict[Method, type[BaseModel]] = {
     Method.FAKE: FakerRule,
@@ -708,6 +811,7 @@ _RULES: dict[Method, type[BaseModel]] = {
     Method.FORMAT_PRESERVING: FormatPreservingRule,
     Method.FIXED: FixedRule,
     Method.EXPRESSION: ExpressionRule,
+    Method.SHORTEN: ShortenRule,
 }
 
 
@@ -718,8 +822,15 @@ class SizesChoice(_Model):
     extends: SizeName | None = None
     seeds: dict[TablePattern, Condition] = Field(default_factory=dict[TablePattern, Condition])
     follow: tuple[FollowEdge, ...] | None = None
-    """The child edges the size follows down, as ``subset.follow.down`` writes them. Without
-    them, the spec file's own ``subset.follow`` stays as written."""
+    """The child edges the size follows down, as ``subset.follow.down`` writes them. An
+    empty one says it follows none; without it, the spec file's own ``subset.follow`` stays as
+    written."""
+    on_missing: Annotated[
+        dict[ReferenceEdge, OnMissing] | None, Field(exclude_if=lambda value: value is None)
+    ] = None
+    """What becomes of a reference whose parent the size doesn't copy, by reference, as
+    ``subset.edges`` writes one: ``child.column -> parent``. An empty one says there are none;
+    without it, the spec file's own ``subset.edges`` stays as written."""
 
 
 class DispositionChoice(_Model):
@@ -730,7 +841,7 @@ class DispositionChoice(_Model):
 
 
 class HandlingChoice(_Model):
-    """How a column or JSON path is anonymized, or why it is not."""
+    """How a column or JSON path is anonymized or shortened, or why its real values stay."""
 
     channel: Literal["handling"] = "handling"
     method: Method
@@ -742,10 +853,11 @@ class HandlingChoice(_Model):
         | FixedRule
         | ExpressionRule
         | ScrubRule
+        | ShortenRule
         | None,
         Field(union_mode="left_to_right"),
     ] = None
-    """The spec's rule for the strategy; none for the methods that keep real values."""
+    """The spec's rule for the strategy; none for the methods that keep whole real values."""
     where: Condition | None = None
     """Only rows that match this condition are handled so; for ``expression`` only."""
 
@@ -800,14 +912,60 @@ def _explained(choice: object, reasoning: str | None) -> None:
         raise ValueError(PUBLIC_DATA_NEEDS_REASONING)
 
 
+class RelationParent(_Model):
+    """One of the columns a polymorphic column references, and the child rows that do."""
+
+    parent: ColumnRef
+    when: Condition
+    """The reference holds only for child rows that match this condition."""
+
+
 class RelationsChoice(_Model):
-    """The column the subject column references, or none."""
+    """The column the subject column references, several for a polymorphic one, or none.
+
+    Several are given as ``parents``, each with the condition that picks its
+    child rows, and then ``parent`` and ``when`` are left out.
+    """
 
     channel: Literal["relations"] = "relations"
     parent: ColumnRef | None = None
-    """The referenced column; none decides that the subject references nothing."""
+    """The referenced column; none, without ``parents``, decides that the subject references
+    nothing."""
     when: Condition | None = None
     """The reference holds only for child rows that match this condition."""
+    parents: Annotated[tuple[RelationParent, ...], Field(exclude_if=lambda value: not value)] = ()
+    """The columns a polymorphic column references: two or more, kept in the order of their keys.
+
+    Written only when there are some, so a choice with one parent or none reads as it always has.
+    """
+
+    @field_validator("parents")
+    @classmethod
+    def _ordered(cls, value: tuple[RelationParent, ...]) -> tuple[RelationParent, ...]:
+        """One order, so two choices that name the same parents are equal."""
+        return tuple(sorted(value, key=lambda each: str(each.parent)))
+
+    @model_validator(mode="after")
+    def _one_way(self) -> Self:
+        if not self.parents:
+            return self
+        if self.parent is not None or self.when is not None:
+            message = "a relations decision gives parent and when, or parents, not both"
+            raise ValueError(message)
+        if len(self.parents) == 1:
+            message = "parents holds two or more: give a single one as parent and when"
+            raise ValueError(message)
+        if len({each.parent for each in self.parents}) < len(self.parents):
+            message = "parents names a column twice: join its conditions with OR"
+            raise ValueError(message)
+        return self
+
+    @property
+    def references(self) -> tuple[tuple[ColumnKey, str | None], ...]:
+        """Every column the subject references, each with its condition, if it has one."""
+        if self.parents:
+            return tuple((each.parent, each.when) for each in self.parents)
+        return () if self.parent is None else ((self.parent, self.when),)
 
 
 class TimeChoice(_Model):
@@ -950,6 +1108,9 @@ class InquiryKind(StrEnum):
     REFERENCES = "references"
     SURVEY = "survey"
     """What ``datadouble survey`` finds in one table; only a session asks it, in its judge pass."""
+    CONNECTIONS = "connections"
+    """What one table refers to, and what its rows are to each parent; only a session asks it,
+    in its judge pass."""
 
 
 class InquiryOutcome(StrEnum):
@@ -971,6 +1132,18 @@ class SessionMode(StrEnum):
 
     SURVEY = "survey"
     REFINE = "refine"
+
+
+class ClientReport(StrEnum):
+    """How an agent's client says the person using it approved its reading real rows.
+
+    It is only what the client reported. The session can't check it.
+    """
+
+    ASKED = "asked"
+    """The client says it asked them, and they said yes."""
+    OPTION = "option"
+    """The client says its MCP server was started with the option that allows it."""
 
 
 class PreviewRules(StrEnum):
@@ -1226,10 +1399,10 @@ class Pinning(StrEnum):
 
 
 class CodeAdded(_About):
-    """A code base that uses the source joins the survey, at the subject's revision.
+    """A code base that uses the source joined the survey, at the subject's revision.
 
-    A code base the session scans names where it lives and how to read it
-    again; one an agent read on its own may name only its revision.
+    Sessions up to version 0.4 scanned code bases. Newer ones read these
+    events in an older survey and write none (decision 426).
     """
 
     type: Literal["code.added"] = "code.added"
@@ -1248,7 +1421,7 @@ class CodeAdded(_About):
 
 
 class CodeUpdated(_About):
-    """A code base moves to a new revision, the subject's."""
+    """A code base moved to a new revision, the subject's, in an older survey."""
 
     type: Literal["code.updated"] = "code.updated"
     previous: Revision
@@ -1256,7 +1429,7 @@ class CodeUpdated(_About):
 
 
 class CodeRemoved(_About):
-    """A code base leaves the survey; the subject is its current revision."""
+    """A code base left an older survey; the subject is its last revision."""
 
     type: Literal["code.removed"] = "code.removed"
     undoes: Seq | None = None
@@ -1267,11 +1440,12 @@ _INQUIRY_PARAMETERS: dict[InquiryKind, frozenset[str]] = {
     InquiryKind.COUNT: frozenset({"condition"}),
     InquiryKind.SHAPE: frozenset(),
     InquiryKind.DISTINCT: frozenset(),
-    InquiryKind.VERDICT: frozenset(),
+    InquiryKind.VERDICT: frozenset({"usage"}),
     InquiryKind.EXAMPLE: frozenset({"judged"}),
     InquiryKind.TRY_RULE: frozenset({"rule", "where"}),
     InquiryKind.REFERENCES: frozenset({"parents"}),
     InquiryKind.SURVEY: frozenset({"columns"}),
+    InquiryKind.CONNECTIONS: frozenset({"columns"}),
 }
 _REQUIRED_PARAMETERS: dict[InquiryKind, frozenset[str]] = {
     InquiryKind.EXAMPLE: frozenset({"judged"}),
@@ -1283,10 +1457,12 @@ class InquiryAsked(_Reasoned):
     """An actor asks an inquiry about the subject; its id is this event's sequence number.
 
     The parameters a kind takes: ``condition`` for ``count``; ``judged``, the
-    kind of value to invent, for ``example``; ``rule`` and perhaps ``where``
+    kind of value to invent, for ``example``; perhaps ``usage``, how the
+    application uses the subject, for ``verdict``; ``rule`` and perhaps ``where``
     for ``try_rule``; perhaps ``parents``, the columns to check, for
     ``references``; and perhaps ``columns``, those a judge pass judges, for
-    ``survey``, which otherwise covers the whole table.
+    ``survey``, or whose accepted references it weighs, for ``connections``.
+    Both otherwise cover the whole table.
     """
 
     type: Literal["inquiry.asked"] = "inquiry.asked"
@@ -1297,12 +1473,21 @@ class InquiryAsked(_Reasoned):
     where: Condition | None = None
     parents: tuple[ColumnRef, ...] = ()
     columns: tuple[ColumnRef, ...] = ()
+    usage: Text | None = None
 
     @model_validator(mode="after")
     def _parameters_fit_the_kind(self) -> Self:
         given = {
             name
-            for name in ("condition", "judged", "rule", "where", "parents", "columns")
+            for name in (
+                "condition",
+                "judged",
+                "rule",
+                "where",
+                "parents",
+                "columns",
+                "usage",
+            )
             if getattr(self, name) not in (None, ())
         }
         extra = given - _INQUIRY_PARAMETERS[self.inquiry]
@@ -1420,9 +1605,10 @@ class RoleGranted(_Free):
 
 
 class AgentGranted(_Free):
-    """An owner lets an agent accept some kinds of decision, or place locks, within some subjects.
+    """An owner lets an agent do more than propose, within some subjects.
 
-    What the agent accepts or locks is marked as an agent's: its acceptances
+    It may accept some kinds of decision, place locks, or read real rows until a
+    time the owner chose. What the agent accepts or locks is marked as an agent's: its acceptances
     stay unreviewed by a person, and any person who decides there may lift its
     locks.
     """
@@ -1434,13 +1620,18 @@ class AgentGranted(_Free):
     """The kinds of decision it may accept."""
     lock: bool = False
     """Whether it may place locks."""
+    rows_until: AwareDatetime | None = None
+    """When it stops being able to read real rows of those tables; None if it never could."""
     within: tuple[Scope, ...] = ()
     """The subjects it holds within; none means the whole survey."""
 
     @model_validator(mode="after")
     def _grants_something(self) -> Self:
-        if not self.accept and not self.lock:
-            message = "an agent's grant names kinds it may accept, or lets it lock, or both"
+        if not self.accept and not self.lock and self.rows_until is None:
+            message = (
+                "an agent's grant names kinds it may accept, lets it lock, or lets it read"
+                " real rows until a time"
+            )
             raise ValueError(message)
         return self
 
@@ -1456,6 +1647,22 @@ class PreviewViewed(_About):
     type: Literal["preview.viewed"] = "preview.viewed"
     rules: PreviewRules
     rows: Count
+
+
+class RowsRead(_About):
+    """An agent was sent real rows of the subject table (decision 428).
+
+    It records which columns and how many rows, and never a value. It leaves
+    the table's version as it was.
+    """
+
+    type: Literal["rows.read"] = "rows.read"
+    columns: tuple[ColumnName, ...]
+    rows: Count
+    grant: Seq
+    """The owner's grant that let it."""
+    client_reported: ClientReport
+    """What the agent's client said of its user's approval, unchecked."""
 
 
 class GrantRevoked(_Free):
@@ -1529,6 +1736,7 @@ type Event = Annotated[
     | SpecAdopted
     | BudgetSet
     | PreviewViewed
+    | RowsRead
     | RoleGranted
     | AgentGranted
     | GrantRevoked

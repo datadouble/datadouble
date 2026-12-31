@@ -37,11 +37,13 @@ parameters.
 The facts are the ones the [survey format](survey-format.md#facts)
 describes. The rest of this section explains each kind.
 
-The log knows one more kind, `survey`, which nobody asks through the API. A
-refine session asks it itself, for each table of its
+The log knows two more kinds, `survey` and `connections`, which nobody asks through the API. A
+refine session asks a `survey` inquiry itself, for each table of its
 [judge pass](using/refine.md#judge-pass), and answers it with what
 `datadouble survey` finds in the table. Its one parameter, `columns`, names
 the columns it judges; a `survey` inquiry without it judged the whole table.
+It asks a `connections` inquiry the same way, for each table whose
+[references](using/refine.md#finding-references) it looks for.
 
 ### count {#count}
 
@@ -96,7 +98,7 @@ list names (see
 [choosing the models](using/choosing-models.md)), what the subject holds. The
 judge reads the column's schema, the JSON paths found in it, and sampled rows
 of its whole table for context, and answers with a kind, such as `person`,
-`email` or `none`, a confidence, and a reason: one sentence in its own
+`email` or `none`, a confidence, and a reason: a sentence or two in its own
 words, such as "Values are addresses at many domains". Calls are merged as
 a survey merges them, so `agreed` says how many calls gave the kind, and
 the reason is the surest one among the calls that gave it. The judge is
@@ -108,6 +110,14 @@ reason. Asked about a column,
 it answers for that path only. Two names for one path, as under `shape`, get
 one verdict, merged from both. The judge doesn't read binary columns, so
 `verdict` and `example` refuse one.
+
+It takes an optional `usage`: what the application's code says about the
+subject, in the asker's words, such as who writes the values, which pages show
+them, and whether a visitor who isn't signed in can see them. The judge weighs
+it with the rows, and is told that it can't make personal data in the rows
+harmless. It stays in the survey with the inquiry, so it must never quote a real
+value. A column whose sampled values are all empty gets no verdict, and the
+judge isn't called.
 
 ### example {#example}
 
@@ -207,8 +217,8 @@ path that holds an array in some rows, or a rewrite whose output the
 column's character set can't store. `try_rule` finds those in seconds.
 
 It takes a subject, a rule written as a [handling decision](survey-format.md#decisions)
-gives it (`faker`, `hash`, `null`, `format_preserving`, `fixed`, `expression`
-or `scrub`), and optionally a condition that limits the rows tried. It samples
+gives it (`faker`, `hash`, `null`, `format_preserving`, `fixed`, `expression`,
+`scrub` or `shorten`), and optionally a condition that limits the rows tried. It samples
 the subject's column and applies the rule to each value:
 
 - A value rule runs in the anonymizer, as a build runs it, with a fresh
@@ -217,6 +227,8 @@ the subject's column and applies the rule to each value:
   one path.
 - An `expression` rule runs in the engine's read-only session, over the same
   rows, so the engine computes its output as a build would.
+- `shorten` takes a whole column, never a JSON path. `left` then counts the
+  personal data in the text it keeps.
 - Nulls stay null, except that `null` itself nulls every value.
 
 Then it checks each output and counts the problems. The `rule_trial` fact

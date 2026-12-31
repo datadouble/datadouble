@@ -29,11 +29,13 @@ What profiling finds becomes events this way:
 - A personal-looking column no rule fits, or a path of a ``paths`` rule that no
   subject key can name: a question about the column.
 - A table nothing has written to for a year: a question about the table.
+- A table that long text fills and that looks like a log: a ``log`` fact on it,
+  and a proposal to shorten each long column, which the session never accepts.
 - The time windows: a ``sizes`` decision for each, named ``all`` and ``<n>d``,
   each window's size extending ``all``, and a question asking which sizes the
   pipeline needs.
 
-The session accepts every decision it proposes, so the specs render, and each
+The session accepts every other decision it proposes, so the specs render, and each
 stays unreviewed until a person accepts it. When the pipeline's hand-written
 specs already propose a decision on the subject's channel (drift), the survey
 accepts that proposal if it makes the same choice. When something else is
@@ -46,20 +48,29 @@ A survey runs once. If it fails after it starts, the error says to delete the
 state directory and run it again.
 """
 
+import contextlib
 import os
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
 from datadouble.boundary import require_inside
-from datadouble.catalog import Catalog, Table
+from datadouble.catalog import Catalog, ColumnKind, Table
 from datadouble.names import ColumnName, SpecName
 from datadouble.registry import Registry
-from datadouble.spec import LoadedSpec, PathsRule, Rule, read_spec
-from datadouble.survey import profiling, render, roots, seeding
+from datadouble.spec import (
+    LoadedSpec,
+    PathsRule,
+    Rule,
+    ScrubRule,
+    ShortenOptions,
+    ShortenRule,
+    read_spec,
+)
+from datadouble.survey import effects, profiling, render, roots, seeding
 from datadouble.survey import session as sessions
-from datadouble.survey.adopt import structure_of
+from datadouble.survey.adopt import declared_references, structure_of
 from datadouble.survey.drift import handling_of
 from datadouble.survey.keys import (
     ColumnKey,
@@ -71,6 +82,7 @@ from datadouble.survey.keys import (
     normal_path,
 )
 from datadouble.survey.log import EVENTS, digest
+from datadouble.survey.long_text import KEPT, log_named, looks_like_a_log, size_words
 from datadouble.survey.model import (
     ActorKind,
     Channel,
@@ -87,6 +99,9 @@ from datadouble.survey.model import (
     FactObserved,
     HandlingChoice,
     LabelFact,
+    LogFact,
+    LongColumn,
+    Method,
     QuestionAsked,
     ReferenceFact,
     RelationsChoice,
@@ -101,7 +116,13 @@ from datadouble.survey.model import (
     when,
 )
 from datadouble.survey.roots import CoreRole, Seeding
-from datadouble.survey.state import DecisionRecord, SurveyError
+from datadouble.survey.state import (
+    DecisionRecord,
+    RefusedError,
+    SurveyError,
+    protects,
+    shortening,
+)
 
 ALL = seeding.ALL
 """The size that copies every table whole, which a size seeded from a core table extends."""
@@ -190,6 +211,7 @@ def survey(path: Path, registry: Registry, options: Options) -> Surveyed:
         raise SurveyRunError(str(error)) from None
     try:
         recorder = Recorder(refine, profiled.catalog, options.owner, _model(profiled.bundle))
+        recorder.set_types = registry.engine(spec.engine).capabilities().set_types
         recorder.run(profiled.bundle)
         written = _render(refine, files, text, options.specs)
         refine.finish(
@@ -332,11 +354,23 @@ def _model(bundle: profiling.Bundle) -> str | None:
 
 @dataclass(frozen=True, slots=True)
 class Answering:
-    """A judge pass's ``survey`` inquiry, whose answer a recorder writes."""
+    """A judge pass's inquiry, whose answer a recorder writes."""
 
-    inquiry: int
+    inquiry: int | None
+    """None for what the pass finds about the whole survey, which answers no one inquiry."""
     key_of: Callable[[Table], TableKey]
     """The survey's key for a table of the catalog."""
+
+
+@dataclass(frozen=True, slots=True)
+class Counted:
+    """What a survey counted to estimate its sizes."""
+
+    tables: tuple[profiling.TableProfile, ...]
+    """Tables with their time columns' windows."""
+    sizes: tuple[profiling.SizeEstimate, ...]
+    """Each window's condition on every table with a time column."""
+    parents: tuple[profiling.ParentCount, ...]
 
 
 class Recorder:
@@ -365,6 +399,8 @@ class Recorder:
         self.catalog = catalog
         self.tables = {str(t.name): t for t in catalog.tables}
         self.key_of = _full_key if answering is None else answering.key_of
+        self.proposing = answering is not None
+        """Whether it only proposes, as a judge pass does."""
         self.answering = None if answering is None else answering.inquiry
         self.written: list[int] = []
         """The facts written, in order."""
@@ -373,6 +409,10 @@ class Recorder:
         self.decisions = 0
         self.questions = 0
         self.model = model
+        self.set_types: tuple[str, ...] = ()
+        """The engine's column types that take no cut (``Capabilities.set_types``)."""
+        self.cuts: dict[ColumnKey, _Cut] = {}
+        """Long columns of tables that look like logs, which :meth:`handling` suggests cutting."""
 
     def run(self, bundle: profiling.Bundle) -> None:
         """Record a whole profiling run, as ``datadouble survey`` does."""
@@ -382,6 +422,8 @@ class Recorder:
         self._declared()
         for reference in bundle.references:
             self._reference(reference)
+        for table in bundle.tables:
+            self.long_text(table)
         self.handling(bundle.gaps, bundle.suggestions)
         self._sizes(bundle)
 
@@ -390,19 +432,19 @@ class Recorder:
 
     # Writing
 
-    def _fact(self, subject: SubjectKey, fact: Fact) -> int:
+    def fact(self, subject: SubjectKey, fact: Fact) -> int:
         """Write a fact; one that answers a judge pass reuses the same fact already written.
 
         A table the pass tried before, and that failed or was cut off partway
         through writing its answer, would otherwise hold each fact twice.
         """
-        seq = None if self.answering is None else self._held(subject, fact)
+        seq = self._held(subject, fact) if self.proposing else None
         if seq is None:
             evidence = () if self.answering is None else (EventEvidence(event=self.answering),)
             event = FactObserved(
                 actor=sessions.SURVEY_ACTOR, subject=subject, fact=fact, evidence=evidence
             )
-            seq = self.refine.record(event, contradict=self.answering is not None).seq
+            seq = self.refine.record(event, contradict=self.proposing).seq
             self.written.append(seq)
             self.facts += 1
         if fact.fact in _GROUNDS:
@@ -438,7 +480,7 @@ class Recorder:
         A judge pass only proposes, unless something live already makes the
         same choice.
         """
-        if self.answering is not None:
+        if self.proposing:
             self._suggest(subject, _Finding(choice, reasoning, rests_on))
             return False
         with self.refine.reading() as state:
@@ -476,16 +518,35 @@ class Recorder:
         self.decisions += 1
         return True
 
+    def suggest(
+        self, subject: SubjectKey, choice: Choice, reasoning: str, rests_on: tuple[int, ...]
+    ) -> None:
+        """Propose ``choice`` without accepting it, unless something live makes it already."""
+        self._suggest(subject, _Finding(choice, reasoning, rests_on))
+
+    def doubt(
+        self, subject: SubjectKey, question: str, reasoning: str, about: tuple[int, ...]
+    ) -> None:
+        """Ask the owner about something the survey accepted that a later finding speaks against."""
+        self._ask(subject, question, reasoning, about=about)
+
     def _suggest(self, subject: SubjectKey, finding: "_Finding") -> None:
         """Propose ``finding`` without accepting it, unless something live makes its choice.
 
-        Nor against a policy's decision: a person stated that rule for such a subject.
+        Nor against a policy's decision: a person stated that rule for such a
+        subject. A policy that only shortens the column says nothing about the
+        personal data in it, so a rule that anonymizes is proposed all the same.
         """
         choice, reasoning, rests_on = finding
         with self.refine.reading() as state:
             resolved = state.resolve(subject)
             ruled = state.decision(resolved, Channel(choice.channel))
-            known = (ruled is not None and ruled.policy is not None) or any(
+            stated = (
+                ruled is not None
+                and ruled.policy is not None
+                and not (shortening(ruled.choice) and protects(choice))
+            )
+            known = stated or any(
                 record.subject == resolved and record.choice == choice
                 for record in state.decisions.values()
                 if record.status in _LIVE
@@ -541,7 +602,7 @@ class Recorder:
         to: str | None = None,
         about: tuple[int, ...] = (),
     ) -> None:
-        if self.answering is not None:
+        if self.proposing:
             to = to or self.owner
             with self.refine.reading() as state:
                 if any(
@@ -579,7 +640,7 @@ class Recorder:
         """
         found = self.tables[profiled.table]
         key = self.key_of(found)
-        self._fact(key, _volume(profiled))
+        self.fact(key, _volume(profiled))
         self._windows(key, profiled, windows, sizes)
         if only is None and profiled.time is not None:
             time = profiled.time
@@ -589,14 +650,19 @@ class Recorder:
                 named=profiling.time_named(time.column),
                 newest=time.newest,
             )
-            self._fact(key, fact)
+            self.fact(key, fact)
         for column in found.columns if only is None else ():
             structure = structure_of(column)
             if structure is not None:
-                self._fact(ColumnKey(key, column.name), structure)
+                self.fact(ColumnKey(key, column.name), structure)
         self._values(key, profiled, only)
         if only is None:
             self._disposition(key, profiled)
+
+    def windows(self, counted: Counted) -> None:
+        """A count fact for each window a judge pass counted, for estimates to read."""
+        for each in counted.tables:
+            self._windows(self._key(each.table), each, {}, counted.sizes)
 
     def _windows(
         self,
@@ -616,7 +682,7 @@ class Recorder:
             if window.days is None or window.rows is None or condition is None:
                 continue
             fact = CountFact(rows=window.rows, condition=condition, estimated=window.estimated)
-            windows.setdefault(window.days, []).append(self._fact(key, fact))
+            windows.setdefault(window.days, []).append(self.fact(key, fact))
 
     def _values(
         self, key: TableKey, profiled: profiling.TableProfile, only: frozenset[ColumnName] | None
@@ -626,16 +692,16 @@ class Recorder:
             if only is not None and shaped.column not in only:
                 continue
             column_key = ColumnKey(key, shaped.column)
-            self._fact(column_key, ShapeFact(**shaped.shape.model_dump()))
+            self.fact(column_key, ShapeFact(**shaped.shape.model_dump()))
             for path, shape in shaped.paths.items():
-                self._fact(PathKey(column_key, path), ShapeFact(**shape.model_dump()))
+                self.fact(PathKey(column_key, path), ShapeFact(**shape.model_dump()))
         for noted in profiled.columns:
             if only is None or noted.column in only:
                 self._column(ColumnKey(key, noted.column), noted)
 
     def _column(self, key: ColumnKey, column: profiling.ColumnProfile) -> None:
         if column.sampled:
-            self._fact(key, DistinctFact(sampled=column.sampled, distinct=column.distinct))
+            self.fact(key, DistinctFact(sampled=column.sampled, distinct=column.distinct))
         if self.model is None:
             return
         judged: list[tuple[str | None, Fact]] = [
@@ -669,7 +735,7 @@ class Recorder:
         for path, fact in judged:
             subject = within(key, path)
             if subject is not None:
-                self._fact(subject, fact)
+                self.fact(subject, fact)
 
     def _disposition(self, key: TableKey, profiled: profiling.TableProfile) -> None:
         if profiled.clutter:
@@ -689,30 +755,16 @@ class Recorder:
     # References, handling and sizes
 
     def _declared(self) -> None:
-        """A ``reference`` fact for each foreign key the schema declares.
-
-        A key of several columns is recorded on its first column, marked
-        ``composite``: a copy takes parents through it, but can't follow it down.
-        """
-        for table in self.catalog.tables:
-            for fk in table.foreign_keys:
-                target = self.tables.get(str(fk.target))
-                if target is None:
-                    continue
-                fact = ReferenceFact(
-                    parent=ColumnKey(self.key_of(target), fk.target_columns[0]),
-                    checked=0,
-                    matched=0,
-                    declared=True,
-                    composite=len(fk.columns) > 1,
-                )
-                self._fact(ColumnKey(self.key_of(table), fk.columns[0]), fact)
+        """A ``reference`` fact for each foreign key the schema declares."""
+        keys = {table.name: self.key_of(table) for table in self.catalog.tables}
+        for subject, fact in declared_references(self.catalog, keys):
+            self.fact(subject, fact)
 
     def _reference(self, reference: profiling.InferredReference) -> None:
         key = ColumnKey(self._key(reference.child), reference.column)
         target = ColumnKey(self._key(reference.parent), reference.key)
         fact = ReferenceFact(parent=target, checked=reference.checked, matched=reference.matched)
-        seq = self._fact(key, fact)
+        seq = self.fact(key, fact)
         if profiling.holds(reference):
             self._decide(
                 key,
@@ -738,6 +790,7 @@ class Recorder:
                 key = ColumnKey(self._key(table_name), column)
                 advised = [g for g in gaps if g.table == table_name and g.advised == column]
                 self._rule(key, rule, advised)
+        self._shorten({ColumnKey(self._key(gap.table), gap.column) for gap in gaps})
 
     def _rule(self, key: ColumnKey, rule: Rule, gaps: Sequence[profiling.Gap]) -> None:
         if not gaps:
@@ -763,6 +816,8 @@ class Recorder:
         )
         if not isinstance(rule, PathsRule):
             grounds = (*self._grounds(key), *generated)
+            if isinstance(rule, ScrubRule):
+                rule, reasoning, grounds = self._cut_too(key, rule, reasoning, grounds)
             self._decide(key, handling_of(rule), reasoning, grounds)
             return
         for path, inner in rule.paths.items():
@@ -778,6 +833,154 @@ class Recorder:
                 grounds = (*self._grounds(subject), *generated)
                 self._decide(subject, handling_of(inner), _at(path, gaps) or reasoning, grounds)
 
+    # Long text (decision 430)
+
+    def long_text(
+        self, profiled: profiling.TableProfile, *, only: frozenset[ColumnName] | None = None
+    ) -> None:
+        """Record that a table looks like a log its long text fills, and what shortening saves.
+
+        :meth:`handling` then suggests it, once it knows which columns look
+        personal. A table whose text is all JSON, or that takes no cut for
+        another reason, gets a question about its rows instead. A judge that
+        read the table as something else has the last word. A judge pass names
+        in ``only`` the columns no rule or hook changes; of the others, only a
+        scrubbed one can take a cut.
+        """
+        text = profiled.long_text
+        if text is None or profiled.clutter or not profiled.rows:
+            return
+        table = self.tables[profiled.table]
+        key = self.key_of(table)
+        time = profiled.time.column if profiled.time and profiled.time.indexed else None
+        referring = self._referring(key)
+        fact = LogFact(
+            rows=profiled.rows,
+            bytes=text.bytes,
+            sampled=profiled.sampled,
+            share=text.share,
+            kept=KEPT,
+            columns=tuple(
+                LongColumn(
+                    column=each.column,
+                    characters=each.characters,
+                    saving=each.saving,
+                    documents=each.documents,
+                )
+                for each in text.columns
+            ),
+            named=log_named(table.name.name),
+            time=time,
+            referenced_by=referring,
+            judged=profiled.log,
+        )
+        if not looks_like_a_log(
+            named=fact.named,
+            timed=time is not None,
+            unreferenced=not referring,
+            judged=profiled.log,
+        ):
+            return
+        seq = self.fact(key, fact)
+        if profiled.log is False:
+            return
+        cuts = {
+            ColumnKey(key, each.column): _Cut(
+                _why_shorten(key, fact, each), seq, plain=only is None or each.column in only
+            )
+            for each in fact.columns
+            if not each.documents and _takes_a_cut(table, each.column, self.set_types)
+        }
+        self.cuts.update(cuts)
+        if not cuts:
+            named = " and ".join(str(each.column) for each in fact.columns)
+            self._ask(
+                key,
+                f"{_log_words(key, fact)} Its long text is in {named}, which can't be cut short."
+                f" {_rows_words(fact)} Does any copy need all of its rows?",
+                "a log's old rows often take most of a copy's space, and only people who use"
+                " the copies know whether they need them",
+                about=(seq,),
+            )
+
+    def _referring(self, key: TableKey) -> tuple[TableKey, ...]:
+        """The other tables that refer to ``key``: declared, or matched on a sample."""
+        with self.refine.reading() as state:
+            resolved = state.resolve(key)
+            found = {
+                record.subject.table
+                for record in state.facts.values()
+                if isinstance(record.fact, ReferenceFact)
+                and record.contradicted is None
+                and isinstance(record.subject, ColumnKey)
+                and record.fact.parent.table in {key, resolved}
+                and (
+                    record.fact.declared
+                    or (
+                        record.fact.checked > 0
+                        and profiling.matches(record.fact.matched, record.fact.checked)
+                    )
+                )
+            }
+        return tuple(sorted(found - {key, resolved}, key=str))
+
+    def _cut_too(
+        self, key: ColumnKey, rule: ScrubRule, reasoning: str, grounds: tuple[int, ...]
+    ) -> tuple[ScrubRule, str, tuple[int, ...]]:
+        """``rule`` with the cut its column already has, or that a judge pass would suggest.
+
+        One proposal then says both. ``datadouble survey`` accepts the
+        scrub it finds, and a cut waits for a person, so it stays out of that.
+        """
+        with self.refine.reading() as state:
+            current = state.decision(state.resolve(key), Channel.HANDLING)
+        held = current.choice if current is not None else None
+        if isinstance(held, HandlingChoice) and isinstance(held.rule, ShortenRule):
+            said = f"{reasoning}; it keeps the length the column is already shortened to"
+            return rule.model_copy(update={"shorten": held.rule.shorten}), said, grounds
+        cut = self.cuts.pop(key, None) if self.answering is not None else None
+        if cut is None:
+            return rule, reasoning, grounds
+        both = rule.model_copy(update={"shorten": ShortenOptions(characters=KEPT)})
+        return both, f"{reasoning}; {cut.why} {_SCRUBBED_FIRST}", (*grounds, cut.fact)
+
+    def _shorten(self, personal: Collection[ColumnKey]) -> None:
+        """Suggest shortening the long columns, and accept none of it.
+
+        A column that looks personal gets no suggestion by itself, since
+        shortening hides nothing: only one that is scrubbed gets a cut, inside
+        its ``scrub`` rule. Nor does one that a question is open about, or a
+        path in it, since the answer may be a rule. A column with any other rule
+        is short already, and one a person called public keeps the reason they gave.
+        """
+        for key, cut in self.cuts.items():
+            with self.refine.reading() as state:
+                resolved = state.resolve(key)
+                about = [
+                    record
+                    for record in state.decisions.values()
+                    if record.channel is Channel.HANDLING and _in(record.subject, resolved)
+                ]
+                asked = any(_in(record.subject, resolved) for record in state.open_questions())
+            live = [record.choice for record in about if record.status in _LIVE]
+            rules = [c.rule for c in live if isinstance(c, HandlingChoice) and c.rule is not None]
+            why = cut.why
+            rule: Rule = ShortenRule(shorten=ShortenOptions(characters=KEPT))
+            if len(live) == 1 and len(rules) == 1 and isinstance(rules[0], ScrubRule):
+                if rules[0].shorten is not None:
+                    continue
+                rule = rules[0].model_copy(update={"shorten": ShortenOptions(characters=KEPT)})
+                why = f"{why} {_SCRUBBED_FIRST}"
+            elif not cut.plain or key in personal or asked or any(c != _REAL for c in live):
+                continue
+            else:
+                why = f"{why} {_STILL_REAL}"
+            choice = handling_of(rule)
+            # Nobody is asked twice about a suggestion they turned down.
+            if not any(record.choice == choice for record in about):
+                self._suggest(key, _Finding(choice, why, (cut.fact,)))
+        self.cuts.clear()
+
     def _grounds(self, subject: SubjectKey) -> tuple[int, ...]:
         return tuple(self.grounds.get(subject, ()))
 
@@ -790,7 +993,7 @@ class Recorder:
             SizesChoice(seeds={"*": "TRUE"}),
             f"every table whole: about {whole.rows:,} rows and {whole.bytes:,} bytes",
         )
-        core, offered = self._core(bundle)
+        core, offered = self.core(Counted(bundle.tables, bundle.sizes, bundle.parents))
         rendered = (
             f" The survey rendered only {pipeline}-{ALL}, which copies every table whole."
             if decided
@@ -816,14 +1019,14 @@ class Recorder:
         self._ask(
             None,
             f"{self._roots()} The survey proposes sizes seeded from it and accepts none. {ways}"
-            " Accept one, change its window, or pick another core table, in the Sizes tab."
+            " Accept one, change its window, or pick another core table, in the Sizes area."
             + rendered,
             "which table a copy starts from, and how far back, is for the people who use it",
             about=(*(seq for _, _, _, seq in offered), *core),
         )
 
-    def _core(
-        self, bundle: profiling.Bundle
+    def core(
+        self, counted: Counted
     ) -> tuple[tuple[int, ...], list[tuple[str, seeding.Way, seeding.Window, int]]]:
         """Record the ranking of core tables and its estimates, and propose a size per way.
 
@@ -835,22 +1038,38 @@ class Recorder:
         with self.refine.reading() as state:
             found, ranked = seeding.ranking(state, case_sensitive=self.refine.case_sensitive)
         facts = seeding.core_facts(found, ranked)
-        core = {key: self._fact(key, fact) for key, fact in facts.items()}
-        self._seeds(found, ranked, bundle)
+        core = {key: self.fact(key, fact) for key, fact in facts.items()}
+        self._seeds(found, ranked, counted)
         with self.refine.reading() as state:
             ways = [way for way in seeding.choices(state) if facts[way.root].role is CoreRole.ROOT]
             offers: list[tuple[str, seeding.Way, seeding.Window, SizesChoice]] = []
+            saves: dict[str, int] = {}
             for way in ways:
                 days = seeding.default_days([window.days for window in way.windows])
                 window = next((w for w in way.windows if w.days == days), None)
                 if window is not None:
                     name = seeding.size_name(way, window.days)
-                    offers.append((name, way, window, seeding.proposal(state, way, window)))
+                    choice = seeding.proposal(state, way, window)
+                    offers.append((name, way, window, choice))
+                    if choice.on_missing:
+                        # A size can't be estimated when a file it reads leaves its rows to a
+                        # Jailer model. It is proposed without the number.
+                        with contextlib.suppress(RefusedError):
+                            saves[name], _ = effects.saved(
+                                state,
+                                choice,
+                                self.refine.subsets,
+                                case_sensitive=self.refine.case_sensitive,
+                            )
         offered: list[tuple[str, seeding.Way, seeding.Window, int]] = []
         for name, way, window, choice in offers:
             reasoning = (
                 f"{way.root} is a core table, and this size seeds {seeding.described(way, window)}"
             )
+            if saves.get(name):
+                reasoning += (
+                    f". Copying the rows it clears instead would add about {saves[name]:,} rows"
+                )
             rests_on = (way.core, *(() if window.fact is None else (window.fact,)))
             seq = self._offer(SizeKey(name), choice, reasoning, rests_on)
             if seq is not None:
@@ -858,7 +1077,7 @@ class Recorder:
         return tuple(core.values()), offered
 
     def _seeds(
-        self, found: seeding.Graph, ranked: Sequence[roots.Ranked], bundle: profiling.Bundle
+        self, found: seeding.Graph, ranked: Sequence[roots.Ranked], windowed: Counted
     ) -> None:
         """A ``seed`` fact for each way to seed each ranked candidate, at each window.
 
@@ -867,10 +1086,10 @@ class Recorder:
         the core table that the window's child rows refer to. Rows and bytes
         are of the tree the survey's own ranking gives the candidate.
         """
-        windows = self._time_windows(bundle)
+        windows = self._time_windows(windowed)
         counts = {
             (self._key(c.parent), self._key(c.child), c.reference, c.column, c.days): c.parents
-            for c in bundle.parents
+            for c in windowed.parents
         }
         rows_of = {node.name: node.rows for node in found.nodes}
         for each in (each for each in ranked if each.role is not CoreRole.LOOKUP):
@@ -905,15 +1124,15 @@ class Recorder:
                         bytes=size,
                         estimated=guessed,
                     )
-                    self._fact(root, fact)
+                    self.fact(root, fact)
 
     def _time_windows(
-        self, bundle: profiling.Bundle
+        self, windowed: Counted
     ) -> dict[TableKey, tuple[ColumnName, list[tuple[int, int, bool, str]]]]:
         """Each table's time column, and each window's rows and condition, where both are known."""
-        conditions = {size.days: size.seeds for size in bundle.sizes if size.days is not None}
+        conditions = {size.days: size.seeds for size in windowed.sizes if size.days is not None}
         found: dict[TableKey, tuple[ColumnName, list[tuple[int, int, bool, str]]]] = {}
-        for table in bundle.tables:
+        for table in windowed.tables:
             if table.time is None:
                 continue
             counted = [
@@ -941,15 +1160,89 @@ class Recorder:
     def _offer(
         self, subject: SizeKey, choice: SizesChoice, reasoning: str, rests_on: tuple[int, ...]
     ) -> int | None:
-        """Propose a size without accepting it, unless the size has a live decision already."""
+        """Propose a size without accepting it, unless one is live or a person turned it down."""
         with self.refine.reading() as state:
             if any(
-                record.subject == subject and record.status in _LIVE
+                record.subject == subject
+                and (record.status in _LIVE or record.decided_by != sessions.SURVEY_ACTOR)
                 for record in state.decisions.values()
             ):
                 return None
         self.decisions += 1
         return self._propose(subject, choice, reasoning, rests_on)
+
+
+class _Cut(NamedTuple):
+    """Why a long column is worth shortening, and the ``log`` fact that says so."""
+
+    why: str
+    fact: int
+    plain: bool
+    """Whether the column could be shortened by itself: no rule or hook changes it."""
+
+
+_REAL = HandlingChoice(method=Method.KEEP_REAL)
+_STILL_REAL = (
+    "This only saves space: the text it keeps is real, so it doesn't anonymize the column. If the"
+    " text can hold personal data, scrub it and shorten it together."
+)
+_SCRUBBED_FIRST = "The whole text is scrubbed before it is cut."
+
+
+def _in(subject: SubjectKey | None, column: SubjectKey) -> bool:
+    """Whether ``subject`` is ``column``, or a JSON path in it."""
+    return subject == column or (isinstance(subject, PathKey) and subject.column == column)
+
+
+def _takes_a_cut(table: Table, name: ColumnName, set_types: tuple[str, ...]) -> bool:
+    """Whether a build could shorten the column: not a key, unique, set or generated one."""
+    column = table.column(name)
+    keys = {*table.primary_key, *(c for fk in table.foreign_keys for c in fk.columns)}
+    return (
+        column is not None
+        and column.kind is ColumnKind.TEXT
+        and column.generated_from is None
+        and not column.unique
+        and column.type not in set_types
+        and name not in keys
+    )
+
+
+def _log_words(key: TableKey, fact: LogFact) -> str:
+    """The signs that a table is a log, in a sentence, and the tables that refer to it."""
+    signs = [
+        *(["its name says so"] if fact.named else []),
+        *([f"{fact.time} leads an index"] if fact.time is not None else []),
+        *([] if fact.referenced_by else ["no table is known to refer to it"]),
+        *(["the judge model read it as one"] if fact.judged else []),
+    ]
+    said = f"{key} looks like a log: {', '.join(signs)}, and long text is {fact.share:.0%} of it."
+    if fact.referenced_by:
+        shown = ", ".join(map(str, fact.referenced_by[:3]))
+        more = len(fact.referenced_by) - 3
+        said += f" But {shown}{f' and {more} more' if more > 0 else ''}"
+        said += f" {'refers' if len(fact.referenced_by) == 1 else 'refer'} to it."
+    return said
+
+
+def _rows_words(fact: LogFact) -> str:
+    """The other ways to make a log smaller: fewer rows, or none."""
+    recent = (
+        "a size's seed can keep only its recent rows"
+        if fact.time is None
+        else f"a size's seed can keep only its recent rows, by {fact.time}"
+    )
+    return f"To save more, {recent}, or the table can be copied empty."
+
+
+def _why_shorten(key: TableKey, fact: LogFact, column: LongColumn) -> str:
+    """Why to shorten ``column``, with what it saves and what else would, as whole sentences."""
+    return (
+        f"{_log_words(key, fact)} {column.column} averages about {column.characters:,}"
+        f" characters, and keeping the first {fact.kept} saves about"
+        f" {size_words(column.saving)} of the table's {size_words(fact.bytes)}."
+        f" {_rows_words(fact)}"
+    )
 
 
 def _at(path: str, gaps: Sequence[profiling.Gap]) -> str:

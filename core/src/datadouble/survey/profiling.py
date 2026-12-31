@@ -26,7 +26,7 @@ import re
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -38,6 +38,8 @@ from datadouble import progress
 from datadouble.boundary import require_inside
 from datadouble.catalog import Catalog, Column, ColumnKind, Table
 from datadouble.classify import (
+    ASKED,
+    CLEARED,
     PERSONAL,
     Brief,
     BriefColumn,
@@ -50,6 +52,7 @@ from datadouble.classify import (
     ModelEntry,
     ModelSettingsError,
     Row,
+    Seen,
     Verdict,
     load_models,
     select,
@@ -92,11 +95,14 @@ from datadouble.spec import (
     Rule,
     ScrubKind,
     ScrubRule,
+    ShortenRule,
     Spec,
+    anonymizes,
 )
 from datadouble.strict import resolve_excludes
 from datadouble.survey import roots
 from datadouble.survey.keys import SubjectKeyError, normal_path
+from datadouble.survey.long_text import LongText, measured
 
 DEFAULT_WINDOWS = (7, 30, 90, 365)
 """The time windows, in days, that volumes and sizes are estimated for."""
@@ -400,6 +406,10 @@ class Shape(_Model):
     """Values the detectors matched."""
     prose: int = 0
     """Values that read as free text: longer than 32 characters, with spaces."""
+    blank: int = 0
+    """Values that aren't null and are empty or only spaces."""
+    topped_up: int = 0
+    """Non-empty values a second sample found, counted nowhere else here."""
 
 
 class ColumnShape(_Model):
@@ -426,13 +436,16 @@ class ColumnProfile(_Model):
     prose: int = 0
     """Sampled values that read as free text: longer than 32 characters, with spaces."""
     covered: bool
-    """Whether the spec has an anonymization rule for the column."""
+    """Whether the spec has a rule that anonymizes the column."""
     labels: tuple[ModelLabel, ...] = ()
     """What the model found, when one labelled the column."""
     short: int = 0
     """Sampled values of 32 characters or fewer."""
     distinct: int = 0
     """Distinct sampled values."""
+    empty: bool = False
+    """Whether every value read was null or blank, in the whole table or after a second
+    sample of the column's own values found none."""
     topped_up: int = 0
     """Of the values sampled, those read by a second sample of the column's own non-empty
     values, because the first found too few (decision 185)."""
@@ -463,6 +476,10 @@ class TableProfile(_Model):
     """Whether the name looks like a backup, copy, test or temporary table."""
     stale: bool
     """Whether nothing is known to have been written in the last year."""
+    long_text: LongText | None = None
+    """The long text that fills the table, when it does (decision 430)."""
+    log: bool | None = None
+    """Whether the judge read the table as a log; None when none judged it or its calls differ."""
 
 
 class InferredReference(_Model):
@@ -681,6 +698,7 @@ def shape(leaves: Sequence[Scalar]) -> Shape:
         classes=dict(sorted(classes.items())),
         signals=dict(sorted(found.items())),
         prose=sum(1 for t in texts if len(t) > _SHORT_TEXT and " " in t.strip()),
+        blank=sum(1 for t in texts if not t.strip()),
     )
 
 
@@ -938,6 +956,10 @@ def describe_rule(rule: Rule) -> str:
             words = "hash"
         case ScrubRule():
             words = f"scrub `{', '.join(rule.scrub)}`"
+            if rule.shorten is not None:
+                words += f", then keep the first {rule.shorten.characters} characters"
+        case ShortenRule():
+            words = f"shorten to {rule.shorten.characters} characters, not anonymized"
         case PathsRule():
             words = f"paths ({', '.join(f'`{p}`' for p in rule.paths)})"
         case FixedRule() if rule.fixed is not None:
@@ -1006,13 +1028,29 @@ def parts(brief: Brief, cap: int) -> list[Brief]:
     return found
 
 
+_WEIGHED: tuple[frozenset[Judged], ...] = (
+    PERSONAL,
+    frozenset({Judged.UNCLEAR}),
+    frozenset({Judged.USER_TEXT}),
+    frozenset({Judged.LOCATION}),
+    CLEARED,
+)
+"""Kinds by how much a wrong ``none`` would cost, the costliest first: calls that disagree
+settle on the first group any of them gave."""
+
+
+_EARNED = frozenset({Judged.PUBLIC_TEXT, Judged.GENERATED})
+"""Kinds that clear a column only when the judge is sure."""
+
+
 def merged(judgements: Sequence[Judgement]) -> dict[tuple[str, str | None], ColumnVerdict]:
     """One verdict per column or path from several calls' (decision 185).
 
     Any call saying personal makes it personal, with the kind most calls gave;
-    ``agreed`` counts them, so calls that disagree show. ``location`` counts
-    only where no call said personal, and ``none`` only where no call said
-    either.
+    ``agreed`` counts them, so calls that disagree show. Where no call did, one
+    that couldn't tell comes next, then text people wrote for the public, then
+    ``location``. A kind that clears a column counts only when every call gave one,
+    whichever it was. ``public_text`` or ``generated`` on thin evidence is ``unclear``.
     """
     calls = len(judgements)
     seen: dict[tuple[str, str | None], list[Verdict]] = {}
@@ -1026,23 +1064,25 @@ def merged(judgements: Sequence[Judgement]) -> dict[tuple[str, str | None], Colu
             seen.setdefault(key, []).append(verdict)
     found: dict[tuple[str, str | None], ColumnVerdict] = {}
     for key, verdicts in seen.items():
-        personal = [v for v in verdicts if v.kind in PERSONAL]
-        places = [v for v in verdicts if v.kind is Judged.LOCATION]
-        pool = personal or places or verdicts
+        weighed = [[v for v in verdicts if v.kind in kinds] for kinds in _WEIGHED]
+        pool = next(group for group in weighed if group)
         counts = Counter(v.kind for v in pool)
         top = {k: max(v.confidence for v in pool if v.kind is k) for k in counts}
         kind = max(counts, key=lambda k: (counts[k], top[k]))
         reasons = sorted(
             (v for v in pool if v.kind is kind and v.reason), key=lambda v: -v.confidence
         )
-        found[key] = ColumnVerdict(
+        merged_verdict = ColumnVerdict(
             path=key[1],
             kind=kind,
             confidence=round(top[kind], 3),
-            agreed=counts[kind],
+            agreed=len(pool) if kind in CLEARED else counts[kind],
             calls=calls,
             reason=reasons[0].reason if reasons else None,
         )
+        if kind in _EARNED and not _sure(merged_verdict):
+            merged_verdict = merged_verdict.model_copy(update={"kind": Judged.UNCLEAR})
+        found[key] = merged_verdict
     return found
 
 
@@ -1076,6 +1116,8 @@ class _Run:
         self._judging = threading.Lock()
         self.kept: dict[str, _Kept] = {}
         self.unlisted: dict[str, dict[ColumnName, ColumnProfile]] = {}
+        self.logs: dict[str, bool] = {}
+        """What the judge said of each table it judged: whether it is a log."""
         self.notes: dict[TableName, Mapping[ColumnName, ColumnNotes]] = {}
         """Each copied table's column notes, from engines that record them."""
         self.judged = 0
@@ -1095,13 +1137,16 @@ class _Run:
         return found
 
     def _covered(self) -> set[tuple[TableName, ColumnName]]:
+        """The columns whose rule anonymizes them: a shortened one keeps real text, so isn't one."""
         covered: set[tuple[TableName, ColumnName]] = set()
         for table_text, rules in self.spec.anonymize.items():
             try:
                 table = self.resolver.table(table_text)
             except ResolveError:
                 continue
-            for column_text in rules:
+            for column_text, rule in rules.items():
+                if not anonymizes(rule):
+                    continue
                 try:
                     covered.add((table.name, self.resolver.column_of(table, column_text).name))
                 except ResolveError:
@@ -1114,7 +1159,7 @@ class _Run:
             return f"{table.name} (excluded, not read)"
         return str(table.name)
 
-    def _skip(self, what: str, error: EngineError) -> None:
+    def skip(self, what: str, error: EngineError) -> None:
         """Record a query that failed or ran past the time limit; profiling carries on."""
         self.skipped.append(f"{what} skipped: {error}")
 
@@ -1133,24 +1178,32 @@ class _Run:
                 )
                 sampled, method = taken.rows, taken.method
             except EngineError as error:
-                self._skip(f"sampling {table.name}", error)
+                self.skip(f"sampling {table.name}", error)
         values: dict[ColumnName, list[str]] = {
             c.name: [v for row in sampled if (v := row[i]) is not None]
             for i, c in enumerate(columns)
         }
         spread = method not in {None, SampleMethod.WHOLE} and (rows is None or rows > len(sampled))
-        more = self._top_up(profile, table, columns, values, rows) if spread else {}
+        more: dict[ColumnName, list[str]] = {}
+        searched = frozenset(c.name for c in columns) if sampled else frozenset[ColumnName]()
+        if spread:
+            more, searched = self._top_up(profile, table, columns, values, rows)
+        empty = frozenset(
+            name for name in searched if name not in more and not any(map(str.strip, values[name]))
+        )
         for name, extra in more.items():
             values[name] = [*values[name], *extra]
         time = None
         if chosen is not None and treatment is Treatment.COPIED:
-            time = self._time(profile, table.name, chosen, stats, values[chosen.name])
+            time = self.time(profile, table.name, chosen, stats, values[chosen.name])
         if treatment is Treatment.COPIED:
             self.notes[table.name] = self._notes(profile, table)
         newest = time.newest if time else None
         written = stats.written if stats else None
         known = [moment for moment in (newest, written) if moment is not None]
         stale = bool(known) and max(known) < self.as_of - dt.timedelta(days=_STALE_DAYS)
+        profiled = self._columns(table, columns, values, (more, empty), sampled)
+        documents = {column.column for column in profiled if _holds_documents(column)}
         return TableProfile(
             table=str(table.name),
             source=self.source_of[table.name],
@@ -1161,10 +1214,11 @@ class _Run:
             sampled=len(sampled),
             sampling=method,
             time=time,
-            columns=self._columns(table, columns, values, more, sampled),
-            shapes=_shapes(columns, sampled),
+            columns=profiled,
+            shapes=_shapes(columns, sampled, more),
             clutter=clutter(table.name),
             stale=stale,
+            long_text=_long_text(columns, sampled, stats, documents),
         )
 
     def _notes(self, profile: Profile, table: Table) -> Mapping[ColumnName, ColumnNotes]:
@@ -1174,7 +1228,7 @@ class _Run:
         try:
             return profile.notes(table.name)
         except EngineError as error:
-            self._skip(f"reading the labels of {table.name}", error)
+            self.skip(f"reading the labels of {table.name}", error)
             return {}
 
     def _top_up(
@@ -1184,10 +1238,11 @@ class _Run:
         columns: Sequence[Column],
         values: Mapping[ColumnName, Sequence[str]],
         rows: int | None,
-    ) -> dict[ColumnName, list[str]]:
+    ) -> tuple[dict[ColumnName, list[str]], frozenset[ColumnName]]:
         """More non-empty values of text and JSON columns the sample found few of (decision 185).
 
-        Asked only when the sample wasn't the whole table.
+        Asked only when the sample wasn't the whole table. The second part names the
+        columns that a search found no more values of.
         """
         sparse = [
             c
@@ -1196,24 +1251,28 @@ class _Run:
             and sum(1 for v in values[c.name] if v.strip()) < SPARSE
         ]
         found: dict[ColumnName, list[str]] = {}
+        bare: set[ColumnName] = set()
         for column in sparse[: self.options.sparse_columns]:
             try:
                 extra = profile.present(table.name, column.name, self.options.sparse_values, rows)
             except EngineError as error:
-                self._skip(f"topping up {table.name}.{column.name}", error)
+                self.skip(f"topping up {table.name}.{column.name}", error)
                 continue
             if extra:
                 found[column.name] = list(extra)
-        return found
+            else:
+                bare.add(column.name)
+        return found, frozenset(bare)
 
     def _columns(
         self,
         table: Table,
         columns: Sequence[Column],
         values: Mapping[ColumnName, Sequence[str]],
-        more: Mapping[ColumnName, Sequence[str]],
+        searched: tuple[Mapping[ColumnName, Sequence[str]], frozenset[ColumnName]],
         sampled: Sequence[SampleRow],
     ) -> tuple[ColumnProfile, ...]:
+        more, empty = searched
         found: list[ColumnProfile] = []
         unlisted: dict[ColumnName, ColumnProfile] = {}
         budget = self.options.label_table_values
@@ -1240,6 +1299,7 @@ class _Run:
                 prose=sum(1 for t in texts if len(t) > _SHORT_TEXT and " " in t.strip()),
                 short=sum(1 for t in texts if len(t) <= _SHORT_TEXT),
                 distinct=len(set(texts)),
+                empty=column.name in empty,
                 signals=dict(sorted(counted.items())),
                 hints=named,
                 json_paths=paths,
@@ -1251,21 +1311,31 @@ class _Run:
             else:
                 unlisted[column.name] = profiled
         if self.judge is not None and sampled:
-            self.unlisted[str(table.name)] = unlisted
-            self.kept[str(table.name)] = self._kept(table, columns, sampled, more, found)
+            kept = self._kept(
+                table, [c for c in columns if c.name not in empty], (columns, sampled), more, found
+            )
+            if kept[0].columns:
+                self.unlisted[str(table.name)] = unlisted
+                self.kept[str(table.name)] = kept
         return tuple(found)
 
     def _kept(
         self,
         table: Table,
-        columns: Sequence[Column],
-        sampled: Sequence[SampleRow],
+        held: Sequence[Column],
+        read: tuple[Sequence[Column], Sequence[SampleRow]],
         more: Mapping[ColumnName, Sequence[str]],
         profiled: Sequence[ColumnProfile],
     ) -> "_Kept":
-        """What the judge will read of a table: its schema, rows and top-ups, values cut short."""
+        """What the judge will read of a table: its schema, rows and top-ups, values cut short.
+
+        ``held`` leaves out the columns with no value in them, which give the judge nothing
+        to judge (decision 427). ``read`` is every column sampled, and the rows.
+        """
+        columns, sampled = read
         size = self.options.judge_characters
         paths = {c.column: tuple(p.path for p in c.json_paths) for c in profiled}
+        place = {c.name: index for index, c in enumerate(columns)}
         notes = self.notes.get(table.name, {})
         brief = Brief(
             table=str(table.name),
@@ -1278,8 +1348,9 @@ class _Run:
                     label=notes[c.name].label if c.name in notes else None,
                     description=notes[c.name].description if c.name in notes else None,
                     values=notes[c.name].values if c.name in notes else (),
+                    seen=Seen.of([row[place[c.name]] for row in sampled]),
                 )
-                for c in columns
+                for c in held
             ),
             primary_key=tuple(str(k) for k in table.primary_key),
             references=tuple(
@@ -1288,10 +1359,7 @@ class _Run:
             ),
         )
         rows: list[Row] = [
-            {
-                str(c.name): None if v is None else v[:size]
-                for c, v in zip(columns, row, strict=True)
-            }
+            {str(c.name): None if (v := row[place[c.name]]) is None else v[:size] for c in held}
             for row in sampled
         ]
         extra = {str(name): [v[:size] for v in values] for name, values in more.items()}
@@ -1459,6 +1527,7 @@ class _Run:
                 f"survey: judging {table} in {len(split)} parts: {entries} columns and paths"
             )
         answered = False
+        logs: set[bool | None] = set()
         for part in split:
             names = {c.name for c in part.columns}
             part_rows = [{k: v for k, v in row.items() if k in names} for row in rows]
@@ -1481,6 +1550,7 @@ class _Run:
                         )
                 if not answer.unreadable:
                     judgements.append(answer)
+            logs.update(judgement.log for judgement in judgements)
             answered = answered or bool(judgements)
             for key, verdict in merged(judgements).items():
                 found.setdefault(key, verdict)
@@ -1488,6 +1558,11 @@ class _Run:
             self.failed_in_a_row = 0
             if answered:
                 self.judged += 1
+            # Calls that disagree, or that don't say, settle nothing.
+            said = logs.pop() if len(logs) == 1 else None
+            self.logs.pop(table, None)
+            if said is not None:
+                self.logs[table] = said
         return found if answered else None
 
     def _call(
@@ -1535,22 +1610,25 @@ class _Run:
             by_column.setdefault(named, []).append(verdict)
         listed = {str(c.column): c for c in table.columns}
         unlisted = {str(n): c for n, c in self.unlisted.get(table.table, {}).items()}
-        order = [c.name for c in self.kept[table.table][0].columns]
+        read = [c.name for c in self.kept[table.table][0].columns]
+        order = [*read, *(name for name in listed if name not in read)]
         columns: list[ColumnProfile] = []
         for name in order:
             found = tuple(by_column.get(name, ()))
             column = listed.get(name)
-            if column is None and any(v.kind is not Judged.NONE for v in found):
-                # A column only the model noticed; ``none`` alone doesn't list one.
+            if column is None and found:
+                # A column only the model has something to say of, if only that it is fine.
                 column = unlisted.get(name)
             if column is not None:
                 columns.append(column.model_copy(update={"verdicts": found}))
-        return table.model_copy(update={"columns": tuple(columns)})
+        return table.model_copy(
+            update={"columns": tuple(columns), "log": self.logs.get(table.table)}
+        )
 
     def _name(self) -> str:
         return repr(self.entry.name) if self.entry else "?"
 
-    def _time(
+    def time(
         self,
         profile: Profile,
         table: TableName,
@@ -1558,6 +1636,7 @@ class _Run:
         stats: TableStats | None,
         sampled: Sequence[str],
     ) -> TimeProfile:
+        """A time column's newest value and its rows by window, counted where an index allows."""
         moments = [m for m in map(parse_time, sampled) if m is not None]
         is_indexed = stats is not None and column.name in stats.indexed
         rows = stats.rows if stats else None
@@ -1566,14 +1645,14 @@ class _Run:
             try:
                 newest = profile.newest(table, column.name)
             except EngineError as error:
-                self._skip(f"the newest {table}.{column.name}", error)
+                self.skip(f"the newest {table}.{column.name}", error)
         cutoffs = tuple(self.as_of - dt.timedelta(days=days) for days in self.options.windows)
         counts: tuple[int | None, ...] = (None,) * len(cutoffs)
         if is_indexed and cutoffs:
             try:
                 counts = tuple(profile.counts_since(table, column.name, cutoffs))
             except EngineError as error:
-                self._skip(f"counting {table} by window", error)
+                self.skip(f"counting {table} by window", error)
         windows = [WindowCount(days=None, rows=rows, estimated=False)]
         for days, since, counted in zip(self.options.windows, cutoffs, counts, strict=True):
             if counted is not None:
@@ -1605,7 +1684,7 @@ class _Run:
                             table.name, column.name, parent, key, self.options.sample_rows
                         )
                     except EngineError as error:
-                        self._skip(f"checking {table.name}.{column.name} -> {parent}", error)
+                        self.skip(f"checking {table.name}.{column.name} -> {parent}", error)
                         continue
                     if measured is None or measured[0] == 0:
                         continue
@@ -1655,10 +1734,12 @@ class _Run:
                 key=lambda each: each[:3],
             )
             for *_, link, clock in timed[:CHILD_COUNTS]:
-                found.extend(self._parents(readings[by_name[link.child].source], link, clock))
+                found.extend(self.window_parents(readings[by_name[link.child].source], link, clock))
         return found
 
-    def _parents(self, reading: Profile, link: roots.Link, time: TimeProfile) -> list[ParentCount]:
+    def window_parents(
+        self, reading: Profile, link: roots.Link, time: TimeProfile
+    ) -> list[ParentCount]:
         """The parents each window of ``link``'s child refers to, or none when counting fails."""
         days = [w.days for w in time.windows if w.days is not None]
         cutoffs = tuple(self.as_of - dt.timedelta(days=each) for each in days)
@@ -1666,7 +1747,7 @@ class _Run:
         try:
             counted = reading.parents_since(table, time.column, link.column, cutoffs)
         except EngineError as error:
-            self._skip(f"counting {link.child}'s {link.parent} rows by window", error)
+            self.skip(f"counting {link.child}'s {link.parent} rows by window", error)
             return []
         return [
             ParentCount(
@@ -1769,6 +1850,41 @@ class TableProfiler:
         self._run.covered.update((table.name, column) for column in ruled)
         return self._run.table(reading, table, stats)
 
+    def windows(
+        self, reading: Profile, table: Table, column: Column, stats: TableStats | None
+    ) -> TableProfile:
+        """``table`` with only its rows by window, counted by ``column``.
+
+        A column that leads no index is sampled instead, on its own.
+        """
+        sampled: list[str] = []
+        if stats is None or column.name not in stats.indexed:
+            rows = None if stats is None else stats.rows
+            try:
+                taken = reading.sample(
+                    table.name, (column.name,), self._run.options.sample_rows, rows
+                )
+                sampled = [row[0] for row in taken.rows if row[0] is not None]
+            except EngineError as error:
+                self._run.skip(f"sampling {table.name}.{column.name}", error)
+        return TableProfile(
+            table=str(table.name),
+            source=self.source_of(table.name),
+            treatment=Treatment.COPIED,
+            rows=None if stats is None else stats.rows,
+            bytes=None if stats is None else stats.bytes,
+            written=None if stats is None else stats.written,
+            sampled=0,
+            time=self._run.time(reading, table.name, column, stats, sampled),
+            columns=(),
+            clutter=False,
+            stale=False,
+        )
+
+    def parents(self, reading: Profile, link: roots.Link, time: TimeProfile) -> list[ParentCount]:
+        """How many of a parent's rows each window of ``link``'s child refers to."""
+        return self._run.window_parents(reading, link, time)
+
     def judge(self, profiled: TableProfile) -> TableProfile | None:
         """``profiled`` with the judge's verdicts; None when the judge read it and gave none.
 
@@ -1793,8 +1909,31 @@ class TableProfiler:
         return tuple(found), _suggestions([profiled], (), self._run)
 
 
-def _shapes(columns: Sequence[Column], sampled: Sequence[SampleRow]) -> tuple[ColumnShape, ...]:
-    """Each sampled column's shape, and its JSON paths' when it holds JSON, top-ups left out."""
+def _long_text(
+    columns: Sequence[Column],
+    sampled: Sequence[SampleRow],
+    stats: TableStats | None,
+    documents: Collection[ColumnName],
+) -> LongText | None:
+    """The long text that fills a table, with the text columns that hold JSON marked."""
+    if stats is None:
+        return None
+    found = measured(columns, sampled, stats.rows, stats.bytes)
+    if found is None:
+        return None
+    marked = tuple(
+        each.model_copy(update={"documents": each.documents or each.column in documents})
+        for each in found.columns
+    )
+    return found.model_copy(update={"columns": marked})
+
+
+def _shapes(
+    columns: Sequence[Column],
+    sampled: Sequence[SampleRow],
+    more: Mapping[ColumnName, Sequence[str]],
+) -> tuple[ColumnShape, ...]:
+    """Each sampled column's shape, and its JSON paths' when it holds JSON, top-ups only counted."""
     if not sampled:
         return ()
     found: list[ColumnShape] = []
@@ -1805,7 +1944,8 @@ def _shapes(columns: Sequence[Column], sampled: Sequence[SampleRow]) -> tuple[Co
             present = [leaf for leaf in leaves if leaf is not None]
             ranked = list(normal_paths(present).items())[:_JSON_PATHS]
             paths = {path: shape(values) for path, values in ranked}
-        found.append(ColumnShape(column=column.name, shape=shape(leaves), paths=paths))
+        whole = shape(leaves).model_copy(update={"topped_up": len(more.get(column.name, ()))})
+        found.append(ColumnShape(column=column.name, shape=whole, paths=paths))
     return tuple(found)
 
 
@@ -1905,20 +2045,60 @@ def _free_text(column: ColumnProfile) -> bool:
     return column.sampled > 0 and column.prose >= _PROSE_SHARE * column.sampled
 
 
+_ASK: Mapping[Judged, str] = {
+    Judged.USER_TEXT: (
+        "its users wrote it for anyone to read: keep it if the copies may show who said what,"
+        " or scrub or replace it"
+    ),
+    Judged.UNCLEAR: (
+        "the judge model couldn't tell: see how the application uses it, then keep it or give"
+        " it a rule"
+    ),
+}
+"""What a person is asked about a column whose kind suggests no rule."""
+
+
+def _asked(column: ColumnProfile, *, key: bool) -> str | None:
+    """What to ask a person when no rule fits, or the evidence supports none; None otherwise."""
+    if key:
+        return (
+            "a key column takes no rule: exclude the table, keep it"
+            " structure-only, or rewrite the key in an after_transform hook"
+        )
+    if column.empty:
+        return (
+            "every value read was empty, so only its name suggests personal data: keep it if"
+            " it is never filled in, or give it a rule for what it will hold"
+        )
+    paths = _holds_documents(column) and bool(_personal(column))
+    if column.signals:
+        # What the judge says of a whole document says nothing of the paths patterns matched.
+        cleared = None if _judged(column) or paths else _clear(column)
+        if cleared is None:
+            return None
+        return (
+            f"the judge model read it as {cleared.kind}"
+            + (f" ({cleared.reason})" if cleared.reason else "")
+            + ", so the patterns may have matched something else: look at it, then keep it or"
+            " give it a rule"
+        )
+    if paths or _notable(column) or any(v.kind in PERSONAL for v in _agreed(column)):
+        return None
+    open_verdicts = [v for v in column.verdicts if v.kind in ASKED]
+    first = min(open_verdicts, key=lambda v: v.path is not None, default=None)
+    return None if first is None else _ASK[first.kind]
+
+
 def advise(table: Table, column: ColumnProfile, *, json_text: bool) -> Advice:
     """The rule a personal-looking column should get, and the reason, in words."""
     found = next(c for c in table.columns if c.name == column.column)
     keys = set(table.primary_key) | {c for fk in table.foreign_keys for c in fk.columns}
     if found.generated_from is not None:
         return _generated(table, found, column, json_text=json_text)
-    if column.column in keys:
-        return Advice(
-            column.column,
-            None,
-            "a key column takes no rule: exclude the table, keep it"
-            " structure-only, or rewrite the key in an after_transform hook",
-        )
-    if _agreed(column):
+    asked = _asked(column, key=column.column in keys)
+    if asked is not None:
+        return Advice(column.column, None, asked)
+    if any(v.kind in PERSONAL for v in _agreed(column)):
         return _verdict_advice(found, column, json_text=json_text)
     if _personal(column):
         return _json_advice(found, column, json_text=json_text)
@@ -1997,7 +2177,7 @@ def _refined(kind: Judged, found: Iterable[Hint]) -> list[Hint]:
 def findings(verdicts: Mapping[tuple[str, str | None], ColumnVerdict], order: Sequence[str]) -> str:
     """What the model found in a table, for its progress line: names, kinds and confidences.
 
-    Never a value, since the line goes to CI logs. Columns judged ``none`` are counted.
+    Never a value, since the line goes to CI logs. Columns the judge cleared are counted.
     """
     rank = {name: index for index, name in enumerate(order)}
     found: list[str] = []
@@ -2005,7 +2185,7 @@ def findings(verdicts: Mapping[tuple[str, str | None], ColumnVerdict], order: Se
     for (name, path), verdict in sorted(
         verdicts.items(), key=lambda i: (rank.get(i[0][0], len(rank)), i[0][0], i[0][1] or "")
     ):
-        if verdict.kind is Judged.NONE:
+        if verdict.kind in CLEARED:
             continue
         personal.add(name)
         where = name if path is None else f"{name} {path}"
@@ -2014,15 +2194,21 @@ def findings(verdicts: Mapping[tuple[str, str | None], ColumnVerdict], order: Se
             if verdict.agreed == verdict.calls
             else f", {verdict.agreed} of {verdict.calls} calls"
         )
-        found.append(f"{where} looks like {verdict.kind.value} ({verdict.confidence:.2f}{calls})")
-    rest = len([name for name in order if name not in personal])
-    plain = f"{rest} column{'' if rest == 1 else 's'} nothing personal"
-    return "; ".join([*found, plain]) if rest or not found else "; ".join(found)
+        said = "is" if verdict.kind is Judged.UNCLEAR else "looks like"
+        found.append(f"{where} {said} {verdict.kind.value} ({verdict.confidence:.2f}{calls})")
+    judged = {name for name, _ in verdicts}
+    rest = len([name for name in order if name in judged and name not in personal])
+    missed = len([name for name in order if name not in judged])
+    if rest or not (found or missed):
+        found.append(f"{rest} column{'' if rest == 1 else 's'} nothing personal")
+    if missed:
+        found.append(f"{missed} column{'' if missed == 1 else 's'} the model left out")
+    return "; ".join(found)
 
 
 def _judged(column: ColumnProfile) -> tuple[ColumnVerdict, ...]:
-    """Verdicts that the column, or a JSON path in it, holds personal data."""
-    return tuple(v for v in column.verdicts if v.kind in PERSONAL)
+    """Verdicts that the column, or a JSON path in it, holds personal data, or may."""
+    return tuple(v for v in column.verdicts if v.kind in PERSONAL | ASKED)
 
 
 DOCUMENT_SHARE = 0.5
@@ -2060,8 +2246,13 @@ def _cleared(column: ColumnProfile) -> bool:
     Values the detectors or the span model matched still make a column a gap.
     """
     flagged = column.signals or _personal(column) or _notable(column) or _judged(column)
-    return not flagged and any(
-        v.kind is Judged.NONE and v.path is None and _sure(v) for v in column.verdicts
+    return not flagged and _clear(column) is not None
+
+
+def _clear(column: ColumnProfile) -> ColumnVerdict | None:
+    """The verdict that a whole column holds nothing personal, when every call is sure of it."""
+    return next(
+        (v for v in column.verdicts if v.kind in CLEARED and v.path is None and _sure(v)), None
     )
 
 
@@ -2078,7 +2269,7 @@ def _verdict_advice(found: Column, column: ColumnProfile, *, json_text: bool) ->
     of it: a verdict on the whole document would replace every document with
     one fake value.
     """
-    whole = [v for v in _agreed(column) if v.path is None]
+    whole = [v for v in _agreed(column) if v.path is None and v.kind in PERSONAL]
     if whole and not _holds_documents(column):
         best = max(whole, key=lambda v: v.confidence)
         if best.kind is Judged.FREE_TEXT:
@@ -2262,7 +2453,7 @@ def _gap(profiled: TableProfile, column: ColumnProfile, advice: Advice) -> Gap:
         or hits >= _HIGH_SHARE * max(column.sampled, 1)
     )
     high = high or (not _short_and_repeated(column) and any(map(_strong, column.labels)))
-    high = high or any(map(_sure, _judged(column)))
+    high = high or any(v.kind in PERSONAL and _sure(v) for v in _judged(column))
     return Gap(
         table=profiled.table,
         column=column.column,
@@ -2389,7 +2580,12 @@ def _suggestions(
 
 def holds(reference: InferredReference) -> bool:
     """Whether an inferred reference matched in enough sampled values to follow it."""
-    return reference.matched >= _MATCHED_SHARE * reference.checked
+    return matches(reference.matched, reference.checked)
+
+
+def matches(matched: int, checked: int) -> bool:
+    """Whether ``matched`` of ``checked`` sampled values are enough to call it a reference."""
+    return matched >= _MATCHED_SHARE * checked
 
 
 def _sessions(

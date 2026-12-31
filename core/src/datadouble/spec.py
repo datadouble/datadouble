@@ -599,6 +599,35 @@ MODEL_KINDS = frozenset({ScrubKind.PERSON, ScrubKind.ADDRESS})
 """The scrub kinds only a span model finds; the model runs only for rules that list one."""
 
 
+class ShortenOptions(_Model):
+    """How much of a text to keep."""
+
+    characters: int = Field(ge=1)
+    """How many characters to keep from the start of each value, such as
+    ``500``. They are characters, not bytes, so a cut never splits one. Each
+    is a Unicode code point, so a cut can part a letter from its combining
+    accent, or the emoji joined to make one."""
+
+
+class ShortenRule(_Model):
+    """Keep the start of long text and drop the rest.
+
+    It makes a copy smaller, and **it doesn't anonymize**: the text it keeps
+    is real. Strict mode, the PII scan and the survey treat the column as one
+    with no anonymization rule. If the text can hold personal data, use
+    ``scrub`` with ``shorten`` beside it instead.
+
+    It applies to text columns. A ``json`` column can't take it, since a
+    document cut short is not JSON. Neither can a column in a unique index, or
+    the members of a Redis set, since two values can start the same. The cut
+    comes after every other rule on the table, so an ``expression`` reads the
+    whole text.
+    """
+
+    shorten: ShortenOptions
+    """How much to keep."""
+
+
 class ScrubRule(_Model):
     """Replace the personal data found inside text, and keep the rest of it.
 
@@ -609,6 +638,7 @@ class ScrubRule(_Model):
     own, from the locale pack whose format it has. Emails are found as the PII
     scan finds them. Text that comes out longer than its column holds is cut
     to fit, keeping its start and ending before any fake the cut would split.
+    With ``shorten`` beside it, the rule also makes the copy smaller.
     """
 
     scrub: tuple[ScrubKind, ...] = Field(min_length=1)
@@ -628,6 +658,12 @@ class ScrubRule(_Model):
     kind ``builtin``. A name the machine doesn't list fails the plan;
     Datadouble never falls back to another model. Only a rule that lists
     ``person`` or ``address`` can name one."""
+    shorten: ShortenOptions | None = None
+    """How many characters of the scrubbed text to keep, as ``characters``.
+    The whole text is scrubbed before it is cut, so a cut never hides
+    personal data from ``scrub``. It ends before any fake it would split, and
+    before personal data of a kind ``scrub`` doesn't list.
+    Without it, the whole text stays."""
 
     @model_validator(mode="after")
     def _model_needs_a_model_kind(self) -> "ScrubRule":
@@ -665,6 +701,9 @@ class PathsRule(_Model):
             if isinstance(rule, FakerRule) and rule.unique:
                 message = f"{path}: unique applies to whole columns, not to values in JSON"
                 raise ValueError(message)
+            if isinstance(rule, ScrubRule) and rule.shorten is not None:
+                message = f"{path}: shorten applies to whole columns, not to values in JSON"
+                raise ValueError(message)
         return value
 
 
@@ -689,15 +728,34 @@ type Rule = Annotated[
     | FixedRule
     | ExpressionRule
     | ScrubRule
-    | PathsRule,
+    | PathsRule
+    | ShortenRule,
     Field(
         union_mode="left_to_right",
         description=(
-            "One column's anonymization rule. It names exactly one strategy: `faker`, "
-            "`hash`, `null`, `format_preserving`, `fixed`, `expression`, `scrub` or `paths`."
+            "One column's rule. It names exactly one strategy: `faker`, `hash`, `null`, "
+            "`format_preserving`, `fixed`, `expression`, `scrub`, `paths` or `shorten`. "
+            "All of them anonymize except `shorten`, which keeps the start of the real text. "
+            "`scrub` can have a `shorten` beside it."
         ),
     ),
 ]
+
+
+def shortens(rule: Rule | None) -> bool:
+    """Whether ``rule`` cuts text short, alone or after scrubbing it."""
+    return isinstance(rule, ShortenRule) or (
+        isinstance(rule, ScrubRule) and rule.shorten is not None
+    )
+
+
+def anonymizes(rule: Rule) -> bool:
+    """Whether ``rule`` protects personal data; ``shorten`` alone keeps real text, so it doesn't.
+
+    Ask this, never whether a column has a rule, wherever a rule counts as
+    the column's privacy.
+    """
+    return not isinstance(rule, ShortenRule)
 
 
 class Hook(_Model):
@@ -1695,9 +1753,10 @@ class Spec(_Model):
     """Which rows to copy: seeds, the references to follow, and what to do
     with the references not followed."""
     anonymize: dict[str, dict[str, Rule]] = Field(default_factory=dict[str, dict[str, Rule]])
-    """Anonymization rules, by table and then by column. Each rule uses one
-    strategy: ``faker``, ``hash``, ``null``, ``format_preserving``, ``fixed``,
-    ``expression``, ``scrub`` or ``paths``."""
+    """Rules, by table and then by column. Each rule uses one strategy:
+    ``faker``, ``hash``, ``null``, ``format_preserving``, ``fixed``,
+    ``expression``, ``scrub`` or ``paths``, which anonymize, or ``shorten``,
+    which only makes the copy smaller."""
     transform: Transform = Transform()
     """How ``transform`` applies the anonymization rules: the rows each
     statement changes at most, as ``chunk_rows``."""
@@ -2196,6 +2255,18 @@ class _Layers:
         for placed in self.placed.values():
             merged = merge_documents(merged, placed.document)
         return merged
+
+
+def read_layers(path: Path) -> dict[PurePosixPath, dict[str, JsonValue]]:
+    """Each file :func:`read_spec` would merge, in that order, with its own settings as written.
+
+    Nothing checks the settings, which may be only part of a spec. The files
+    are named by their paths from the directory of ``path``.
+    """
+    lexical = _lexical(path)
+    reader = _Layers(lexical.parent)
+    reader.place(_Layer(path=lexical, real=lexical.resolve()), ())
+    return {placed.layer.path: placed.document for placed in reader.placed.values()}
 
 
 def read_spec(path: Path) -> LoadedSpec:

@@ -7,7 +7,7 @@ import datetime as dt
 import io
 import json
 import tarfile
-from collections.abc import Generator, Iterator
+from collections.abc import Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
@@ -35,6 +35,7 @@ from datadouble.engine import (
     SampleMethod,
     Tooling,
     Transformation,
+    Typed,
 )
 from datadouble.locales import packs
 from datadouble.names import ColumnName, ColumnRef, EngineName, GroupName, SourceName, TableName
@@ -59,6 +60,8 @@ from datadouble.spec import (
     Locale,
     NullOptions,
     NullRule,
+    ShortenOptions,
+    ShortenRule,
     StrictLevel,
     StrictOverrides,
     TransformHook,
@@ -709,7 +712,7 @@ def test_person_accounts_keep_the_account_name_and_need_a_rule_on_it(
         plan(parse_spec(base), sources, None, capabilities, options)
     assert (
         "Account.Name is built from FirstName on some rows, so it holds their real values"
-        " there; give it a rule too"
+        " there; give it a rule that anonymizes too"
     ) in caught.value.problems
     ruled = base + "    Name:\n      faker: name\n"
     assert plan(parse_spec(ruled), sources, None, capabilities, options).anonymization
@@ -1158,6 +1161,36 @@ def test_fixups(tmp_path: Path) -> None:
     )
 
 
+def test_shortened_text_keeps_whole_characters(tmp_path: Path) -> None:
+    working, extract = _working(tmp_path)
+    records = extract / "records" / "Contact.jsonl"
+    records.write_text(records.read_text().replace('"x"', '"ab\N{GRINNING FACE}cd"'))
+    working.load(_plan(), _group(), (extract,), tmp_path / "loaded", ())
+    rule = PlannedRule(
+        column=ColumnRef(CONTACT, ColumnName("Kind")),
+        kind=ColumnKind.TEXT,
+        type="string",
+        rule=ShortenRule(shorten=ShortenOptions(characters=3)),
+    )
+    asked: list[PlannedRule] = []
+
+    def mapper(planned: PlannedRule, _values: Iterable[str]) -> Mapping[str, str]:
+        asked.append(planned)
+        return {}
+
+    transformation = Transformation(rules=(rule,), mapper=mapper, hooks=())
+    working.transform(_group(), tmp_path / "loaded", tmp_path / "copy", transformation)
+    working.package(tmp_path / "copy", ImageFormat.LOGICAL, tmp_path / "image")
+    lines = (tmp_path / "image" / "records" / "Contact.jsonl").read_text("utf-8").splitlines()
+    assert [json.loads(line)["Kind"] for line in lines] == [
+        "ab\N{GRINNING FACE}",
+        "y",
+        "ab\N{GRINNING FACE}",
+    ]
+    # SQLite cuts the text itself, so no value is asked about.
+    assert asked == []
+
+
 def test_working_copies_refuse_what_they_cannot_do(tmp_path: Path) -> None:
     working, extract = _working(tmp_path)
     planned = _plan()
@@ -1544,6 +1577,13 @@ def test_the_profile(org: RestOrg, monkeypatch: pytest.MonkeyPatch) -> None:
             5,
             0,
         )
+        account, name = ColumnName("AccountId"), ColumnName("Partner__c")
+        ada = Typed(account, name, "Ada Allen")
+        assert profile.equals(ada) == "Partner__c = 'Ada Allen'"
+        assert profile.equals(Typed(account, name, "O'Neil\\")) == r"Partner__c = 'O\'Neil\\'"
+        assert profile.matched(CONTACT, ada, ACCOUNT, ColumnName("Id"), 5) == (1, 1)
+        nobody = Typed(account, name, "Nobody")
+        assert profile.matched(CONTACT, nobody, ACCOUNT, ColumnName("Id"), 5) == (0, 0)
         assert profile.since(ColumnName("CreatedDate"), 30) == "CreatedDate >= :as_of - 30 days"
         # Contacts reference accounts by number % 30, and every tenth has none.
         assert profile.parents_since(

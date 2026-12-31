@@ -239,6 +239,13 @@ def _refine_parsers(add: _Add) -> None:
     serving_mcp = actions.add_parser("mcp", help=summary, description=summary)
     refine.commands["mcp"] = serving_mcp
     _client_arguments(serving_mcp)
+    serving_mcp.add_argument(
+        "--allow-rows",
+        action="store_true",
+        default=None,
+        help="approve of this client's model seeing real rows, where an owner lets the agent"
+        " read them; without it, the server asks you through the client",
+    )
 
 
 def _client_arguments(client: argparse.ArgumentParser) -> None:
@@ -344,7 +351,15 @@ def _session_arguments(serving: argparse.ArgumentParser) -> None:
         action="store_true",
         default=None,
         help="let the session's owner preview a table's real rows in the web view, each view"
-        " recorded in the survey; the browser must count as inside the privacy boundary",
+        " recorded in the survey; the owner confirms first that the browser may show personal data",
+    )
+    serving.add_argument(
+        "--allow-agent-rows",
+        action="store_true",
+        default=None,
+        help="let an owner allow a named agent to read real rows of some tables for up to 7 days;"
+        " they go to whichever model the agent uses, so use this only when your organization"
+        " allows that model to see the data; each read is recorded in the survey",
     )
     serving.add_argument(
         "--oidc",
@@ -392,6 +407,7 @@ def _refine_serve_fields(arguments: _Arguments) -> dict[str, JsonValue]:
         "new_owner_token",
         "allow_hosts",
         "allow_real_preview",
+        "allow_agent_rows",
         "restart_help",
         "owner",
         "oidc",
@@ -411,7 +427,7 @@ def _refine_pull_fields(arguments: _Arguments) -> dict[str, JsonValue]:
 
 
 def _refine_mcp_fields(arguments: _Arguments) -> dict[str, JsonValue]:
-    return _set({}, arguments, "url", "token", "fingerprint")
+    return _set({}, arguments, "url", "token", "fingerprint", "allow_rows")
 
 
 def _survey_parser(add: _Add) -> None:

@@ -525,3 +525,14 @@ def test_a_run_needs_the_plans_model(tmp_path: Path) -> None:
     plan = planned("")
     with pytest.raises(ClassifyError, match="the plan lists no model 'pii'; plan again"):
         built.model(plan, "pii")
+
+
+def test_a_cut_after_the_whole_text_doesnt_read_it_again() -> None:
+    model = SpanModel()
+    anonymous = anonymizer(model)
+    texts = ("Ann Velasco called about her order", "Bo Tran wrote back")
+    whole = anonymous.mapping(PERSON, ColumnKind.TEXT, texts, unique=False)
+    shorter = PERSON.model_copy(update={"characters": 100})
+    cut = anonymous.mapping(shorter, ColumnKind.TEXT, texts, unique=False)
+    assert whole == cut
+    assert model.calls == [sorted(texts)]

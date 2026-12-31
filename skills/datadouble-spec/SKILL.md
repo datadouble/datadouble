@@ -292,10 +292,23 @@ strategy. Points people miss:
   `address` may. Never invent a name or add an entry to the list; if the
   text isn't English, or the plan fails with `this machine's model list
   doesn't hold` or `has no entries`, point the person to
-  `docs/using/choosing-models.md`. The plan also refuses an `openai` entry,
+  `docs/using/choosing-models.md`. The plan also refuses an `openai` or `anthropic` entry,
   which can't mark spans. A model that won't start fails the build, never
   skips the column. The model misses some addresses, so it lowers the risk
   rather than removing it.
+- **Long text that fills a copy takes `shorten`, which is not anonymization.**
+  A `shorten` rule with `characters: 500` keeps the first 500 characters of
+  each value and drops the rest, for stack traces, request bodies and old versions. The text
+  it keeps is real, so strict mode, the PII scan and the survey treat the
+  column as one with no rule. If the text can hold personal data, write
+  `shorten` beside `scrub` in the same rule: the whole text is scrubbed, then
+  cut. The cut ends before personal data of a kind `scrub` doesn't list, and
+  whatever stays whole still fails `verify`, so list every kind the text holds.
+  The plan refuses it on JSON, unique, key and generated columns, and on the
+  members of a Redis `set` or `zset`. A text
+  column that holds JSON or XML takes it, but the values won't parse, so ask
+  first. It makes the image smaller, not `extract` faster: for that, seed the
+  table by its recent rows or list it in `structure_only`.
 - **One value in every row takes `fixed`.** For a column that can hold the
   same value in every row, such as an IP address set to `0.0.0.0` or a
   country set to `US`, suggest `fixed: "0.0.0.0"` rather than an

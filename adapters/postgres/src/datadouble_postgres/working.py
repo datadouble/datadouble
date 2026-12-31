@@ -58,7 +58,14 @@ from datadouble.engine import (
 from datadouble.files import copy_tree, move_tree
 from datadouble.names import ColumnName, ColumnRef, TableName
 from datadouble.planner import Fixup, Plan, PlannedGroup, PlannedRule
-from datadouble.spec import AccountPrivileges, ExpressionRule, Hook, ImageFormat, NullRule
+from datadouble.spec import (
+    AccountPrivileges,
+    ExpressionRule,
+    Hook,
+    ImageFormat,
+    NullRule,
+    ShortenRule,
+)
 from datadouble.subset import Edge, EdgeMode
 from datadouble_postgres.cluster import SUPERUSER, Cluster, Tools
 from datadouble_postgres.errors import database_error, redact
@@ -914,6 +921,13 @@ class PostgresWorking:
                             trusted(where), value, column
                         )
                     assignments.append(sql.SQL("{} = {}").format(column, value))
+                case ShortenRule(shorten=options):
+                    # left() counts characters, whatever the database's encoding.
+                    assignments.append(
+                        sql.SQL("{} = left(t.{}::text, {})::{}").format(
+                            column, column, sql.Literal(options.characters), trusted(rule.type)
+                        )
+                    )
                 case _:
                     name = sql.Identifier(f"dd_map_{position}_{number}")
                     self._replacements(connection, name, rule, transformation, partitioned)

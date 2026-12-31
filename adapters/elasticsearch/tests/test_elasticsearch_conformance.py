@@ -12,7 +12,10 @@ import pytest
 from pydantic import JsonValue
 
 from datadouble.names import ColumnName, ColumnRef, TableName
+from datadouble.spec import ExpressionRule
 from datadouble_conformance.engine import (
+    GONE,
+    PAST,
     EngineConformance,
     EngineHarness,
     ScratchSource,
@@ -30,6 +33,10 @@ IMAGE = (
 )
 SCRATCH = ("items", "added")
 """The scratch source's indices, which the sample leaves out."""
+RELABEL = ExpressionRule(
+    expression=f"ctx._source.label = '{GONE}'",
+    where=f'{{"wildcard": {{"body": "*{PAST}*"}}}}',
+)
 
 # Customers up to 40 with their rentals, payments and reviews; a few rentals
 # of their own, one of a deleted customer; every store, and events to date.
@@ -159,6 +166,16 @@ class ElasticScratch:
             params={"refresh": True},
         )
 
+    def write(self, item_id: int, texts: Mapping[str, str]) -> None:
+        """Index an item with text fields."""
+        self.client.request(
+            "PUT",
+            path("items", "_doc", str(item_id)),
+            "indexing an item",
+            body={"id": item_id, **texts},
+            params={"refresh": True},
+        )
+
     def drop(self) -> None:
         """Delete the scratch indices."""
         self.client.request(
@@ -202,6 +219,7 @@ def harness() -> EngineHarness:
         sample_column=ColumnRef(table=TableName.of("customers"), column=ColumnName("email")),
         scratch=_scratch,
         runtime=runtime_for_tests(),
+        relabel=RELABEL,
         typed_columns=(
             ColumnRef(table=TableName.of("customers"), column=ColumnName("active")),
             ColumnRef(table=TableName.of("customers"), column=ColumnName("create_date")),

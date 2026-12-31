@@ -20,7 +20,7 @@ survey can't hold, it asks about instead, as a question by the same actor.
 """
 
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Final
 
@@ -37,9 +37,12 @@ from datadouble.spec import (
     HashRule,
     NullOptions,
     NullRule,
+    OnMissing,
     PathsRule,
     Rule,
     ScrubRule,
+    ShortenRule,
+    anonymizes,
 )
 from datadouble.survey.keys import ColumnKey, PathKey, SizeKey, SubjectKey, normal_path
 from datadouble.survey.model import (
@@ -55,6 +58,7 @@ from datadouble.survey.model import (
     HandlingChoice,
     Method,
     QuestionAsked,
+    RelationParent,
     RelationsChoice,
     ScanEvidence,
     SizesChoice,
@@ -70,6 +74,7 @@ from datadouble.survey.render import (
     SpecFileError,
     allow_subject,
     allowed_kinds,
+    fallback,
     known_tables,
     listed,
     lookup,
@@ -103,6 +108,7 @@ _METHODS: dict[type, Method] = {
     FixedRule: Method.FIXED,
     ScrubRule: Method.SCRUB,
     ExpressionRule: Method.EXPRESSION,
+    ShortenRule: Method.SHORTEN,
 }
 _OWNED_BY_BASE = (
     *((path, setting_name(path)) for path in TABLE_LISTS),
@@ -139,6 +145,19 @@ def handling_of(rule: Rule) -> HandlingChoice:
 
 def _said(choice: Choice) -> str:
     return choice.model_dump_json(exclude_defaults=True, exclude={"channel"})
+
+
+def _together(named: Sequence[RelationsChoice]) -> RelationsChoice | None:
+    """The one choice several entries for a column make; None if a survey can't hold it."""
+    if len(named) == 1:
+        return named[0]
+    found = [reference for choice in named for reference in choice.references]
+    parents = tuple(
+        RelationParent(parent=parent, when=when) for parent, when in found if when is not None
+    )
+    if len(parents) < len(found) or len({each.parent for each in parents}) < len(parents):
+        return None
+    return RelationsChoice(parents=parents)
 
 
 def _against(current: DecisionRecord | None) -> str:
@@ -264,11 +283,28 @@ class _Drift:
         owned = (
             current is not None
             and isinstance(current.choice, SizesChoice)
-            and bool(current.choice.follow)
+            and current.choice.follow is not None
         )
         down = lookup(document, ("subset", "follow", "down")) if owned else None
         follow = tuple(str(edge) for edge in down) if isinstance(down, list) else ()
-        choice = SizesChoice(extends=base, seeds=written, follow=follow or None)
+        edges = lookup(document, ("subset", "edges"))
+        # The same goes for its fallbacks.
+        cleared = (
+            current is not None
+            and isinstance(current.choice, SizesChoice)
+            and current.choice.on_missing is not None
+        )
+        on_missing = {
+            str(edge): OnMissing(str(policy["on_missing"] or OnMissing.NULL.value))
+            for edge, policy in (edges.items() if isinstance(edges, dict) else ())
+            if isinstance(policy, dict) and fallback(policy)
+        }
+        choice = SizesChoice(
+            extends=base,
+            seeds=written,
+            follow=follow if owned else None,
+            on_missing=on_missing if cleared else None,
+        )
         if current is not None and current.choice == choice:
             return
         self.propose(key, choice, f"{file} gives size {size} {_said(choice)}{_against(current)}")
@@ -329,28 +365,47 @@ class _Drift:
 
     # References
 
+    def _virtual(
+        self, file: str, document: Mapping[str, JsonValue]
+    ) -> dict[SubjectKey, list[RelationsChoice]]:
+        """The virtual references a spec declares, by child column; asks about any it can't hold."""
+        written = lookup(document, ("subset", "virtual_fks"))
+        found: dict[SubjectKey, list[RelationsChoice]] = {}
+        for name, value in written.items() if isinstance(written, dict) else ():
+            held = virtual_reference(name, value, self.parts, self.known)
+            if held is None:
+                self.ask(
+                    None,
+                    f"{file} declares the virtual reference {name!r}, which a survey can't"
+                    " hold: it holds a column that refers to one column each of tables named"
+                    " in full, so it leaves this one as written. Should it move into the"
+                    " survey?",
+                )
+                continue
+            found.setdefault(self.state.resolve(held[0]), []).append(held[1])
+        return found
+
     def relations(self, roots: Iterable[tuple[str, Mapping[str, JsonValue]]]) -> None:
         found: dict[SubjectKey, tuple[RelationsChoice, str]] = {}
+        unclear: set[SubjectKey] = set()
         for file, document in roots:
-            written = lookup(document, ("subset", "virtual_fks"))
-            for name, value in written.items() if isinstance(written, dict) else ():
-                held = virtual_reference(name, value, self.parts, self.known)
-                if held is None:
+            for key, named in self._virtual(file, document).items():
+                choice = _together(named)
+                if choice is None:
+                    unclear.add(key)
                     self.ask(
-                        None,
-                        f"{file} declares the virtual reference {name!r}, which a survey can't"
-                        " hold: it holds one column that refers to one column of a table named"
-                        " in full, so it leaves this one as written. Should it move into the"
-                        " survey?",
+                        key,
+                        f"{file} says {key} refers to several columns, not each once with a"
+                        " condition of its own, which a survey can't hold. Which rows refer to"
+                        " which?",
                     )
                     continue
-                key = self.state.resolve(held[0])
-                earlier = found.setdefault(key, (held[1], file))
-                if earlier[0] != held[1]:
+                earlier = found.setdefault(key, (choice, file))
+                if earlier[0] != choice:
                     self.ask(
                         key,
                         f"{earlier[1]} says {key} refers to {_said(earlier[0])} and {file} says"
-                        f" {_said(held[1])}; a survey keeps one reference for every size."
+                        f" {_said(choice)}; a survey keeps the same references for every size."
                         " Which should it be?",
                     )
         for key, (choice, file) in sorted(found.items(), key=lambda entry: str(entry[0])):
@@ -360,8 +415,8 @@ class _Drift:
                 self.propose(key, choice, reasoning)
         for record in self.state.accepted(Channel.RELATIONS):
             chosen = record.choice
-            refers = isinstance(chosen, RelationsChoice) and chosen.parent is not None
-            if record.subject not in found and refers:
+            refers = isinstance(chosen, RelationsChoice) and bool(chosen.references)
+            if record.subject not in found and record.subject not in unclear and refers:
                 reasoning = f"no spec declares a virtual reference from {record.subject}"
                 self.propose(record.subject, RelationsChoice(), reasoning + _against(record))
 
@@ -459,9 +514,11 @@ class _Drift:
             if key in self.unsure:
                 continue
             if key in found:
+                rule = found[key].choice.rule
+                does = "shortens" if rule is not None and not anonymizes(rule) else "anonymizes"
                 self.ask(
                     key,
-                    f"{file} anonymizes {key} and also allows every {', '.join(kinds)} finding"
+                    f"{file} {does} {key} and also allows every {', '.join(kinds)} finding"
                     " the PII scan makes in it. A survey holds one handling for it, so the"
                     " rule stays and the allow entry goes. Is that right?",
                 )

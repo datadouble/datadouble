@@ -34,6 +34,7 @@ CLI help, read [WRITING.md](WRITING.md).
    - [Jailer compatibility](docs/jailer.md)
    - [CI/CD integration](docs/ci-cd.md): jobs, the privacy boundary, CI/CD adapters
    - [agent skills](docs/agent-skills.md)
+   - [the refine web view's design](docs/refine-ui.md): words, layout, flows, visual values and build
    - [local development and testing](docs/local-development.md)
    - [prior art](docs/prior-art.md)
    - [v1 plan](docs/v1-plan.md): scope, milestones and acceptance criteria

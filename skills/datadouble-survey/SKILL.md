@@ -32,7 +32,7 @@ shapes too, so a name in a column without a rule reaches the copies.
 In an **AI-assisted survey**, the survey shows each copied table (schema
 and a sample spread across it) to a generative model inside the privacy
 boundary (one the organization runs, or a hosted platform its data
-agreements cover), listed with kind `openai` in the machine's
+agreements cover), listed with kind `openai` or `anthropic` in the machine's
 `DATADOUBLE_MODELS` file. The model returns a kind and a confidence per
 column and JSON path, never text, and the survey records them as `verdict`
 facts. Read `docs/using/ai-assisted-survey.md` for the whole picture. Its
@@ -213,18 +213,19 @@ and so on. With the wrong number every rule becomes a question instead of
 a proposal.
 
 A session also serves a web view at `/` (`docs/using/refine.md#web-view`),
-where a person reviews the survey as a tree and accepts or rejects
-proposals. Point people at the session's address, never at a URL holding a
-token. It shows a column with no handling decision as unresolved, so propose
-`keep_real`, `public_data` or `false_alarm`, with your reasoning, for a
-column that needs no rule. A table's details there have a row preview
-(`docs/using/refine.md#web-preview`): sampled rows under no rules, the
-spec's rules or the open proposals, with made-up values in place of real
-ones. Suggest it when a person wants to see what a rule does to whole rows.
-Real values in it need the session started with `--allow-real-preview` and
-go only to the owner, who must agree that their browser is inside the
-privacy boundary. Never add that flag yourself; only the owner decides it,
-and each real view is recorded in the survey.
+where a person reviews the survey as a tree and accepts or rejects proposals.
+Point people at the session's address, never at a URL holding a token. It shows
+a column with no handling decision as Not reviewed, so propose `keep_real`,
+`public_data` or `false_alarm`, with your reasoning, for a column that needs no
+rule. A table's Preview tab there shows a row preview
+(`docs/using/refine.md#web-preview`): sampled rows under no rules, the spec's
+rules or the open proposals, with synthetic values in place of real ones.
+Suggest it when a person wants to see what a rule does to whole rows. Real
+values in it need the session started with `--allow-real-preview` and go only
+to the owner, who must agree that their browser and computer may show personal
+data from this source, and that they will keep it from leaking. Never add that
+flag yourself; only the owner decides it, and each real view is recorded in the
+survey.
 
 Go through it with the person in this order, and wait for answers:
 
@@ -236,12 +237,17 @@ Go through it with the person in this order, and wait for answers:
    table and its time column make sense to them; a wrong time column is a
    `time` decision on the table, and a wrong core table usually means a
    missing or wrong reference. They accept a proposal, add one at another
-   window, or add one for another candidate in the Sizes tab. Sizes are
+   window, or add one for another candidate in the Sizes area. Sizes are
    specs that extend the base spec (see `datadouble-spec` and
    `docs/using/spec-sizes.md`).
 2. **Tables.** For each clutter exclusion, stale-table question and large
    table: keep its rows (cut by the seeds), keep it structure-only, or
    exclude it. Search the code first, as in step 1.
+   A table with a `log` fact looks like a log that long text fills. Say what
+   the fact says: the signs, the long text's share, and what each long
+   column's `shorten` proposal saves. Offer the alternatives too, recent rows
+   only or no rows, and name the tables that refer to it. Shortening saves
+   space and protects nothing, so never present it as handling personal data.
 3. **Each unreviewed handling decision, and each question about a column.**
    Show the finding as counts ("412 of 1,000 sampled values look like phone
    numbers"), the rule, and what it does with a made-up example ("an email

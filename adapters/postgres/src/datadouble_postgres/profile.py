@@ -33,6 +33,7 @@ from datadouble.engine import (
     SampleRow,
     Selection,
     TableStats,
+    Typed,
     utc,
 )
 from datadouble.names import ColumnName, TableName
@@ -74,6 +75,9 @@ WHERE i.indkey[0] <> 0 AND m.amname = 'btree' AND i.indpred IS NULL AND i.indisv
 ORDER BY 1, 2, 3
 """
 
+_TYPED_READ = 100
+"""How many times as many rows a check reads for one type of a polymorphic column, whose rows
+lie among those of other types."""
 _READ = 10
 """A reference check reads at most ten times as many child rows as values it wants."""
 
@@ -299,29 +303,48 @@ class PostgresProfile:
         return utc(found[0][0])
 
     def matched(
-        self, child: TableName, column: ColumnName, parent: TableName, key: ColumnName, rows: int
+        self,
+        child: TableName,
+        column: ColumnName | Typed,
+        parent: TableName,
+        key: ColumnName,
+        rows: int,
     ) -> tuple[int, int] | None:
         """How many of a sample of the child's values the parent's key holds."""
+        typed, column = (column, column.column) if isinstance(column, Typed) else (None, column)
         if database_of(child) != database_of(parent):
             return None
         statement = sql.SQL(
             "SELECT count(*), count(p.{key}) FROM (SELECT DISTINCT v FROM"
-            " (SELECT {column} AS v FROM (SELECT {column} FROM {child} LIMIT %s) r"
-            " WHERE {column} IS NOT NULL LIMIT %s) s) d"
+            " (SELECT {column} AS v FROM (SELECT {column}{type} FROM {child} LIMIT %s) r"
+            " WHERE {column} IS NOT NULL{chosen_rows} LIMIT %s) s) d"
             " LEFT JOIN {parent} p ON p.{key} = d.v"
         ).format(
             key=sql.Identifier(key),
             column=sql.Identifier(column),
             child=unqualified(child),
             parent=unqualified(parent),
+            type=sql.SQL("")
+            if typed is None
+            else sql.SQL(", {}").format(sql.Identifier(typed.type)),
+            chosen_rows=sql.SQL("")
+            if typed is None
+            else sql.SQL(" AND {} = %s").format(sql.Identifier(typed.type)),
         )
+        chosen = () if typed is None else (typed.value,)
         action = f"checking {child}.{column} against {parent}"
-        found = self.fetch(database_of(child), statement, (rows * _READ, rows), action)
+        read = rows * (_READ if typed is None else _TYPED_READ)
+        found = self.fetch(database_of(child), statement, (read, *chosen, rows), action)
         return int(str(found[0][0])), int(str(found[0][1]))
 
     def since(self, column: ColumnName, days: int) -> str:
         """``"created_at" >= :as_of - interval '30 days'``."""
         return f"{_quoted(column)} >= :as_of - interval '{days} days'"
+
+    def equals(self, typed: Typed) -> str:
+        """``"subject_type" = 'Order'``."""
+        value = typed.value.replace("'", "''")
+        return f"{_quoted(typed.type)} = '{value}'"
 
     def count(self, table: TableName, where: str | None, as_of: dt.datetime) -> int:
         """Rows that match the driver's condition, with ``:as_of`` bound, or every row."""
