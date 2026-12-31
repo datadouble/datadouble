@@ -112,6 +112,12 @@ def judge(claude: Claude) -> AnthropicJudge:
     return AnthropicJudge(MODEL, KEY, opener=claude, retry=Retry(pause=lambda _: None))
 
 
+@pytest.mark.parametrize("log", [True, False])
+def test_the_answer_says_whether_the_table_is_a_log(log: bool) -> None:
+    claude = Claude([says({"log": log, "columns": [VERDICT]})])
+    assert judge(claude).judge(BRIEF, [], {}).log is log
+
+
 def test_a_table_is_judged_through_the_messages_api() -> None:
     claude = Claude([says({"columns": [VERDICT]})])
     answer = judge(claude).judge(BRIEF, [{"name": "Ann Example"}], {})

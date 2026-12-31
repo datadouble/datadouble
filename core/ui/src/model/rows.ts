@@ -5,7 +5,7 @@
 
 import type { TableWide } from "./policy.ts";
 import type { Brief, Role, Summary } from "../api/types.ts";
-import { KEEPS_REAL } from "./handling.ts";
+import { KEEPS_REAL, RULED } from "./handling.ts";
 import { RANK } from "./keys.ts";
 import { confirmable, currentLive, newestProposal, tableOf, waitingIn, type TreeNode } from "./tree.ts";
 import { atStart, cleared, methodWords, describeChoice, DISPOSITION_WORDS, judgedNoun, shortActor } from "./words.ts";
@@ -113,7 +113,10 @@ export function tableWords(node: TreeNode, whole: TableWide | null = null): stri
  * outdated decision again, confirm one nobody reviewed, or confirm what a
  * build does with a subject nobody decided. `open` is anything a person has
  * to look at first: a question, an unresolved subject, or a column the judge
- * read as personal or never read.
+ * read as personal or never read. Shortened text is still real, so a
+ * suggestion to shorten such a column opens its settings too, and so does one
+ * for a column with a path inside that has a rule or may need one: a column
+ * takes a cut or rules for its paths, never both.
  */
 export type Agree =
   | { act: "accept"; verb: "Accept"; decision: Brief }
@@ -130,16 +133,16 @@ export function agreeWith(node: TreeNode): Agree | null {
       return { act: "open", panel: "questions" };
     case "stale": {
       const stale = (summary?.live ?? []).find((brief) => brief.status === "accepted" && brief.stale);
-      return stale === undefined ? { act: "open", panel: "settings" } : { act: "accept", verb: "Accept again", decision: stale };
+      return stale === undefined || exposes(node, stale) ? { act: "open", panel: "settings" } : { act: "accept", verb: "Accept again", decision: stale };
     }
     case "proposed": {
       const proposal = suggestionFor(node);
-      return proposal === null ? { act: "open", panel: "settings" } : { act: "accept", verb: "Accept", decision: proposal };
+      return proposal === null || exposes(node, proposal) ? { act: "open", panel: "settings" } : { act: "accept", verb: "Accept", decision: proposal };
     }
     case "unreviewed": {
       const live = (summary?.live ?? []).find((brief) => brief.status === "accepted" && brief.review === "unreviewed");
       if (live !== undefined) {
-        return { act: "accept", verb: "Confirm", decision: live };
+        return exposes(node, live) ? { act: "open", panel: "settings" } : { act: "accept", verb: "Confirm", decision: live };
       }
       return confirmable(node) ? { act: "keep", verb: "Confirm" } : { act: "open", panel: "settings" };
     }
@@ -148,6 +151,25 @@ export function agreeWith(node: TreeNode): Agree | null {
     default:
       return null;
   }
+}
+
+/** Whether a choice only shortens a column that may hold personal data, in itself or at a path inside it. */
+function exposes(node: TreeNode, brief: Brief): boolean {
+  if (brief.choice.channel !== "handling" || brief.choice.method !== "shorten") {
+    return false;
+  }
+  return !cleared(node.summary?.judged ?? null) || node.children.some(needsRule);
+}
+
+/** Whether a path has a rule or a suggestion of one, or the judge read it as something a person has not settled. */
+function needsRule(path: TreeNode): boolean {
+  const live = (path.summary?.live ?? []).filter((brief) => brief.choice.channel === "handling");
+  if (live.some((brief) => brief.choice.channel === "handling" && RULED.has(brief.choice.method))) {
+    return true;
+  }
+  const settled = live.some((brief) => brief.status === "accepted" && brief.review === "reviewed");
+  const judged = path.summary?.judged ?? null;
+  return judged !== null && !cleared(judged) && !settled;
 }
 
 /** The choice that keeps an undecided node as a build would leave it. */

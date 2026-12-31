@@ -301,6 +301,7 @@ which kind it is:
 | `time` | table | The table's time column: whether it is `indexed`, whether it is `named` like a time, and its `newest` value. |
 | `core` | table | The table's `role` in the core-table ranking (`root`, `candidate`, `lookup` or `none`), its `rank`, the `tables` and `rows` that descend from it and their `share` of all rows, how many tables refer to a lookup (`referenced_by`), the child edges it follows `down`, its `busiest` child with a time column, the tables `attached` to its tree through references a copy doesn't follow down, and the references that are `mentions` of its rows, which a size clears. |
 | `seed` | table | An estimate of a size seeded from the subject, a core table: how it is seeded (`own` or `child`), the seeded `table`, its time `column`, the window in `days` and its `condition`, the core-table rows it `selected`, the `rows` and `bytes` of the whole copy, and whether the numbers are `estimated`. |
+| `log` | table | Why the table looks like a log that long text fills: its `rows` and `bytes`, how many rows were `sampled`, the long columns' `share` of the bytes, and for each of the `columns` its average `characters`, rounded to two digits, the bytes a copy saves (`saving`) if it keeps the first `kept` characters, and whether it holds JSON `documents`. The signs are whether its name says so (`named`), its `time` column when that leads an index, the tables it is `referenced_by`, and what the judge said (`judged`). |
 | `code_use` | table, column, JSON path | Earlier versions only: a place in a code base that reads, writes, filters on or joins on the subject. |
 | `rule_trial` | column, JSON path | A rule tried on sampled values without a build, and the problems it would hit, as counts: errors by kind, PII scan findings left, outputs too long, of the wrong type or with characters the column's character set can't store. |
 
@@ -344,6 +345,13 @@ goes in the decision's `where`, not inside its rule. Only an `expression`
 takes a `where`: a spec can limit no other rule to some rows, and the methods
 that keep real values render no rule at all, so the survey refuses a `where`
 on any other method.
+
+`shorten` is a method with a rule, the spec's
+[`shorten` rule](anonymization.md#shorten), but it keeps the start of the real
+text. So it counts as keeping real values, beside `keep_real`, `public_data` and
+`false_alarm`, wherever the survey asks whether personal data is handled. It
+applies to whole columns only. Text that needs both takes the method `scrub`,
+whose rule can hold a `shorten` too.
 
 A `public_data` decision's reasoning says why the values are public, in
 the actor's own words. Rendering writes it into the spec on one line, with
@@ -463,10 +471,13 @@ A policy leaves some subjects alone:
   accepted, so a person's word always wins over a rule. The exception is a
   `keep_real` handling or a `keep` disposition that the `unknown` actor
   proposed: drift and adoption write those for what a spec's silence says,
-  and a policy may decide what nobody wrote a rule for;
+  and a policy may decide what nobody wrote a rule for. A `shorten` handling
+  that the `unknown` actor proposed, or a batch accepted, is a second
+  exception, for a policy whose rule anonymizes. If that rule is a `scrub`, the
+  policy's decision holds the `scrub` with the column's `shorten` in it;
 - one another policy decided while that policy is still current, so two
   policies that overlap don't take a subject from each other. The first to
-  decide keeps it.
+  decide keeps it, unless it only shortens and the other anonymizes.
 
 A policy keeps working after it is accepted. When a new fact arrives about
 a subject, such as the catalog's structure of a new column or a verdict from

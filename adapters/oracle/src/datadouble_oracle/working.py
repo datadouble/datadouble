@@ -52,7 +52,7 @@ from datadouble.engine import (
 from datadouble.files import copy_tree, move_tree
 from datadouble.names import ColumnRef, TableName
 from datadouble.planner import Fixup, Plan, PlannedGroup, PlannedRule
-from datadouble.spec import ExpressionRule, Hook, ImageFormat, NullRule
+from datadouble.spec import ExpressionRule, Hook, ImageFormat, NullRule, ShortenRule
 from datadouble.subset import AllRows, Edge, EdgeMode
 from datadouble_oracle.driver import Connection, Error, Value, read
 from datadouble_oracle.errors import database_error
@@ -765,6 +765,7 @@ class OracleWorking:
 
 _REPLACEMENTS = "DATADOUBLE_WORK"
 """A schema the transform makes for its replacements table, and drops afterwards."""
+_LOBS = frozenset({"CLOB", "NCLOB"})
 _LIMIT = 4000
 """Bytes of an original value or a replacement, as the replacements table holds them."""
 
@@ -813,6 +814,30 @@ def _clean_up(connection: Connection) -> None:
     )
 
 
+def shortened(column: str, family: str, characters: int) -> str:
+    """An expression for the first ``characters`` characters of ``column``.
+
+    ``SUBSTR4`` counts whole characters but takes no LOB. In a LOB, ``SUBSTR``
+    counts a character outside the basic plane, such as an emoji, as two. A
+    cut that would split one keeps all of it: the two units around the cut are
+    one character once they are ``VARCHAR2``.
+    """
+    end = str(characters)
+    if family not in _LOBS:
+        return compose("SUBSTR4({}, 1, {})", column, end)
+    around = compose("SUBSTR({}, {}, 2)", column, end)
+    return compose(
+        "CASE WHEN LENGTH({}) = 2 AND LENGTH4(TO_CHAR({})) = 1"
+        " THEN SUBSTR({}, 1, {}) ELSE SUBSTR({}, 1, {}) END",
+        around,
+        around,
+        column,
+        str(characters + 1),
+        column,
+        end,
+    )
+
+
 class _Anonymizer:
     """Applies a transformation's column rules to one database."""
 
@@ -844,6 +869,10 @@ class _Anonymizer:
                     if where:
                         value = compose("CASE WHEN ({}) THEN {} ELSE {} END", where, value, column)
                     assignments.append(compose("{} = {}", column, value))
+                case ShortenRule(shorten=options):
+                    assignments.append(
+                        compose("{} = {}", column, shortened(column, family, options.characters))
+                    )
                 case _:
                     self._replacements(number, rule, family)
                     lookup = compose(

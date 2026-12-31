@@ -217,8 +217,8 @@ path that holds an array in some rows, or a rewrite whose output the
 column's character set can't store. `try_rule` finds those in seconds.
 
 It takes a subject, a rule written as a [handling decision](survey-format.md#decisions)
-gives it (`faker`, `hash`, `null`, `format_preserving`, `fixed`, `expression`
-or `scrub`), and optionally a condition that limits the rows tried. It samples
+gives it (`faker`, `hash`, `null`, `format_preserving`, `fixed`, `expression`,
+`scrub` or `shorten`), and optionally a condition that limits the rows tried. It samples
 the subject's column and applies the rule to each value:
 
 - A value rule runs in the anonymizer, as a build runs it, with a fresh
@@ -227,6 +227,8 @@ the subject's column and applies the rule to each value:
   one path.
 - An `expression` rule runs in the engine's read-only session, over the same
   rows, so the engine computes its output as a build would.
+- `shorten` takes a whole column, never a JSON path. `left` then counts the
+  personal data in the text it keeps.
 - Nulls stay null, except that `null` itself nulls every value.
 
 Then it checks each output and counts the problems. The `rule_trial` fact

@@ -26,8 +26,17 @@ export interface PanelFrame {
   onClose: () => void;
 }
 
+/** How much of each text a copy keeps. */
+function Characters({ form, set }: { form: HandlingForm; set: (change: Partial<HandlingForm>) => void }): ReactElement {
+  return (
+    <Field label="Characters to keep" hint="From the start of each value">
+      <InputNumber min={1} precision={0} value={form.characters === "" ? null : Number(form.characters)} onChange={(characters) => set({ characters: characters ?? "" })} />
+    </Field>
+  );
+}
+
 /** The settings of the chosen method, under it. */
-function MethodFields({ form, set, path }: { form: HandlingForm; set: (change: Partial<HandlingForm>) => void; path: boolean }): ReactNode {
+function MethodFields({ form, set, path, kind }: { form: HandlingForm; set: (change: Partial<HandlingForm>) => void; path: boolean; kind: string | null }): ReactNode {
   switch (form.method) {
     case "fake":
       return (
@@ -59,10 +68,25 @@ function MethodFields({ form, set, path }: { form: HandlingForm; set: (change: P
       );
     case "scrub":
       return (
-        <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
-          <legend className="strong">What to remove</legend>
-          <Checkbox.Group value={form.scrub} options={SCRUB_KINDS.map((kind) => ({ value: kind, label: fakerWords(kind) }))} onChange={(scrub) => set({ scrub })} style={{ display: "flex", flexDirection: "column" }} />
-        </fieldset>
+        <>
+          <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
+            <legend className="strong">What to remove</legend>
+            <Checkbox.Group value={form.scrub} options={SCRUB_KINDS.map((kind) => ({ value: kind, label: fakerWords(kind) }))} onChange={(scrub) => set({ scrub })} style={{ display: "flex", flexDirection: "column" }} />
+          </fieldset>
+          {path || kind === "json" ? null : (
+            <Checkbox checked={form.cut} onChange={(event) => set({ cut: event.target.checked })}>
+              Shorten it too, to save space
+            </Checkbox>
+          )}
+          {form.cut ? <Characters form={form} set={set} /> : null}
+        </>
+      );
+    case "shorten":
+      return (
+        <>
+          <Banner tone="warning">This only saves space. The start of the real text stays, so it doesn&apos;t protect personal data. If the text can hold any, choose Clean text, which can shorten it too.</Banner>
+          <Characters form={form} set={set} />
+        </>
       );
     case "fixed":
       return (
@@ -344,7 +368,7 @@ function ColumnForm({ node, table, picked, frame, onRestart }: ColumnProps & { o
             <div key={group.title} style={{ marginBottom: 8 }}>
               <div className="muted small">{group.title}</div>
               {group.methods.map((each) => {
-                const no = whyNot(each.method, { path, nullable: structure?.nullable ?? null, pathsRuled });
+                const no = whyNot(each.method, { path, nullable: structure?.nullable ?? null, pathsRuled, kind: structure?.kind ?? null });
                 const on = form.method === each.method;
                 const example = each.method === "fake" ? exampleOf({ channel: "handling", method: "fake", rule: { faker: on ? form.faker : "name" } }) : null;
                 return (
@@ -357,7 +381,7 @@ function ColumnForm({ node, table, picked, frame, onRestart }: ColumnProps & { o
                     </Radio>
                     {on && (RULED.has(each.method) || each.method === "public_data") ? (
                       <div className="option-body">
-                        <MethodFields form={form} set={set} path={path} />
+                        <MethodFields form={form} set={set} path={path} kind={structure?.kind ?? null} />
                         {each.method === "public_data" ? (
                           <Field label="Why are they public?" hint="The reason goes into History and the settings file.">
                             <Input value={reason} onChange={(event) => { setReason(event.target.value); setProblem(null); }} />

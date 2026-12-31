@@ -519,6 +519,9 @@ anonymize:
       hash: {}
     note:
       null: {}
+    trail:
+      shorten:
+        characters: 3
 """
 
 CANARY_SCHEMA = [
@@ -526,6 +529,7 @@ CANARY_SCHEMA = [
         id INT IDENTITY PRIMARY KEY,
         email NVARCHAR(100) COLLATE Latin1_General_BIN2,
         note NVARCHAR(MAX),
+        trail NVARCHAR(MAX),
         position INT,
         doubled AS (position * 2) PERSISTED
     )""",
@@ -537,11 +541,13 @@ CANARY_SCHEMA = [
 ]
 
 
-# Fifty people, each with the canary in a short and a long column.
+# Fifty people, each with the canary in a short and two long columns. The third
+# character of the last is an emoji, two UTF-16 units that a cut never splits.
 CANARY_ROWS = (
-    "INSERT INTO people (email, note, position)"
+    "INSERT INTO people (email, note, trail, position)"
     " SELECT CONCAT(N'CANARY-', n, N'@example.com'),"
-    " CONCAT(N'CANARY ', REPLICATE(CONVERT(NVARCHAR(MAX), NEWID()), 100)), n"
+    " CONCAT(N'CANARY ', REPLICATE(CONVERT(NVARCHAR(MAX), NEWID()), 100)),"
+    " CONCAT(N'xx', NCHAR(55357), NCHAR(56832), N' CANARY'), n"
     " FROM (SELECT TOP 50 ROW_NUMBER() OVER (ORDER BY (SELECT 1)) AS n"
     " FROM sys.all_objects) AS numbers"
 )
@@ -576,6 +582,7 @@ def test_physical_images_hold_no_replaced_value_and_keep_the_schema(tmp_path: Pa
             for query, rows in (
                 ("SELECT 1 AS found FROM people_ids", 50),
                 ("SELECT 1 AS found FROM people WHERE note IS NULL AND doubled = position * 2", 50),
+                ("SELECT 1 AS found FROM people WHERE DATALENGTH(trail) = 8", 50),
                 ("SELECT 1 AS found FROM audit", 50),
                 ("SELECT 1 AS found WHERE dbo.twice(2) = 4", 1),
                 ("SELECT 1 AS found FROM sys.triggers WHERE name = 'people_added'", 1),

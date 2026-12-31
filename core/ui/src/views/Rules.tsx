@@ -90,7 +90,7 @@ function CopyMenu({ node, onMethod, detail }: { node: TreeNode; onMethod: (metho
     type: "group" as const,
     label: group.title,
     children: group.methods.map((each) => {
-      const no = whyNot(each.method, { path: node.level === "path", nullable, pathsRuled });
+      const no = whyNot(each.method, { path: node.level === "path", nullable, pathsRuled, kind: structureOf(detail)?.kind ?? null });
       return { key: each.method, label: no === null ? each.label : <span title={no}>{each.label}</span>, disabled: no !== null };
     }),
   }));

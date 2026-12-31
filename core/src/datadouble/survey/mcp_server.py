@@ -149,7 +149,10 @@ _Choice = Annotated[
         ' "exclude". A column or JSON path: {"channel": "handling", "method": "fake",'
         ' "rule": {"faker": "email"}}; methods are fake, hash, scrub, null,'
         " format_preserving, fixed and expression, each with the spec's anonymization rule"
-        ' for it, such as {"fixed": "0.0.0.0"}, or keep_real, public_data and false_alarm'
+        ' for it, such as {"fixed": "0.0.0.0"}; shorten, with {"shorten": {"characters": 500}},'
+        " which only makes a copy smaller: it keeps the start of the real text, so never use it"
+        ' for personal data, and write {"scrub": [...], "shorten": {"characters": 500}} with'
+        " method scrub when text needs both; or keep_real, public_data and false_alarm"
         " with no rule. public_data's reasoning must say why the values are public, such as"
         ' "names of the listed businesses", since the spec keeps it beside the column; only'
         " expression takes a where. A column"
@@ -523,7 +526,7 @@ class Tools:
 
         Each matched table has its own disposition, the pattern that covers it now, its
         newest write, and "named": why a spec keeps it by name (a size seeds it, a rule
-        anonymizes its columns, or a person accepted keeping it). "kept_by_name" lists
+        anonymizes or shortens its columns, or a person accepted keeping it). "kept_by_name" lists
         those tables: excluding one by a pattern takes it out of the copy all the same, so
         say so in your proposal.
         """

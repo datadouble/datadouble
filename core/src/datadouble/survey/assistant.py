@@ -231,7 +231,10 @@ A choice is one of:
   format_preserving: {{"format_preserving": {{}}}}.
   fixed: {{"fixed": VALUE}}, one invented value for every row.
   expression: {{"expression": SQL}}, and perhaps "where" on the choice.
-  scrub: {{"scrub": [KIND, ...]}}, KIND from {_names([k.value for k in ScrubKind])}.
+  scrub: {{"scrub": [KIND, ...]}}, KIND from {_names([k.value for k in ScrubKind])};
+    add "shorten": {{"characters": N}} to also keep only the first N characters.
+  shorten: {{"shorten": {{"characters": N}}}}. It makes a copy smaller and hides
+    nothing: the start of the real text stays. Never use it for personal data.
   keep_real, public_data and false_alarm: no rule. For public_data, the
   "reasoning" says why the values are public, since the spec keeps it.
 - {{"channel": "disposition", "disposition": one of

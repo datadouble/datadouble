@@ -1018,3 +1018,12 @@ def test_a_column_with_paths_starts_a_part_when_its_first_path_wont_fit() -> Non
         [("doc", 1)],
         [("doc", 1)],
     ]
+
+
+@pytest.mark.parametrize(("said", "kept"), [(True, True), (False, False), ("yes", None), (1, None)])
+def test_whether_a_table_is_a_log_is_kept_only_as_a_boolean(
+    said: object, kept: bool | None
+) -> None:
+    answer = judged(BRIEF, [verdict("name", "person", 0.9)], said)
+    assert answer.log is kept
+    assert unquoted(answer, [], {}).log is kept

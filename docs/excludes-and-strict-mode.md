@@ -359,6 +359,9 @@ A new table can be resolved in three ways:
 
 A new column, like the shop's new `customers.phone`, can't be excluded on its
 own. If it holds personal data, give it an anonymization rule. Then re-lock.
+A [`shorten` rule](anonymization.md#shorten) doesn't answer this question: it
+keeps the start of the real values, and strict mode asks about the column all
+the same.
 
 ## Re-locking {#re-locking}
 

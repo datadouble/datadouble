@@ -42,6 +42,15 @@ entry here says how to move to it.
   reason for it, before you save. A size can hold fallbacks (`on_missing`),
   which render as `subset.edges`. `POST /sizes/estimate` takes `references`
   for the same numbers.
+- **A `shorten` rule keeps the start of long text,** so logs take less of a
+  copy's space ([#430](https://github.com/datadouble/datadouble/issues/430),
+  decision 430). It works the same on every engine with column rules, and it
+  doesn't anonymize: a shortened column still counts as one with no rule. Write
+  `shorten` beside `scrub` for text that needs both.
+- **The survey finds tables that look like logs** and suggests shortening their
+  long text, with the reasons and the estimated saving (decision 430). It never
+  accepts the suggestion itself. The web view shows it in the table's settings,
+  and offers **Keep real, shortened** in a column's.
 - **See which tables take the most space in a size, as you edit its rules**
   ([#431](https://github.com/datadouble/datadouble/issues/431), decision 431).
   **Largest tables** in the Sizes area shows each table's estimated bytes and

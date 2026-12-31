@@ -592,6 +592,11 @@ def test_a_pattern_preview_matches_as_a_build_does(client: httpx.Client, refine:
     )
     call(client, "/sizes", "size/qa", name="qa", seeds={"CRM.Contacts": "1 = 1"})
     choose(client, "crm.leads.email", FAKE)
+    choose(
+        client,
+        "crm.leads.notes",
+        {"channel": "handling", "method": "shorten", "rule": {"shorten": {"characters": 80}}},
+    )
     choose(client, "crm.tmp_keep", KEEP)
     proposal = propose(client, "crm.tmp_old", KEEP)
     refine.record(
@@ -604,7 +609,10 @@ def test_a_pattern_preview_matches_as_a_build_does(client: httpx.Client, refine:
     assert list(tables) == ["crm.contacts", "crm.leads", "crm.tmp_keep", "crm.tmp_old"]
     assert tables["crm.contacts"]["named"] == ["size/qa seeds it"]
     assert tables["crm.contacts"]["written"] == written.isoformat()
-    assert tables["crm.leads"]["named"] == ["a rule anonymizes crm.leads.email"]
+    assert tables["crm.leads"]["named"] == [
+        "a rule anonymizes crm.leads.email",
+        "a rule shortens crm.leads.notes",
+    ]
     assert tables["crm.leads"]["written"] is None
     assert tables["crm.tmp_keep"]["named"][0].startswith("a person accepted keeping it")
     assert tables["crm.tmp_keep"]["disposition"] == "keep"
@@ -997,6 +1005,28 @@ def test_a_person_s_pick_answers_a_question_that_offers_choices(
     # Questions people asked stay open.
     assert refine.state.questions[person].answer is None
     assert refine.state.questions[plain].answer is None
+    same_on_replay(refine)
+
+
+def test_shortening_a_column_leaves_the_questions_about_its_paths_open(
+    client: httpx.Client, refine: Refine
+) -> None:
+    column = ColumnKey(TableKey(("crm", "contacts")), ColumnName("payload"))
+    path = PathKey(column, "$.note")
+    asked = {
+        key: refine.record(
+            QuestionAsked(actor=sessions.SURVEY_ACTOR, subject=key, question="what is it?")
+        ).seq
+        for key in (column, path)
+    }
+    cut: dict[str, JsonValue] = {"shorten": {"characters": 80}}
+    choose(client, str(column), {"channel": "handling", "method": "shorten", "rule": cut})
+    # The person decided the column, and said nothing of the personal data at its path.
+    assert refine.state.questions[asked[column]].answer is not None
+    assert refine.state.questions[asked[path]].answer is None
+    both: dict[str, JsonValue] = {"scrub": ["email"], **cut}
+    choose(client, str(column), {"channel": "handling", "method": "scrub", "rule": both})
+    assert refine.state.questions[asked[path]].answer is not None
     same_on_replay(refine)
 
 

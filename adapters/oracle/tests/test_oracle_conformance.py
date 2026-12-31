@@ -15,7 +15,10 @@ import pytest
 from pydantic import JsonValue
 
 from datadouble.names import ColumnName, ColumnRef, TableName
+from datadouble.spec import ExpressionRule
 from datadouble_conformance.engine import (
+    GONE,
+    PAST,
     EngineConformance,
     EngineHarness,
     ScratchSource,
@@ -23,7 +26,7 @@ from datadouble_conformance.engine import (
 )
 from datadouble_oracle import OracleEngine, parse_url
 from datadouble_oracle.driver import Connection, Value, connect
-from datadouble_oracle.render import quote
+from datadouble_oracle.render import compose, quote
 
 # Whole builds start an Oracle container (about 38 s) for each stage and image
 # format, and the strategies test runs two builds: twice the usual limit.
@@ -159,6 +162,15 @@ class OracleScratch:
         """Insert and commit a row."""
         self.execute('INSERT INTO items ("id") VALUES (:1)', [item_id])
 
+    def write(self, item_id: int, texts: Mapping[str, str]) -> None:
+        """Insert and commit a row with text."""
+        names = ", ".join(quote(name.upper()) for name in texts)
+        marks = ", ".join(f":{number}" for number in range(2, len(texts) + 2))
+        self.execute(
+            compose('INSERT INTO items ("id", {}) VALUES (:1, {})', names, marks),
+            [item_id, *texts.values()],
+        )
+
 
 def admin(statement: str) -> None:
     """Run a statement as the test database's administrator."""
@@ -207,6 +219,7 @@ def harness() -> EngineHarness:
         ),
         scratch=scratch,
         runtime=runtime_for_tests(),
+        relabel=ExpressionRule(expression=f"'{GONE}'", where=f"INSTR(body, '{PAST}') > 0"),
         typed_columns=(
             ColumnRef(table=TableName.of("SAKILA", "RENTAL"), column=ColumnName("RETURN_DATE")),
             ColumnRef(table=TableName.of("SAKILA", "PAYMENT"), column=ColumnName("AMOUNT")),

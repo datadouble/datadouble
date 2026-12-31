@@ -18,6 +18,7 @@ import type {
   FactRecord,
   HandlingChoice,
   JudgePass,
+  LogFact,
   Question,
   Role,
   Rule,
@@ -104,13 +105,21 @@ export function ruleDetail(rule: Rule | null | undefined, where: string | null |
     return JSON.stringify(rule.fixed);
   }
   if (Array.isArray(rule.scrub)) {
-    return rule.scrub.map((kind) => kind.replaceAll("_", " ")).join(", ");
+    const kinds = rule.scrub.map((kind) => kind.replaceAll("_", " ")).join(", ");
+    return rule.shorten ? `${kinds}, then ${firstCharacters(rule.shorten.characters)}` : kinds;
+  }
+  if (rule.shorten) {
+    return firstCharacters(rule.shorten.characters);
   }
   if (typeof rule.expression === "string") {
     const condition = where ?? rule.where;
     return `${rule.expression}${condition ? ` where ${condition}` : ""}`;
   }
   return null;
+}
+
+function firstCharacters(count: number): string {
+  return `first ${plural(count, "character")}`;
 }
 
 /** A decision's choice in a few words, such as "Fake (email address)", or "Fake" unless `whole`. */
@@ -281,9 +290,39 @@ export function describeFact(fact: Fact): string {
       return `${fact.days} days of ${fact.table} by ${fact.column}: ${fact.estimated ? "about " : ""}${plural(fact.selected, "row")}, ${plural(fact.rows, "row")} in all`;
     case "code_use":
       return `${fact.use} in ${fact.code} ${fact.path}${fact.line ? `:${fact.line}` : ""}`;
+    case "log":
+      return `${logReasons(fact)}, long text is ${Math.round(fact.share * 100)}% of ${bytesWords(fact.bytes)}, and keeping the first ${fact.kept} characters saves about ${bytesWords(logSaving(fact))}`;
     case "rule_trial":
       return describeTrial(fact);
   }
+}
+
+/** The signs that a table is a log, such as "named like a log, happened leads an index". */
+export function logReasons(fact: LogFact): string {
+  const referring = fact.referenced_by ?? [];
+  return [
+    fact.named ? "named like a log" : null,
+    fact.time ? `${fact.time} leads an index` : null,
+    referring.length === 0 ? "no table is known to refer to it" : null,
+    fact.judged === true ? "the judge read it as a log" : null,
+    fact.judged === false ? "the judge read it as something else" : null,
+  ].filter((reason) => reason !== null).join(", ");
+}
+
+/** The bytes a copy saves when every column that can be cut keeps only its start. */
+export function logSaving(fact: LogFact): number {
+  return fact.columns.reduce((total, each) => total + (each.documents ? 0 : each.saving ?? 0), 0);
+}
+
+/** A table's newest live log fact, or null when it has none or the judge read the table as something else. */
+export function logFact(facts: FactRecord[]): LogFact | null {
+  let found: FactRecord<LogFact> | null = null;
+  for (const record of facts) {
+    if (!record.contradicted && record.fact.fact === "log" && (found === null || record.id > found.id)) {
+      found = record as FactRecord<LogFact>;
+    }
+  }
+  return found === null || found.fact.judged === false ? null : found.fact;
 }
 
 /** What Try on sample reports: what changed, what failed and why, and what the scan still finds. */

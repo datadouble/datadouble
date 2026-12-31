@@ -254,6 +254,17 @@ def test_the_spec_and_proposals_rules(refine: Refine, client: httpx.Client) -> N
     assert header(none, "email")["rule"] == "no rule"
 
 
+def test_shortened_text_stays_marked_as_standing_in_for_real_text(
+    refine: Refine, client: httpx.Client
+) -> None:
+    cut = handling(Method.SHORTEN, {"shorten": {"characters": 2}})
+    accept(refine, propose(refine, col("city"), cut))
+    body = preview(client)
+    assert leaks(body) == []
+    assert header(body, "city")["rule"] == "shorten to 2 characters, not anonymized"
+    assert all(c["stand_in"] is True and len(str(c["value"])) <= 2 for c in cells(body, "city"))
+
+
 def test_a_pattern_gives_a_table_its_disposition(refine: Refine, client: httpx.Client) -> None:
     excluded = DispositionChoice(disposition=Disposition.EXCLUDE)
     accept(refine, propose(refine, PatternKey("crm.cont*"), excluded))

@@ -39,7 +39,11 @@ then reaches people who should never see it. Calling harmless values personal
 also costs: they get replaced with fakes, and someone has to notice and undo
 it. So find out what each column is really for before you name its kind.
 
-First say in one sentence what the table is for. Then judge every column, and
+First say in one sentence what the table is for. Then say in log whether it is
+a log: rows the software adds to record what happened, such as requests,
+events, errors, messages sent or old versions of a record, and seldom reads
+again. That answer is about size only. A log can hold as much personal data as
+any table, so judge its columns just as strictly. Then judge every column, and
 each of the JSON paths listed for it, in this order:
 
 1. reason: what the values are and what shows it, in one or two short
@@ -157,7 +161,8 @@ def verdict_schema(brief: Brief) -> dict[str, object]:
     """The answer that gives a verdict for each of the brief's columns and JSON paths.
 
     A model writes an answer in the schema's order, so it says what the table is
-    for, and what a column holds, before it names a kind. Only the verdicts are read.
+    for, and what a column holds, before it names a kind. The sentence about the table
+    isn't read; whether it is a log and the verdicts are.
     """
     verdict = {
         "type": "object",
@@ -177,9 +182,10 @@ def verdict_schema(brief: Brief) -> dict[str, object]:
         "type": "object",
         "properties": {
             "table": {"type": "string", "maxLength": REASON_LENGTH},
+            "log": {"type": "boolean"},
             "columns": {"type": "array", "items": verdict},
         },
-        "required": ["table", "columns"],
+        "required": ["table", "log", "columns"],
         "additionalProperties": False,
     }
 

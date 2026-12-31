@@ -152,6 +152,17 @@ def test_the_judge_sends_the_schema_and_rows_and_keeps_kinds() -> None:
     assert llm.keys == ["Bearer sk-test"]
 
 
+def test_the_answer_says_whether_the_table_is_a_log() -> None:
+    assert _judge(Llm()).judge(BRIEF, ROWS, {}).log is None
+
+    llm = Llm(answer=lambda _: {"log": True, "columns": []})
+    assert _judge(llm).judge(BRIEF, ROWS, {}).log is True
+    schema = json.loads(llm.bodies[0])["response_format"]["json_schema"]["schema"]
+    # The table's purpose comes first, so the model says it before it answers.
+    assert list(schema["properties"]) == ["table", "log", "columns"]
+    assert "log" in schema["required"]
+
+
 def test_the_question_carries_column_notes_when_there_are_any() -> None:
     llm = Llm()
     noted = BriefColumn(

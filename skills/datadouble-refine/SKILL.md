@@ -396,7 +396,10 @@ A `choice` names its channel:
 A handling `method` is `fake`, `hash`, `scrub`, `null`, `format_preserving`,
 `fixed` or `expression`, each with the spec's anonymization rule for it, such
 as `{"fixed": "0.0.0.0"}`, or `keep_real`, `public_data` or `false_alarm`,
-which take no rule. Only `expression` takes a `where`. `public_data` keeps
+which take no rule. `shorten` takes `{"shorten": {"characters": 500}}` and only
+saves space: the start of the real text stays, so never propose it for personal
+data. Text that needs both takes `scrub` with `{"scrub": ["email"], "shorten":
+{"characters": 500}}`. Only `expression` takes a `where`. `public_data` keeps
 real values that are public on purpose, such as the names or office phone
 numbers of the businesses a product lists. Its `reasoning` is why they
 are public, such as "the firms we list, by the names they publish", and the

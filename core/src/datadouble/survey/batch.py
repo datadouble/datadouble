@@ -38,6 +38,7 @@ from datadouble.classify import CLEARED
 from datadouble.survey import rights
 from datadouble.survey.keys import GLOB, ColumnKey, DataKey, PathKey, SubjectKey, TableKey, parent
 from datadouble.survey.model import (
+    KEEPS_REAL,
     ActorKind,
     Channel,
     Choice,
@@ -50,10 +51,14 @@ from datadouble.survey.model import (
     Role,
     VerdictFact,
 )
-from datadouble.survey.state import DecisionRecord, QuestionStatus, RefusedError, Review, State
-
-_KEEPS_REAL = frozenset({Method.KEEP_REAL, Method.PUBLIC_DATA, Method.FALSE_ALARM})
-"""Handling methods that copy a column's real values."""
+from datadouble.survey.state import (
+    DecisionRecord,
+    QuestionStatus,
+    RefusedError,
+    Review,
+    State,
+    shortening,
+)
 
 _WITHOUT_ROWS = frozenset({Disposition.EXCLUDE, Disposition.STRUCTURE_ONLY})
 
@@ -125,7 +130,7 @@ class Item:
     @property
     def keeps_real(self) -> bool:
         """Whether the decision copies a column's real values."""
-        return isinstance(self.choice, HandlingChoice) and self.choice.method in _KEEPS_REAL
+        return isinstance(self.choice, HandlingChoice) and self.choice.method in KEEPS_REAL
 
 
 @dataclass(frozen=True, slots=True)
@@ -372,13 +377,22 @@ def _plan_subject(
         return
     for decisions in proposed.values():
         _plan_proposal(state, asked, key, decisions, found)
-    found.unreviewed.extend(
-        Item(key, Action.CONFIRM, decision.choice, decision.id) for decision in unreviewed
-    )
+    _plan_confirmations(state, key, unreviewed, found)
     if isinstance(kept, Skipped):
         found.skipped.append(kept)
     elif kept is not None:
         _plan_keep(state, asked, kept, found)
+
+
+def _plan_confirmations(
+    state: State, key: DataKey, unreviewed: list[DecisionRecord], found: Plan
+) -> None:
+    for decision in unreviewed:
+        refused = _unprotected(state, key, decision.choice)
+        if refused is not None:
+            found.skipped.append(refused)
+        else:
+            found.unreviewed.append(Item(key, Action.CONFIRM, decision.choice, decision.id))
 
 
 def _skip(
@@ -414,11 +428,57 @@ def _plan_proposal(
         reason = f"the proposal would replace its accepted {channel} decision; decide it on its own"
         found.skipped.append(Skipped(key, Skip.DECIDED, reason))
         return
-    refused = _refused(state, asked, key, decision.choice) or _nested(found, key, decision.choice)
+    refused = (
+        _unprotected(state, key, decision.choice)
+        or _refused(state, asked, key, decision.choice)
+        or _nested(found, key, decision.choice)
+    )
     if refused is not None:
         found.skipped.append(refused)
         return
     found.proposals.append(Item(key, Action.ACCEPT, decision.choice, decision.id))
+
+
+def _unprotected(state: State, key: SubjectKey, choice: Choice) -> Skipped | None:
+    """Why a batch leaves a ``shorten`` alone, unless the judge cleared its column.
+
+    Shortened text is real text. A person who accepts everything at once saw no
+    warning about this one column, so it waits as an undecided column would. A
+    JSON path inside it that may need a rule goes first: a column takes a cut
+    or rules for its paths, never both.
+    """
+    if not shortening(choice):
+        return None
+    inside = _path_to_protect(state, key)
+    if inside is not None:
+        path, needs = inside
+        reason = f"shortening it would leave no room for a rule at {path}, and {needs}"
+        return Skipped(key, Skip.NEEDS_HANDLING, f"{reason}; decide it on its own")
+    judged = _judged(state, key)
+    if judged is not None and judged[0] in CLEARED:
+        return None
+    why = (
+        "nobody has judged it"
+        if judged is None
+        else f"the judge read it as {judged[0].replace('_', ' ')}"
+    )
+    reason = f"shortening it keeps real text, and {why}; decide it on its own"
+    return Skipped(key, Skip.NEEDS_HANDLING, reason)
+
+
+def _path_to_protect(state: State, column: SubjectKey) -> tuple[str, str] | None:
+    """A JSON path inside ``column`` that has a rule or may need one, and why."""
+    paths = [key for key in state.subjects if isinstance(key, PathKey) and key.column == column]
+    for key in sorted(paths, key=str):
+        live, _, _ = _open(state, key)
+        if any(_ruled(decision.choice) for decision in live):
+            return key.path, "it has one, or a suggestion of one"
+        judged = _judged(state, key)
+        # A person who keeps the path's real values has answered what the judge asked.
+        kept = state.decision(key, Channel.HANDLING)
+        if judged is not None and judged[0] not in CLEARED and not (kept and kept.reviewed):
+            return key.path, f"the judge read it as {judged[0].replace('_', ' ')}"
+    return None
 
 
 def _ruled(choice: Choice) -> bool:
@@ -524,7 +584,11 @@ def _needs_handling(
     if state.decision(key, Channel.HANDLING) is not None:
         return False
     if isinstance(key, PathKey):
-        return state.decision(column, Channel.HANDLING) is None
+        whole = state.decision(column, Channel.HANDLING)
+        # Shortening a column says nothing about the personal data at its paths.
+        return whole is None or (
+            isinstance(whole.choice, HandlingChoice) and whole.choice.method is Method.SHORTEN
+        )
     return column not in paths
 
 

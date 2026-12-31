@@ -23,7 +23,7 @@ import fnmatch
 import math
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
@@ -35,7 +35,17 @@ from datadouble.catalog import Catalog, Requirement
 from datadouble.names import ColumnName, ColumnRef, EngineName, GroupName, TableName
 from datadouble.planner import Capabilities, Plan, PlannedGroup, PlannedRule
 from datadouble.runtime import ContainerRuntime, identity
-from datadouble.spec import CHUNK_ROWS, AccountPrivileges, Hook, ImageFormat, TransformHook
+from datadouble.spec import (
+    CHUNK_ROWS,
+    AccountPrivileges,
+    ExpressionRule,
+    Hook,
+    ImageFormat,
+    ScrubRule,
+    ShortenRule,
+    TransformHook,
+    shortens,
+)
 from datadouble.subset import Condition, Edge, KeyReader
 
 
@@ -148,6 +158,57 @@ class Transformation:
         for rule in self.rules:
             by_table.setdefault(rule.column.table, []).append(rule)
         return by_table
+
+    def steps(self, rules: Sequence[PlannedRule]) -> Iterator["Transformation"]:
+        """One table's ``rules`` as steps to apply in turn, each finished before the next is asked.
+
+        An engine whose rules see what earlier ones wrote applies these, so an
+        expression, or its ``where``, never reads text a cut has shortened: a
+        condition that looks for something past the cut would miss the row and
+        leave its real values. The cuts are a second step, after every other
+        rule. Text that is scrubbed and cut is scrubbed whole in the first, so
+        an expression reads what it would without the cut. A table with no
+        expression, or no cut, takes one step.
+        """
+        cutting = [rule for rule in rules if shortens(rule.rule)]
+        if not cutting or not any(isinstance(rule.rule, ExpressionRule) for rule in rules):
+            yield replace(self, rules=tuple(rules))
+            return
+        full = {rule.column: rule for rule in cutting}
+        cuts: dict[ColumnRef, dict[str, str]] = {}
+
+        def whole(rule: PlannedRule, values: Iterable[str]) -> Mapping[str, str]:
+            if rule.column not in full:
+                return self.mapper(rule, values)
+            values = tuple(values)
+            scrubbed = self.mapper(rule, values)
+            cut = self.mapper(full[rule.column], values)
+            cuts[rule.column] = {scrubbed[value]: cut[value] for value in values}
+            return scrubbed
+
+        def shortened(rule: PlannedRule, values: Iterable[str]) -> Mapping[str, str]:
+            if isinstance(rule.rule, ShortenRule):
+                return self.mapper(rule, values)
+            known = cuts[rule.column]
+            values = tuple(values)
+            if not known.keys() >= set(values):
+                message = (
+                    f"{rule.column}: the text changed after it was scrubbed, by an expression on"
+                    " another column or as the engine stored it, so it can't be shortened;"
+                    " remove shorten from the rule"
+                )
+                raise EngineError(message)
+            return {value: known[value] for value in values}
+
+        first = tuple(
+            rule.model_copy(update={"rule": rule.rule.model_copy(update={"shorten": None})})
+            if isinstance(rule.rule, ScrubRule)
+            else rule
+            for rule in rules
+            if not isinstance(rule.rule, ShortenRule)
+        )
+        yield replace(self, rules=first, mapper=whole)
+        yield replace(self, rules=tuple(cutting), mapper=shortened)
 
 
 type KeyRange = tuple[int | None, int | None]

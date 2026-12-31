@@ -28,7 +28,7 @@ from datadouble.catalog import ColumnKind, Requirement
 from datadouble.engine import EngineError, RestoredImage, TableCount, Transformation, one_extract
 from datadouble.names import ColumnRef, TableName
 from datadouble.planner import Fixup, Plan, PlannedGroup, PlannedRule
-from datadouble.spec import ExpressionRule, Hook, ImageFormat, NullRule
+from datadouble.spec import ExpressionRule, Hook, ImageFormat, NullRule, ShortenRule
 from datadouble.subset import AllRows, Edge, EdgeMode, NoRows, Predicate
 from datadouble_salesforce.soql import SoqlError, settled, translate
 from datadouble_salesforce.source import ID, RECORDS, ObjectRecords, Objects, StoredColumn
@@ -229,6 +229,9 @@ def _update(
             case ExpressionRule():
                 message = "Salesforce copies take no expression rules"
                 raise EngineError(message)
+            case ShortenRule(shorten=options):
+                # SQLite's substr counts characters of text.
+                assignments.append(f"{column} = substr({column}, 1, {options.characters})")
             case _:
                 originals = [
                     str(value)

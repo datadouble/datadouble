@@ -5,13 +5,13 @@
 
 import { App, Button, Input, Radio, Select } from "antd";
 import { type ReactElement, useState } from "react";
-import type { Disposition, Policy } from "../api/types.ts";
+import type { Disposition, LogFact, Policy } from "../api/types.ts";
 import { get } from "../api/client.ts";
 import { policyKey, policyOf, type TableWide, tablePolicy } from "../model/policy.ts";
 import { mayDecide } from "../model/rows.ts";
 import { neighbours } from "../model/references.ts";
 import { currentLive, dispositionOf, newestProposal, type TreeNode } from "../model/tree.ts";
-import { actionsFor, describeActor, describeChoice, DISPOSITION_WORDS, plural, shortActor, timeFact, timeReasons } from "../model/words.ts";
+import { actionsFor, describeActor, describeChoice, DISPOSITION_WORDS, listed, logFact, logReasons, logSaving, bytesWords, plural, shortActor, timeFact, timeReasons } from "../model/words.ts";
 import { Banner, Field } from "../parts/common.tsx";
 import { SidePanel } from "../parts/layout.tsx";
 import { choose, reject } from "../session/actions.ts";
@@ -65,6 +65,38 @@ async function wholeTable(store: Store, table: string, name: string, method: Tab
   return true;
 }
 
+/** A table that looks like a log its long text fills: why, what shortening the text saves, and what else would save more. */
+function LongText({ table, fact, onOpen }: { table: TreeNode; fact: LogFact; onOpen: (key: string) => void }): ReactElement {
+  const referring = fact.referenced_by ?? [];
+  const saving = logSaving(fact);
+  return (
+    <section className="stack tight" aria-label="Long text">
+      <h3>Long text</h3>
+      <span>
+        This looks like a log: {logReasons(fact)}. Long text is {Math.round(fact.share * 100)}% of its {bytesWords(fact.bytes)}.
+      </span>
+      {referring.length > 0 ? <span className="warn">{listed(referring.slice(0, 5))}{referring.length > 5 ? ` and ${referring.length - 5} more` : ""} {referring.length === 1 ? "refers" : "refer"} to it.</span> : null}
+      {saving > 0 ? <span>Keeping the first {fact.kept} characters of each value saves about {bytesWords(saving)}. That only saves space: the text it keeps is real.</span> : null}
+      {fact.columns.map((each) => {
+        const child = table.children.find((node) => node.name === each.column);
+        return (
+          <div key={each.column} className="row">
+            <button type="button" className="link code" disabled={!child?.key} onClick={() => (child?.key ? onOpen(child.key) : undefined)}>
+              {each.column}
+            </button>
+            <span className="muted small grow">
+              {each.documents ? "JSON, which can't be cut short" : `about ${plural(each.characters, "character")} each, saves ${bytesWords(each.saving ?? 0)}`}
+            </span>
+          </div>
+        );
+      })}
+      <span className="muted">
+        To save more, choose {DISPOSITION_WORDS.structure_only} above, or give a size only its recent rows{fact.time ? `, by ${fact.time}` : ""}, in Sizes.
+      </span>
+    </section>
+  );
+}
+
 interface TableProps {
   table: TreeNode;
   frame: PanelFrame;
@@ -94,6 +126,7 @@ function TableForm({ table, frame, onOpen, onRestart }: TableProps & { onRestart
   /** The person may not stop the policy that decides the table. */
   const fixed = whole !== null && !store.decides(whole.policy.subject);
   const time = timeFact(detail?.facts ?? []);
+  const long = logFact(detail?.facts ?? []);
   const timeLive = currentLive(table.summary, "time");
   const nowTime = timeLive?.choice.channel === "time" ? timeLive.choice.column ?? "" : time?.column ?? "";
   const [column, setColumn] = useState<string | null>(null);
@@ -269,6 +302,7 @@ function TableForm({ table, frame, onOpen, onRestart }: TableProps & { onRestart
           <p className="muted small">The database declares no foreign key to {table.name}. Datadouble hasn't searched every table for references the database doesn't declare.</p>
         )
       ) : null}
+      {chosen === "keep" && !covered && long !== null ? <LongText table={table} fact={long} onOpen={onOpen} /> : null}
       {chosen === "keep" && !covered ? (
         <section className="stack tight" aria-label="Personal data in this table">
           <h3>Personal data in this table</h3>
