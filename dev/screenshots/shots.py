@@ -379,8 +379,8 @@ SHOTS: list[Shot] = [
             ("type", f"{AGENTS} .field:has-text('Within') input", "shop.public.vendors"),
         ],
         "viewport": 1900,
-        "crop": [f"{AGENTS} > .stack"],
-        "around": 12,
+        "crop": [f"{AGENTS} .field >> nth=0", f"{AGENTS} >> {button('Allow it')}"],
+        "around": 10,
         "marks": [],
     },
     {
