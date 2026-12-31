@@ -11,6 +11,8 @@ references an estimate works on:
   them. A table with neither has no rows to give, rather than none.
 - Its references are the ones a build follows: declared ones, and accepted
   ``relations`` decisions. A ``shape`` fact says how often the column is null.
+- An accepted ``shorten`` makes its table smaller by what the table's ``log`` fact
+  says a cut saves.
 - ``count`` facts give a condition's rows, and a ``seed`` fact gives the
   parents counted for a core table's busiest child.
 
@@ -23,13 +25,21 @@ of references to follow, or of fallbacks. A session that read none takes no
 reference to have a fallback, and ``unselected`` to be ``fail``.
 """
 
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 
 from pydantic import JsonValue, ValidationError
 
+from datadouble.names import ColumnName
 from datadouble.planner import edge_mode
-from datadouble.spec import EdgePolicy, OnMissing, Unselected, merge_documents
+from datadouble.spec import (
+    EdgePolicy,
+    OnMissing,
+    ScrubRule,
+    ShortenRule,
+    Unselected,
+    merge_documents,
+)
 from datadouble.subset import EdgeMode
 from datadouble.survey.estimating import (
     Counted,
@@ -53,6 +63,9 @@ from datadouble.survey.model import (
     Channel,
     CountFact,
     DecisionStatus,
+    HandlingChoice,
+    LogFact,
+    LongColumn,
     ReferenceEdge,
     SeedFact,
     ShapeFact,
@@ -95,8 +108,14 @@ class Ruled:
 def graph(state: State, *, case_sensitive: bool) -> Sized:
     """The survey's tables and the references between them, as an estimate reads them."""
     keys = {spec_name(key): key for key in named_tables(state) if state.resolve(key) == key}
+    cuts = _cuts(state)
     tables = {
-        name: _table(state, name, key, case_sensitive=case_sensitive) for name, key in keys.items()
+        name: _shorter(
+            _table(state, name, key, case_sensitive=case_sensitive),
+            live(state, key, LogFact),
+            cuts.get(key, {}),
+        )
+        for name, key in keys.items()
     }
     references: dict[Reference, Detail] = {}
     for each in referring(state, frozenset(keys.values())):
@@ -129,6 +148,61 @@ def _table(state: State, name: str, key: TableKey, *, case_sensitive: bool) -> T
             if fact.condition is not None
         ),
     )
+
+
+def _cuts(state: State) -> dict[TableKey, dict[ColumnName, int]]:
+    """The characters each accepted ``shorten`` keeps, by table and column."""
+    found: dict[TableKey, dict[ColumnName, int]] = {}
+    for record in state.accepted(Channel.HANDLING):
+        subject, choice = state.resolve(record.subject), record.choice
+        rule = choice.rule if isinstance(choice, HandlingChoice) else None
+        if (
+            isinstance(subject, ColumnKey)
+            and isinstance(rule, ShortenRule | ScrubRule)
+            and rule.shorten is not None
+        ):
+            found.setdefault(subject.table, {})[subject.column] = rule.shorten.characters
+    return found
+
+
+def _shorter(
+    table: Table, logs: Sequence[tuple[int, LogFact]], cuts: Mapping[ColumnName, int]
+) -> Table:
+    """``table`` with what shortening its text saves, as far as the survey measured it."""
+    if not cuts:
+        return table
+    log = logs[-1][1] if logs else None
+    measured = {} if log is None else {each.column: each for each in log.columns}
+    saved = {
+        name: _saving(measured[name], cuts[name], log.kept)
+        for name in cuts
+        if log is not None and name in measured
+    }
+    counted = tuple(sorted(name for name, bytes_ in saved.items() if bytes_))
+    share = 0.0
+    if log is not None and log.bytes:
+        share = min(sum(saved.values()) / log.bytes, log.share)
+    return replace(
+        table,
+        kept=1 - share,
+        shortened=counted,
+        unmeasured=tuple(sorted(cuts.keys() - set(counted))),
+    )
+
+
+def _saving(column: LongColumn, characters: int, kept: int) -> float:
+    """Roughly the bytes saved by keeping ``characters`` of a column's text; 0 for not known.
+
+    Profiling measured what keeping ``kept`` saves. Another length saves in
+    proportion to how much it cuts off the average value. An average no
+    longer than the cut says nothing about the few values that are, so then
+    a shorter cut saves at least as much, and a longer one isn't known.
+    """
+    if characters == kept:
+        return column.saving
+    if column.characters <= max(characters, kept):
+        return column.saving if characters < kept else 0
+    return column.saving * (column.characters - characters) / (column.characters - kept)
 
 
 def _filled(state: State, column: ColumnKey) -> float | None:
@@ -458,4 +532,6 @@ def _shown(each: TableEstimate, total: int, keys: Mapping[str, TableKey]) -> Jso
         "basis": each.basis,
         "needs_fallback": _children(each.needs_fallback, keys),
         "dropped": _children(each.dropped, keys),
+        "shortened": [str(ColumnKey(keys[each.table], name)) for name in each.shortened],
+        "unmeasured": [str(ColumnKey(keys[each.table], name)) for name in each.unmeasured],
     }

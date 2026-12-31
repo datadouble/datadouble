@@ -114,6 +114,16 @@ export function droppedWords(table: TableInSize): string | null {
   return `Rows whose ${columns} ${table.dropped.length === 1 ? "names" : "name"} a row that isn't copied are dropped.`;
 }
 
+/** What shortening does to a table's size, or null when no rule shortens its text. */
+export function shortenedWords(table: TableInSize): string | null {
+  const names = (columns: string[]): string => listed(columns.map((column) => short(column, 1)));
+  const said = [
+    ...(table.shortened.length === 0 ? [] : [`Counts ${names(table.shortened)} shortened.`]),
+    ...(table.unmeasured.length === 0 ? [] : [`Counts ${names(table.unmeasured)} at full length, since nobody measured what shortening saves.`]),
+  ];
+  return said.length === 0 ? null : said.join(" ");
+}
+
 /** One table of several sizes: its place in each, in the sizes' order, or null in one that lacks it. */
 export interface Compared {
   table: string;

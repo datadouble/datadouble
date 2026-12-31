@@ -1155,6 +1155,8 @@ const inSize = (table, bytes, extra = {}) => ({
   basis: null,
   needs_fallback: [],
   dropped: [],
+  shortened: [],
+  unmeasured: [],
   ...extra,
 });
 
@@ -1233,7 +1235,7 @@ test("a table's condition keeps the name the size already gives it", () => {
 
 test("only an event an estimate reads asks for it again", () => {
   const moves = (event, channels = []) => model.movesEstimate(event, new Set(channels));
-  for (const fact of ["volume", "count", "shape", "structure", "reference", "core", "seed"]) {
+  for (const fact of ["volume", "count", "shape", "structure", "reference", "core", "seed", "log"]) {
     assert.ok(moves({ type: "fact.observed", subject: "crm.a", fact: { fact } }), fact);
   }
   for (const fact of ["verdict", "label", "distinct"]) {
@@ -1249,9 +1251,20 @@ test("only an event an estimate reads asks for it again", () => {
   assert.ok(moves({ type: "decision.superseded", subject: "pattern/tmp_*" }));
   assert.ok(moves({ type: "decision.proposed", subject: "crm.a", choice: { channel: "disposition" } }, ["handling"]));
   assert.ok(!moves({ type: "decision.proposed", subject: "crm.a.b", choice: { channel: "handling" } }, ["relations"]));
-  assert.ok(!moves({ type: "decision.accepted", subject: "crm.a.b" }, ["handling"]));
+  // A rule can shorten the column's text once it is accepted.
+  assert.ok(moves({ type: "decision.accepted", subject: "crm.a.b" }, ["handling"]));
+  assert.ok(!moves({ type: "decision.accepted", subject: "crm.a.b" }, ["label"]));
   assert.ok(moves({ type: "decision.accepted", subject: "crm.a.b" }, ["handling", "relations"]));
   assert.ok(moves({ type: "decision.accepted", subject: "crm.a.b" }));
+});
+
+test("a table says which shortened columns its size counts", () => {
+  assert.equal(model.shortenedWords(inSize("crm.a", 10)), null);
+  assert.equal(model.shortenedWords(inSize("crm.a", 10, { shortened: ["crm.a.body", "crm.a.trace"] })), "Counts body and trace shortened.");
+  assert.equal(
+    model.shortenedWords(inSize("crm.a", 10, { shortened: ["crm.a.body"], unmeasured: ["crm.a.note"] })),
+    "Counts body shortened. Counts note at full length, since nobody measured what shortening saves.",
+  );
 });
 
 test("sizes side by side have a row a table, by the most it takes in any of them", () => {

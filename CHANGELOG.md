@@ -50,7 +50,9 @@ entry here says how to move to it.
 - **The survey finds tables that look like logs** and suggests shortening their
   long text, with the reasons and the estimated saving (decision 430). It never
   accepts the suggestion itself. The web view shows it in the table's settings,
-  and offers **Keep real, shortened** in a column's.
+  and offers **Keep real, shortened** in a column's. A size's estimate counts
+  what an accepted cut saves
+  ([#448](https://github.com/datadouble/datadouble/issues/448)).
 - **See which tables take the most space in a size, as you edit its rules**
   ([#431](https://github.com/datadouble/datadouble/issues/431), decision 431).
   **Largest tables** in the Sizes area shows each table's estimated bytes and

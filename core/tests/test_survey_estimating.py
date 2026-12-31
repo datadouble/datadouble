@@ -18,7 +18,7 @@ from test_survey_serve import get, post, served
 
 from datadouble.catalog import ColumnKind
 from datadouble.names import ColumnName
-from datadouble.spec import Unselected
+from datadouble.spec import ScrubKind, ScrubRule, ShortenOptions, ShortenRule, Unselected
 from datadouble.subset import EdgeMode
 from datadouble.survey import sizing
 from datadouble.survey.estimating import (
@@ -39,6 +39,10 @@ from datadouble.survey.model import (
     CountFact,
     Disposition,
     DispositionChoice,
+    HandlingChoice,
+    LogFact,
+    LongColumn,
+    Method,
     ReferenceFact,
     RelationParent,
     RelationsChoice,
@@ -965,3 +969,59 @@ def _refused(client: httpx.Client) -> None:
     assert missing["message"] == "the survey has no size/gone"
     post(client, "/sizes/estimate", {}, 422)
     post(client, "/sizes/estimate", {"choice": {"extends": "gone"}}, 422)
+
+
+def cut(characters: int) -> ShortenRule:
+    return ShortenRule(shorten=ShortenOptions(characters=characters))
+
+
+def handled(refine: Refine, name: str, method: Method, rule: ShortenRule | ScrubRule) -> None:
+    subject = column("orders", name)
+    choice = HandlingChoice(method=method, rule=rule)
+    refine.choose(ANA, Choose(subject=subject, choice=choice, if_version=refine.version(subject)))
+
+
+def test_shortened_text_makes_a_table_smaller(refine: Refine) -> None:
+    shop(refine)
+    whole = 1_000_000
+    observe(refine, key("orders"), VolumeFact(rows=5000, bytes=whole))
+    every = {"choice": SizesChoice(seeds={"*": "TRUE"})}
+
+    def orders() -> tuple[JsonValue, JsonValue, JsonValue]:
+        found = listed(answered(refine, **every), "orders")["orders"]
+        assert found["full_bytes"] == whole
+        return found["bytes"], found["shortened"], found["unmeasured"]
+
+    # Nobody measured the column, so it counts at full length.
+    handled(refine, "body", Method.SHORTEN, cut(500))
+    assert orders() == (whole, [], ["shop.orders.body"])
+    log = LogFact(
+        rows=5000,
+        bytes=whole,
+        sampled=100,
+        share=0.9,
+        kept=500,
+        columns=(
+            LongColumn(column=ColumnName("body"), characters=1500, saving=400_000),
+            LongColumn(column=ColumnName("trace"), characters=300, saving=200_000),
+        ),
+    )
+    observe(refine, key("orders"), log)
+    assert orders() == (600_000, ["shop.orders.body"], [])
+    # Another length saves in proportion to what it cuts off the average value.
+    handled(refine, "body", Method.SHORTEN, cut(1000))
+    assert orders() == (800_000, ["shop.orders.body"], [])
+    handled(refine, "body", Method.SHORTEN, cut(2000))
+    assert orders() == (whole, [], ["shop.orders.body"])
+    # A cut beside a scrub counts too. An average below the cut says a shorter
+    # one saves at least as much, and nothing about a longer one.
+    both = ScrubRule(scrub=(ScrubKind.EMAIL,), shorten=ShortenOptions(characters=100))
+    handled(refine, "trace", Method.SCRUB, both)
+    assert orders() == (800_000, ["shop.orders.trace"], ["shop.orders.body"])
+    handled(refine, "trace", Method.SHORTEN, cut(700))
+    assert orders() == (whole, [], ["shop.orders.body", "shop.orders.trace"])
+    # No cut saves more than the text takes.
+    handled(refine, "body", Method.SHORTEN, cut(1))
+    handled(refine, "trace", Method.SHORTEN, cut(1))
+    observe(refine, key("orders"), log.model_copy(update={"share": 0.5}))
+    assert orders()[0] == 500_000
