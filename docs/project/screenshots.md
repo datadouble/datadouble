@@ -39,7 +39,7 @@ read as one story. `dev/screenshots/` holds everything the demo is made of:
 
 | File | What it holds |
 |---|---|
-| `shop.sql` | The shop's tables and their invented rows: `customers`, `orders`, `order_items`, `products`, `categories`, `reviews`, `vendors`, `events`, `orders_backup_2023` and `tmp_import_0412`. Names come from short invented lists, email addresses are at `example.com`, phone numbers are in the fictional 555-01xx range and IP addresses in the documentation ranges |
+| `shop.sql` | The shop's tables and their invented rows: `customers`, `orders`, `order_items`, `products`, `categories`, `reviews`, `vendors`, `events`, `import_log`, `orders_backup_2023` and `tmp_import_0412`. Names come from short invented lists, email addresses are at `example.com`, phone numbers are in the fictional 555-01xx range and IP addresses in the documentation ranges |
 | `model.py` | A stand-in judge model, an OpenAI-compatible server that answers from fixed tables of verdicts and of what each reference is, rather than by reading values, so every run shows the same survey |
 | `generate.py` | The generator: it builds the demo, serves it and drives the page |
 | `shots.py` | Every image, as data: the state to reach, the part of the page to keep, and the annotations |
