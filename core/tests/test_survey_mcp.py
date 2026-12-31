@@ -252,6 +252,7 @@ def test_the_server_has_no_tools_for_what_only_people_do() -> None:
     anyio.run(main)
     # Every tool that returns survey content says it is data, as the server's instructions do.
     assert sorted(data) == [
+        "estimate_size",
         "events_since",
         "get_access",
         "get_budgets",
@@ -275,6 +276,7 @@ def test_the_server_has_no_tools_for_what_only_people_do() -> None:
         "answer_question",
         "ask_question",
         "claim_subject",
+        "estimate_size",
         "events_since",
         "get_access",
         "get_budgets",

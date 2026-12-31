@@ -106,6 +106,7 @@ from datadouble.survey.session import (
     ClaimSubject,
     ClosedError,
     Decide,
+    EstimateSize,
     ForbiddenRowsError,
     GrantAgent,
     GrantRole,
@@ -1632,6 +1633,12 @@ class _Api:
             body = seeding.as_json(state)
         return JSONResponse(body)
 
+    async def estimate_size(self, request: Request, caller: Caller) -> Response:
+        """A POST only because a size's rules don't fit a URL: it writes nothing."""
+        del caller
+        body = await self._body(request, EstimateSize)
+        return JSONResponse(await run_in_threadpool(self.refine.estimate_size, body))
+
     async def add_size(self, request: Request, caller: Caller) -> Response:
         body = await self._body(request, AddSize)
         return await self._wrote(lambda: self.refine.add_size(caller, body))
@@ -1935,6 +1942,7 @@ def application(
         route("/sizes", api.add_size, post),
         route("/core", api.core, get),
         route("/sizes/remove", api.remove_size, post),
+        route("/sizes/estimate", api.estimate_size, post),
         route("/patterns", api.add_pattern, post),
         route("/patterns/remove", api.remove_pattern, post),
         route("/patterns/preview", api.pattern_preview, get),

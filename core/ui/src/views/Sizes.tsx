@@ -7,13 +7,15 @@ import { DeleteOutlined } from "@ant-design/icons";
 import { Button, Dropdown, Input, InputNumber, Select } from "antd";
 import { type ReactElement, useEffect, useState } from "react";
 import { get } from "../api/client.ts";
-import type { Core, CoreWindow, RankedTable, SizesChoice, Way } from "../api/types.ts";
-import { coreTables, describeWay, rewindow, sameSeeds, seedsWithBase, type Size, type SizedTable, sizeChoice, sizesOf, startsFrom, unseeded, windowOf, withWindow } from "../model/sizes.ts";
+import type { Core, CoreWindow, RankedTable, SizesChoice, TableInSize, Way } from "../api/types.ts";
+import { coreTables, describeWay, rewindow, sameSeeds, seedNaming, seedsWithBase, type Size, type SizedTable, sizeChoice, sizesOf, startsFrom, unseeded, windowOf, withWindow } from "../model/sizes.ts";
+import { draftChoice } from "../model/largest.ts";
 import { dispositionOf, statusOf } from "../model/tree.ts";
 import { bytesWords, capital, coreRole, describeChoice, describeFact, listed, plural } from "../model/words.ts";
 import { Field, Status, WithReason } from "../parts/common.tsx";
 import { Empty, Page, type Room, Sheet, SidePanel, useWidth } from "../parts/layout.tsx";
 import { type Store, useSeen, useStore } from "../session/store.ts";
+import { type Draft, Largest } from "./Largest.tsx";
 import { Moved } from "./Notices.tsx";
 import { Asked } from "./Questions.tsx";
 import { briefKey } from "../model/rows.ts";
@@ -34,6 +36,8 @@ const rowsOf = (seeds: Record<string, string>): SizeForm["seeds"] =>
     ids += 1;
     return { id: ids, table, condition };
   });
+/** The id of the field that holds a starting table's condition. */
+const seedField = (id: number): string => `seed-condition-${id}`;
 const seedsIn = (form: SizeForm): Record<string, string> => Object.fromEntries(form.seeds.filter((seed) => seed.table.trim() !== "").map((seed) => [seed.table.trim(), seed.condition.trim()]));
 
 function formOf(mode: SizeForm["mode"], name: string, choice: Omit<SizesChoice, "channel">): SizeForm {
@@ -218,14 +222,19 @@ async function largest(store: Store, form: SizeForm, sizes: Size[]): Promise<str
   ];
 }
 
-function SizeSettings({ start, sizes, core, over, onClose }: { start: SizeForm; sizes: Size[]; core: Core | null; over: boolean; onClose: () => void }): ReactElement {
+function SizeSettings({ start, form, onForm, focus, sizes, core, over, onClose }: { start: SizeForm; form: SizeForm; onForm: (form: SizeForm) => void; focus: { seed: number } | null; sizes: Size[]; core: Core | null; over: boolean; onClose: () => void }): ReactElement {
   const store = useStore();
   const [width, setWidth] = useWidth("panel", 360, 320, 560);
-  const [form, setForm] = useState(start);
+  // Each request to change a condition is a new object, so asking twice for one field works.
+  useEffect(() => {
+    if (focus !== null) {
+      document.getElementById(seedField(focus.seed))?.focus();
+    }
+  }, [focus]);
   const [busy, setBusy] = useState<string | null>(null);
   const [said, setSaid] = useState<{ title: string; lines: string[] } | null>(null);
   const set = (change: Partial<SizeForm>): void => {
-    setForm({ ...form, ...change });
+    onForm({ ...form, ...change });
     setSaid(null);
   };
   const decides = store.decides(`${NAME}${form.name}`);
@@ -322,7 +331,7 @@ function SizeSettings({ start, sizes, core, over, onClose }: { start: SizeForm; 
                 <Select<string> className="grow" showSearch aria-label="Table" placeholder="Table" value={seed.table === "" ? null : seed.table} options={tables.some((table) => table.value === seed.table) || seed.table === "" ? tables : [{ value: seed.table }, ...tables]} onChange={(table) => put({ table })} />
                 <Button type="text" icon={<DeleteOutlined />} aria-label={`Stop starting from ${seed.table || "this table"}`} onClick={() => set({ seeds: form.seeds.filter((each) => each !== seed) })} />
               </div>
-              <Input.TextArea className="code" rows={1} aria-label="Condition" placeholder="Condition, in the source's own SQL" value={seed.condition} onChange={(event) => put({ condition: event.target.value })} />
+              <Input.TextArea className="code" rows={1} id={seedField(seed.id)} aria-label="Condition" placeholder="Condition, in the source's own SQL" value={seed.condition} onChange={(event) => put({ condition: event.target.value })} />
               {/^\s*(true|false)\s*$/i.test(seed.condition) ? <span className="muted small">{/true/i.test(seed.condition) ? "Every row." : "No row of its own. It gets only the rows that go with the others."}</span> : null}
             </div>
           );
@@ -372,11 +381,30 @@ function SizeSettings({ start, sizes, core, over, onClose }: { start: SizeForm; 
 export function Sizes({ room }: { room: Room }): ReactElement {
   const store = useStore();
   const core = useCore(store);
-  const [form, setForm] = useState<{ turn: number; form: SizeForm } | null>(null);
+  /** The open settings: how they started, and what the form says now, which the estimate follows. */
+  const [form, setForm] = useState<{ turn: number; start: SizeForm; form: SizeForm; focus: { seed: number } | null } | null>(null);
   const sizes = sizesOf(store.tree?.others["size"] ?? []);
   const tables = coreTables(core);
   const asked = store.survey?.questions ?? [];
-  const edit = (next: SizeForm): void => setForm({ turn: Date.now(), form: next });
+  const edit = (next: SizeForm): void => setForm((last) => ({ turn: (last?.turn ?? 0) + 1, start: next, form: next, focus: null }));
+  const draft: Draft | null = form === null ? null : { turn: form.turn, name: form.form.name.trim(), saved: form.form.mode === "edit", choice: draftChoice({ extends: form.form.extends, seeds: seedsIn(form.form), follow: form.form.follow }) };
+  /** Put a table's condition in the size's settings, to type or to change, opening them if they aren't. */
+  const addCondition = (name: string, table: TableInSize): void => {
+    const size = sizes.find((each) => each.name === name);
+    const open = form?.form ?? formOf("edit", name, size === undefined ? { seeds: {} } : sizeChoice(size));
+    const own = seedNaming(seedsIn(open), table.table);
+    let seed = open.seeds.find((each) => each.table.trim() === own);
+    let next = open;
+    if (seed === undefined) {
+      // A condition that a base size or a pattern gives is where a new one starts.
+      const now = table.condition === null || /^\s*true\s*$/i.test(table.condition) ? "" : table.condition;
+      const [added] = rowsOf({ [seedNaming(seedsWithBase({}, open.extends, sizes), table.table) ?? table.table]: now });
+      seed = added;
+      next = { ...open, seeds: [...open.seeds, ...(added === undefined ? [] : [added])] };
+    }
+    const focus = seed === undefined ? null : { seed: seed.id };
+    setForm(form === null ? { turn: 1, start: open, form: next, focus } : { ...form, form: next, focus });
+  };
   return (
     <div className="area">
       <Page title="Sizes">
@@ -409,13 +437,14 @@ export function Sizes({ room }: { room: Room }): ReactElement {
                 </thead>
                 <tbody>
                   {sizes.map((size) => (
-                    <SizeRow key={size.key} size={size} sizes={sizes} core={core} brief={form !== null} on={form?.form.name === size.name && form.form.mode === "edit"} onEdit={edit} />
+                    <SizeRow key={size.key} size={size} sizes={sizes} core={core} brief={form !== null} on={form?.start.name === size.name && form.form.mode === "edit"} onEdit={edit} />
                   ))}
                 </tbody>
               </table>
             </div>
           )}
         </Sheet>
+        <Largest sizes={sizes.map((size) => size.name)} draft={draft} onCondition={addCondition} />
         <Sheet title="Tables that set the size" about="The survey ranks the tables that others hang from. A smaller size starts from one of them.">
           {tables.length === 0 ? (
             <Empty>{core === null ? "Reading the core tables…" : "The survey found no core table: no table has rows that hang from it."}</Empty>
@@ -451,7 +480,7 @@ export function Sizes({ room }: { room: Room }): ReactElement {
           )}
         </Sheet>
       </Page>
-      {form === null ? null : <SizeSettings key={form.turn} start={form.form} sizes={sizes} core={core} over={!room.panel} onClose={() => setForm(null)} />}
+      {form === null ? null : <SizeSettings key={form.turn} start={form.start} form={form.form} onForm={(next) => setForm({ ...form, form: next })} focus={form.focus} sizes={sizes} core={core} over={!room.panel} onClose={() => setForm(null)} />}
     </div>
   );
 }

@@ -580,6 +580,40 @@ class Tools:
         """
         return self._call("/core")
 
+    def estimate_size(
+        self,
+        *,
+        size: Annotated[
+            str | None,
+            Field(description="A size the survey has, accepted or proposed, by name, such as qa."),
+        ] = None,
+        choice: Annotated[
+            dict[str, JsonValue] | None,
+            Field(
+                description="A size nobody saved yet, as propose_decision takes one:"
+                ' {"channel": "sizes", "extends": "all", "seeds": {"crm.contacts": "created_at >='
+                ' :as_of - INTERVAL 90 DAY"}, "follow": ["crm.contacts -> crm.notes.contact_id"]}.'
+                " With size as well, it is what that size would become."
+            ),
+        ] = None,
+        limit: Annotated[int, Field(ge=1, description="At most this many tables.")] = 25,
+    ) -> dict[str, JsonValue]:
+        """How big each table of a size would be, the largest first, and the size's totals.
+
+        It is worked out from the counts the survey has, with no query, and writes nothing.
+        Call it with a "choice" to see what a change does before you propose it. Each table
+        has its rows and bytes in the size, "full_rows" and "full_bytes" on the source, and
+        "reasons", the largest first: whole, condition, child (rows that refer to a chosen
+        "parent"), parent (rows that chosen rows of "child" refer to), unselected, empty or
+        left_out. "certainty" is counted, estimated, guess or unknown; "basis" says what a
+        guessed condition was judged by. Run a count inquiry to replace a guess before you
+        rely on it. "dropped" names the columns whose missing parents leave rows out.
+        "unknown" lists the tables whose bytes no total includes, "problems" what a build
+        may refuse, and "more" how many smaller tables were left out.
+        """
+        body = _given(size=size, choice=choice, limit=limit)
+        return self._call("/sizes/estimate", _OBJECT.validate_python(body))
+
     # Writing
 
     def propose_decision(
@@ -898,6 +932,7 @@ def server(session: Session, *, allow_rows: bool = False) -> MCPServer:
         tools.preview_batch,
         tools.list_hooks,
         tools.list_core_tables,
+        tools.estimate_size,
     ):
         described = inspect.getdoc(read)
         found.add_tool(read, description=f"{described}{_DATA}", annotations=_READS)

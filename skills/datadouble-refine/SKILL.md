@@ -172,7 +172,10 @@ a self-signed certificate, the fingerprint.
    dispositions, time columns or table names change, and a proposal resting
    on the old ranking goes stale; new row counts alone don't. A table that
    refers into the tree through a key of several columns gets no rows (the
-   way's `others`), so say so when you propose. When a table's time column
+   way's `others`), so say so when you propose. Before you propose a size,
+   give its `choice` to `estimate_size`, which shows where its bytes go and
+   why, and writes nothing. Say in the reasoning which numbers it marks as a
+   `guess`. When a table's time column
    is wrong (an import date, say), propose a `time` decision on the table,
    citing what shows it.
 10. **Catch up.** `events_since` with the last sequence number you saw shows

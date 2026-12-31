@@ -38,8 +38,9 @@ room. These rules follow from that:
 - **Color is never the only sign.** Each status has an icon and a word too.
 - **The page adds no rules of its own.** Every button calls the
   [refine API](using/refine-api.md), as the person who pressed it. The
-  redesign adds no endpoint and changes none. The session's one change is to
-  serve font files.
+  redesign added no endpoint and changed none, except to serve font files. The
+  largest tables came later, with an endpoint of their own that writes nothing
+  ([decision 431](decisions.md#decision-431)).
 
 ## Words {#words}
 
@@ -594,6 +595,55 @@ references it follows under it (D15). It also has:
 - **Estimate this size**, which counts in the source. The list of sizes shows
   the total, and hovering it shows the count for each table;
 - **Find large tables with no seed**.
+
+### Largest tables {#largest-tables}
+
+**Largest tables** stands between the two tables. It answers where a size's
+bytes go, from `POST /sizes/estimate`
+([decision 431](decisions.md#decision-431)). The mockups don't draw it.
+
+| Column | What it shows | Why |
+|---|---|---|
+| **Table** | The table, which opens in Schemas | |
+| **Size** | Its bytes in the size, largest first, and a mark when they are a guess | People come to make a copy smaller, and bytes are what fill a disk |
+| **Share** | Its part of the size's total | It says whether a table is worth the trouble |
+| **Rows** | Its rows in the size | |
+| **On the source** | Its bytes and rows there | A table that is small already needs no rule |
+| **Why** | The reason that gives it the most rows, with the others folded under it | The rule to change is one click away |
+
+- **The first 15 tables show,** with a button for the rest. A few tables hold
+  most of a database.
+- **Why links to the rule.** A condition opens the size's settings. A reference
+  opens its column in Schemas.
+- **Rows a reference brings back are said in words:** "Its condition picks no
+  rows. Other tables bring in 1,170." A condition of `FALSE` looks as if it
+  leaves a table empty, and often doesn't.
+- **Rows left out are said too:** "Rows whose customer_id names a row that isn't
+  copied are dropped." Otherwise the table looks smaller than its condition for
+  no reason.
+- **A guess has an icon and the word Guess,** in the warning color, and says
+  what it rests on when hovered or focused. A number the survey doesn't have is
+  **Not known**, never 0. The total names the tables it leaves out.
+- **The table follows the settings while they are open.** It estimates what the
+  form says, before anyone saves it, and shows what each number was: "About
+  4.1 GB, was 11.8 GB". It asks a quarter of a second after the last
+  keystroke, one question at a time.
+- **It follows the survey too.** Only changes an estimate reads count, such as a
+  count or a table's new disposition. One change shows at once. While many
+  arrive, the page asks every five seconds at most, since each question takes
+  the session some work.
+- **Compare sizes** has a row for each table and a column for each size, by the
+  most the table takes in any of them. A size being edited shows as edited.
+
+Each row's menu has **Add a condition** (or **Change its condition**), **Copy
+empty** and **Don't copy**. A condition belongs to one size, so it goes into that
+size's settings and waits for Save. The page puts the cursor in it. It keeps the
+name the size or its base gives the table, since a second spelling would be a
+second condition, which a build refuses. The other two hold for every size, so the
+page says so and asks first. It also names the references that then need a
+fallback in the settings file, since the build fails without one. Both can be
+undone. Someone who can't decide suggests them instead, and a lock turns them
+off.
 
 A question about the survey as a whole, such as the survey's own question of
 which sizes to keep, has no table to show it on. Such questions stand at the top

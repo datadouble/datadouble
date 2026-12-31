@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: MIT
  */
 
+import type { SurveyEvent } from "../api/types.ts";
+
 // Following the session's event stream.
 
 export type Probe = "ok" | "unauthorized" | "unreachable";
@@ -107,4 +109,34 @@ export function afterStreamError(probe: Probe, closed: boolean): "signed-out" | 
 /** How long to wait before reconnecting attempt `attempt` (from 0): 1 s doubling to 30 s. */
 export function retryDelay(attempt: number): number {
   return Math.min(1000 * 2 ** attempt, 30000);
+}
+
+/** Facts a size's estimate is worked out from. */
+const COUNTING = new Set(["volume", "count", "shape", "structure", "reference", "core", "seed"]);
+/** Decisions it follows. */
+const RULING = new Set(["disposition", "relations", "sizes"]);
+/** What happens to a decision without changing what a copy holds. */
+const REMARKS = new Set(["decision.supported", "decision.confirmed", "decision.unconfirmed", "decision.flagged_stale"]);
+
+/**
+ * Whether an event can change a size's estimate. `channels` are the channels
+ * its subject has decisions on, before the event and after it: most events
+ * about a decision give its number, not what it chose.
+ */
+export function movesEstimate(event: Pick<SurveyEvent, "type" | "subject" | "fact" | "choice">, channels: ReadonlySet<string>): boolean {
+  const { type, subject, fact, choice } = event;
+  if (type === "fact.observed") {
+    return typeof fact !== "object" || COUNTING.has(fact.fact);
+  }
+  if (type === "fact.contradicted" || type === "fact.remapped" || type === "subject.renamed") {
+    return true;
+  }
+  if (!type.startsWith("decision.") || REMARKS.has(type)) {
+    return false;
+  }
+  if (subject?.startsWith("size/") || subject?.startsWith("pattern/")) {
+    return true;
+  }
+  const chosen = choice === undefined ? [...channels] : [choice.channel];
+  return chosen.length === 0 || chosen.some((channel) => RULING.has(channel));
 }

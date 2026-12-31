@@ -807,7 +807,7 @@ class _Planner:
             reference = self.attempt(self.resolver.reference, text)
             index = None if reference is None else self.find_edge(edges, reference, text)
             if index is not None:
-                edges[index] = replace(edges[index], mode=_mode(policy))
+                edges[index] = replace(edges[index], mode=edge_mode(policy))
         for text in self.spec.subset.follow.down:
             reference = self.attempt(self.resolver.downward, text)
             index = None if reference is None else self.find_edge(edges, reference, text)
@@ -1773,7 +1773,8 @@ def _reached(
     return chosen
 
 
-def _mode(policy: EdgePolicy) -> EdgeMode:
+def edge_mode(policy: EdgePolicy) -> EdgeMode:
+    """How an entry under ``subset.edges`` has its reference honoured."""
     # EdgePolicy holds exactly one of `follow: all` and `on_missing`.
     return EdgeMode.ALL if policy.on_missing is None else _FALLBACKS[policy.on_missing]
 

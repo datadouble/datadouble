@@ -628,6 +628,43 @@ its columns, or a person accepted keeping it. `kept_by_name` lists those
 tables, since a pattern that excludes one takes it out of the copy all the
 same. A glob that isn't a table pattern, such as a plain name, is refused.
 
+### `POST /sizes/estimate` {#post-sizes-estimate}
+
+About how many rows and bytes of each table a size would copy, worked out from
+what the survey recorded. It asks the source nothing and writes nothing, so it
+takes no `reasoning` or `if_version`. It is a `POST` because a size's rules
+don't fit in a URL. The body has at least one of `size` and `choice`:
+
+| Field | Meaning |
+|---|---|
+| `size` | The name of a size. Alone, it estimates the size's decision, or its newest proposal when it has none |
+| `choice` | A size's rules, saved or not: `extends`, `seeds` and `follow`, as `POST /sizes` takes them. With `size`, it stands in for that size's own |
+| `limit` | The most tables to list. The totals still count every table |
+
+```json
+{"size": "contacts-30d", "seq": 212, "rows": 9100, "bytes": 2048000, "full_rows": 107000, "full_bytes": 24100000, "unknown": [], "unselected": "fail", "problems": [], "tables": [{"table": "crm.activities", "rows": 7900, "bytes": 1777000, "share": 0.8677, "full_rows": 91000, "full_bytes": 20470000, "certainty": "estimated", "why": "child", "reasons": [{"why": "child", "rows": 7900, "parent": "crm.contacts", "child": "crm.activities.contact_id"}], "condition": null, "basis": null, "needs_fallback": [], "dropped": []}], "more": 11}
+```
+
+`tables` are largest first, and `more` counts those `limit` left out. `full_rows`
+and `full_bytes` are the source's. A number the survey doesn't have is `null`.
+`unknown` lists the tables whose bytes no total includes, since the survey has no
+size for them. `problems` lists what a build may refuse, or the estimate can't
+follow: a seed for a table the survey doesn't know, two seeds for one table, a
+reference that fits several columns, or a spec file that can't be read. Of two
+seeds, the estimate uses the size's own. A table's other fields are:
+
+| Field | Meaning |
+|---|---|
+| `certainty` | `counted`, `estimated` from counts, `guess` when something it rests on was never counted, or `unknown` |
+| `why`, `reasons` | What gives it rows, the reason with the most first: `whole`, `condition`, `child` (it comes with the parent), `parent` (the child refers to it), `unselected`, `empty` or `left_out` |
+| `condition`, `basis` | Its condition in this size, and what a guess rests on, when that is the condition or the table's size |
+| `needs_fallback` | The columns that refer to it and would need an `on_missing` if it had no rows |
+| `dropped` | Its columns with `on_missing: drop` that leave out some of the rows it would have |
+
+[How it estimates](refine.md#largest-tables) says what it assumes. An unknown
+size answers `404`. A body with neither field, a base size the survey doesn't
+have, and a size whose spec file uses a Jailer model answer `422`.
+
 ### Closing {#close}
 
 `POST /close` ends the session. Only a person can close it, and the process
