@@ -160,6 +160,7 @@ def test_a_typed_reference_reads_only_its_own_rows(source: MysqlScratch) -> None
             assert profile.matched(notes, about, accounts, key, 10) == (4, 3)
             account, contact = Typed(about, kind, "Account"), Typed(about, kind, "Contact")
             assert profile.matched(notes, account, accounts, key, 10) == (2, 2)
+            assert profile.equals(account) == "`about_type` = 'Account'"
             assert profile.matched(notes, contact, accounts, key, 10) == (1, 0)
             odd = Typed(about, kind, "It's\\odd")
             assert profile.matched(notes, odd, accounts, key, 10) == (1, 1)
