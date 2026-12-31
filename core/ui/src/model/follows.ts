@@ -67,6 +67,9 @@ export interface Line {
   why: string[];
 }
 
+/** The same order in every browser, whatever its language, since a size saves these. */
+const byCode = (a: string, b: string): number => (a < b ? -1 : 1);
+
 const why = (entry: ReferenceInSize): string[] =>
   [entry.tie === null ? null : `${tieWords(entry.tie, last(entry.parent))}.`, entry.reason, effectWords(entry)].filter((each) => each !== null && each !== "") as string[];
 
@@ -90,7 +93,7 @@ export function followLines(edges: Edges, entries: ReferenceInSize[], followed: 
 export function clearedLines(edges: Edges, entries: ReferenceInSize[], before: string[]): Line[] {
   const answered = new Map(entries.filter((entry) => entry.setting === "fallback").map((entry) => [entry.on_missing, entry]));
   const mine = edges.on_missing ?? {};
-  return [...new Set([...Object.keys(mine), ...before, ...answered.keys()])].sort().map((edge): Line => {
+  return [...new Set([...Object.keys(mine), ...before, ...answered.keys()])].sort(byCode).map((edge): Line => {
     const entry = answered.get(edge);
     const own = Object.hasOwn(mine, edge);
     return { edge, child: entry?.child ?? null, label: edge, on: own || entry !== undefined, fixed: !own && !before.includes(edge), why: entry === undefined ? [] : why(entry) };
@@ -103,7 +106,7 @@ export function clearedLines(edges: Edges, entries: ReferenceInSize[], before: s
  */
 export function withFollow(edges: Edges, entries: ReferenceInSize[], followed: string[], edge: string, on: boolean): Edges {
   const now = edges.follow ?? followed;
-  const follow = on ? [...now, edge].sort() : now.filter((each) => each !== edge);
+  const follow = on ? [...now, edge].sort(byCode) : now.filter((each) => each !== edge);
   // A reference it follows down brings its own parent rows, so it needs no fallback.
   const up = entries.find((entry) => entry.follow === edge)?.on_missing;
   return { follow, on_missing: edges.on_missing === null ? null : Object.fromEntries(Object.entries(edges.on_missing).filter(([each]) => !on || each !== up)) };
