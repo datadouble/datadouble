@@ -49,6 +49,11 @@ pytestmark = pytest.mark.ci_conformance
 ARGOCD = "https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.6/manifests/core-install.yaml"
 CHART = Path(__file__).resolve().parents[1] / "chart"
 CHARTS_URL = "http://charts.argocd.svc.cluster.local:8080"
+REDIS = "redis:8.2.3-alpine"
+"""The image of Argo CD's cache, from Docker Hub. Its manifest names a copy on a registry
+that CI's network policy blocks, and without a cache each comparison nearly times out."""
+_SYNCED_WITHIN = 480
+"""Seconds an Application may take to sync, below the 600 pytest allows a whole test."""
 _OBJECT: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 
 
@@ -109,10 +114,16 @@ def _charts(cluster: Cluster, scratch: Path) -> None:
 def cluster(tmp_path_factory: pytest.TempPathFactory) -> Generator[Cluster]:
     """A kind cluster with Argo CD and the chart, removed afterwards."""
     scratch = tmp_path_factory.mktemp("cluster")
-    with kind_cluster(scratch, [os.environ[IMAGE_VARIABLE], POSTGRES]) as built:
+    with kind_cluster(scratch, [os.environ[IMAGE_VARIABLE], POSTGRES, REDIS]) as built:
         built.kubectl("create", "namespace", "argocd")
         built.kubectl("--namespace", "argocd", "apply", "--server-side", "--filename", ARGOCD)
+        cached = {"name": "redis", "image": REDIS, "imagePullPolicy": "IfNotPresent"}
+        built.kubectl(
+            "--namespace", "argocd", "patch", "deployment", "argocd-redis", "--patch",
+            json.dumps({"spec": {"template": {"spec": {"containers": [cached]}}}}),
+        )  # fmt: skip
         for workload in (
+            "deployment/argocd-redis",
             "statefulset/argocd-application-controller",
             "deployment/argocd-repo-server",
         ):
@@ -276,12 +287,21 @@ class ArgoCdOnKind:
             self._synced(str(metadata["name"]))
 
     def _synced(self, name: str) -> None:
-        def synced() -> bool:
-            found = self.cluster.json("--namespace", "argocd", "get", "application", name)
-            status = found.get("status")
-            return isinstance(status, dict) and _at(status, "sync", "status") == "Synced"
+        status: JsonValue = None
 
-        wait(synced, f"Argo CD to sync {name}", 600)
+        def synced() -> bool:
+            nonlocal status
+            status = self.cluster.json("--namespace", "argocd", "get", "application", name).get(
+                "status"
+            )
+            return _at(status, "sync", "status") == "Synced"
+
+        try:
+            wait(synced, f"Argo CD to sync {name}", _SYNCED_WITHIN)
+        except TimeoutError as error:
+            why = [_at(status, "conditions"), _at(status, "operationState", "message")]
+            message = f"{error}: {json.dumps(why)}"
+            raise TimeoutError(message) from None
 
     def run(self, repository: Path, job: str, event: Event, context: RunContext) -> JobRun:
         world = self._world(repository)
