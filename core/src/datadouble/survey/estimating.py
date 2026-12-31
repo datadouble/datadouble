@@ -913,8 +913,8 @@ class _Run:
             basis=basis,
             needs_fallback=tuple(self.needing.get(name, ())),
             dropped=self.dropped(name),
-            shortened=table.shortened,
-            unmeasured=table.unmeasured,
+            shortened=table.shortened if share else (),
+            unmeasured=table.unmeasured if share else (),
         )
 
 
