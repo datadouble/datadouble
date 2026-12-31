@@ -1263,7 +1263,7 @@ test("a table says which shortened columns its size counts", () => {
   assert.equal(model.shortenedWords(inSize("crm.a", 10, { shortened: ["crm.a.body", "crm.a.trace"] })), "Counts body and trace shortened.");
   assert.equal(
     model.shortenedWords(inSize("crm.a", 10, { shortened: ["crm.a.body"], unmeasured: ["crm.a.note"] })),
-    "Counts body shortened. Counts note at full length, since nobody measured what shortening saves.",
+    "Counts body shortened. Counts note at full length, since the survey can't tell what shortening saves.",
   );
 });
 

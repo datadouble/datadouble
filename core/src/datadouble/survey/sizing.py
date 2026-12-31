@@ -25,7 +25,7 @@ of references to follow, or of fallbacks. A session that read none takes no
 reference to have a fallback, and ``unselected`` to be ``fail``.
 """
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 
 from pydantic import JsonValue, ValidationError
@@ -112,7 +112,7 @@ def graph(state: State, *, case_sensitive: bool) -> Sized:
     tables = {
         name: _shorter(
             _table(state, name, key, case_sensitive=case_sensitive),
-            live(state, key, LogFact),
+            _measured(state, key),
             cuts.get(key, {}),
         )
         for name, key in keys.items()
@@ -165,13 +165,24 @@ def _cuts(state: State) -> dict[TableKey, dict[ColumnName, int]]:
     return found
 
 
-def _shorter(
-    table: Table, logs: Sequence[tuple[int, LogFact]], cuts: Mapping[ColumnName, int]
-) -> Table:
+def _measured(state: State, key: TableKey) -> LogFact | None:
+    """The table's newest ``log`` fact, with its columns by the names they have now."""
+    logs = live(state, key, LogFact)
+    if not logs:
+        return None
+    log = logs[-1][1]
+    columns: list[LongColumn] = []
+    for each in log.columns:
+        now = state.resolve(ColumnKey(key, each.column))
+        name = now.column if isinstance(now, ColumnKey) else each.column
+        columns.append(each.model_copy(update={"column": name}))
+    return log.model_copy(update={"columns": tuple(columns)})
+
+
+def _shorter(table: Table, log: LogFact | None, cuts: Mapping[ColumnName, int]) -> Table:
     """``table`` with what shortening its text saves, as far as the survey measured it."""
     if not cuts:
         return table
-    log = logs[-1][1] if logs else None
     measured = {} if log is None else {each.column: each for each in log.columns}
     saved = {
         name: _saving(measured[name], cuts[name], log.kept)
@@ -193,15 +204,16 @@ def _shorter(
 def _saving(column: LongColumn, characters: int, kept: int) -> float:
     """Roughly the bytes saved by keeping ``characters`` of a column's text; 0 for not known.
 
-    Profiling measured what keeping ``kept`` saves. Another length saves in
-    proportion to how much it cuts off the average value. An average no
-    longer than the cut says nothing about the few values that are, so then
-    a shorter cut saves at least as much, and a longer one isn't known.
+    Profiling measured what keeping ``kept`` saves, and the average length.
+    The result is never more than the real saving. A shorter cut saves at
+    least as much as was measured. A longer one saves at least in proportion
+    to what it cuts off the average value, and an average no longer than the
+    cut says nothing.
     """
-    if characters == kept:
+    if characters <= kept:
         return column.saving
-    if column.characters <= max(characters, kept):
-        return column.saving if characters < kept else 0
+    if column.characters <= characters:
+        return 0
     return column.saving * (column.characters - characters) / (column.characters - kept)
 
 

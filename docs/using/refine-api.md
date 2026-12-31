@@ -661,7 +661,7 @@ seeds, the estimate uses the size's own. A table's other fields are:
 | `condition`, `basis` | Its condition in this size, and what a guess rests on, when that is the condition or the table's size |
 | `needs_fallback` | The columns that refer to it and would need an `on_missing` if it had no rows |
 | `dropped` | Its columns with `on_missing: drop` that leave out some of the rows it would have |
-| `shortened`, `unmeasured` | Its columns with an accepted `shorten`: those whose saving `bytes` counts, and those it counts at full length, since nobody measured them |
+| `shortened`, `unmeasured` | Its columns with an accepted `shorten`: those whose saving `bytes` counts, and those it counts at full length, since the survey can't tell what theirs saves. Both are empty when the size copies none of the table's rows |
 
 With `references`, the answer has `follow`, every reference the size follows down,
 and `references`, a list of those it decides about:

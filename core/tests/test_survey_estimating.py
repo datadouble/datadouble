@@ -49,6 +49,7 @@ from datadouble.survey.model import (
     ShapeFact,
     SizesChoice,
     StructureFact,
+    SubjectRenamed,
     VolumeFact,
 )
 from datadouble.survey.pull import Session
@@ -1008,7 +1009,10 @@ def test_shortened_text_makes_a_table_smaller(refine: Refine) -> None:
     )
     observe(refine, key("orders"), log)
     assert orders() == (600_000, ["shop.orders.body"], [])
-    # Another length saves in proportion to what it cuts off the average value.
+    # A shorter cut saves at least as much. The average can't say how much more.
+    handled(refine, "body", Method.SHORTEN, cut(100))
+    assert orders() == (600_000, ["shop.orders.body"], [])
+    # A longer one saves in proportion to what it cuts off the average value.
     handled(refine, "body", Method.SHORTEN, cut(1000))
     assert orders() == (800_000, ["shop.orders.body"], [])
     handled(refine, "body", Method.SHORTEN, cut(2000))
@@ -1025,3 +1029,24 @@ def test_shortened_text_makes_a_table_smaller(refine: Refine) -> None:
     handled(refine, "trace", Method.SHORTEN, cut(1))
     observe(refine, key("orders"), log.model_copy(update={"share": 0.5}))
     assert orders()[0] == 500_000
+
+
+def test_shortened_text_is_counted_by_the_names_columns_have_now(refine: Refine) -> None:
+    shop(refine)
+    observe(refine, key("orders"), VolumeFact(rows=5000, bytes=1_000_000))
+    long = LongColumn(column=ColumnName("body"), characters=1500, saving=400_000)
+    log = LogFact(rows=5000, bytes=1_000_000, sampled=100, share=0.9, kept=500, columns=(long,))
+    observe(refine, key("orders"), log)
+    handled(refine, "body", Method.SHORTEN, cut(500))
+    refine.survey.append(
+        SubjectRenamed(
+            actor=ANA.actor, subject=column("orders", "text"), old=column("orders", "body")
+        )
+    )
+    every = {"choice": SizesChoice(seeds={"*": "TRUE"})}
+    found = listed(answered(refine, **every), "orders")["orders"]
+    assert (found["bytes"], found["shortened"]) == (600_000, ["shop.orders.text"])
+    # A size that copies no row says nothing about shortening them.
+    none = {"choice": SizesChoice(seeds={"orders": "FALSE"})}
+    found = listed(answered(refine, **none), "orders")["orders"]
+    assert (found["bytes"], found["shortened"], found["unmeasured"]) == (0, [], [])

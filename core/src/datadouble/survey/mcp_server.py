@@ -614,6 +614,8 @@ class Tools:
         left_out. "certainty" is counted, estimated, guess or unknown; "basis" says what a
         guessed condition was judged by. Run a count inquiry to replace a guess before you
         rely on it. "dropped" names the columns whose missing parents leave rows out.
+        "shortened" names the columns whose accepted shorten the bytes count, and "unmeasured"
+        those counted at full length, since the survey can't tell what theirs saves.
         "unknown" lists the tables whose bytes no total includes, "problems" what a build
         may refuse, and "more" how many smaller tables were left out.
 

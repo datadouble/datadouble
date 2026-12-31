@@ -119,7 +119,7 @@ export function shortenedWords(table: TableInSize): string | null {
   const names = (columns: string[]): string => listed(columns.map((column) => short(column, 1)));
   const said = [
     ...(table.shortened.length === 0 ? [] : [`Counts ${names(table.shortened)} shortened.`]),
-    ...(table.unmeasured.length === 0 ? [] : [`Counts ${names(table.unmeasured)} at full length, since nobody measured what shortening saves.`]),
+    ...(table.unmeasured.length === 0 ? [] : [`Counts ${names(table.unmeasured)} at full length, since the survey can't tell what shortening saves.`]),
   ];
   return said.length === 0 ? null : said.join(" ");
 }
