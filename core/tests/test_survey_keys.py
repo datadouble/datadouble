@@ -303,6 +303,8 @@ TEXT_FIELDS = {
     "SizesChoice.follow": "child edges, as table and column names",
     "TimeFact.column": "a column's name, from the catalog",
     "TimeChoice.column": "a column's name",
+    "LogFact.time": "a column's name, from the catalog",
+    "LongColumn.column": "a column's name, from the catalog",
     "SeedFact.column": "a column's name, from the catalog",
     "SeedFact.condition": "a seed's condition the engine wrote",
     "HandlingChoice.where": "a condition a driver wrote",

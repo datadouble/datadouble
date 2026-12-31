@@ -14,6 +14,10 @@ export interface HandlingForm {
   unique: boolean;
   length: number | string;
   scrub: string[];
+  /** Whether cleaned text is cut short too. */
+  cut: boolean;
+  /** How many characters shortened text keeps. */
+  characters: number | string;
   luhn: boolean;
   fixedType: "text" | "number" | "boolean" | "null";
   fixed: string;
@@ -44,6 +48,7 @@ export const METHOD_GROUPS: readonly { title: string; methods: readonly { method
       { method: "keep_real", label: "Keep real", hint: "Copied as they are" },
       { method: "public_data", label: "Public data", hint: "Anyone can see them already" },
       { method: "false_alarm", label: "False alarm", hint: "Not personal, though it looked so" },
+      { method: "shorten", label: "Keep real, shortened", hint: "Saves space, protects nothing" },
     ],
   },
 ];
@@ -52,15 +57,19 @@ export const METHOD_GROUPS: readonly { title: string; methods: readonly { method
 export const ACTIONS_OF_KIND: Record<string, string> = {
   ...Object.fromEntries(METHOD_GROUPS.flatMap((group) => group.methods.map((each) => [each.method, each.label]))),
   keep_real: "Real",
+  shorten: "Real, shortened",
 };
 
-/** The methods that copy the real values, whatever the reason. */
-export const KEEPS_REAL: ReadonlySet<string> = new Set(["keep_real", "public_data", "false_alarm"]);
+/** The methods that copy the real values, or the start of them, whatever the reason. */
+export const KEEPS_REAL: ReadonlySet<string> = new Set(["keep_real", "public_data", "false_alarm", "shorten"]);
 
 /** Why a column or JSON path can't take a method, or null when it can. */
-export function whyNot(method: Method, subject: { path: boolean; nullable: boolean | null; pathsRuled?: boolean }): string | null {
-  if (subject.pathsRuled === true && !KEEPS_REAL.has(method)) {
+export function whyNot(method: Method, subject: { path: boolean; nullable: boolean | null; pathsRuled?: boolean; kind?: string | null }): string | null {
+  if (subject.pathsRuled === true && RULED.has(method)) {
     return "Paths inside it have rules of their own";
+  }
+  if (method === "shorten") {
+    return whyNotShorten(subject.path, subject.kind ?? null);
   }
   if (method === "expression" && subject.path) {
     return "A path inside a JSON column can't take a SQL expression";
@@ -69,6 +78,17 @@ export function whyNot(method: Method, subject: { path: boolean; nullable: boole
     return "The column is required, so it can't be empty";
   }
   return null;
+}
+
+/** Why text can't be cut short here, or null when it can. A kind the page hasn't read stops nothing. */
+function whyNotShorten(path: boolean, kind: string | null): string | null {
+  if (path) {
+    return "Only a whole column can be shortened";
+  }
+  if (kind === "json") {
+    return "JSON that is cut short isn't JSON any more";
+  }
+  return kind === null || kind === "text" ? null : "Only text can be shortened";
 }
 
 /** The kinds of fake value, as the spec's `faker` names them. */
@@ -99,7 +119,7 @@ export const SCRUB_KINDS: readonly string[] = ["email", "phone_number", "credit_
 export const LOCALES: readonly string[] = ["", "us", "gb"];
 
 /** The methods whose choice carries a rule, so a trial can run it on the sample. */
-export const RULED: ReadonlySet<string> = new Set(["fake", "hash", "scrub", "null", "fixed", "format_preserving", "expression"]);
+export const RULED: ReadonlySet<string> = new Set(["fake", "hash", "scrub", "null", "fixed", "format_preserving", "expression", "shorten"]);
 
 /** The form's fields for a handling choice, or a blank form for `method`; a null `method` picks none. */
 export function formFromChoice(choice: HandlingChoice | null, method: Method | null = "keep_real"): HandlingForm {
@@ -110,6 +130,8 @@ export function formFromChoice(choice: HandlingChoice | null, method: Method | n
     unique: false,
     length: 16,
     scrub: ["email", "phone_number"],
+    cut: false,
+    characters: 500,
     luhn: false,
     fixedType: "text",
     fixed: "",
@@ -126,6 +148,10 @@ export function formFromChoice(choice: HandlingChoice | null, method: Method | n
       form.length = rule.hash.length ?? 16;
     } else if (Array.isArray(rule.scrub)) {
       form.scrub = [...rule.scrub];
+      form.cut = Boolean(rule.shorten);
+      form.characters = rule.shorten?.characters ?? form.characters;
+    } else if (rule.shorten) {
+      form.characters = rule.shorten.characters;
     } else if (rule.format_preserving !== undefined) {
       form.luhn = Boolean(rule.format_preserving.luhn);
     } else if (Object.hasOwn(rule, "fixed")) {
@@ -160,8 +186,15 @@ export function ruleFromForm(form: HandlingForm): Made<{ rule: Rule | null }> {
       }
       return { rule: { hash: length === 16 ? {} : { length } } };
     }
-    case "scrub":
-      return form.scrub.length === 0 ? { error: "Choose at least one kind of data to remove." } : { rule: { scrub: [...form.scrub] } };
+    case "scrub": {
+      if (form.scrub.length === 0) {
+        return { error: "Choose at least one kind of data to remove." };
+      }
+      const cut = form.cut ? shortened(form) : { rule: {} };
+      return cut.error === undefined ? { rule: { scrub: [...form.scrub], ...cut.rule } } : cut;
+    }
+    case "shorten":
+      return shortened(form);
     case "null":
       return { rule: { null: {} } };
     case "format_preserving":
@@ -173,6 +206,14 @@ export function ruleFromForm(form: HandlingForm): Made<{ rule: Rule | null }> {
     default:
       return { rule: null };
   }
+}
+
+function shortened(form: HandlingForm): Made<{ rule: Rule }> {
+  const characters = Number(form.characters);
+  if (!Number.isInteger(characters) || characters < 1) {
+    return { error: "The characters to keep are a whole number, at least 1." };
+  }
+  return { rule: { shorten: { characters } } };
 }
 
 function fixedRule(form: HandlingForm): Made<{ rule: Rule | null }> {

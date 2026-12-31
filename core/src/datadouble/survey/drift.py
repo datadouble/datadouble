@@ -40,6 +40,8 @@ from datadouble.spec import (
     PathsRule,
     Rule,
     ScrubRule,
+    ShortenRule,
+    anonymizes,
 )
 from datadouble.survey.keys import ColumnKey, PathKey, SizeKey, SubjectKey, normal_path
 from datadouble.survey.model import (
@@ -104,6 +106,7 @@ _METHODS: dict[type, Method] = {
     FixedRule: Method.FIXED,
     ScrubRule: Method.SCRUB,
     ExpressionRule: Method.EXPRESSION,
+    ShortenRule: Method.SHORTEN,
 }
 _OWNED_BY_BASE = (
     *((path, setting_name(path)) for path in TABLE_LISTS),
@@ -492,9 +495,11 @@ class _Drift:
             if key in self.unsure:
                 continue
             if key in found:
+                rule = found[key].choice.rule
+                does = "shortens" if rule is not None and not anonymizes(rule) else "anonymizes"
                 self.ask(
                     key,
-                    f"{file} anonymizes {key} and also allows every {', '.join(kinds)} finding"
+                    f"{file} {does} {key} and also allows every {', '.join(kinds)} finding"
                     " the PII scan makes in it. A survey holds one handling for it, so the"
                     " rule stays and the allow entry goes. Is that right?",
                 )

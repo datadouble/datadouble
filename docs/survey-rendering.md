@@ -114,6 +114,8 @@ spelling takes the decided rule and the second goes. A column can have a rule fo
 whole column or rules for paths inside it, not both, and a survey that has
 both fails to render.
 
+A `shorten` decision renders its rule, which keeps the start of the real
+values.
 `keep_real`, `public_data` and `false_alarm` decisions keep the column's
 real values, so they render no rule. Each renders a comment instead, where
 the rule would be, so a reader of the spec sees that the column was looked

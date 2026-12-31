@@ -25,6 +25,8 @@ from datadouble.spec import (
     NullRule,
     ScrubKind,
     ScrubRule,
+    ShortenOptions,
+    ShortenRule,
     Spec,
     read_spec,
 )
@@ -448,7 +450,10 @@ def test_a_column_rule_and_a_path_rule_inside_it_conflict(survey: Survey) -> Non
     decide(survey, PHONE, HASHED)
     with pytest.raises(
         RenderError,
-        match=r"all of crm\.leads\.payload, and the handling decision on crm\.leads\.payload:",
+        match=(
+            r"gives all of crm\.leads\.payload a rule,"
+            r" and the handling decision on crm\.leads\.payload:"
+        ),
     ):
         render(survey.state)
 
@@ -1682,3 +1687,28 @@ def test_an_empty_survey_takes_a_spec_with_nothing_to_say(tmp_path: Path) -> Non
     assert [(str(event.subject), type(event)) for event in events] == [
         ("size/qa", DecisionProposed)
     ]
+
+
+def test_a_cut_renders_as_it_was_chosen_and_drift_reads_it_back(survey: Survey) -> None:
+    sized(survey)
+    cut = ShortenRule(shorten=ShortenOptions(characters=80))
+    decide(survey, EMAIL, HandlingChoice(method=Method.SHORTEN, rule=cut))
+    both = ScrubRule(scrub=(ScrubKind.EMAIL,), shorten=ShortenOptions(characters=80))
+    decide(survey, NOTES, HandlingChoice(method=Method.SCRUB, rule=both))
+    files = {f"{name}.yml": spec.text(None) for name, spec in render(survey.state).items()}
+    (text,) = [each for each in files.values() if "shorten" in each]
+    rules = yaml.safe_load(text)["anonymize"]["crm.contacts"]
+    assert rules["email"] == {"shorten": {"characters": 80}}
+    assert rules["notes"] == {"scrub": ["email"], "shorten": {"characters": 80}}
+    assert drift(survey.state, files) == []
+
+
+def test_drift_says_a_cut_beside_an_allow_entry_shortens(survey: Survey) -> None:
+    spec = (
+        "name: crm-qa\nanonymize:\n  crm.contacts:\n    email:\n      shorten:\n"
+        "        characters: 80\nverify:\n  pii_scan:\n    allow:\n"
+        '      crm.contacts.email:\n        email: ["%"]\n'
+    )
+    asked = [e for e in drift(survey.state, {"crm-qa.yml": spec}) if isinstance(e, QuestionAsked)]
+    (question,) = asked
+    assert question.question.startswith("crm-qa.yml shortens crm.contacts.email and also allows")

@@ -107,6 +107,10 @@ class FakeScratch:
         """Insert an item, whose Id is ``item_id``."""
         self.org.insert("items", {"Id": str(item_id)})
 
+    def write(self, item_id: int, texts: Mapping[str, str]) -> None:
+        """Insert an item with text fields."""
+        self.org.insert("items", {"Id": str(item_id), **texts})
+
 
 @contextmanager
 def scratch() -> Generator[ScratchSource]:
@@ -114,6 +118,16 @@ def scratch() -> Generator[ScratchSource]:
     with tempfile.TemporaryDirectory() as directory:
         org = FakeOrg(Path(directory) / "scratch.sqlite")
         org.add_object("items")
+        # Every org has record types, which extract reads.
+        org.add_object(
+            "RecordType",
+            (
+                FakeField("SobjectType", nillable=False),
+                FakeField("NamespacePrefix"),
+                FakeField("DeveloperName", nillable=False),
+            ),
+            createable=False,
+        )
         yield FakeScratch(org)
 
 

@@ -83,6 +83,7 @@ from datadouble.spec import (
     PathsRule,
     ScrubKind,
     ScrubRule,
+    ShortenRule,
 )
 
 if TYPE_CHECKING:
@@ -129,8 +130,14 @@ def _fixed(rule: FixedRule, kind: ColumnKind) -> str:
         raise AnonymizeError(message) from None
 
 
-type ValueRule = FakerRule | HashRule | FormatPreservingRule | FixedRule | ScrubRule | PathsRule
-"""Rules whose replacements are computed here, value by value."""
+type ValueRule = (
+    FakerRule | HashRule | FormatPreservingRule | FixedRule | ScrubRule | PathsRule | ShortenRule
+)
+"""Rules whose replacements can be computed here, value by value.
+
+An engine that can cut text itself applies a ``shorten`` rule without asking for
+replacements. The rest, and a refine session trying the rule, ask here.
+"""
 
 type Models = Callable[[str], Classifier]
 """The span model a scrub rule names, started on first use and kept for the run."""
@@ -277,24 +284,42 @@ class Anonymizer:
         """The replacement ``rule`` gives ``value`` on a given attempt."""
         match rule:
             case FakerRule():
-                return self.fake(rule.faker, value, attempt, rule.locale)
+                made = self.fake(rule.faker, value, attempt, rule.locale)
             case HashRule():
-                return self.hash(value, rule.hash.length, kind, attempt)
+                made = self.hash(value, rule.hash.length, kind, attempt)
             case FormatPreservingRule():
                 luhn = rule.format_preserving.luhn
-                return self.preserve_format(value, luhn=luhn, attempt=attempt)
+                made = self.preserve_format(value, luhn=luhn, attempt=attempt)
             case FixedRule():
-                return _fixed(rule, kind)
+                made = _fixed(rule, kind)
             case ScrubRule():
-                return self.scrub(rule.scrub, value, rule.model)
+                made = self._scrubbed(rule, value)[0]
             case PathsRule():
-                return self.rewrite_json(rule, value)
+                made = self.rewrite_json(rule, value)
+            case ShortenRule():
+                made = value[: rule.shorten.characters]
             case _:
                 assert_never(rule)
+        return made
 
     def scrub(self, kinds: Iterable[ScrubKind], value: str, model: str | None = None) -> str:
         """``value`` with each piece of personal data of ``kinds`` replaced."""
         return self.scrubbed(kinds, value, model)[0]
+
+    def _scrubbed(self, rule: ScrubRule, value: str) -> tuple[str, tuple[Span, ...]]:
+        """What a scrub rule makes of ``value``, with where each fake sits in it.
+
+        The whole text is scrubbed before ``shorten`` cuts it: a cut made first
+        could leave half an email, which no pattern finds. The cut comes before
+        a fake it would split, as :meth:`_fitted`'s does, and before anything
+        the PII scan finds in the whole text, of a kind the rule doesn't list:
+        half a card number would stay, and verification would no longer see it.
+        """
+        text, fakes = self.scrubbed(rule.scrub, value, rule.model)
+        if rule.shorten is None or len(text) <= rule.shorten.characters:
+            return text, fakes
+        end = self._detectors.cut(text, rule.shorten.characters, fakes)
+        return text[:end], tuple(span for span in fakes if span[1] <= end)
 
     def scrubbed(
         self, kinds: Iterable[ScrubKind], value: str, model: str | None = None
@@ -441,6 +466,8 @@ class Anonymizer:
     def _prefetch(self, rule: ValueRule, values: Iterable[str]) -> None:
         """Have the span models read every text ``rule`` will scrub in ``values``, in batches.
 
+        A text a model has read already isn't read again.
+
         A ``paths`` rule is run once without a model to collect the strings
         its scrub rules reach; nothing it makes then is kept.
         """
@@ -458,7 +485,7 @@ class Anonymizer:
         finally:
             self._pending = None
         by_model: dict[str, list[str]] = {}
-        for model, text in sorted(pending):
+        for model, text in sorted(pending - self._spans.keys()):
             by_model.setdefault(model, []).append(text)
         for model, texts in by_model.items():
             self._read(model, texts)
@@ -574,31 +601,32 @@ class Anonymizer:
         taken: set[str] = set()
         cut = 0
         distinct = sorted(set(values))
-        try:
-            self._prefetch(rule, distinct)
-            for value in distinct:
-                for attempt in range(_MAX_ATTEMPTS):
-                    fakes: tuple[Span, ...] = ()
-                    if isinstance(rule, ScrubRule):
-                        replacement, fakes = self.scrubbed(rule.scrub, value, rule.model)
-                    else:
-                        replacement = self.replacement(rule, kind, value, attempt)
-                    fitted = self._fitted(rule, value, replacement, fakes, limit)
-                    if isinstance(rule, HashRule) and self._unsafe_hash(fitted):
-                        continue
-                    if not unique or fitted not in taken:
-                        break
+        # A cut asked for after the whole text (Transformation.steps) reads the same values
+        # again, so what a model found in them is kept until other values come.
+        kept = set(distinct)
+        self._spans = {key: spans for key, spans in self._spans.items() if key[1] in kept}
+        self._prefetch(rule, distinct)
+        for value in distinct:
+            for attempt in range(_MAX_ATTEMPTS):
+                fakes: tuple[Span, ...] = ()
+                if isinstance(rule, ScrubRule):
+                    replacement, fakes = self._scrubbed(rule, value)
                 else:
-                    message = (
-                        f"could not find a unique replacement after {_MAX_ATTEMPTS} attempts; "
-                        "the rule produces too few distinct values for this column"
-                    )
-                    raise AnonymizeError(message)
-                cut += fitted != replacement
-                taken.add(fitted)
-                result[value] = fitted
-        finally:
-            self._spans.clear()
+                    replacement = self.replacement(rule, kind, value, attempt)
+                fitted = self._fitted(rule, value, replacement, fakes, limit)
+                if isinstance(rule, HashRule) and self._unsafe_hash(fitted):
+                    continue
+                if not unique or fitted not in taken:
+                    break
+            else:
+                message = (
+                    f"could not find a unique replacement after {_MAX_ATTEMPTS} attempts; "
+                    "the rule produces too few distinct values for this column"
+                )
+                raise AnonymizeError(message)
+            cut += fitted != replacement
+            taken.add(fitted)
+            result[value] = fitted
         return Replacements(result, cut)
 
     def _fitted(

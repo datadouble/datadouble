@@ -22,9 +22,9 @@ from datadouble_conformance.engine import (
 from datadouble_elasticsearch import ElasticEngine
 from datadouble_opensearch import OPENSEARCH
 from test_elasticsearch_conformance import IMAGE as ELASTICSEARCH_IMAGE
+from test_elasticsearch_conformance import RELABEL, scratch
 from test_elasticsearch_conformance import SAMPLE_SPEC as ELASTICSEARCH_SPEC
 from test_elasticsearch_conformance import URL as ELASTICSEARCH_URL
-from test_elasticsearch_conformance import scratch
 
 pytestmark = pytest.mark.integration
 
@@ -55,6 +55,7 @@ def harness() -> EngineHarness:
         sample_column=ColumnRef(table=TableName.of("customers"), column=ColumnName("email")),
         scratch=_scratch,
         runtime=runtime_for_tests(),
+        relabel=RELABEL,
         typed_columns=(
             ColumnRef(table=TableName.of("customers"), column=ColumnName("active")),
             ColumnRef(table=TableName.of("customers"), column=ColumnName("create_date")),

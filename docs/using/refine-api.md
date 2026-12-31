@@ -266,7 +266,7 @@ locale pack, a date a valid date, short text a fake the column's name
 suggests when it suggests one, and other text the same characters with each
 letter and digit replaced. A JSON document keeps its structure and its
 keys, except keys that look like data, and gets a stand-in for every value
-in it. `scrub` and `paths` rules then run on the stand-in, since they leave
+in it. `scrub`, `shorten` and `paths` rules then run on the stand-in, since they leave
 part of what they read in place. `faker`, `hash` and `null` rules read the
 real value, as a build does, because nothing of it is left. A value keeps
 its stand-in across pages and rule modes.

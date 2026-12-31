@@ -7,7 +7,7 @@ import datetime as dt
 import io
 import json
 import tarfile
-from collections.abc import Generator, Iterator
+from collections.abc import Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
@@ -59,6 +59,8 @@ from datadouble.spec import (
     Locale,
     NullOptions,
     NullRule,
+    ShortenOptions,
+    ShortenRule,
     StrictLevel,
     StrictOverrides,
     TransformHook,
@@ -709,7 +711,7 @@ def test_person_accounts_keep_the_account_name_and_need_a_rule_on_it(
         plan(parse_spec(base), sources, None, capabilities, options)
     assert (
         "Account.Name is built from FirstName on some rows, so it holds their real values"
-        " there; give it a rule too"
+        " there; give it a rule that anonymizes too"
     ) in caught.value.problems
     ruled = base + "    Name:\n      faker: name\n"
     assert plan(parse_spec(ruled), sources, None, capabilities, options).anonymization
@@ -1156,6 +1158,36 @@ def test_fixups(tmp_path: Path) -> None:
     assert image_objects.record_types == (
         RecordType(id="012a", object="Account", developer_name="Customer"),
     )
+
+
+def test_shortened_text_keeps_whole_characters(tmp_path: Path) -> None:
+    working, extract = _working(tmp_path)
+    records = extract / "records" / "Contact.jsonl"
+    records.write_text(records.read_text().replace('"x"', '"ab\N{GRINNING FACE}cd"'))
+    working.load(_plan(), _group(), (extract,), tmp_path / "loaded", ())
+    rule = PlannedRule(
+        column=ColumnRef(CONTACT, ColumnName("Kind")),
+        kind=ColumnKind.TEXT,
+        type="string",
+        rule=ShortenRule(shorten=ShortenOptions(characters=3)),
+    )
+    asked: list[PlannedRule] = []
+
+    def mapper(planned: PlannedRule, _values: Iterable[str]) -> Mapping[str, str]:
+        asked.append(planned)
+        return {}
+
+    transformation = Transformation(rules=(rule,), mapper=mapper, hooks=())
+    working.transform(_group(), tmp_path / "loaded", tmp_path / "copy", transformation)
+    working.package(tmp_path / "copy", ImageFormat.LOGICAL, tmp_path / "image")
+    lines = (tmp_path / "image" / "records" / "Contact.jsonl").read_text("utf-8").splitlines()
+    assert [json.loads(line)["Kind"] for line in lines] == [
+        "ab\N{GRINNING FACE}",
+        "y",
+        "ab\N{GRINNING FACE}",
+    ]
+    # SQLite cuts the text itself, so no value is asked about.
+    assert asked == []
 
 
 def test_working_copies_refuse_what_they_cannot_do(tmp_path: Path) -> None:

@@ -33,13 +33,14 @@ from datadouble.catalog import Requirement
 from datadouble.engine import EngineError, RestoredImage, TableCount, Transformation, one_extract
 from datadouble.names import ColumnName, ColumnRef, TableName
 from datadouble.planner import Fixup, Plan, PlannedGroup, PlannedRule
-from datadouble.spec import ExpressionRule, Hook, ImageFormat, NullRule
+from datadouble.spec import ExpressionRule, Hook, ImageFormat, NullRule, shortens
 from datadouble.subset import AllRows, Edge, EdgeMode, Predicate
 from datadouble_redis.driver import Call, Client, binary, items, number, raw, redacted
 from datadouble_redis.keys import KEY, PLACEHOLDER, Row, matches, projected
 from datadouble_redis.server import RDB, RedisServer, Tools
 from datadouble_redis.source import (
     SCORES,
+    SETS,
     ExtractIndex,
     Layout,
     batches,
@@ -253,11 +254,13 @@ class RedisWorking:
         shutil.copyfile(source / _INFO, directory / _INFO)
         info = DatabaseInfo.model_validate_json((directory / _INFO).read_bytes())
         with self._open(directory / _DATA, directory, info.layout) as database:
-            for rule in progress.each(
-                "anonymizing field", transformation.rules, lambda r: r.column
-            ):
-                with redacted(f"anonymizing {rule.column}"):
-                    _anonymize(database, rule, transformation)
+            tables = list(transformation.tables().items())
+            for _, rules in progress.each("anonymizing table", tables, lambda t: t[0]):
+                # Each rule reads what the ones before it wrote, so cuts come last.
+                for step in transformation.steps(rules):
+                    for rule in step.rules:
+                        with redacted(f"anonymizing {rule.column}"):
+                            anonymize(database, rule, step)
             counts = RedisRestored(database).counts(group.tables)
         return tuple(TableCount(table=t, rows=n) for t, n in counts.items())
 
@@ -334,7 +337,8 @@ def _unset(key: bytes, kind: str, column: ColumnName, value: str, edge: Edge) ->
             raise EngineError(message)
 
 
-def _anonymize(database: Keyspace, rule: PlannedRule, transformation: Transformation) -> None:
+def anonymize(database: Keyspace, rule: PlannedRule, transformation: Transformation) -> None:
+    """Apply one rule to every key of its table."""
     table, column = rule.column.table, rule.column.column
     client = database.client(table)
     match rule.rule:
@@ -353,6 +357,13 @@ def _anonymize(database: Keyspace, rule: PlannedRule, transformation: Transforma
         case _:
             rows = list(database.rows(table))
             originals = sorted({value for _, _, row in rows for value in row.get(column, ())})
+            if shortens(rule.rule) and any(kind in SETS and column in row for _, kind, row in rows):
+                # The plan refuses the sets it sees; a key it didn't sample can still be one.
+                message = (
+                    f"{rule.column}: a key holds a set, and members cut short can be the same,"
+                    " so shortening would lose some; remove shorten from the rule"
+                )
+                raise EngineError(message)
             mapping = transformation.mapper(rule, originals)
             rewrite = _Rewrite(table, column, mapping, database.layout.separator)
             for batch in batches(rows):

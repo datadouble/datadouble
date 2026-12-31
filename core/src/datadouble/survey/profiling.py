@@ -26,7 +26,7 @@ import re
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -95,11 +95,14 @@ from datadouble.spec import (
     Rule,
     ScrubKind,
     ScrubRule,
+    ShortenRule,
     Spec,
+    anonymizes,
 )
 from datadouble.strict import resolve_excludes
 from datadouble.survey import roots
 from datadouble.survey.keys import SubjectKeyError, normal_path
+from datadouble.survey.long_text import LongText, measured
 
 DEFAULT_WINDOWS = (7, 30, 90, 365)
 """The time windows, in days, that volumes and sizes are estimated for."""
@@ -433,7 +436,7 @@ class ColumnProfile(_Model):
     prose: int = 0
     """Sampled values that read as free text: longer than 32 characters, with spaces."""
     covered: bool
-    """Whether the spec has an anonymization rule for the column."""
+    """Whether the spec has a rule that anonymizes the column."""
     labels: tuple[ModelLabel, ...] = ()
     """What the model found, when one labelled the column."""
     short: int = 0
@@ -473,6 +476,10 @@ class TableProfile(_Model):
     """Whether the name looks like a backup, copy, test or temporary table."""
     stale: bool
     """Whether nothing is known to have been written in the last year."""
+    long_text: LongText | None = None
+    """The long text that fills the table, when it does (decision 430)."""
+    log: bool | None = None
+    """Whether the judge read the table as a log; None when none judged it or its calls differ."""
 
 
 class InferredReference(_Model):
@@ -949,6 +956,10 @@ def describe_rule(rule: Rule) -> str:
             words = "hash"
         case ScrubRule():
             words = f"scrub `{', '.join(rule.scrub)}`"
+            if rule.shorten is not None:
+                words += f", then keep the first {rule.shorten.characters} characters"
+        case ShortenRule():
+            words = f"shorten to {rule.shorten.characters} characters, not anonymized"
         case PathsRule():
             words = f"paths ({', '.join(f'`{p}`' for p in rule.paths)})"
         case FixedRule() if rule.fixed is not None:
@@ -1105,6 +1116,8 @@ class _Run:
         self._judging = threading.Lock()
         self.kept: dict[str, _Kept] = {}
         self.unlisted: dict[str, dict[ColumnName, ColumnProfile]] = {}
+        self.logs: dict[str, bool] = {}
+        """What the judge said of each table it judged: whether it is a log."""
         self.notes: dict[TableName, Mapping[ColumnName, ColumnNotes]] = {}
         """Each copied table's column notes, from engines that record them."""
         self.judged = 0
@@ -1124,13 +1137,16 @@ class _Run:
         return found
 
     def _covered(self) -> set[tuple[TableName, ColumnName]]:
+        """The columns whose rule anonymizes them: a shortened one keeps real text, so isn't one."""
         covered: set[tuple[TableName, ColumnName]] = set()
         for table_text, rules in self.spec.anonymize.items():
             try:
                 table = self.resolver.table(table_text)
             except ResolveError:
                 continue
-            for column_text in rules:
+            for column_text, rule in rules.items():
+                if not anonymizes(rule):
+                    continue
                 try:
                     covered.add((table.name, self.resolver.column_of(table, column_text).name))
                 except ResolveError:
@@ -1186,6 +1202,8 @@ class _Run:
         written = stats.written if stats else None
         known = [moment for moment in (newest, written) if moment is not None]
         stale = bool(known) and max(known) < self.as_of - dt.timedelta(days=_STALE_DAYS)
+        profiled = self._columns(table, columns, values, (more, empty), sampled)
+        documents = {column.column for column in profiled if _holds_documents(column)}
         return TableProfile(
             table=str(table.name),
             source=self.source_of[table.name],
@@ -1196,10 +1214,11 @@ class _Run:
             sampled=len(sampled),
             sampling=method,
             time=time,
-            columns=self._columns(table, columns, values, (more, empty), sampled),
+            columns=profiled,
             shapes=_shapes(columns, sampled, more),
             clutter=clutter(table.name),
             stale=stale,
+            long_text=_long_text(columns, sampled, stats, documents),
         )
 
     def _notes(self, profile: Profile, table: Table) -> Mapping[ColumnName, ColumnNotes]:
@@ -1508,6 +1527,7 @@ class _Run:
                 f"survey: judging {table} in {len(split)} parts: {entries} columns and paths"
             )
         answered = False
+        logs: set[bool | None] = set()
         for part in split:
             names = {c.name for c in part.columns}
             part_rows = [{k: v for k, v in row.items() if k in names} for row in rows]
@@ -1530,6 +1550,7 @@ class _Run:
                         )
                 if not answer.unreadable:
                     judgements.append(answer)
+            logs.update(judgement.log for judgement in judgements)
             answered = answered or bool(judgements)
             for key, verdict in merged(judgements).items():
                 found.setdefault(key, verdict)
@@ -1537,6 +1558,11 @@ class _Run:
             self.failed_in_a_row = 0
             if answered:
                 self.judged += 1
+            # Calls that disagree, or that don't say, settle nothing.
+            said = logs.pop() if len(logs) == 1 else None
+            self.logs.pop(table, None)
+            if said is not None:
+                self.logs[table] = said
         return found if answered else None
 
     def _call(
@@ -1595,7 +1621,9 @@ class _Run:
                 column = unlisted.get(name)
             if column is not None:
                 columns.append(column.model_copy(update={"verdicts": found}))
-        return table.model_copy(update={"columns": tuple(columns)})
+        return table.model_copy(
+            update={"columns": tuple(columns), "log": self.logs.get(table.table)}
+        )
 
     def _name(self) -> str:
         return repr(self.entry.name) if self.entry else "?"
@@ -1841,6 +1869,25 @@ class TableProfiler:
         """The columns of ``profiled`` that look personal and have no rule, and their rules."""
         found = gaps([profiled], self._run.catalog, json_text=self._run.json_text)
         return tuple(found), _suggestions([profiled], (), self._run)
+
+
+def _long_text(
+    columns: Sequence[Column],
+    sampled: Sequence[SampleRow],
+    stats: TableStats | None,
+    documents: Collection[ColumnName],
+) -> LongText | None:
+    """The long text that fills a table, with the text columns that hold JSON marked."""
+    if stats is None:
+        return None
+    found = measured(columns, sampled, stats.rows, stats.bytes)
+    if found is None:
+        return None
+    marked = tuple(
+        each.model_copy(update={"documents": each.documents or each.column in documents})
+        for each in found.columns
+    )
+    return found.model_copy(update={"columns": marked})
 
 
 def _shapes(
@@ -2495,7 +2542,12 @@ def _suggestions(
 
 def holds(reference: InferredReference) -> bool:
     """Whether an inferred reference matched in enough sampled values to follow it."""
-    return reference.matched >= _MATCHED_SHARE * reference.checked
+    return matches(reference.matched, reference.checked)
+
+
+def matches(matched: int, checked: int) -> bool:
+    """Whether ``matched`` of ``checked`` sampled values are enough to call it a reference."""
+    return matched >= _MATCHED_SHARE * checked
 
 
 def _sessions(

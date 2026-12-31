@@ -52,6 +52,11 @@ from datadouble.spec import (
     FixedValue,
     ImageFormat,
     NullRule,
+    Rule,
+    ScrubKind,
+    ScrubRule,
+    ShortenOptions,
+    ShortenRule,
     Spec,
     Strategy,
     StrictLevel,
@@ -92,6 +97,16 @@ class ScratchSource(Protocol):
         """Insert a row into ``items`` from another connection, committed at once."""
         ...
 
+    def write(self, item_id: int, texts: Mapping[str, str]) -> None:
+        """Insert a row into ``items`` with text in columns :meth:`add_column` added."""
+        ...
+
+
+PAST = "pastthecut"
+"""A word the suite puts at the end of long text, which only the whole text holds."""
+GONE = "gone"
+"""What :attr:`EngineHarness.relabel` writes."""
+
 
 @dataclass(frozen=True)
 class EngineHarness:
@@ -118,6 +133,10 @@ class EngineHarness:
     """Columns of the sample's copied rows, each a date, timestamp, boolean,
     decimal or float column the sample spec gives no rule, that hold values
     and are in no key or unique index. A ``fixed`` rule fills each one."""
+    relabel: ExpressionRule | None = None
+    """For the scratch source's ``label``, a rule in the engine's language that
+    writes :data:`GONE` where the same row's ``body`` holds :data:`PAST`. None
+    for an engine with no expressions."""
 
     def with_runtime(self, spec: str) -> str:
         """``spec`` with the harness's runtime added."""
@@ -173,11 +192,13 @@ class _Builds:
         settings = json.dumps(dict(source.connection))
         # Working databases need the sample's server settings, such as a licence acceptance.
         server = json.dumps(self.sample().working.server)
+        # The image the sample names is the one a test run has at hand.
+        image = json.dumps(self.sample().working.image)
         engine = self.harness.engine.name
         return parse_spec(
             self.harness.with_runtime(
                 f"name: scratch\nsources: {{scratch: {{engine: {engine}, connection: {settings},"
-                f" server: {server}}}}}\nsubset: {{unselected: all}}\n{extra}"
+                f" server: {server}, image: {image}}}}}\nsubset: {{unselected: all}}\n{extra}"
             )
         )
 
@@ -708,6 +729,53 @@ class EngineConformance:
         for typed, kind in kinds.items():
             held = {_normal(kind, text) for text in restored[str(typed)]}
             assert held == {_normal(kind, _TEXTS[kind])}, f"{typed} holds {held}"
+
+    @pytest.mark.parametrize("scrubbed", [False, True])
+    def test_shortened_text_keeps_whole_characters(
+        self, harness: EngineHarness, tmp_path: Path, *, scrubbed: bool
+    ) -> None:
+        """A cut counts characters, and runs after every other rule on its table.
+
+        The characters kept take two, three and four bytes, and the last takes
+        two UTF-16 units, so a cut that counts bytes or units fails. The rule
+        that cuts comes first in the spec, and :attr:`EngineHarness.relabel`
+        looks for a word past the cut: read from cut text, its condition would
+        miss the row and leave the real label. Rows are changed one at a time.
+        """
+        kept = "\N{LATIN SMALL LETTER E WITH ACUTE}\N{HIRAGANA LETTER A}\N{GRINNING FACE}"
+        cut = ShortenOptions(characters=len(kept))
+        rule = (
+            ScrubRule(scrub=(ScrubKind.EMAIL,), shorten=cut)
+            if scrubbed
+            else ShortenRule(shorten=cut)
+        )
+        assert (harness.relabel is not None) == harness.engine.capabilities().expressions
+        builds = _Builds(harness, tmp_path)
+        with harness.scratch() as source:
+            for column in ("body", "label"):
+                source.add_column(column)
+            source.write(1, {"body": f"{kept}{kept} {PAST}", "label": "mine"})
+            source.write(2, {"body": "short", "label": "yours"})
+            lock = builds.lock(source.connection)
+            table = lock.catalog.table(source.items)
+            assert table is not None
+            named = {column.name.lower(): column.name for column in table.columns}
+            body, label = named["body"], named["label"]
+            rules: dict[ColumnName, Rule] = {body: rule}
+            if harness.relabel is not None:
+                rules[label] = harness.relabel
+            spec = builds.scratch_spec(source, "transform:\n  chunk_rows: 1\n").model_copy(
+                update={"anonymize": {source.items.name: rules}}
+            )
+            options = PlanOptions(formats=(_compared_format(harness),))
+            result = builds.run(spec, lock, "shorten", stages=_BUILD, options=options)
+        assert not result.failed(), result.verification
+        columns = [ColumnRef(table=source.items, column=column) for column in (body, label)]
+        restored = builds.restored_values(result, result.images[0], columns, "shorten")
+        texts, labels = (restored[str(column)] for column in columns)
+        # Some engines add a column by writing a row that holds it.
+        assert texts - {"x"} == {kept, "sho"}
+        assert labels - {"x"} == {GONE if harness.relabel is not None else "mine", "yours"}
 
     def test_physical_images_carry_accounts(self, harness: EngineHarness, tmp_path: Path) -> None:
         """An engine offering ``accounts`` builds and verifies an image with two of them."""

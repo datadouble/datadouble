@@ -109,6 +109,7 @@ method:
 | `expression` | Replaces each value with an engine-native expression over the row, perhaps only where a condition holds | `CONCAT('user-', id, '@example.com')` |
 | `scrub` | Replaces the personal data found inside text, and keeps the rest | Support notes, review text |
 | `paths` | Applies a rule to each value a JSON path finds inside a JSON document | `$.user.email` |
+| `shorten` | Keeps the start of long text, to save space. It doesn't anonymize | Stack traces in a log |
 
 Fakes are deterministic: the same email becomes the same fake email in every
 table, so joins on it still match. A `fixed` value works on every engine
@@ -123,7 +124,8 @@ runs before load or after the rules, and it declares the columns it
 rewrites under `rewrites`, so the build knows they are handled.
 
 Some columns keep their real values on purpose. A spec says so by giving
-them no rule. In a [survey](#surveys), each such column has a decision that
+them no rule, or only a `shorten` rule, which keeps the start of the real text.
+In a [survey](#surveys), each such column has a decision that
 says why:
 
 - `keep_real` keeps real values on purpose, such as staff notes written by

@@ -50,6 +50,8 @@ from datadouble.spec import (
     NullRule,
     ScrubKind,
     ScrubRule,
+    ShortenOptions,
+    ShortenRule,
 )
 from datadouble.survey.inquiries import (
     ANSWER,
@@ -965,6 +967,13 @@ def test_a_condition_limits_the_rows_tried() -> None:
     assert (found.tried, found.where) == (7, "age >= 35")
 
 
+def test_a_cut_is_tried_and_the_scan_still_finds_what_it_keeps() -> None:
+    cut = trial(NOTES, ShortenRule(shorten=ShortenOptions(characters=200)))
+    assert (cut.tried, cut.left) == (12, {Detector.PHONE: 12})
+    both = ScrubRule(scrub=(ScrubKind.PHONE_NUMBER,), shorten=ShortenOptions(characters=200))
+    assert trial(NOTES, both).left == {}
+
+
 def test_an_expression_the_engine_refuses_is_an_engine_error() -> None:
     source = Source(charset={CONTACTS: {ColumnName("nickname"): "latin1"}})
     found = trial(NICKNAME, ExpressionRule(expression="CONCAT(nickname, 'x')"), source)
@@ -977,6 +986,16 @@ def test_an_expression_the_engine_refuses_is_an_engine_error() -> None:
         (CONTACT_EMAIL, ExpressionRule(expression="upper"), "replaces a whole column"),
         (NICKNAME, ExpressionRule(expression="upper", where="age >= 35"), "given once"),
         (CONTACT_EMAIL, FakerRule(faker=FakerKind.EMAIL, unique=True), "unique applies"),
+        (
+            CONTACT_EMAIL,
+            ShortenRule(shorten=ShortenOptions(characters=9)),
+            "shorten applies to whole columns",
+        ),
+        (
+            CONTACT_EMAIL,
+            ScrubRule(scrub=(ScrubKind.EMAIL,), shorten=ShortenOptions(characters=9)),
+            "shorten applies to whole columns",
+        ),
     ],
 )
 def test_rules_that_cant_be_tried_are_refused(

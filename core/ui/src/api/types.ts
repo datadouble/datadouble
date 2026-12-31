@@ -7,7 +7,7 @@
 
 export type Role = "contributor" | "decider" | "owner";
 export type Disposition = "keep" | "structure_only" | "exclude";
-export type Method = "fake" | "hash" | "scrub" | "null" | "fixed" | "format_preserving" | "expression" | "keep_real" | "public_data" | "false_alarm";
+export type Method = "fake" | "hash" | "scrub" | "null" | "fixed" | "format_preserving" | "expression" | "keep_real" | "public_data" | "false_alarm" | "shorten";
 export type ChannelName = "disposition" | "handling" | "relations" | "sizes" | "policy" | "time";
 
 export interface Actor {
@@ -23,6 +23,8 @@ export interface Rule {
   unique?: boolean;
   hash?: { length?: number };
   scrub?: string[];
+  /** By itself, or beside `scrub`, which cleans the text before it is cut. Alone it anonymizes nothing. */
+  shorten?: { characters: number } | null;
   null?: Record<string, never>;
   fixed?: string | number | boolean | null;
   format_preserving?: { luhn?: boolean };
@@ -131,6 +133,7 @@ export type Fact =
   | CoreFact
   | { fact: "seed"; table: string; column: string; days: number; estimated?: boolean; selected: number; rows: number; bytes: number }
   | CodeUseFact
+  | LogFact
   | { fact: "rule_trial"; tried: number; changed: number; errors?: Record<string, number>; left?: Record<string, number> };
 
 export interface StructureFact {
@@ -181,6 +184,22 @@ export interface CoreFact {
   rows: number;
   share?: number;
   referenced_by?: number;
+}
+/** Why a table looks like a log that long text fills, and what shortening the text saves. */
+export interface LogFact {
+  fact: "log";
+  rows: number;
+  bytes: number;
+  sampled: number;
+  /** The long columns' share of the table's bytes, 0 to 1. */
+  share: number;
+  /** The characters each shortened value would keep. */
+  kept: number;
+  columns: { column: string; characters: number; saving?: number; documents?: boolean }[];
+  named?: boolean;
+  time?: string | null;
+  referenced_by?: string[];
+  judged?: boolean | null;
 }
 export interface CodeUseFact {
   fact: "code_use";

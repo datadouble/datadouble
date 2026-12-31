@@ -193,7 +193,7 @@ class AnthropicJudge:
             max_tokens(brief),
             f"judging {brief.table}",
         )
-        return judged(brief, field_of(answer, "columns"))
+        return judged(brief, field_of(answer, "columns"), field_of(answer, "log"))
 
     def example(
         self, brief: Brief, rows: Sequence[Row], column: str, path: str | None, kind: Judged
