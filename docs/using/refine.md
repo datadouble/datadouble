@@ -1488,7 +1488,7 @@ What the page offers depends on your role at the subject. Someone who
   is the one a build already gives. [Change](#change) says what confirming
   records.
 - **Accept again** on a decision that is outdated.
-- **Settings**, with the ten methods, the chosen rule's own settings, and an
+- **Settings**, with the eleven methods, the chosen rule's own settings, and an
   optional reason, except for `public_data`, which needs one: it says why the
   values are public, and the spec keeps it beside the column. Saving changes
   the subject in one step. Saving the rule the subject already has confirms
@@ -1761,6 +1761,11 @@ real rows. The session enforces two controls:
 2. **An owner of the survey** lets one named agent read rows, in the **Access**
    area or with [`POST /grants/agents`](refine-api.md#post-grants-agents): of
    which tables, and until when, at most 7 days ahead.
+
+<figure markdown="span">
+  ![The form Let an agent do more: the agent helper, real rows for 1 hour, a ticked statement that the organization allows the agent's model to see this data, and shop.public.vendors under Within](../assets/refine/agent-rows.png)
+  <figcaption>An owner lets the agent helper read one table's real rows for an hour. The session needs a reason before it allows it.</figcaption>
+</figure>
 
 The agent then has the `read_rows` tool. It returns up to 50 sampled rows of
 one table, in the columns it names, with long values cut at 500 characters.

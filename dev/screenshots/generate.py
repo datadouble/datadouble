@@ -63,6 +63,8 @@ ACCENT = (217, 70, 239)
 LABEL_TEXT = (255, 255, 255)
 PAD = 4
 GUTTER = 14
+SETTLES = 300
+"""The most seconds the judge pass may take on the demo."""
 
 
 # Services
@@ -164,6 +166,25 @@ class Session:
         """A subject's version, for ``if_version``."""
         return int(str(self.call("GET", f"/subjects/{key}")["version"]))
 
+    def settle(self, seconds: float) -> None:
+        """Wait until the judge pass is done and the survey hasn't changed for ``seconds``.
+
+        The pass works beside the people here, and an image has to show the
+        same survey every time.
+        """
+        ends = time.monotonic() + SETTLES
+        seen, since = -1, time.monotonic()
+        while time.monotonic() < ends:
+            survey = self.call("GET", "/survey")
+            judging = survey["judge_pass"]
+            busy = isinstance(judging, dict) and judging["state"] not in {"done", "failed"}
+            if busy or survey["seq"] != seen:
+                seen, since = int(str(survey["seq"])), time.monotonic()
+            elif time.monotonic() - since >= seconds:
+                return
+            time.sleep(0.5)
+        sys.exit("the judge pass never finished")
+
     def current(self, key: str) -> str | None:
         """The method of a column's handling now, or None when nobody decided it."""
         for decision in self.call("GET", f"/subjects/{key}")["decisions"]:
@@ -174,7 +195,7 @@ class Session:
 
 @contextlib.contextmanager
 def session(work: Path, env: Mapping[str, str]) -> Iterator[Session]:
-    """``datadouble refine serve`` on the survey, with real preview allowed."""
+    """``datadouble refine serve`` on the survey, with real preview and agents' rows allowed."""
     process = subprocess.Popen(
         [
             datadouble(),
@@ -187,6 +208,7 @@ def session(work: Path, env: Mapping[str, str]) -> Iterator[Session]:
             "--listen",
             "127.0.0.1:0",
             "--allow-real-preview",
+            "--allow-agent-rows",
             "--owner",
             OWNER,
         ],
@@ -436,7 +458,9 @@ def label(
 
 def cut(page: Page, shot: shots.Shot, *, snap: bool = True) -> Box:
     """The part of the page a shot keeps, as it is now; with ``snap``, ending on a whole row."""
-    crop = union([box_of(page, selector) for selector in shot["crop"]])
+    left, top, right, low = union([box_of(page, selector) for selector in shot["crop"]])
+    around = shot.get("around", 0)
+    crop = (left - around, top - around, right + around, low + around)
     viewport = page.viewport_size or {"width": WIDTH, "height": HEIGHT}
     height = shot.get("height")
     bottom = min(crop[3] if height is None else crop[1] + height, viewport["height"])
@@ -577,7 +601,10 @@ def demo() -> Iterator[Session]:
             env=env,
         )
         with session(work, env) as s:
+            s.settle(3)
             seed(s)
+            # The pass ranks the tables again 20 seconds after the last decision.
+            s.settle(25)
             yield s
     judge.shutdown()
 

@@ -40,7 +40,7 @@ read as one story. `dev/screenshots/` holds everything the demo is made of:
 | File | What it holds |
 |---|---|
 | `shop.sql` | The shop's tables and their invented rows: `customers`, `orders`, `order_items`, `products`, `categories`, `reviews`, `vendors`, `events`, `orders_backup_2023` and `tmp_import_0412`. Names come from short invented lists, email addresses are at `example.com`, phone numbers are in the fictional 555-01xx range and IP addresses in the documentation ranges |
-| `model.py` | A stand-in judge model, an OpenAI-compatible server that answers from a fixed table of verdicts rather than by reading values, so every run shows the same survey |
+| `model.py` | A stand-in judge model, an OpenAI-compatible server that answers from fixed tables of verdicts and of what each reference is, rather than by reading values, so every run shows the same survey |
 | `generate.py` | The generator: it builds the demo, serves it and drives the page |
 | `shots.py` | Every image, as data: the state to reach, the part of the page to keep, and the annotations |
 | `check.py` | A walk through every area, panel and dialog on the same demo, which fails when the page breaks. `make test-page` runs it, and so does CI |
@@ -52,13 +52,15 @@ judge, as the owner `ana`. The spec has one `after_transform` hook that
 rewrites a column it doesn't declare, `UPDATE events SET ip_address =
 '0.0.0.0'`, for the Hooks area.
 
-Then it serves a refine session with `--allow-real-preview`, and adds what
+Then it serves a refine session with `--allow-real-preview` and
+`--allow-agent-rows`, waits for its judge pass to finish, and adds what
 people and an agent would have done since the survey: an
 agent's proposals to keep `customers` and `vendors`, to keep `customers.id`
 and `customers.created_at` real, and to fake `$.user.email` in
 `events.payload`; and a few changes by the owner, the last of which changes
 `products.description` a second time, so My changes has an Undo
-that must wait. Real previews in the images show these invented rows.
+that must wait. The pass ranks the tables again once these are in, so the
+generator waits for that too, about 25 seconds. Real previews in the images show these invented rows.
 
 ## The images {#images}
 
@@ -79,7 +81,7 @@ of 1440 pixels, in the light color scheme.
 | `table-settings.png` | Settings of the table `vendors` | The three dispositions, and Public data for the whole table with its reason |
 | `connections.png` | The Connections tab of `orders` | The tables it refers to on the left and those that refer to it on the right |
 | `table-patterns.png` | Table patterns, after typing `tmp_*` with **Don't copy** | The tables the glob would match, listed under the field |
-| `column-settings.png` | Settings of `customers.email` | The ten methods in three groups, with Fake chosen and its settings under it |
+| `column-settings.png` | Settings of `customers.email` | The eleven methods in three groups, with Fake chosen and its settings under it |
 | `column-change.gif` | Settings of `customers.notes`, choosing a method | **Clean text** picked, its settings, and what **Try on sample** reports |
 | `column-public-data.png` | Settings of `vendors.contact_phone` | **Public data** chosen, and the reason it requires |
 | `column-history.png` | History of `customers.email`, with scans and suggestions shown | Each event in plain words, newest first |
@@ -88,7 +90,10 @@ of 1440 pixels, in the light color scheme.
 | `preview-synthetic.png` | The Preview tab of `customers`, Synthetic, With suggestions accepted | Each header with its column's rule, stand-ins in italic and faked values in plain text |
 | `preview-inspector.png` | The Preview tab of `events`, with a `payload` cell's whole value open | The JSON document as a tree, before and after the suggested rule on `$.user.email` |
 | `preview-real-consent.gif` | The Preview tab of `customers`, switching Values to Real | The dialog with two statements to tick, then the real rows under their red bar |
-| `sizes.png` | Sizes, with one size's settings open | Each size with what it is built on, its window and its estimate, and the ranked tables |
+| `sizes.png` | Sizes, with the settings of `customers-30d` open | Each size with what it is built on, its window and its estimate, and the ranked tables |
+| `largest-tables.png` | Sizes, Largest tables with **Compare sizes** | Every size side by side, with the table that keeps its full size in each |
+| `size-references.png` | Settings of the size `customers-30d`, **Rows that come along** | Which references the size follows, why, and what each adds |
+| `agent-rows.png` | Access, **Let an agent do more** filled in | The grant that lets one agent read one table's real rows for an hour |
 | `sources.png` | Sources | The source `app` and its connection variable `SHOP_DSN` by name, marked set, never its value |
 | `hooks.png` | Hooks | The hook's SQL, the warning that names the undeclared column, and the statements that could be rules |
 

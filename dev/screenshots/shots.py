@@ -61,6 +61,8 @@ class Shot(TypedDict, total=False):
     """The elements the image keeps: the smallest box that holds them all."""
     height: int
     """The most of the crop to keep, from its top, in pixels."""
+    around: int
+    """How much of the page to keep on each side of the crop, in pixels."""
     rows: str
     """Elements a ``height`` cut keeps whole: the cut ends where the last one that fits ends."""
     viewport: int
@@ -79,6 +81,9 @@ PANEL = "aside.panel"
 CARD = ".card.focus"
 MODAL = ".ant-modal-container"
 TOOLBAR = ".main .toolbar"
+LARGEST = "section[aria-label='Largest tables']"
+ALONG = f"{PANEL} [aria-label='Rows that come along']"
+AGENTS = "details:has(summary:has-text('Let an agent do more'))"
 
 
 def row(name: str) -> str:
@@ -100,6 +105,8 @@ def pick(label: str) -> Step:
     """Choose it."""
     return ("click", f"{option(label)} input")
 
+
+CHANGE_RECENT = f"tr:has(td:text-is('customers-30d')) >> {button('Change')}"
 
 SHOTS: list[Shot] = [
     {
@@ -329,12 +336,51 @@ SHOTS: list[Shot] = [
         "name": "sizes.png",
         "steps": [
             ("open", "area=sizes"),
-            ("click", button("Change")),
+            ("click", CHANGE_RECENT),
             ("wait", f"{PANEL} [aria-label=Estimate]"),
         ],
         "viewport": 1100,
         "crop": ["main.main", PANEL],
         "height": 950,
+        "marks": [],
+    },
+    {
+        "name": "largest-tables.png",
+        "steps": [
+            ("open", "area=sizes"),
+            ("wait", f"{LARGEST} tbody tr"),
+            ("click", f"{LARGEST} .ant-segmented-item:has-text('Compare sizes')"),
+            ("wait", f"{LARGEST} th:text-is('all')"),
+        ],
+        "viewport": 1600,
+        "crop": [LARGEST],
+        "marks": [],
+    },
+    {
+        "name": "size-references.png",
+        "steps": [
+            ("open", "area=sizes"),
+            ("click", CHANGE_RECENT),
+            ("wait", f"{ALONG} .ant-checkbox"),
+        ],
+        "viewport": 1900,
+        "crop": [ALONG],
+        "marks": [],
+    },
+    {
+        "name": "agent-rows.png",
+        "steps": [
+            ("open", "area=access"),
+            ("click", "summary:has-text('Let an agent do more')"),
+            ("type", f"{AGENTS} .field:has-text('Agent') input", "helper"),
+            ("click", f"{AGENTS} .field:has-text('Real rows') .ant-select"),
+            ("click", ".ant-select-item >> nth=1"),
+            ("click", f"{AGENTS} .ant-checkbox-input >> nth=1"),
+            ("type", f"{AGENTS} .field:has-text('Within') input", "shop.public.vendors"),
+        ],
+        "viewport": 1900,
+        "crop": [f"{AGENTS} > .stack"],
+        "around": 12,
         "marks": [],
     },
     {
