@@ -195,7 +195,7 @@ class Session:
 
 @contextlib.contextmanager
 def session(work: Path, env: Mapping[str, str]) -> Iterator[Session]:
-    """``datadouble refine serve`` on the survey, with real preview allowed."""
+    """``datadouble refine serve`` on the survey, with real preview and agents' rows allowed."""
     process = subprocess.Popen(
         [
             datadouble(),
@@ -208,6 +208,7 @@ def session(work: Path, env: Mapping[str, str]) -> Iterator[Session]:
             "--listen",
             "127.0.0.1:0",
             "--allow-real-preview",
+            "--allow-agent-rows",
             "--owner",
             OWNER,
         ],
@@ -457,7 +458,9 @@ def label(
 
 def cut(page: Page, shot: shots.Shot, *, snap: bool = True) -> Box:
     """The part of the page a shot keeps, as it is now; with ``snap``, ending on a whole row."""
-    crop = union([box_of(page, selector) for selector in shot["crop"]])
+    left, top, right, low = union([box_of(page, selector) for selector in shot["crop"]])
+    around = shot.get("around", 0)
+    crop = (left - around, top - around, right + around, low + around)
     viewport = page.viewport_size or {"width": WIDTH, "height": HEIGHT}
     height = shot.get("height")
     bottom = min(crop[3] if height is None else crop[1] + height, viewport["height"])

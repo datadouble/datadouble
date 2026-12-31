@@ -35,6 +35,7 @@ VERDICTS: Mapping[str, tuple[str, float, str]] = {
     "vendors.contact_phone": ("phone_number", 0.71, "Numbers that look like business lines"),
     "events.ip_address": ("ip_address", 0.98, "Values are IPv4 addresses"),
     "events.payload": ("none", 0.6, "A JSON document whose personal parts are its paths"),
+    "import_log.contents": ("none", 0.94, "Price lists: product codes, names and prices"),
     "events.payload$.user.ip": ("ip_address", 0.94, "Values are IPv4 addresses"),
 }
 """What the judge says, with its reason, by ``table.column`` and JSON path."""
@@ -42,13 +43,13 @@ NOTHING = ("none", 0.9, "Codes, counts and labels that say nothing about a perso
 """What the judge says about anything else."""
 
 TIES: Mapping[str, tuple[str, str]] = {
-    "orders.customer_id": ("part", "A customer's orders are what the application shows for them"),
-    "order_items.order_id": ("part", "An order isn't complete without its items"),
-    "order_items.product_id": ("mention", "An item only names the product that was bought"),
-    "products.category_id": ("mention", "A product names its category, which holds many others"),
-    "reviews.product_id": ("part", "The product page shows its reviews"),
-    "reviews.customer_id": ("mention", "A review names who wrote it"),
-    "orders_backup_2023.customer_id": ("record", "An old copy of the orders, which nothing reads"),
+    "orders.customer_id": ("part", "A customer's orders are what the application shows for them."),
+    "order_items.order_id": ("part", "An order isn't complete without its items."),
+    "order_items.product_id": ("mention", "An item only names the product that was bought."),
+    "products.category_id": ("mention", "A product names its category, which holds many others."),
+    "reviews.product_id": ("part", "The product page shows its reviews."),
+    "reviews.customer_id": ("mention", "A review names who wrote it."),
+    "orders_backup_2023.customer_id": ("record", "An old copy of the orders, which nothing reads."),
 }
 """What a row is to the row it refers to, with the judge's reason, by ``table.column``."""
 
@@ -146,7 +147,9 @@ def _ties(question: _Referring) -> dict[str, object]:
         "references": [
             {"column": each.column, "parent": each.parent, "tie": tie, "reason": reason}
             for each in question.references
-            for tie, reason in [TIES.get(f"{table}.{each.column}", ("mention", "It only names it"))]
+            for tie, reason in [
+                TIES.get(f"{table}.{each.column}", ("mention", "It only names it."))
+            ]
         ],
         "guesses": [],
     }

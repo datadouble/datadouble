@@ -648,8 +648,8 @@ keep. [Sizes](survey.md#sizes) explains how it ranks and what each suggestion
 copies.
 
 <figure markdown="span">
-  ![The Sizes area: the survey's question at the top, the sizes all, customers-30d and customers-by-orders-30d, the last two with estimates, the ranked tables below, and one size's settings open on the right](../assets/refine/sizes.png)
-  <figcaption>The survey suggested two sizes that hold the last 30 days, each with its estimate. The tables below are where another size can start.</figcaption>
+  ![The Sizes area: the survey's question at the top, the sizes all, customers-30d and customers-by-orders-30d, the last two with estimates, the largest tables of customers-30d below, and its settings open on the right](../assets/refine/sizes.png)
+  <figcaption>The survey suggested two sizes that hold the last 30 days, each with its estimate. Below them are the tables that take the most space in the size whose settings are open.</figcaption>
 </figure>
 
 **Accept** takes a size the survey suggested. It shows while no size's settings
@@ -666,6 +666,11 @@ nobody needs can be copied empty from its row's menu, and a big table can get a
 condition there. The numbers are estimates from what the survey counted, and a
 **Guess** mark shows where it had no count.
 [Largest tables](refine.md#largest-tables) says how they are worked out.
+
+<figure markdown="span">
+  ![Largest tables with Compare sizes chosen: a row for each table and a column for each of the sizes all, customers-30d and customers-by-orders-30d, with the totals on top and each table's size on the source last](../assets/refine/largest-tables.png)
+  <figcaption>Compare sizes puts every size side by side. Here import_log is as large in the 30-day sizes as in the full one, and takes nearly all of each, so it is the table to cut.</figcaption>
+</figure>
 
 **Tables that set the size** lists each ranked table: the core tables first,
 then other candidates, then lookups, small tables many others refer to, which
@@ -691,6 +696,11 @@ ticking it would cost. A second list has the columns the copy clears where it
 lacks the row they name, such as who approved an order.
 [References and sizes](refine.md#finding-references) says how the session works
 these out.
+
+<figure markdown="span">
+  ![Rows that come along, in the settings of customers-30d: orders and order_items are ticked as part of their parents, and reviews isn't, since a review only names its customer; each says about how many rows it adds or would add](../assets/refine/size-references.png)
+  <figcaption>The judge says why each reference is followed or left out, and the estimate what that adds.</figcaption>
+</figure>
 
 A size another size is built on can't be removed until that one changes.
 **Estimate this size** counts each starting table's rows under its condition,
